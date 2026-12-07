@@ -401,10 +401,25 @@ def _preflight_validate_tree(dev_dir: Path) -> None:
         p for p in sorted(dev_dir.rglob('*.py'))
         if '.venv' not in p.parts and '__pycache__' not in p.parts
     ]
+    sh_targets: list[Path] = []
     sbin_dir = dev_dir / 'system' / 'sbin'
     if sbin_dir.is_dir():
         for p in sorted(sbin_dir.iterdir()):
-            if p.is_file() and p.suffix == '' and p.name.startswith('thinksmart-'):
+            if not (p.is_file() and p.suffix == '' and p.name.startswith('thinksmart-')):
+                continue
+            try:
+                with p.open('r', encoding='utf-8', errors='replace') as f:
+                    shebang = f.readline(256)
+            except OSError:
+                shebang = ''
+            # Extensionless helpers in system/sbin/ are a mix of Python and
+            # bash (e.g. thinksmart-airplay-tune). Handing a bash script to
+            # ast.parse fails on lines like `echo 04 > ...` with "leading
+            # zeros in decimal integer literals are not permitted", which
+            # aborted EVERY online OTA update at the preflight stage.
+            if shebang.startswith('#!') and 'python' not in shebang.lower():
+                sh_targets.append(p)
+            else:
                 py_targets.append(p)
     for p in py_targets:
         src = p.read_text(encoding='utf-8')
@@ -413,12 +428,13 @@ def _preflight_validate_tree(dev_dir: Path) -> None:
     if os.name != 'nt':
         bash_bin = shutil.which('bash')
         if bash_bin:
-            for sh_rel in ('install.sh', 'kiosk/diagnose-wake.sh'):
-                sh_p = dev_dir / sh_rel
+            sh_files = [dev_dir / rel for rel in ('install.sh', 'kiosk/diagnose-wake.sh')]
+            sh_files.extend(sh_targets)
+            for sh_p in sh_files:
                 if sh_p.is_file():
                     rc, _, se = _run_cmd([bash_bin, '-n', str(sh_p)], timeout=10)
                     if rc != 0:
-                        raise RuntimeError(f'脚本语法校验失败 ({sh_rel}): {se}')
+                        raise RuntimeError(f'脚本语法校验失败 ({sh_p.name}): {se}')
 
 
 def _check_free_space(target_dir: Path) -> None:
