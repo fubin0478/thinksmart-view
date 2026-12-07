@@ -137,6 +137,32 @@ def _assert_spec_safe(spec: dict) -> str | None:
     return None
 
 
+def _units_missing(scope: str, units: tuple[str, ...]) -> bool:
+    """True when every unit in the spec has no unit file at all.
+
+    Online installs (plain ``git clone``) do not ship the offline ``runtime/``
+    payload, so optional services such as mihomo can be absent entirely. A
+    missing unit is not a running service: stopping it must be a no-op and
+    starting it must fail with a clear "not installed" message instead of an
+    opaque ``systemctl`` error that leaves the switch stuck on.
+    """
+    if _no_systemctl() or not units:
+        return False
+    for u in units:
+        if u in tp.FORBIDDEN_UNITS:
+            continue
+        rc, out, _ = _run_sys_cmd(scope, ['show', '-p', 'UnitFileState', u], timeout=5)
+        state = ''
+        for ln in out.splitlines():
+            if ln.startswith('UnitFileState='):
+                state = ln.partition('=')[2].strip()
+                break
+        # A failed query is not proof of absence: stay conservative.
+        if rc != 0 or state not in ('', 'not-found'):
+            return False
+    return True
+
+
 def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
     err = _assert_spec_safe(spec)
     if err:
@@ -148,13 +174,22 @@ def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
     if _no_systemctl():
         return None
 
+    missing = _units_missing(scope, units)
+
     if want_on:
+        if missing:
+            return f'{spec["id"]} 未安装（缺少 {" / ".join(units)}），无法启用'[:160]
         for u in units:
             _run_sys_cmd(scope, ['unmask', u], timeout=6)
         rc, _, se = _run_sys_cmd(scope, ['enable', '--now', *units], timeout=18)
         if rc != 0:
             return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
     else:
+        # A missing unit is already stopped. Without this guard `systemctl
+        # disable --now mihomo.service` fails with "not-found", the caller
+        # rolls the flag back and the switch can never be turned off.
+        if missing:
+            return None
         # Disable/stop socket before service (or in exact listed order) so socket won't re-spawn service.
         rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *units], timeout=18)
         if rc != 0:
@@ -212,12 +247,18 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
         u_en = None
         pss = None
         if spec['kind'] == 'service':
-            act, u_en, pss = _query_unit_live(spec['scope'], tuple(spec['units']))
+            unit_tuple = tuple(spec['units'])
+            act, u_en, pss = _query_unit_live(spec['scope'], unit_tuple)
+            missing = _units_missing(spec['scope'], unit_tuple)
             # If no plugins file has been saved yet (or airplay was toggled via Settings sound card), reflect live enabled state.
             if not cfg_exists and u_en is not None:
                 en = u_en
             if pid == 'airplay' and u_en is not None:
                 en = u_en
+            # A service with no unit file cannot be enabled. Without this the
+            # UI shows an on-switch for a component that was never installed.
+            if missing:
+                en = False
             if pss is not None:
                 active_mb += pss
             if not (u_en if u_en is not None else en):
@@ -279,6 +320,8 @@ def handle_request(req: object) -> dict:
         errors = []
         for spec in tp.PLUGIN_SPECS:
             if spec['kind'] == 'service':
+                if _units_missing(spec['scope'], tuple(spec['units'])):
+                    continue
                 err = _apply_unit_state(spec, bool(raw.get(spec['id'], True)))
                 if err:
                     errors.append(err)
