@@ -83,7 +83,7 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 16)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 17)
         self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
@@ -145,7 +145,7 @@ class PluginCenterTests(unittest.TestCase):
         cfg.write_text(json.dumps({'version': 1, 'plugins': {'toolbox': False}}), encoding='utf-8')
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
         migrated = self.tp.effective_flags()
-        for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'toolbox'):
+        for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide', 'toolbox'):
             self.assertFalse(migrated[k], f'{k} must inherit legacy toolbox=False')
 
         # Unknown / core / forbidden names rejected cleanly
@@ -173,7 +173,7 @@ class PluginCenterTests(unittest.TestCase):
         self.assertTrue(all('group' in it for it in res['plugins']))
         for on_id in ('airplay', 'mihomo', 'sleep', 'alarms', 'focus_sleep'):
             self.assertTrue(res['flags'][on_id], f'{on_id} expected True')
-        for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'worldclock', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
+        for off_id in ('tutor', 'monitor', 'study', 'calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide', 'toolbox', 'focus', 'checkins', 'countdown', 'intercom'):
             self.assertFalse(res['flags'][off_id], f'{off_id} expected False')
 
         # Pipe JSON via serve-sock protocol (same wire protocol as systemd socket worker)

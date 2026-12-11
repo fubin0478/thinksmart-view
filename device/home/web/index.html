@@ -54,6 +54,7 @@ body.no-dict #tlTabs [data-tl="dict"] { display: none; }
 body.no-schedule #tlTabs [data-tl="sched"] { display: none; }
 body.no-fx #tlTabs [data-tl="fx"] { display: none; }
 body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }
+body.no-tide #tlTabs [data-tl="tide"] { display: none; }
 body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
 body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
@@ -2446,6 +2447,7 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
         <button class="tp-md" data-tl="sched" role="tab" aria-selected="false" type="button">课程表</button>
         <button class="tp-md" data-tl="fx" role="tab" aria-selected="false" type="button">汇率换算</button>
         <button class="tp-md" data-tl="worldclock" role="tab" aria-selected="false" type="button">世界时钟</button>
+        <button class="tp-md" data-tl="tide" role="tab" aria-selected="false" type="button">潮汐</button>
       </div>
       <span class="tp-clock num" id="tlClock">--:--</span>
     </header>
@@ -2480,6 +2482,7 @@ html[data-theme="light"] .sc-row .sc-dh.tmr em { background: rgba(0, 0, 0, .2); 
       <div class="tl-pane" id="tlSchedPane" aria-label="双孩全屏大字课程表"></div>
       <div class="tl-pane" id="tlFxPane" aria-label="全球实时汇率换算"></div>
       <div class="tl-pane" id="tlWcPane" aria-label="全球多时区世界时钟"></div>
+      <div class="tl-pane" id="tlTidePane" aria-label="全国沿海潮汐预报"></div>
     </div>
   </div>
   <audio id="tlDictAudio" preload="auto"></audio>
@@ -3402,7 +3405,7 @@ const QUICK_SUB = { study: '已关闭', brightness: '亮度、主题', settings:
 let pluginFlags = {};
 let lastPluginSig = '';
 const pluginOn = pid => pluginFlags[pid] !== false;
-const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
+const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
 const focusEnabled = () => pluginOn('focus');
 const sleepEnabled = () => pluginOn('sleep');
 const enabledMsgTabs = () => ['alarms', 'messages', 'checkins'].filter(t => t === 'messages' || pluginOn(t));
@@ -3471,6 +3474,7 @@ function applyPluginUi(p) {
   document.body.classList.toggle('no-schedule', !pluginOn('schedule'));
   document.body.classList.toggle('no-fx', !pluginOn('fx'));
   document.body.classList.toggle('no-worldclock', !pluginOn('worldclock'));
+  document.body.classList.toggle('no-tide', !pluginOn('tide'));
   document.body.classList.toggle('no-focus', !focusEnabled());
   document.body.classList.toggle('no-sleep', !slOk);
   document.body.classList.toggle('no-study', !pluginOn('study'));
@@ -8119,7 +8123,7 @@ function setVisible(v, bySaver = false) {
     if (tpOpen()) renderTpage();
     if (tpOpen() && $('tpage').dataset.view === 'night') { ntArmOff(15000); syncNightWatch(); }
     else syncNightDim();
-    if (tlOpen() && ['fx', 'sched', 'worldclock'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
+    if (tlOpen() && ['fx', 'sched', 'worldclock', 'tide'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
   }
   else { syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); }
 }

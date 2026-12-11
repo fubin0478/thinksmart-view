@@ -81,7 +81,7 @@ PLUGIN_GROUPS = (
 )
 
 GROUP_ALIASES: dict[str, tuple[str, ...]] = {
-    'toolbox': ('calc', 'dict', 'schedule', 'fx', 'worldclock'),
+    'toolbox': ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide'),
     'focus_sleep': ('focus', 'sleep'),
 }
 
@@ -249,6 +249,22 @@ PLUGIN_SPECS = (
         'admin_view': '',
         'port': 0,
     },
+    {
+        'id': 'tide',
+        'kind': 'feature',
+        'group': 'toolbox',
+        'name': '潮汐预报',
+        'desc': '全国沿海24小时潮汐曲线、可拖动准星读潮高与速率、高低潮时刻、月相与赶海海钓参考',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': True,
+        'mcp_tools': (),
+        'nav_pages': ('tide',),
+        'home_tile': '',
+        'admin_view': '',
+        'port': 0,
+    },
     # Group 3: focus_sleep (2 features)
     {
         'id': 'focus',
@@ -400,7 +416,7 @@ def load_plugin_flags(path: str | Path | None = None) -> dict[str, bool]:
         src = raw.get('plugins') if isinstance(raw, dict) and isinstance(raw.get('plugins'), dict) else raw
         if isinstance(src, dict):
             # Migrate v1 aggregate keys before reading explicit leaf flags
-            if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock')):
+            if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide')):
                 tb_val = bool(src['toolbox'])
                 for child in GROUP_ALIASES['toolbox']:
                     flags[child] = tb_val
@@ -423,7 +439,7 @@ def effective_flags(flags: dict[str, bool] | None = None, path: str | Path | Non
     base = dict(DEFAULT_FLAGS)
     src = load_plugin_flags(path) if flags is None else flags
     if isinstance(src, dict):
-        if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock')):
+        if isinstance(src.get('toolbox'), bool) and not any(k in src for k in ('calc', 'dict', 'schedule', 'fx', 'worldclock', 'tide')):
             for child in GROUP_ALIASES['toolbox']:
                 base[child] = bool(src['toolbox'])
         if isinstance(src.get('focus_sleep'), bool) and not any(k in src for k in ('focus', 'sleep')):
@@ -487,6 +503,7 @@ _NAV_PAGE_ALIASES = {
     'wc': 'worldclock', 'world_clock': 'worldclock', 'world-clock': 'worldclock', 'timezone': 'worldclock',
     '世界时钟': 'worldclock', '世界时间': 'worldclock', '全球时间': 'worldclock', '全球时钟': 'worldclock',
     '时区': 'worldclock', '时区换算': 'worldclock', '查时差': 'worldclock', '时差': 'worldclock',
+    'tides': 'tide', '潮汐': 'tide', '潮汐预报': 'tide', '潮水': 'tide', '赶海': 'tide', '涨潮': 'tide', '退潮': 'tide', '海钓': 'tide',
     'focus': 'timer', '计时': 'timer', '计时器': 'timer', '专注': 'timer', '番茄钟': 'timer',
     '睡眠': 'sleep', '助眠': 'sleep',
     'alarm': 'alarms', '闹钟': 'alarms',
@@ -508,6 +525,7 @@ def plugin_for_nav_page(page: str) -> str | None:
         ('词典', 'dictionary'), ('单词', 'dictionary'), ('音标', 'dictionary'),
         ('课表', 'schedule'), ('课程表', 'schedule'), ('汇率', 'fx'),
         ('世界时钟', 'worldclock'), ('世界时间', 'worldclock'), ('全球时间', 'worldclock'), ('全球时钟', 'worldclock'), ('时区', 'worldclock'), ('时差', 'worldclock'),
+        ('潮汐', 'tide'), ('潮水', 'tide'), ('赶海', 'tide'), ('涨潮', 'tide'), ('退潮', 'tide'), ('海钓', 'tide'),
         ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
         ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
         ('工具箱', 'tools'),
