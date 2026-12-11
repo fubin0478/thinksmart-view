@@ -91,6 +91,20 @@
     wcWx: {},              // 时区 -> {now, hours, days}，见 wcLoadWeather
     wcWxAt: 0,
     wcTimer: 0,
+    // Tide
+    tdLoaded: false,
+    tdStations: [],
+    tdActive: 'P2951',
+    tdDate: '',            // YYYY-MM-DD
+    tdView: 'chart',       // chart | add
+    tdMode: 'fish',        // fish | forage
+    tdData: null,
+    tdLoading: false,
+    tdErr: '',
+    tdScrubMin: null,      // null = follow current time (today) or 12:00 (other day)
+    tdQuery: '',
+    tdPickList: [],
+    tdPickLoading: false,
   };
 
   const LATIN_WORD_RE = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,49}$/;
@@ -3092,6 +3106,11 @@
   window.resumeStudyTools = () => {
     if (!tlOpen()) return;
     const tool = $('toolPage').dataset.tool;
+    if (tool === 'tide') {
+      if (!stTool.tdData) loadTideData(false);
+      else if (stTool.tdScrubMin === null) updateTideCursorDom();
+      return;
+    }
     if (tool === 'worldclock') {
       startWcTimer();
       updateWcTimes();
@@ -3132,6 +3151,584 @@
     if (!stTool.fxRates || ageSec >= 12 * 3600) loadFxRates(false);
   };
 
+  /* ---------- 潮汐预报（24h 可拖动准星曲线 · 涨落速率 · 高低潮表 · 月相 · 海边气象） ---------- */
+  let tideCfgLoading = null, tideSearchTimer = 0, tideFetchSeq = 0;
+
+  function tdIsoDate(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function tdDayList() {
+    const wks = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const out = [];
+    for (let i = -1; i <= 5; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      out.push({ iso, day: d.getDate(), lbl: i === 0 ? '今天' : (i === -1 ? '昨天' : wks[d.getDay()]), past: i < 0 });
+    }
+    return out;
+  }
+
+  async function ensureTideConfig() {
+    if (stTool.tdLoaded) return;
+    if (!tideCfgLoading) {
+      tideCfgLoading = apiGetCached('/api/home/tide/config')
+        .then(j => {
+          if (j && Array.isArray(j.stations)) {
+            stTool.tdStations = j.stations.slice();
+            stTool.tdActive = j.active || (j.stations[0] && j.stations[0].id) || 'P2951';
+            stTool.tdLoaded = true;
+          }
+          tideCfgLoading = null;
+        })
+        .catch(() => { tideCfgLoading = null; });
+    }
+    return tideCfgLoading;
+  }
+
+  async function postTideConfig(payload) {
+    try {
+      const r = await api('/api/home/tide/config', payload);
+      tlGetEtags.delete('/api/home/tide/config');
+      if (r && Array.isArray(r.stations)) {
+        stTool.tdStations = r.stations.slice();
+        stTool.tdActive = r.active || (r.stations[0] && r.stations[0].id) || stTool.tdActive;
+        stTool.tdLoaded = true;
+      }
+      return r;
+    } catch (e) {
+      toast((e && e.message) || '保存潮汐站点失败');
+      return null;
+    }
+  }
+
+  async function loadTideData(force = false) {
+    if (!stTool.tdDate) stTool.tdDate = tdIsoDate(0);
+    const seq = ++tideFetchSeq;
+    stTool.tdLoading = true;
+    stTool.tdErr = '';
+    if (tlOpen() && $('toolPage').dataset.tool === 'tide' && stTool.tdView === 'chart' && !stTool.tdData) renderTidePane();
+    try {
+      const q = `station=${encodeURIComponent(stTool.tdActive)}&date=${encodeURIComponent(stTool.tdDate)}${force ? '&refresh=1' : ''}`;
+      const j = await api(`/api/home/tide/data?${q}`);
+      if (seq !== tideFetchSeq) return;
+      stTool.tdData = j;
+      stTool.tdLoading = false;
+      if (tlOpen() && $('toolPage').dataset.tool === 'tide' && stTool.tdView === 'chart') renderTidePane();
+    } catch (e) {
+      if (seq !== tideFetchSeq) return;
+      stTool.tdLoading = false;
+      stTool.tdErr = (e && e.message) || '潮汐数据加载失败';
+      if (tlOpen() && $('toolPage').dataset.tool === 'tide' && stTool.tdView === 'chart') renderTidePane();
+    }
+  }
+
+  async function searchTideStations(q) {
+    stTool.tdPickLoading = true;
+    try {
+      const j = await api(`/api/home/tide/stations?q=${encodeURIComponent(q || '')}`);
+      stTool.tdPickList = (j && Array.isArray(j.stations)) ? j.stations : [];
+    } catch (e) {
+      stTool.tdPickList = [];
+    } finally {
+      stTool.tdPickLoading = false;
+      refreshTidePickList();
+    }
+  }
+
+  function tdSamplesFrom(data) {
+    const hrs = (data && Array.isArray(data.hourly)) ? data.hourly : [];
+    if (!hrs.length) return [];
+    const pts = hrs.map((x, i) => ({ m: (typeof x.hour === 'number' ? x.hour : i) * 60, h: Number(x.height) || 0 }))
+      .sort((a, b) => a.m - b.m);
+    if (pts[pts.length - 1].m < 1440) {
+      const last = pts[pts.length - 1], prev = pts[Math.max(0, pts.length - 2)];
+      pts.push({ m: 1440, h: Math.max(0, last.h + (last.h - prev.h) * 0.5) });
+    }
+    return pts;
+  }
+
+  function tdEvalAt(pts, minute) {
+    if (!pts.length) return { h: 0, rate: 0 };
+    const m = Math.max(0, Math.min(1440, minute));
+    let i = 0;
+    while (i < pts.length - 2 && pts[i + 1].m < m) i++;
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[Math.min(pts.length - 1, i + 1)], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const span = Math.max(1, p2.m - p1.m);
+    const t = Math.max(0, Math.min(1, (m - p1.m) / span));
+    // Catmull-Rom spline for smooth natural tide curve
+    const t2 = t * t, t3 = t2 * t;
+    const h = 0.5 * (
+      (2 * p1.h) +
+      (-p0.h + p2.h) * t +
+      (2 * p0.h - 5 * p1.h + 4 * p2.h - p3.h) * t2 +
+      (-p0.h + 3 * p1.h - 3 * p2.h + p3.h) * t3
+    );
+    const dhdt = 0.5 * (
+      (-p0.h + p2.h) +
+      2 * (2 * p0.h - 5 * p1.h + 4 * p2.h - p3.h) * t +
+      3 * (-p0.h + 3 * p1.h - 3 * p2.h + p3.h) * t2
+    );
+    const rate = dhdt * (60 / span);
+    return { h: Math.max(0, h), rate };
+  }
+
+  function tdActiveMin() {
+    if (stTool.tdScrubMin !== null) return stTool.tdScrubMin;
+    if (stTool.tdDate === tdIsoDate(0)) {
+      const now = new Date();
+      return now.getHours() * 60 + now.getMinutes();
+    }
+    return 12 * 60;
+  }
+
+  function tdFmtMin(m) {
+    const c = Math.max(0, Math.min(1439, Math.round(m)));
+    return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
+  }
+
+  function tdForageWindows(data) {
+    const lows = ((data && data.table) || []).filter(x => x.type === 'L' && x.time && x.time.includes(':'));
+    return lows.map(x => {
+      const [hh, mm] = x.time.split(':').map(Number);
+      const c = hh * 60 + mm;
+      const start = Math.max(0, c - 120);
+      const end = Math.min(1439, c + 60);
+      return { start, end, lowMin: c, lowHeight: Number(x.height) || 0, label: `${tdFmtMin(start)}–${tdFmtMin(end)}` };
+    });
+  }
+
+  function tdActivityMeta(rate, h, data) {
+    const ar = Math.abs(rate);
+    const act = ar >= 0.28 ? { lbl: '鱼活跃度: 高', cls: 'high' } : (ar >= 0.14 ? { lbl: '鱼活跃度: 中', cls: '' } : { lbl: '鱼活跃度: 低', cls: 'warn' });
+    const dir = rate > 0.04 ? '涨潮中' : (rate < -0.04 ? '退潮中' : '平潮转折');
+    const hrs = (data && data.hourly) || [];
+    const avgH = hrs.length ? hrs.reduce((s, x) => s + Number(x.height || 0), 0) / hrs.length : 1.5;
+    const wins = tdForageWindows(data);
+    const curM = tdActiveMin();
+    const inWin = wins.some(w => curM >= w.start && curM <= w.end);
+    let forage = '等待退潮', forageCls = '', tip = '平潮转流期，可观察标点';
+    if (inWin && rate <= 0.08) {
+      forage = '黄金赶海窗口'; forageCls = 'high'; tip = '低潮露滩时段，适合下海赶海';
+    } else if (rate > 0.18) {
+      forage = '涨水注意撤离'; forageCls = 'warn'; tip = '涨潮水流加快，切勿滞留远滩';
+    } else if (rate < -0.08) {
+      forage = '正在退潮露滩'; forageCls = ''; tip = '潮水持续退去，即将进入赶海窗口';
+    } else if (h <= avgH * 0.78) {
+      forage = '低潮浅水区'; forageCls = 'high'; tip = '水位较低，近岸滩涂已露出';
+    }
+    if (stTool.tdMode === 'fish') {
+      tip = ar >= 0.28 ? '水流活跃走水快，鱼群觅食积极' : (ar >= 0.14 ? '中等水流，适合常规作钓' : '水流平缓转流期，鱼口偏慢');
+    }
+    return { act, dir, forage, forageCls, tip, wins };
+  }
+
+  function tdMoonSvg(phaseVal) {
+    const p = ((Number(phaseVal) || 0) % 1 + 1) % 1;
+    const r = 24, cx = 28, cy = 28;
+    const waxing = p <= 0.5;
+    const k = Math.cos(2 * Math.PI * p);
+    const rx = Math.max(1, Math.abs(k) * r);
+    const sweepOuter = waxing ? 1 : 0;
+    const sweepInner = (waxing ? (k > 0 ? 0 : 1) : (k > 0 ? 1 : 0));
+    const litPath = p < 0.02 || p > 0.98
+      ? ''
+      : (Math.abs(p - 0.5) < 0.02
+        ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#f8e6a0"/>`
+        : `<path d="M ${cx} ${cy - r} A ${r} ${r} 0 0 ${sweepOuter} ${cx} ${cy + r} A ${rx.toFixed(1)} ${r} 0 0 ${sweepInner} ${cx} ${cy - r} Z" fill="#f8e6a0"/>`);
+    return `<svg class="td-moon-svg" viewBox="0 0 56 56" aria-hidden="true">
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="#0f172a" stroke="#64748b" stroke-width="2"/>
+      ${litPath}
+    </svg>`;
+  }
+
+  function tdChartGeometry(data) {
+    const W = 720, H = 340, padL = 18, padR = 54, padT = 26, padB = 42;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const pts = tdSamplesFrom(data);
+    const allH = pts.map(p => p.h).concat(((data && data.table) || []).map(x => Number(x.height) || 0));
+    const rawMax = allH.length ? Math.max(...allH) : 3.5;
+    const yMax = Math.max(2.0, Math.ceil((rawMax + 0.4) * 2) / 2);
+    const xOf = m => padL + (Math.max(0, Math.min(1440, m)) / 1440) * plotW;
+    const yOf = h => padT + plotH - (Math.max(0, Math.min(yMax, h)) / yMax) * plotH;
+    return { W, H, padL, padR, padT, padB, plotW, plotH, pts, yMax, xOf, yOf };
+  }
+
+  function tdBuildChartSvg(data) {
+    const g = tdChartGeometry(data);
+    const { W, H, padL, padT, plotW, plotH, pts, yMax, xOf, yOf } = g;
+    // Grid lines + Y labels
+    const yTicks = [0, yMax / 3, (yMax * 2) / 3, yMax];
+    let grid = '';
+    for (const v of yTicks) {
+      const y = yOf(v);
+      grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${(padL + plotW).toFixed(1)}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.14)" stroke-width="1" stroke-dasharray="4 4"/>`;
+      grid += `<text x="${W - 8}" y="${(y + 5).toFixed(1)}" text-anchor="end" fill="#dbeafe" font-size="15" font-weight="700">${v.toFixed(1)}</text>`;
+    }
+    for (const hr of [0, 6, 12, 18, 24]) {
+      const x = xOf(hr * 60);
+      grid += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>`;
+      grid += `<text x="${x.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#cbd5e1" font-size="15" font-weight="700">${hr === 24 ? '0' : hr}</text>`;
+    }
+
+    // Forage mode: highlight low-tide foraging windows as soft green bands
+    const isForage = stTool.tdMode === 'forage';
+    const wins = tdForageWindows(data);
+    let winBands = '';
+    if (isForage) {
+      for (const w of wins) {
+        const x1 = xOf(w.start), x2 = xOf(w.end);
+        winBands += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(4, x2 - x1).toFixed(1)}" height="${plotH}" fill="rgba(61,220,151,0.18)"/>`;
+      }
+    }
+
+    // Segmented curve: fish mode highlights fast-current segments in cyan; forage mode highlights low-tide windows in green
+    let segs = '';
+    const N = 96;
+    let prevX = xOf(0), prevY = yOf(tdEvalAt(pts, 0).h);
+    for (let i = 1; i <= N; i++) {
+      const m = (i / N) * 1440;
+      const ev = tdEvalAt(pts, m);
+      const x = xOf(m), y = yOf(ev.h);
+      const col = isForage
+        ? (wins.some(w => m >= w.start && m <= w.end) ? '#3ddc97' : '#ffffff')
+        : (Math.abs(ev.rate) >= 0.24 ? '#4ce8ff' : '#ffffff');
+      segs += `<line x1="${prevX.toFixed(1)}" y1="${prevY.toFixed(1)}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="4" stroke-linecap="round"/>`;
+      prevX = x; prevY = y;
+    }
+
+    // Sunrise / Sunset markers
+    let sunMarks = '';
+    for (const [key, sym] of [['sunrise', '☀↑'], ['sunset', '☀↓']]) {
+      const tm = data && data[key];
+      if (tm && tm.includes(':')) {
+        const [hh, mm] = tm.split(':').map(Number);
+        const x = xOf(hh * 60 + mm);
+        sunMarks += `<text x="${x.toFixed(1)}" y="${(padT + plotH - 8).toFixed(1)}" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="700">${sym} ${esc(tm)}</text>`;
+      }
+    }
+
+    // High/Low extreme dots
+    let dots = '';
+    for (const ex of ((data && data.table) || [])) {
+      if (!ex.time || !ex.time.includes(':')) continue;
+      const [hh, mm] = ex.time.split(':').map(Number);
+      const x = xOf(hh * 60 + mm), y = yOf(Number(ex.height) || 0);
+      const isHi = ex.type === 'H';
+      const ty = isHi ? Math.max(padT + 14, y - 14) : Math.min(padT + plotH - 24, y + 24);
+      dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="${isHi ? '#ff5c5c' : '#3ddc97'}" stroke="#ffffff" stroke-width="2"/>`;
+      dots += `<text x="${x.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">${esc(ex.time)}</text>`;
+    }
+
+    // Interactive crosshair group (updated in-place on pointer drag)
+    const curM = tdActiveMin();
+    const curEv = tdEvalAt(pts, curM);
+    const cx = xOf(curM), cy = yOf(curEv.h);
+    const meta = tdActivityMeta(curEv.rate, curEv.h, data);
+    const bx = Math.max(padL + 84, Math.min(padL + plotW - 84, cx));
+    const topY = Math.max(padT + 4, cy - 42);
+    const botY = Math.min(padT + plotH - 36, cy + 14);
+    const rSign = curEv.rate >= 0 ? '+' : '';
+
+    return `<svg class="td-svg" id="tdSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      ${winBands}
+      ${grid}
+      ${segs}
+      ${sunMarks}
+      ${dots}
+      <g id="tdCross">
+        <line id="tdCrossV" x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" stroke="rgba(255,255,255,0.75)" stroke-width="2"/>
+        <line id="tdCrossH" x1="${padL}" y1="${cy.toFixed(1)}" x2="${(padL + plotW).toFixed(1)}" y2="${cy.toFixed(1)}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+        <circle id="tdCrossDot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8" fill="#0f172a" stroke="#ffffff" stroke-width="3"/>
+        <rect id="tdTopBg" x="${(bx - 44).toFixed(1)}" y="${topY.toFixed(1)}" width="88" height="28" rx="10" fill="rgba(255,255,255,0.92)"/>
+        <text id="tdTopTxt" x="${bx.toFixed(1)}" y="${(topY + 20).toFixed(1)}" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="700">${esc(tdFmtMin(curM))}</text>
+        <rect id="tdBotBg" x="${(bx - 82).toFixed(1)}" y="${botY.toFixed(1)}" width="164" height="28" rx="10" fill="rgba(15,23,42,0.86)" stroke="#38bdf8" stroke-width="1"/>
+        <text id="tdBotTxt" x="${bx.toFixed(1)}" y="${(botY + 20).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">${curEv.h.toFixed(2)}m · ${rSign}${curEv.rate.toFixed(2)}m/h</text>
+      </g>
+    </svg>`;
+  }
+
+  function updateTideCursorDom() {
+    const data = stTool.tdData;
+    if (!data || !$('tdSvg')) return;
+    const g = tdChartGeometry(data);
+    const curM = tdActiveMin();
+    const curEv = tdEvalAt(g.pts, curM);
+    const cx = g.xOf(curM), cy = g.yOf(curEv.h);
+    const bx = Math.max(g.padL + 84, Math.min(g.padL + g.plotW - 84, cx));
+    const topY = Math.max(g.padT + 4, cy - 42);
+    const botY = Math.min(g.padT + g.plotH - 36, cy + 14);
+    const rSign = curEv.rate >= 0 ? '+' : '';
+    const hmStr = tdFmtMin(curM);
+    const meta = tdActivityMeta(curEv.rate, curEv.h, data);
+
+    const setA = (id, k, v) => { const e = $(id); if (e) e.setAttribute(k, v); };
+    setA('tdCrossV', 'x1', cx.toFixed(1)); setA('tdCrossV', 'x2', cx.toFixed(1));
+    setA('tdCrossH', 'y1', cy.toFixed(1)); setA('tdCrossH', 'y2', cy.toFixed(1));
+    setA('tdCrossDot', 'cx', cx.toFixed(1)); setA('tdCrossDot', 'cy', cy.toFixed(1));
+    setA('tdTopBg', 'x', (bx - 44).toFixed(1)); setA('tdTopBg', 'y', topY.toFixed(1));
+    setA('tdTopTxt', 'x', bx.toFixed(1)); setA('tdTopTxt', 'y', (topY + 20).toFixed(1));
+    if ($('tdTopTxt')) $('tdTopTxt').textContent = hmStr;
+    setA('tdBotBg', 'x', (bx - 82).toFixed(1)); setA('tdBotBg', 'y', botY.toFixed(1));
+    setA('tdBotTxt', 'x', bx.toFixed(1)); setA('tdBotTxt', 'y', (botY + 20).toFixed(1));
+    if ($('tdBotTxt')) $('tdBotTxt').textContent = `${curEv.h.toFixed(2)}m · ${rSign}${curEv.rate.toFixed(2)}m/h`;
+
+    if ($('tdNowHm')) $('tdNowHm').textContent = hmStr;
+    if ($('tdNowH')) $('tdNowH').textContent = `${curEv.h.toFixed(2)}米`;
+    if ($('tdNowRate')) $('tdNowRate').textContent = `${meta.dir} ${rSign}${curEv.rate.toFixed(2)}m/h`;
+    if ($('tdActPill')) {
+      const isF = stTool.tdMode === 'forage';
+      $('tdActPill').textContent = isF ? meta.forage : meta.act.lbl;
+      $('tdActPill').className = `td-act-pill ${isF ? meta.forageCls : meta.act.cls}`;
+    }
+    if ($('tdForagePill')) $('tdForagePill').textContent = stTool.tdMode === 'forage' ? meta.act.lbl : meta.forage;
+    if ($('tdModeTip')) $('tdModeTip').textContent = meta.tip;
+    if ($('tdResetNow')) $('tdResetNow').style.display = stTool.tdScrubMin !== null ? 'inline-flex' : 'none';
+  }
+
+  function refreshTidePickList() {
+    const wrap = $('tdPickWrap');
+    if (!wrap) return;
+    if (stTool.tdPickLoading && !stTool.tdPickList.length) {
+      wrap.innerHTML = '<div class="tl-empty">正在搜索沿海潮汐站…</div>';
+      return;
+    }
+    const addedSet = new Set(stTool.tdStations.map(s => s.id));
+    if (!stTool.tdPickList.length) {
+      wrap.innerHTML = '<div class="tl-empty">没有找到匹配的潮汐站点，试试输入沿海城市名（如 大连、青岛、厦门、舟山）</div>';
+      return;
+    }
+    wrap.innerHTML = `<div class="td-pick-grid" id="tdPickGrid">${stTool.tdPickList.map(s => {
+      const added = addedSet.has(s.id);
+      return `<button type="button" class="td-pick-item${added ? ' added' : ''}" data-tdpick="${esc(s.id)}">
+        <div class="td-pick-l"><b>${esc(s.name)}</b><span>${esc(s.adm || s.id)}</span></div>
+        <em class="td-pick-em">${added ? '已收藏' : '+ 收藏'}</em>
+      </button>`;
+    }).join('')}</div>`;
+  }
+
+  function renderTidePane(opt) {
+    const pane = $('tlTidePane');
+    if (!pane) return;
+    if (!stTool.tdDate) stTool.tdDate = tdIsoDate(0);
+
+    const stPills = stTool.tdStations.map(s =>
+      `<button type="button" class="tl-subpill${stTool.tdView === 'chart' && stTool.tdActive === s.id ? ' td-on' : ''}" data-tdst="${esc(s.id)}">${esc(s.name)}</button>`
+    ).join('') + `<button type="button" class="tl-subpill${stTool.tdView === 'add' ? ' td-on' : ''}" id="tdAddBtn">+ 站点</button>`;
+
+    const daysHtml = tdDayList().map(d =>
+      `<button type="button" class="td-day${stTool.tdDate === d.iso ? ' on' : ''}" data-tdday="${d.iso}"><b class="num">${d.day}</b><span>${d.lbl}</span></button>`
+    ).join('');
+
+    const topBar = `<div class="tl-subbar td-bar" id="tdTopBar"><div class="td-st-pills" id="tdStBar">${stPills}</div>${stTool.tdView === 'chart' ? `<div class="td-days" id="tdDayBar">${daysHtml}</div>` : ''}</div>`;
+
+    if (stTool.tdView === 'add') {
+      paint(pane, topBar + `
+        <section class="tl-card td-add-card">
+          <div class="wc-add-top">
+            <input type="text" class="wc-search" id="tdSearchInp" value="${esc(stTool.tdQuery)}" placeholder="输入沿海城市或港口名搜索潮汐站，如 大连 / 青岛 / 舟山 / 三亚…">
+            <button type="button" class="tl-tag" id="tdBackChart">返回潮汐</button>
+          </div>
+          <div class="tl-scroll" id="tdPickWrap" data-sk="td-add"></div>
+        </section>`, opt);
+      bindTideTopBar();
+      refreshTidePickList();
+      if (!stTool.tdPickList.length) searchTideStations(stTool.tdQuery);
+      const inp = $('tdSearchInp');
+      if (inp) inp.addEventListener('input', () => {
+        stTool.tdQuery = inp.value;
+        clearTimeout(tideSearchTimer);
+        tideSearchTimer = setTimeout(() => searchTideStations(stTool.tdQuery), 260);
+      });
+      if ($('tdBackChart')) bindFastPress($('tdBackChart'), () => { stTool.tdView = 'chart'; renderTidePane(); });
+      if ($('tdPickWrap')) $('tdPickWrap').addEventListener('click', async e => {
+        const btn = e.target.closest('[data-tdpick]');
+        if (!btn) return;
+        const sid = btn.dataset.tdpick;
+        const exists = stTool.tdStations.some(s => s.id === sid);
+        if (exists) {
+          if (stTool.tdStations.length <= 1) { toast('至少保留 1 个潮汐站点'); return; }
+          const r = await postTideConfig({ action: 'remove', id: sid });
+          if (r) { toast('已取消收藏'); refreshTidePickList(); }
+        } else {
+          const stObj = stTool.tdPickList.find(s => s.id === sid);
+          if (!stObj) return;
+          const r = await postTideConfig({ action: 'add', station: stObj });
+          if (r) {
+            toast(`已收藏并切换到 ${stObj.name}`);
+            stTool.tdView = 'chart';
+            stTool.tdScrubMin = null;
+            stTool.tdData = null;
+            renderTidePane();
+            loadTideData(false);
+          }
+        }
+      });
+      return;
+    }
+
+    const d = stTool.tdData;
+    if (!d) {
+      paint(pane, topBar + `<div class="tl-empty">${stTool.tdErr ? `${esc(stTool.tdErr)}<button type="button" class="tl-retry" id="tdRetryBtn">重新加载</button>` : '正在获取潮汐预报…'}</div>`, opt);
+      bindTideTopBar();
+      if ($('tdRetryBtn')) bindFastPress($('tdRetryBtn'), () => loadTideData(true));
+      return;
+    }
+
+    const stObj = d.station || {};
+    const pts = tdSamplesFrom(d);
+    const curM = tdActiveMin();
+    const curEv = tdEvalAt(pts, curM);
+    const meta = tdActivityMeta(curEv.rate, curEv.h, d);
+    const rSign = curEv.rate >= 0 ? '+' : '';
+    const fishTxt = '🐟'.repeat(Math.max(1, Math.min(3, Number(d.fish_stars) || 2)));
+    const isForage = stTool.tdMode === 'forage';
+    const minLow = meta.wins.length ? Math.min(...meta.wins.map(w => w.lowHeight)) : null;
+    const badgeHtml = isForage
+      ? `<span class="td-score-pill forage num">🐚 赶海${minLow !== null ? ` · 最低 ${minLow.toFixed(2)}m` : ''}</span>`
+      : `<span class="td-score-pill num">${Number(d.tide_score) || 5}分潮 · ${fishTxt}</span>`;
+    const winSummaryHtml = (isForage && meta.wins.length)
+      ? `<div class="td-win-box${meta.forageCls === 'warn' ? ' warn' : ''}"><span>推荐赶海窗口</span><span class="num">${esc(meta.wins.map(w => w.label).join(' / '))}</span></div>`
+      : '';
+    const coordTxt = (stObj.lon && stObj.lat) ? `${Number(stObj.lon).toFixed(2)}°E, ${Number(stObj.lat).toFixed(2)}°N` : (stObj.adm || '');
+    const tblHtml = (d.table || []).map(x => {
+      const hi = x.type === 'H';
+      return `<div class="td-ext-row"><span class="td-ext-l"><span class="td-ext-tri ${hi ? 'hi' : 'lo'}">${hi ? '▲' : '▼'}</span><span class="num">${esc(x.time)}</span></span><span class="td-ext-v num">${Number(x.height).toFixed(2)}米</span></div>`;
+    }).join('') || '<div class="tl-hint">暂无极值数据</div>';
+
+    const wx = d.weather;
+    const wxHtml = wx ? `
+      <section class="tl-card td-wx-card">
+        <div class="td-wx-row">
+          <span>海边实况 · ${esc(wx.text || '--')} <span class="num">${esc(wx.temp || '--')}°C</span></span>
+          <span class="td-wx-meta num">${esc(wx.wind_dir || '')} ${esc(wx.wind_scale || '--')}级 · ${esc(wx.wind_speed || '--')}km/h</span>
+        </div>
+        <div class="td-wx-meta num">气压 ${esc(wx.pressure || '--')} hPa · 相对湿度 ${esc(wx.humidity || '--')}%</div>
+      </section>` : '';
+
+    paint(pane, topBar + `
+      <div class="td-split">
+        <section class="tl-card td-chart-card">
+          <div class="td-chart-hd">
+            <div class="td-loc-wrap"><b class="td-loc-name">${esc(stObj.name || '潮汐')}</b><span class="td-loc-sub num">${esc(coordTxt)}</span></div>
+            <div class="td-badges">
+              <span class="tl-seg td-mode-seg" id="tdModeSeg" role="group" aria-label="海钓或赶海模式">
+                <button type="button" class="tl-seg-b${!isForage ? ' on' : ''}" data-tdmode="fish">海钓</button>
+                <button type="button" class="tl-seg-b${isForage ? ' on' : ''}" data-tdmode="forage">赶海</button>
+              </span>
+              ${badgeHtml}
+              <span class="td-src-tag">${esc(d.source || '潮汐预报')}</span>
+            </div>
+          </div>
+          <div class="td-canvas-wrap" id="tdCanvasWrap" data-own-drag="1">${tdBuildChartSvg(d)}</div>
+          <div class="td-sum-row">
+            <span class="td-sum-txt num">${esc(d.date)} ${esc(d.weekday || '')}${d.lunar ? ` · 农历${esc(d.lunar)}` : ''} · ${esc(d.tide_kind || '')}</span>
+            <div class="td-sum-acts">
+              <button type="button" class="tl-tag" id="tdResetNow" style="display:${stTool.tdScrubMin !== null ? 'inline-flex' : 'none'}">回到现在</button>
+              <button type="button" class="tl-tag" id="tdRefBtn">刷新</button>
+            </div>
+          </div>
+        </section>
+        <div class="td-side">
+          <section class="tl-card td-now-card">
+            <div class="td-now-top">
+              <span class="td-now-hm num" id="tdNowHm">${esc(tdFmtMin(curM))}</span>
+              <span class="td-now-h num" id="tdNowH">${curEv.h.toFixed(2)}米</span>
+            </div>
+            <div class="td-now-rate num" id="tdNowRate">${esc(meta.dir)} ${rSign}${curEv.rate.toFixed(2)}m/h</div>
+            <div class="td-now-tags">
+              <span class="td-act-pill ${isForage ? meta.forageCls : meta.act.cls}" id="tdActPill">${esc(isForage ? meta.forage : meta.act.lbl)}</span>
+              <span class="td-act-pill" id="tdForagePill">${esc(isForage ? meta.act.lbl : meta.forage)}</span>
+            </div>
+            <div class="tl-hint" id="tdModeTip">${esc(meta.tip)}</div>
+            ${winSummaryHtml}
+          </section>
+          <section class="tl-card td-tbl-card">
+            <div class="td-sec-hd"><span>全天高低潮时刻</span><span class="num">潮差 ${Number(d.range_m || 0).toFixed(2)}m</span></div>
+            <div class="td-tbl-grid">${tblHtml}</div>
+          </section>
+          <section class="tl-card td-astro-card">
+            <div class="td-astro-body">
+              <div class="td-moon-box">${tdMoonSvg(d.moon_value)}<span class="td-moon-lbl">${esc(d.moon_phase || '月相')}</span></div>
+              <div class="td-astro-pills">
+                <div class="td-apill"><span>日出</span><b class="num">${esc(d.sunrise || '--:--')}</b></div>
+                <div class="td-apill"><span>日落</span><b class="num">${esc(d.sunset || '--:--')}</b></div>
+                <div class="td-apill"><span>月出</span><b class="num">${esc(d.moonrise || '--:--')}</b></div>
+                <div class="td-apill"><span>月落</span><b class="num">${esc(d.moonset || '--:--')}</b></div>
+                <div class="td-apill"><span>潮间期</span><b class="num">${esc(d.interval || '--:--')}</b></div>
+                <div class="td-apill"><span>月照</span><b class="num">${Number(d.moon_illum || 0)}%</b></div>
+              </div>
+            </div>
+          </section>
+          ${wxHtml}
+        </div>
+      </div>`, opt);
+
+    bindTideTopBar();
+    fastTap($('tdModeSeg'), '[data-tdmode]', el => {
+      const m = el.dataset.tdmode;
+      if (m && m !== stTool.tdMode) {
+        stTool.tdMode = m;
+        renderTidePane({ keep: true });
+      }
+    });
+    if ($('tdResetNow')) bindFastPress($('tdResetNow'), () => { stTool.tdScrubMin = null; updateTideCursorDom(); });
+    if ($('tdRefBtn')) bindFastPress($('tdRefBtn'), () => loadTideData(true));
+
+    const wrap = $('tdCanvasWrap');
+    if (wrap) {
+      let dragging = false;
+      const moveAt = ev => {
+        const r = wrap.getBoundingClientRect();
+        if (!r.width) return;
+        const g = tdChartGeometry(d);
+        const relX = ((ev.clientX - r.left) / r.width) * g.W;
+        const frac = Math.max(0, Math.min(1, (relX - g.padL) / g.plotW));
+        stTool.tdScrubMin = Math.round((frac * 1440) / 5) * 5;
+        updateTideCursorDom();
+      };
+      wrap.addEventListener('pointerdown', ev => {
+        dragging = true;
+        try { wrap.setPointerCapture(ev.pointerId); } catch (e) {}
+        moveAt(ev);
+      });
+      wrap.addEventListener('pointermove', ev => { if (dragging) moveAt(ev); });
+      const endDrag = () => { dragging = false; };
+      wrap.addEventListener('pointerup', endDrag);
+      wrap.addEventListener('pointercancel', endDrag);
+    }
+  }
+
+  function bindTideTopBar() {
+    fastTap($('tdStBar'), '[data-tdst]', async el => {
+      const sid = el.dataset.tdst;
+      stTool.tdView = 'chart';
+      if (sid === stTool.tdActive && stTool.tdData) { renderTidePane(); return; }
+      stTool.tdActive = sid;
+      stTool.tdScrubMin = null;
+      stTool.tdData = null;
+      renderTidePane();
+      postTideConfig({ action: 'select', id: sid });
+      loadTideData(false);
+    });
+    if ($('tdAddBtn')) bindFastPress($('tdAddBtn'), () => {
+      stTool.tdView = stTool.tdView === 'add' ? 'chart' : 'add';
+      renderTidePane();
+    });
+    fastTap($('tdDayBar'), '[data-tdday]', el => {
+      const next = el.dataset.tdday;
+      if (next === stTool.tdDate) return;
+      stTool.tdDate = next;
+      stTool.tdScrubMin = null;
+      stTool.tdData = null;
+      renderTidePane();
+      loadTideData(false);
+    });
+  }
+
   // 供语音指令直达词典查词、48音标、生词本或双孩课表
   window.lookupStudyWord = async q => {
     const word = String(q || '').trim();
@@ -3166,6 +3763,12 @@
     if (tab !== 'fx') stopFxTimer();
     if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; wcMapImg = null; }
     if (tab !== 'dict') stopDictAudio();
+    if (tab === 'tide') {
+      renderTidePane();
+      await ensureTideConfig();
+      await loadTideData(false);
+      return;
+    }
     if (tab === 'worldclock') {
       const firstInit = !stTool.wcLoaded;
       if (firstInit) {      // 先等一下城市名单，免得闪一下默认的 6 个

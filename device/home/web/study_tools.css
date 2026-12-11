@@ -41,6 +41,9 @@ body.paused .tool-page { transition: none !important; }
 .tl-tabs .tp-md[data-tl="sched"].on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-tabs .tp-md[data-tl="fx"].on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
 .tl-tabs .tp-md[data-tl="worldclock"].on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
+.tl-tabs .tp-md[data-tl="tide"].on { background: var(--td-soft); color: var(--td-ink); box-shadow: inset 0 0 0 2px var(--td); }
+:root { --td: #38bdf8; --td-soft: #102a43; --td-ink: #93e2ff; }
+html[data-theme="light"] { --td: #0c7bb3; --td-soft: #dff1fb; --td-ink: #07537a; }
 :root { --wc: #22c3d6; --wc-soft: #102a33; --wc-ink: #84eefb; }
 html[data-theme="light"] { --wc: #0d8ea0; --wc-soft: #dff4f7; --wc-ink: #085c69; }
 html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
@@ -50,7 +53,8 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tool-page[data-tool="dict"] #tlDictPane,
 .tool-page[data-tool="sched"] #tlSchedPane,
 .tool-page[data-tool="fx"] #tlFxPane,
-.tool-page[data-tool="worldclock"] #tlWcPane { display: flex; }
+.tool-page[data-tool="worldclock"] #tlWcPane,
+.tool-page[data-tool="tide"] #tlTidePane { display: flex; }
 
 /* 通用工具箱子标签栏与卡片 */
 .tl-subbar { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
@@ -63,6 +67,7 @@ html[data-theme="light"] .tl-tabs { box-shadow: 0 0 0 1px var(--line); }
 .tl-subpill.sc-on { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu); }
 .tl-subpill.fx-on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
 .tl-subpill.wc-on { background: var(--wc-soft); color: var(--wc-ink); box-shadow: inset 0 0 0 2px var(--wc); }
+.tl-subpill.td-on { background: var(--td-soft); color: var(--td-ink); box-shadow: inset 0 0 0 2px var(--td); }
 .tl-subpill.tl-press { opacity: .78; }
 .tl-card {
   background: var(--card); border-radius: 26px; padding: 18px 20px; min-height: 0; min-width: 0;
@@ -830,6 +835,116 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
 .wc-pick-r em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--t2); }
 .wc-pick-item.added .wc-pick-r em { color: var(--wc-ink); }
 
+/* ===== 4.6 潮汐预报（24h 交互曲线 · 涨落速率 · 高低潮时刻表 · 月相 · 海边气象） ===== */
+.td-bar { justify-content: space-between; gap: 10px; }
+.td-st-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.td-days { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.td-days::-webkit-scrollbar { display: none; }
+.td-day {
+  height: 44px; min-width: 66px; padding: 0 10px; border-radius: 12px; background: var(--card); color: var(--t2);
+  box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 0; flex: none; touch-action: none;
+}
+.td-day b { font-size: 16px; line-height: 18px; font-weight: 700; color: var(--t1); }
+.td-day span { font-size: 15px; line-height: 16px; font-weight: 400; color: var(--t3); }
+.td-day.on { background: var(--td-soft); box-shadow: inset 0 0 0 2px var(--td); }
+.td-day.on b, .td-day.on span { color: var(--td-ink); font-weight: 700; }
+
+.td-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; }
+.td-chart-card { padding: 14px 16px; gap: 10px; }
+.td-chart-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex: none; }
+.td-loc-wrap { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.td-loc-name { font-size: 24px; font-weight: 700; color: var(--t1); white-space: nowrap; }
+.td-loc-sub { font-size: 15px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-badges { display: flex; align-items: center; gap: 8px; flex: none; }
+.td-score-pill {
+  height: 32px; padding: 0 12px; border-radius: 999px; background: var(--td-soft); color: var(--td-ink);
+  font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;
+}
+.td-score-pill.forage { background: var(--mu-soft); color: var(--mu-ink); }
+.td-mode-seg .tl-seg-b.on { background: var(--td-soft); color: var(--td-ink); box-shadow: inset 0 0 0 2px var(--td); }
+.td-win-box {
+  padding: 10px 12px; border-radius: 14px; background: var(--mu-soft); color: var(--mu-ink);
+  font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.td-win-box.warn { background: var(--fest-soft); color: var(--fest-ink); }
+.td-src-tag {
+  height: 32px; padding: 0 10px; border-radius: 8px; background: var(--inset); color: var(--t2);
+  font-size: 15px; font-weight: 400; display: inline-flex; align-items: center; box-shadow: inset 0 0 0 1px var(--line);
+}
+.td-canvas-wrap {
+  flex: 1; min-height: 240px; border-radius: 18px; overflow: hidden; position: relative;
+  background: linear-gradient(180deg, #355a82 0%, #244061 58%, #182b44 100%);
+  box-shadow: inset 0 0 0 1px var(--line); touch-action: none; user-select: none; cursor: crosshair;
+}
+html[data-theme="light"] .td-canvas-wrap {
+  background: linear-gradient(180deg, #4b739c 0%, #375b82 58%, #284668 100%);
+}
+.td-svg { width: 100%; height: 100%; display: block; }
+.td-sum-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 14px; border-radius: 14px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); flex: none;
+}
+.td-sum-txt { font-size: 16px; font-weight: 700; color: var(--t1); }
+.td-sum-acts { display: flex; align-items: center; gap: 8px; }
+
+.td-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.td-side::-webkit-scrollbar { display: none; }
+.td-now-card { padding: 14px 18px; gap: 8px; flex: none; background: var(--card); }
+.td-now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.td-now-hm { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--t1); }
+.td-now-h { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--td); }
+.td-now-rate { font-size: 18px; font-weight: 700; color: var(--t2); }
+.td-now-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.td-act-pill {
+  height: 32px; padding: 0 12px; border-radius: 999px; font-size: 15px; font-weight: 700;
+  display: inline-flex; align-items: center; background: var(--td-soft); color: var(--td-ink);
+}
+.td-act-pill.high { background: var(--mu-soft); color: var(--mu-ink); }
+.td-act-pill.warn { background: var(--ms-soft); color: var(--ms-ink); }
+
+.td-tbl-card { padding: 14px 18px; gap: 10px; flex: none; }
+.td-sec-hd { font-size: 16px; font-weight: 700; color: var(--t2); display: flex; align-items: center; justify-content: space-between; }
+.td-tbl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.td-ext-row {
+  padding: 10px 12px; border-radius: 14px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.td-ext-l { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 700; color: var(--t1); }
+.td-ext-tri { font-size: 15px; font-weight: 700; }
+.td-ext-tri.hi { color: var(--bad); }
+.td-ext-tri.lo { color: var(--ok); }
+.td-ext-v { font-size: 18px; font-weight: 700; color: var(--t2); }
+
+.td-astro-card { padding: 14px 18px; gap: 10px; flex: none; }
+.td-astro-body { display: flex; align-items: center; gap: 14px; }
+.td-moon-box { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; width: 78px; }
+.td-moon-svg { width: 56px; height: 56px; display: block; }
+.td-moon-lbl { font-size: 15px; font-weight: 700; color: var(--t1); white-space: nowrap; }
+.td-astro-pills { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.td-apill {
+  padding: 8px 10px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 15px; font-weight: 400; color: var(--t2);
+}
+.td-apill b { font-size: 16px; font-weight: 700; color: var(--t1); }
+
+.td-wx-card { padding: 12px 18px; gap: 8px; flex: none; }
+.td-wx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 16px; font-weight: 700; color: var(--t1); }
+.td-wx-meta { font-size: 15px; font-weight: 400; color: var(--t2); }
+
+.td-add-card { flex: 1; min-height: 0; }
+.td-pick-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-content: start; }
+.td-pick-item {
+  padding: 12px 16px; border-radius: 18px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; cursor: pointer;
+}
+.td-pick-item.added { background: var(--td-soft); box-shadow: inset 0 0 0 2px var(--td); }
+.td-pick-l { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.td-pick-l b { font-size: 18px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-pick-l span { font-size: 15px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-pick-em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--t2); flex: none; }
+.td-pick-item.added .td-pick-em { color: var(--td-ink); }
+
 /* ===== 5. 竖版 800x1280 全量工具自适应 ===== */
 @media (orientation: portrait) {
   .tl-shell { padding: 14px 16px 16px; gap: 12px; }
@@ -890,6 +1005,8 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
   .uc-pad { height: 336px; flex: none; }
   .vc-grid { grid-template-columns: minmax(0, 1fr); }
   .wc-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .td-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .td-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* ===== 2026-12-04 Claude：课程表格子按课名字数换字号（付总「继续完善优化课程表……包括页面的优化」）=====

@@ -62,7 +62,7 @@ TOOLS = [
         'description': (
             '切换屏幕页面或返回主页。【铁律：用户要求回主页/回桌面/退出当前页/关闭页面时必须调本工具传 page="home"，严禁仅口头说已返回！】'
             '支持：主页(home)、QQ音乐(music)、电台(radio)、服务器监控(server)、AI讲题(tutor)、工具箱(tools)、计算器(calculator)、'
-            '英语词典与48音标(dictionary，可传query)、双孩课表(schedule)、汇率(fx)、世界时钟(worldclock)、天气(weather，可传city)、闹钟(alarms)、'
+            '英语词典与48音标(dictionary，可传query)、双孩课表(schedule)、汇率(fx)、世界时钟(worldclock)、潮汐(tide)、天气(weather，可传city)、闹钟(alarms)、'
             '留言板(messages)、吃药提醒(checkins)、倒数日(countdown)、计时专注(timer)、助眠(sleep)、系统设置(settings，可传section)。'
         ),
         'inputSchema': {
@@ -70,8 +70,8 @@ TOOLS = [
             'properties': {
                 'page': {
                     'type': 'string',
-                    'enum': ['home', 'music', 'radio', 'server', 'tutor', 'tools', 'calculator', 'dictionary', 'schedule', 'fx', 'worldclock', 'weather', 'alarms', 'messages', 'checkins', 'countdown', 'timer', 'sleep', 'settings'],
-                    'description': '目标页面（dictionary 含英语词典与48国际音标，fx=汇率，worldclock=世界时钟，checkins=吃药提醒）',
+                    'enum': ['home', 'music', 'radio', 'server', 'tutor', 'tools', 'calculator', 'dictionary', 'schedule', 'fx', 'worldclock', 'tide', 'weather', 'alarms', 'messages', 'checkins', 'countdown', 'timer', 'sleep', 'settings'],
+                    'description': '目标页面（dictionary 含英语词典与48国际音标，fx=汇率，worldclock=世界时钟，tide=潮汐预报，checkins=吃药提醒）',
                 },
                 'section': {
                     'type': 'string',

@@ -48,7 +48,7 @@ class WorldClockStaticAndPluginTests(unittest.TestCase):
             'body.no-worldclock #tlTabs [data-tl="worldclock"] { display: none; }',
             'data-tl="worldclock"',
             'id="tlWcPane"',
-            "['calc', 'dict', 'sched', 'fx', 'worldclock']",
+            "['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide']",
             "document.body.classList.toggle('no-worldclock', !pluginOn('worldclock'));",
             "document.querySelector('#clockCard .h-left')",
             "openToolPage('worldclock')",
