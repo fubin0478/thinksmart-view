@@ -2028,6 +2028,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnTestSubsonic">测试连接</button>
                 <button class="btn solid sm" type="button" id="btnSaveSubsonic"><svg class="i s"><use href="#i-check"/></svg>保存 NAS 音乐</button>
+                <span class="sv-d">有改动还没保存</span>
               </div>
             </div>
             <div class="sub-sec" id="qqFnBox">
@@ -2056,6 +2057,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnTestFnmusic">测试连接</button>
                 <button class="btn solid sm" type="button" id="btnSaveFnmusic"><svg class="i s"><use href="#i-check"/></svg>保存飞牛音乐</button>
+                <span class="sv-d">有改动还没保存</span>
               </div>
             </div>
             <div class="sub-sec" id="qqSmbBox">
@@ -2084,6 +2086,7 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnTestSmb">测试连接</button>
                 <button class="btn solid sm" type="button" id="btnSaveSmb"><svg class="i s"><use href="#i-check"/></svg>保存 SMB 共享</button>
+                <span class="sv-d">有改动还没保存</span>
               </div>
             </div>
             <div class="sub-sec" id="qqSleepBox">
@@ -3776,6 +3779,7 @@ const cfgUi = {
 
 
 function stopQqQrPoll() {
+  cfgUi.qqQrSeq = (cfgUi.qqQrSeq || 0) + 1;
   if (cfgUi.qqQrTimer) {
     clearTimeout(cfgUi.qqQrTimer);
     cfgUi.qqQrTimer = null;
@@ -3893,13 +3897,20 @@ async function loadSettings() {
 /* 2026-11-21 Claude：设置页记住哪些分组改了还没保存——自动刷新不冲掉、保存栏吸底提示、导航上有小点 */
 const cfgDirty = new Set();
 let qwJwtDirty = false;
-const CFG_GROUP_NAMES = { llm: '大模型', memory: '长期记忆', voice: '语音', failover: '主备容灾线路', apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针', qqmusic: '音乐音质' };
+const CFG_GROUP_NAMES = {
+  llm: '大模型', memory: '长期记忆', voice: '语音', failover: '主备容灾线路',
+  apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针',
+  qqmusic: '音乐音质', nas_subsonic: 'NAS 音乐', nas_fnmusic: '飞牛音乐', nas_smb: 'SMB 共享',
+};
 function cfgGroupOf(el) {
   if (!el || !el.closest || el.closest('#cfgPwCard') || el.closest('#cfgSysUpdCard') || el.closest('#cfgOtaCard') || el.closest('#cfgBackupCard') || el.closest('#qwJwtBox')) return '';
   if (el.closest('#cfgMemCard')) return 'memory';
   if (el.closest('#cfgFailoverCard')) return 'failover';
   if (el.closest('#cfgDevCard')) return 'device';
   if (el.closest('#cfgNzCard')) return 'nezha';
+  if (el.closest('#qqSubBox')) return 'nas_subsonic';
+  if (el.closest('#qqFnBox')) return 'nas_fnmusic';
+  if (el.closest('#qqSmbBox')) return 'nas_smb';
   if (el.closest('#cfgQqCard')) return 'qqmusic';
   const p = el.closest('.cfg-pane');
   const k = p ? p.id.replace('cfgPane-', '') : '';
@@ -3908,7 +3919,7 @@ function cfgGroupOf(el) {
 function cfgDirtyNames() { return [...cfgDirty].map(g => CFG_GROUP_NAMES[g] || g).join('、'); }
 function syncCfgDirty() {
   const tabDirty = k => k === 'extra'
-    ? (cfgDirty.has('device') || cfgDirty.has('nezha') || cfgDirty.has('qqmusic'))
+    ? (cfgDirty.has('device') || cfgDirty.has('nezha') || cfgDirty.has('qqmusic') || cfgDirty.has('nas_subsonic') || cfgDirty.has('nas_fnmusic') || cfgDirty.has('nas_smb'))
     : (k === 'llm' ? (cfgDirty.has('llm') || cfgDirty.has('memory'))
       : (k === 'voice' ? (cfgDirty.has('voice') || cfgDirty.has('failover')) : cfgDirty.has(k)));
   document.querySelectorAll('#cfgTabs [data-ctab]').forEach(b => b.classList.toggle('dirty', tabDirty(b.dataset.ctab)));
@@ -3916,7 +3927,11 @@ function syncCfgDirty() {
     const g = cfgGroupOf(b);
     b.classList.toggle('dirty', g === 'llm' ? (cfgDirty.has('llm') || cfgDirty.has('memory')) : cfgDirty.has(g));
   });
-  for (const [id, g] of [['cfgMemCard', 'memory'], ['cfgFailoverCard', 'failover'], ['cfgDevCard', 'device'], ['cfgNzCard', 'nezha'], ['cfgQqCard', 'qqmusic']]) {
+  for (const [id, g] of [
+    ['cfgMemCard', 'memory'], ['cfgFailoverCard', 'failover'], ['cfgDevCard', 'device'],
+    ['cfgNzCard', 'nezha'], ['cfgQqCard', 'qqmusic'],
+    ['qqSubBox', 'nas_subsonic'], ['qqFnBox', 'nas_fnmusic'], ['qqSmbBox', 'nas_smb'],
+  ]) {
     const c = $(id);
     if (c) c.classList.toggle('dirty', cfgDirty.has(g));
   }
@@ -5153,16 +5168,11 @@ function renderSettings(j, keep) {
     $('qqCacheMb').value = qq.max_cache_mb != null ? qq.max_cache_mb : 200;
     $('qqWakeEn').checked = qq.wake !== false;
     $('qqWakeTime').value = qq.wake_time || '06:30';
-    const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
-      ? qq.nas_sources
-      : { subsonic: qq.subsonic || {} };
-    renderAdminAllNas(nasMap, true);
-  } else {
-    const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
-      ? qq.nas_sources
-      : { subsonic: qq.subsonic || {} };
-    renderAdminAllNas(nasMap, false);
   }
+  const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
+    ? qq.nas_sources
+    : { subsonic: qq.subsonic || {} };
+  renderAdminAllNas(nasMap, keep);
   const sSnds = Array.isArray(qq.sleep_sounds) && qq.sleep_sounds.length ? qq.sleep_sounds : [{ id: 'last', name: '沿用上次助眠声' }, { id: 'rain', name: '窗外细雨' }];
   const prevSlSnd = $('qqSleepSoundSel').value;
   $('qqSleepSoundSel').innerHTML = sSnds.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
@@ -5208,6 +5218,9 @@ async function runBtnSave(btn, path, payload) {
     cfgState = j;
     cfgDirty.delete(grp);
     renderSettings(j, new Set(cfgDirty));   // 只重画刚保存的分组，别的分组里没保存的改动留着
+    if (j.source && ADMIN_NAS_SPECS[j.source] && j.note && $(ADMIN_NAS_SPECS[j.source].note)) {
+      $(ADMIN_NAS_SPECS[j.source].note).textContent = j.note;
+    }
     toast(j.note || '配置已保存生效');
   } catch (e) {
     toast(e.message);
@@ -5777,19 +5790,22 @@ $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget,
 // 2026-12-10 Claude：地址栏先填好开头（http:// 或 smb://），只剩开头算没填；整条地址接在开头后面时以后面的为准
 const ADMIN_NAS_SPECS = {
   subsonic: {
-    head: 'http://', defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
+    grp: 'nas_subsonic', head: 'http://', defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
     user: 'subUser', pass: 'subPass', pill: 'subStatePill', note: 'subStateNote',
     testBtn: 'btnTestSubsonic', saveBtn: 'btnSaveSubsonic', passPh: '输入登录密码',
+    defNote: '支持 OpenSubsonic（Navidrome / Gonic / Jellyfin），与飞牛音乐、SMB 共享可同时独立启用并分别显示。',
   },
   fnmusic: {
-    head: 'http://', defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
+    grp: 'nas_fnmusic', head: 'http://', defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
     user: 'fnUser', pass: 'fnPass', pill: 'fnStatePill', note: 'fnStateNote',
     testBtn: 'btnTestFnmusic', saveBtn: 'btnSaveFnmusic', passPh: '输入飞牛登录密码',
+    defNote: '直连飞牛私有云官方「飞牛音乐」，支持歌单、专辑、收藏红心、LRC 歌词与音频流。',
   },
   smb: {
-    head: 'smb://', defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
+    grp: 'nas_smb', head: 'smb://', defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
     user: 'smbUser', pass: 'smbPass', pill: 'smbStatePill', note: 'smbStateNote',
     testBtn: 'btnTestSmb', saveBtn: 'btnSaveSmb', passPh: '可选，匿名共享可留空',
+    defNote: '无需系统挂载，纯用户态直接浏览局域网 Windows / NAS 共享目录与内嵌封面、LRC 歌词。',
   },
 };
 
@@ -5810,9 +5826,11 @@ function syncAdminNasPwPh(src) {
 
 function renderAdminAllNas(nasMap, fillInputs) {
   cfgUi.nasSaved = cfgUi.nasSaved || {};
+  const shouldFill = src => (fillInputs instanceof Set) ? !fillInputs.has(ADMIN_NAS_SPECS[src].grp) : !!fillInputs;
   for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
     const info = (nasMap && nasMap[src]) || {};
-    if (fillInputs) {
+    const doFill = shouldFill(src);
+    if (doFill) {
       cfgUi.nasSaved[src] = {
         url: String(info.url || '').trim(),
         user: String(info.username || '').trim(),
@@ -5837,6 +5855,15 @@ function renderAdminAllNas(nasMap, fillInputs) {
       } else {
         pillEl.className = 'pill';
         pillEl.innerHTML = '<i></i>未开启';
+      }
+    }
+    if (doFill && $(sp.note)) {
+      if (info.active) {
+        $(sp.note).textContent = `已启用「${info.name || sp.defName}」，可在大屏「本地曲库」与搜索中使用。`;
+      } else if (info.configured) {
+        $(sp.note).textContent = `已保存「${info.name || sp.defName}」配置但尚未勾选启用，勾选上方开关并保存即可使用。`;
+      } else {
+        $(sp.note).textContent = sp.defNote;
       }
     }
   }
@@ -5866,6 +5893,7 @@ for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
   if ($(sp.url)) $(sp.url).addEventListener('blur', e => {
     const v = adminNasUrl(e.target.value);
     e.target.value = !v ? sp.head : /^[a-z]+:[\/\\]{2}/i.test(v) ? v : sp.head + v.replace(/^[\/\\]+/, '');
+    syncAdminNasPwPh(src);
   });
   if ($(sp.testBtn)) {
     $(sp.testBtn).addEventListener('click', async e => {
@@ -5897,11 +5925,13 @@ for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
 
 async function startQqQrLogin(mode) {
   stopQqQrPoll();
+  const myQrSeq = cfgUi.qqQrSeq || 0;
   const box = $('qqQrBox'), stEl = $('qqQrStatus'), img = $('qqQrImg');
   stEl.textContent = mode === 'wx' ? '正在生成微信登录二维码…' : '正在生成 QQ 登录二维码…';
   box.hidden = false;
   try {
     const j = await api('api/settings/extra', { method: 'POST', json: { action: 'qq_qr_create', mode }, timeout: 12000 });
+    if (myQrSeq !== cfgUi.qqQrSeq) return;
     if (!j.qr_img || !j.qrsig) throw new Error('未能获取到有效登录二维码');
     img.src = j.qr_img;
     cfgUi.qqQrSig = j.qrsig;
@@ -5909,7 +5939,7 @@ async function startQqQrLogin(mode) {
     const qrStart = Date.now();
     stEl.textContent = mode === 'wx' ? '请用手机微信扫上方二维码' : '请用手机 QQ 或 QQ 音乐 App 扫上方二维码';
     const pollOnce = async () => {
-      if (!cfgUi.qqQrSig || box.hidden) return;
+      if (myQrSeq !== cfgUi.qqQrSeq || !cfgUi.qqQrSig || box.hidden) return;
       if (Date.now() - qrStart > 300000) {
         stopQqQrPoll();
         stEl.textContent = '二维码已过期，请再点一次扫码按钮刷新';
@@ -5925,6 +5955,7 @@ async function startQqQrLogin(mode) {
           json: { action: 'qq_qr_check', qrsig: cfgUi.qqQrSig, mode: cfgUi.qqQrMode },
           timeout: 10000,
         });
+        if (myQrSeq !== cfgUi.qqQrSeq) return;
         const qr = cj.qr_res || {};
         if (cj.done || qr.code === 0) {
           stopQqQrPoll();
@@ -5940,10 +5971,11 @@ async function startQqQrLogin(mode) {
         }
         if (qr.message) stEl.textContent = qr.message;
       } catch (_e) {}
-      if (cfgUi.qqQrSig && !box.hidden) cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
+      if (myQrSeq === cfgUi.qqQrSeq && cfgUi.qqQrSig && !box.hidden) cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
     };
     cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
   } catch (err) {
+    if (myQrSeq !== cfgUi.qqQrSeq) return;
     box.hidden = true;
     toast(err.message);
   }

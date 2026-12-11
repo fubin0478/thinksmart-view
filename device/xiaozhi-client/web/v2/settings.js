@@ -37,7 +37,7 @@
       const prev = !body ? getCache[path] : null;
       const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, keepalive: !!opts.keepalive }
                                        : { cache: 'no-store', headers: prev ? { 'If-None-Match': prev.etag } : {}, signal: ctl.signal });
-      if (body) {
+      if (body && !opts.readOnly) {
         for (const k in getCache) delete getCache[k];
       } else if (r.status === 304 && prev) {
         return prev.json;
@@ -778,7 +778,11 @@
     const toEnd = () => { if (!nasUrlValue(u.value)) u.setSelectionRange(u.value.length, u.value.length); };
     u.addEventListener('focus', () => { if (!u.value) u.value = NAS_META[src].head; requestAnimationFrame(toEnd); });
     u.addEventListener('click', toEnd);
-    u.addEventListener('blur', () => { u.value = nasUrlShown(src, u.value); });
+    u.addEventListener('blur', () => {
+      u.value = nasUrlShown(src, u.value);
+      nasRead(src);
+      paintSubsonic();
+    });
     const onEnter = (el, go) => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     onEnter(u, () => usr.focus());
     onEnter(usr, () => pw.focus());
@@ -861,29 +865,33 @@
       if (!s.active || d.busy || d.dirty || (live && Date.now() - live.at < 60000)) continue;
       const seq = { ...live, at: Date.now() };
       nasLive[src] = seq;
-      api('/api/settings/music/subsonic', { action: 'test', source: src, protocol: src, url: s.url, username: s.username }).then(j => {
-        if (nasLive[src] !== seq || nasDrafts[src].busy) return;
+      api('/api/settings/music/subsonic', { action: 'test', source: src, protocol: src, url: s.url, username: s.username }, { readOnly: true }).then(j => {
+        if (nasLive[src] !== seq || nasDrafts[src].busy || nasDrafts[src].dirty) return;
         nasLive[src] = { ok: !!j.ok, error: nasErr(j), detail: j.detail || '', at: Date.now() };
         paintSubsonic();
       });
     }
   }
+  function nasValidateOrFocus(src) {
+    const d = nasRead(src);
+    if (nasReady(src)) return true;
+    const miss = !d.url ? 'nasUrl_' : !d.username.trim() ? 'nasUser_' : 'nasPass_';
+    d.statusKind = 'bad';
+    d.statusMsg = miss === 'nasUrl_' ? '还没填服务器地址' : miss === 'nasUser_' ? '还没填用户名' : '还没填密码';
+    paintSubsonic();
+    $(miss + src).focus();
+    return false;
+  }
   function nasSave(src) {
     const d = nasRead(src);
     if (d.busy) return;
-    if (!nasReady(src)) {
-      const miss = !d.url ? 'nasUrl_' : !d.username.trim() ? 'nasUser_' : 'nasPass_';
-      d.statusKind = 'bad';
-      d.statusMsg = miss === 'nasUrl_' ? '还没填服务器地址' : miss === 'nasUser_' ? '还没填用户名' : '还没填密码';
-      paintSubsonic();
-      return $(miss + src).focus();
-    }
+    if (!nasValidateOrFocus(src)) return;
     const was = d.enabled;
     d.enabled = true;
     postNasSource(src, 'save', was);
   }
-  async function postNasSource(src, action, revertEnabled = undefined) {
-    const d = nasRead(src), meta = NAS_META[src];
+  async function postNasSource(src, action, revertEnabled = undefined, toggleOffOnly = false) {
+    const d = nasRead(src), meta = NAS_META[src], s = nasSaved(src);
     if (d.busy) return;
     blurSheetInput();
     d.busy = action === 'test' ? 'test' : 'save';
@@ -891,13 +899,17 @@
     d.statusMsg = action === 'save' && !d.enabled ? '正在关闭…' : '正在连接…';
     if (action === 'save') setSaveBadge('busy');
     paintSubsonic();
-    const payload = {
+    const keepSavedOnDisable = toggleOffOnly && !d.enabled && !!s.url;
+    const payload = keepSavedOnDisable ? {
+      action: 'save', source: src, protocol: src, enabled: false, name: s.name || meta.defName,
+      url: s.url, username: s.username || '', raw_stream: s.raw_stream !== false, test: false,
+    } : {
       action, source: src, protocol: src, enabled: !!d.enabled, name: (d.name || '').trim() || meta.defName,
       url: d.url, username: d.username.trim(), raw_stream: !!d.rawStream, test: action === 'save' && !!d.enabled,
     };
-    if (!d.url && action === 'save') Object.assign(payload, { username: '', clear_password: true });
-    if (d.password) payload.password = d.password;
-    const j = await api('/api/settings/music/subsonic', payload);
+    if (!keepSavedOnDisable && !d.url && action === 'save') Object.assign(payload, { username: '', clear_password: true });
+    if (!keepSavedOnDisable && d.password) payload.password = d.password;
+    const j = await api('/api/settings/music/subsonic', payload, { readOnly: action === 'test' });
     const test = action === 'test' ? j : j.ok && j.test;
     d.busy = '';
     d.statusMsg = d.statusKind = '';
@@ -912,13 +924,15 @@
       d.statusMsg = '能连上' + (j.detail ? ' · ' + j.detail : '') + (d.dirty || !d.enabled ? '，点右边保存' : '');
     } else {
       if (j.music) { D.music = j.music; loadedAt.music = Date.now(); }
-      d.dirty = false;
-      d.password = '';
+      if (!keepSavedOnDisable || !d.dirty) {
+        d.dirty = false;
+        d.password = '';
+      }
       setSaveBadge('ok');
       if (test && !test.ok) {
         d.statusKind = 'bad';
         d.statusMsg = '保存了，但连不上：' + nasErr(test);
-      } else toast(d.enabled ? `${payload.name}已打开，在音乐页「本地曲库」里听` : d.url ? `${payload.name}已关闭` : '已清除');
+      } else toast(d.enabled ? `${payload.name}已打开，在音乐页「本地曲库」里听` : payload.url ? `${payload.name}已关闭` : '已清除');
     }
     paintSubsonic();
   }
@@ -1314,11 +1328,13 @@
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
-      subDraft.dirty = false;
-      subDraft.password = '';
-      subDraft.statusMsg = '';
-      subDraft.statusKind = '';
-      subDraft.passVisible = false;
+      for (const src of NAS_ORDER) {
+        nasDrafts[src].dirty = false;
+        nasDrafts[src].password = '';
+        nasDrafts[src].statusMsg = '';
+        nasDrafts[src].statusKind = '';
+        nasDrafts[src].passVisible = false;
+      }
       advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
       setSaveBadge('');
     }
@@ -1506,7 +1522,7 @@
         return toast(src === 'smb' ? '先填好服务器地址，再点「保存并打开」' : '先填好地址、用户名和密码，再点「保存并打开」');
       }
       d.enabled = false;
-      postNasSource(src, 'save', true);
+      postNasSource(src, 'save', true, true);
     } else if (c === 'nas-raw') {
       const d = nasDrafts.subsonic;
       d.rawStream = !d.rawStream;
@@ -1515,7 +1531,7 @@
     } else if (c === 'nas-play') {
       nasPlay(b.dataset.src);
     } else if (c === 'nas-test') {
-      postNasSource(b.dataset.src, 'test');
+      if (nasValidateOrFocus(b.dataset.src)) postNasSource(b.dataset.src, 'test');
     } else if (c === 'nas-save') {
       nasSave(b.dataset.src);
     } else if (c === 'nas-clear') {

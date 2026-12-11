@@ -29,7 +29,7 @@ _API_PREFIX = '/music/api/v1'
 _MAX_API_BYTES = 4 * 1024 * 1024
 _MAX_COVER_BYTES = 2 * 1024 * 1024
 _COVER_CACHE_MAX = 48
-_COVER_CACHE_BYTES = 8 * 1024 * 1024
+_COVER_CACHE_BYTES = 4 * 1024 * 1024
 _NEGATIVE_COVER_TTL = 300.0
 _CACHE_ENTRY_MAX = 8
 _STAR_CACHE_TTL = 20.0
@@ -70,7 +70,8 @@ def _login_lock_for(sig: str) -> threading.Lock:
         lk = _LOGIN_LOCKS.get(sig)
         if lk is None:
             if len(_LOGIN_LOCKS) >= _CACHE_ENTRY_MAX * 2:
-                _LOGIN_LOCKS.clear()
+                for k in [k for k, v in list(_LOGIN_LOCKS.items()) if not v.locked()]:
+                    _LOGIN_LOCKS.pop(k, None)
             lk = threading.Lock()
             _LOGIN_LOCKS[sig] = lk
         return lk
@@ -409,7 +410,12 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
                 continue
             try:
                 det = _api(sub, 'GET', '/playlist/batch-detail', params={'guids': ids}, timeout=min(timeout, 2.0))
-                counts.update({str(p['guid']): _num_int(p['trackCount']) for p in _rows(det) if p.get('guid') and p.get('trackCount') is not None})
+                rows_det = _rows(det)
+                if not rows_det:
+                    if ',' not in ids:
+                        break
+                    continue
+                counts.update({str(p['guid']): _num_int(p['trackCount']) for p in rows_det if p.get('guid') and p.get('trackCount') is not None})
             except Exception:
                 if ',' not in ids:
                     break
@@ -581,22 +587,43 @@ def is_starred(sub: dict, song_id: str, timeout: float = 4.0) -> bool | None:
     with _STAR_LOCK:
         hit = _STAR_CACHE.get(sig)
         if hit and (now - hit[0]) < _STAR_CACHE_TTL:
-            return sid in hit[1]
+            if sid in hit[1]:
+                return True
+            if len(hit) < 3 or hit[2]:
+                return False
     try:
         ids: set[str] = set()
+        deadline = time.monotonic() + min(max(float(timeout or 4.0), 3.0), 8.0)
+        complete = False
+        timed_out = False
         for page in range(1, 9):
-            data = _api(sub, 'GET', '/favorite-track/list', params={'page': page, 'size': 500, 'sort': 'favoriteAt,desc'}, timeout=timeout)
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                timed_out = True
+                break
+            data = _api(
+                sub,
+                'GET',
+                '/favorite-track/list',
+                params={'page': page, 'size': 500, 'sort': 'favoriteAt,desc'},
+                timeout=max(1.0, min(timeout, rem)),
+            )
             rows = _rows(data)
             ids.update(str(r['guid']) for r in rows if r.get('guid'))
-            if sid in ids or len(rows) < 500:
+            if len(rows) < 500:
+                complete = True
                 break
-        else:
-            return sid in ids
-        if sid in ids and len(rows) >= 500:
-            return True             # not the whole list: answer, but do not keep it
+            if sid in ids:
+                break
         with _STAR_LOCK:
-            _cap_put(_STAR_CACHE, sig, (time.monotonic(), ids))
-        return sid in ids
+            existing = _STAR_CACHE.get(sig)
+            merged_ids = set(ids)
+            if existing and (time.monotonic() - existing[0]) < _STAR_CACHE_TTL:
+                merged_ids.update(existing[1])
+            _cap_put(_STAR_CACHE, sig, (time.monotonic(), merged_ids, complete))
+        if sid in ids:
+            return True
+        return None if (timed_out and not complete) else False
     except Exception:
         return None
 
@@ -647,20 +674,33 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
     sid = str(song_id or '').strip()
     if not sid:
         raise ValueError('无效歌曲 ID')
-    extra = {'Range': byte_range} if byte_range and re.fullmatch(r'bytes=\d{1,20}-\d{0,20}', byte_range) else {}
+    extra = {'Range': byte_range} if byte_range and re.fullmatch(r'bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})', byte_range) else {}
 
     def _do_open(tok: str):
-        resp = _open_checked(_media_request(sub, '/track/stream', {'guid': sid}, tok, extra), timeout=timeout)
+        try:
+            resp = _open_checked(_media_request(sub, '/track/stream', {'guid': sid}, tok, extra), timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 416:
+                return e
+            raw_err = b''
+            with contextlib.suppress(Exception):
+                raw_err = e.read(4096)
+            e.close()
+            if raw_err:
+                _raise_if_token_expired_json(raw_err)
+            if e.code in (401, 403):
+                raise PermissionError('飞牛音乐登录会话已过期') from None
+            raise _HttpStatus(e.code) from None
         ctype = (resp.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
         if resp.status not in (200, 206):
             resp.close()
             raise RuntimeError(f'飞牛音频流状态异常 ({resp.status})')
-        if ctype in ('application/json', 'text/json', 'text/html'):
+        if ctype in ('application/json', 'text/json', 'text/html', 'text/plain', 'application/xml', 'text/xml'):
             raw_j = b''
             with contextlib.suppress(Exception):
                 raw_j = resp.read(4096)
             resp.close()
-            msg = _raise_if_token_expired_json(raw_j)
+            msg = _raise_if_token_expired_json(raw_j) if 'json' in ctype else ''
             raise ss.SongError(msg or '飞牛音乐未返回可播放的音频流')
         return resp
 

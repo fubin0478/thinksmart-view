@@ -29,7 +29,8 @@ SUBSONIC_CLIENT_NAME = 'ThinkSmartView'
 MAX_API_BYTES = 2 * 1024 * 1024
 MAX_COVER_BYTES = 2 * 1024 * 1024
 _COVER_CACHE_MAX = 48
-_COVER_CACHE_BYTES = 8 * 1024 * 1024
+_COVER_CACHE_BYTES = 4 * 1024 * 1024
+_NEGATIVE_COVER_TTL = 300.0
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 _STAR_CACHE_TTL = 20.0
 
@@ -71,7 +72,7 @@ _VALID_ALBUM_TYPES = frozenset({
 })
 
 _COVER_LOCK = threading.Lock()
-_COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes, str]] = {}
+_COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes | None, str]] = {}
 _STAR_LOCK = threading.Lock()
 _STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
 _PLAYLIST_LOCK = threading.Lock()
@@ -374,17 +375,22 @@ def _connect_checked(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_add
         _is_forbidden_ip(ipaddress.ip_address(entry[4][0].split('%', 1)[0])) for entry in addresses
     ):
         raise OSError('服务器解析到禁止访问的地址')
+    addresses.sort(key=lambda e: 0 if e[0] == socket.AF_INET else 1)
     last_error = None
     # a long timeout is for slow answers (a NAS disk that has to spin up), not for an address that does not exist
     deadline = None if timeout in (None, socket._GLOBAL_DEFAULT_TIMEOUT) else time.monotonic() + min(timeout, 8.0)
-    for family, kind, protocol, _, target in addresses:
+    n_addrs = len(addresses)
+    for idx_a, (family, kind, protocol, _, target) in enumerate(addresses):
         conn = socket.socket(family, kind, protocol)
         try:
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError('连接 NAS 超时')
-                conn.settimeout(remaining)
+                if n_addrs > 1 and idx_a < n_addrs - 1:
+                    conn.settimeout(min(remaining, max(1.5, remaining / (n_addrs - idx_a))))
+                else:
+                    conn.settimeout(remaining)
             if source_address is not None:
                 conn.bind(source_address)
             conn.connect(target)
@@ -530,6 +536,8 @@ def _api_get_json(cfg: object, endpoint: str, params: dict | None = None, timeou
         with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
             raw = _read_bounded(resp, MAX_API_BYTES)
     except urllib.error.HTTPError as he:
+        with contextlib.suppress(Exception):
+            he.close()
         raise RuntimeError(f'服务器返回 HTTP {he.code}') from None
     except (OSError, http.client.HTTPException) as exc:      # URLError is an OSError
         raise RuntimeError(f'无法连接服务器：{net_error_text(exc)}') from None
@@ -1154,15 +1162,17 @@ def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', t
     if proto == 'smb':
         import thinksmart_smb_music as smbm
         return smbm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
-    url = build_stream_url(cfg, sid, quality, resolve_dns=False)
+    url = build_stream_url(sub, sid, quality, resolve_dns=False)
     if not url:
         raise ValueError('NAS 曲库未启用或曲目编号无效')
     headers = {'User-Agent': 'ThinkSmart-View-Music/1.0', 'Accept-Encoding': 'identity'}
-    if byte_range and re.fullmatch(r'bytes=\d{1,20}-\d{0,20}', byte_range):
+    if byte_range and re.fullmatch(r'bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})', byte_range):
         headers['Range'] = byte_range
     try:
         upstream = _DIRECT_OPENER.open(urllib.request.Request(url, headers=headers), timeout=timeout)
     except urllib.error.HTTPError as he:
+        if he.code == 416:
+            return he
         he.close()
         if he.code in (404, 410):
             raise SongError('NAS 上找不到这首歌了，请刷新曲库') from None
@@ -1203,28 +1213,50 @@ def fetch_cover(cfg: object, cover_id: str, size: int = 500, timeout: float = 5.
     now_m = time.monotonic()
     with _COVER_LOCK:
         hit = _COVER_CACHE.get(ckey)
-        if hit is not None and (now_m - hit[0]) < 1800.0:
-            return hit[1], hit[2]
+        if hit is not None:
+            if hit[1] is None:
+                if (now_m - hit[0]) < _NEGATIVE_COVER_TTL:
+                    return None
+            elif (now_m - hit[0]) < 1800.0:
+                return hit[1], hit[2]
     try:
         url = _build_rest_url(sub, 'getCoverArt', {'id': cid, 'size': sz}, resolve_dns=False)
     except Exception:
         return None
     req = urllib.request.Request(url, headers={'User-Agent': 'ThinkSmart-View-Music/1.0'}, method='GET')
+    neg_cache = False
     try:
         with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
             ctype = str(resp.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+            if ctype == 'image/jpg':
+                ctype = 'image/jpeg'
             if ctype not in _RASTER_TYPES:
-                return None
-            data = _read_bounded(resp, MAX_COVER_BYTES)
-            if not data:
-                return None
+                neg_cache = True
+                data = b''
+            else:
+                data = _read_bounded(resp, MAX_COVER_BYTES)
+                if not data:
+                    neg_cache = True
+    except urllib.error.HTTPError as he:
+        he.close()
+        if he.code in (404, 410):
+            neg_cache = True
+        data = b''
+        ctype = ''
     except Exception:
+        return None
+    if not data:
+        if neg_cache:
+            with _COVER_LOCK:
+                while len(_COVER_CACHE) >= _COVER_CACHE_MAX:
+                    _COVER_CACHE.pop(next(iter(_COVER_CACHE)), None)
+                _COVER_CACHE[ckey] = (time.monotonic(), None, '')
         return None
     with _COVER_LOCK:
         _COVER_CACHE.pop(ckey, None)
-        resident = sum(len(entry[1]) for entry in _COVER_CACHE.values())
+        resident = sum(len(entry[1] or b'') for entry in _COVER_CACHE.values())
         while _COVER_CACHE and (len(_COVER_CACHE) >= _COVER_CACHE_MAX or resident + len(data) > _COVER_CACHE_BYTES):
-            resident -= len(_COVER_CACHE[next(iter(_COVER_CACHE))][1])
+            resident -= len(_COVER_CACHE[next(iter(_COVER_CACHE))][1] or b'')
             _COVER_CACHE.pop(next(iter(_COVER_CACHE)), None)
         _COVER_CACHE[ckey] = (time.monotonic(), data, ctype)
     return data, ctype

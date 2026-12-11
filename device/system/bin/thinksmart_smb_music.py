@@ -71,10 +71,10 @@ _SCAN_LIMIT_S = 900.0
 _PUBLISH_S = 1.0              # a first scan shows what it has found so far this often
 _MAX_DEPTH = 8
 _MAX_TRACKS = 12000
-_MAX_COVER_BYTES = 12 * 1024 * 1024
+_MAX_COVER_BYTES = 6 * 1024 * 1024
 _SERVE_COVER_BYTES = 2 * 1024 * 1024
-_COVER_CACHE_MAX = 96
-_COVER_CACHE_BYTES = 8 * 1024 * 1024
+_COVER_CACHE_MAX = 64
+_COVER_CACHE_BYTES = 4 * 1024 * 1024
 _NEGATIVE_COVER_TTL = 300.0
 _POOL_IDLE_TTL = 300.0
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
@@ -85,8 +85,21 @@ _INDEX_DIR: Path | None = None
 _COVER_LOCK = threading.Lock()
 _COVER_CACHE: dict[tuple[str, str, int], tuple[float, bytes | None, str]] = {}
 _POOL_LOCK = threading.Lock()
-_POOLS: dict[str, '_Pool'] = {}
+_POOLS: dict[tuple[str, str], '_Pool'] = {}
 _POOL_REAP_TIMER: threading.Timer | None = None
+_ACTIVE_STREAMS = 0
+_PLAYBACK_BUSY = False
+
+
+def set_playback_busy(active: bool) -> None:
+    global _PLAYBACK_BUSY
+    _PLAYBACK_BUSY = bool(active)
+
+
+def _adj_active_streams(delta: int) -> None:
+    global _ACTIVE_STREAMS
+    with _POOL_LOCK:
+        _ACTIVE_STREAMS = max(0, _ACTIVE_STREAMS + delta)
 
 
 class SmbError(RuntimeError):
@@ -98,14 +111,16 @@ class SmbSongError(SmbError):
 
 
 class _Pool:
-    """One signed-in connection, shared by the scan, the covers and the song that is playing."""
-    __slots__ = ('at', 'cache', 'users', 'target')
+    """One signed-in connection on either the metadata channel or the audio streaming channel."""
+    __slots__ = ('at', 'cache', 'users', 'target', 'retired', 'smb')
 
     def __init__(self):
         self.at = time.monotonic()
         self.cache: dict = {}
         self.users = 0          # open songs: an idle timer must not cut a long one off
         self.target: tuple[str, int, str, str] | None = None
+        self.retired = False
+        self.smb = None
 
 
 class _Track:
@@ -154,6 +169,7 @@ class _Lib:
         self.found = 0
         self.disk_tried = False
         self.new_durations = 0
+        self.save_timer: threading.Timer | None = None
 
 
 # ---------------------------------------------------------------- connection
@@ -176,58 +192,146 @@ def _schedule_pool_reaper_locked() -> None:
 def _reap_idle_pools() -> None:
     global _POOL_REAP_TIMER
     now = time.monotonic()
-    stale: list[dict] = []
+    stale: list[tuple[object, dict]] = []
     with _POOL_LOCK:
         _POOL_REAP_TIMER = None
         for k in list(_POOLS):
-            if _POOLS[k].users <= 0 and (now - _POOLS[k].at) > _POOL_IDLE_TTL:
-                stale.append(_POOLS.pop(k).cache)
+            p = _POOLS[k]
+            if p.users <= 0 and (now - p.at) > _POOL_IDLE_TTL:
+                _POOLS.pop(k)
+                if p.cache:
+                    stale.append((p.smb, p.cache))
+                    p.cache = {}
         _schedule_pool_reaper_locked()
-    smb_mod = sys.modules.get('smbclient')
-    for c in stale:
-        _close_conn_cache(smb_mod, c)
+    fallback_smb = sys.modules.get('smbclient')
+    for psmb, c in stale:
+        _close_conn_cache(psmb or fallback_smb, c)
 
 
-def _get_pool(sub: dict, smbclient_mod) -> _Pool:
+def _acquire_pool(sub: dict, smbclient_mod, channel: str = 'meta') -> _Pool:
     sig = _cfg_sig(sub)
+    pkey = (sig, channel)
     now = time.monotonic()
-    stale: list[dict] = []
+    stale: list[tuple[object, dict]] = []
     with _POOL_LOCK:
         for k in list(_POOLS):
-            if k != sig and _POOLS[k].users <= 0:
-                stale.append(_POOLS.pop(k).cache)
-        pool = _POOLS.get(sig)
+            if k[0] != sig:
+                old_p = _POOLS.pop(k)
+                old_p.retired = True
+                if old_p.users <= 0 and old_p.cache:
+                    stale.append((old_p.smb, old_p.cache))
+                    old_p.cache = {}
+        pool = _POOLS.get(pkey)
         if pool is None:
-            pool = _POOLS[sig] = _Pool()
+            pool = _POOLS[pkey] = _Pool()
         pool.at = now
+        pool.users += 1
+        if smbclient_mod is not None:
+            pool.smb = smbclient_mod
         _schedule_pool_reaper_locked()
-    for c in stale:
-        _close_conn_cache(smbclient_mod, c)
+    for psmb, c in stale:
+        _close_conn_cache(psmb or smbclient_mod, c)
     return pool
 
 
-def _drop_pool(sub: dict, pool: _Pool, smbclient_mod) -> None:
-    """Forget a broken connection; whoever still holds it reconnects on its next call."""
-    sig = _cfg_sig(sub)
+def _release_pool(pool: _Pool | None, *, broken: bool = False) -> None:
+    if pool is None:
+        return
+    drop_cache = None
+    drop_smb = None
     with _POOL_LOCK:
-        if _POOLS.get(sig) is pool:
-            _POOLS.pop(sig, None)
-    _close_conn_cache(smbclient_mod, pool.cache)
+        if broken:
+            _retire_pool_locked(pool)
+        pool.users = max(0, pool.users - 1)
+        pool.at = time.monotonic()
+        if pool.users == 0 and pool.retired and pool.cache:
+            drop_cache = pool.cache
+            drop_smb = pool.smb
+            pool.cache = {}
+    if drop_cache:
+        _close_conn_cache(drop_smb or sys.modules.get('smbclient'), drop_cache)
+
+
+def _get_pool(sub: dict, smbclient_mod, channel: str = 'meta') -> _Pool:
+    sig = _cfg_sig(sub)
+    pkey = (sig, channel)
+    now = time.monotonic()
+    stale: list[tuple[object, dict]] = []
+    with _POOL_LOCK:
+        for k in list(_POOLS):
+            if k[0] != sig:
+                old_p = _POOLS.pop(k)
+                old_p.retired = True
+                if old_p.users <= 0 and old_p.cache:
+                    stale.append((old_p.smb, old_p.cache))
+                    old_p.cache = {}
+        pool = _POOLS.get(pkey)
+        if pool is None:
+            pool = _POOLS[pkey] = _Pool()
+        pool.at = now
+        if smbclient_mod is not None:
+            pool.smb = smbclient_mod
+        _schedule_pool_reaper_locked()
+    for psmb, c in stale:
+        _close_conn_cache(psmb or smbclient_mod, c)
+    return pool
+
+
+def _drop_pool(sub: dict, pool: _Pool, smbclient_mod, channel: str = 'meta') -> None:
+    """Forget a broken connection; active streams finish or retire it instead of cutting the socket mid-song."""
+    pkey = (_cfg_sig(sub), channel)
+    close_cache = None
+    drop_smb = None
+    with _POOL_LOCK:
+        if _POOLS.get(pkey) is pool:
+            _POOLS.pop(pkey, None)
+        if pool.users > 0:
+            pool.retired = True
+        else:
+            close_cache = pool.cache
+            drop_smb = pool.smb
+            pool.cache = {}
+    if close_cache:
+        _close_conn_cache(drop_smb or smbclient_mod, close_cache)
+
+
+def _retire_pool_locked(pool: _Pool) -> None:
+    for k in [key for key, val in _POOLS.items() if val is pool]:
+        _POOLS.pop(k, None)
+    pool.retired = True
+
+
+def _cancel_lib_timer(lib: _Lib) -> None:
+    with lib.lock:
+        tmr = lib.save_timer
+        lib.save_timer = None
+    if tmr is not None:
+        tmr.cancel()
 
 
 def clear_caches() -> None:
     """The settings were saved. A song that is playing keeps its connection; the list is read again from disk."""
+    libs_old: list[_Lib] = []
     with _LIB_LOCK:
         for lib in _LIBS.values():
             lib.stop = True
+            libs_old.append(lib)
         _LIBS.clear()
+    for lib in libs_old:
+        _cancel_lib_timer(lib)
     with _COVER_LOCK:
         _COVER_CACHE.clear()
+    stale: list[tuple[object, dict]] = []
     with _POOL_LOCK:
-        stale = [_POOLS.pop(k).cache for k in list(_POOLS) if _POOLS[k].users <= 0]
-    smb_mod = sys.modules.get('smbclient')
-    for c in stale:
-        _close_conn_cache(smb_mod, c)
+        for k in list(_POOLS):
+            p = _POOLS.pop(k)
+            p.retired = True
+            if p.users <= 0 and p.cache:
+                stale.append((p.smb, p.cache))
+                p.cache = {}
+    fallback_smb = sys.modules.get('smbclient')
+    for psmb, c in stale:
+        _close_conn_cache(psmb or fallback_smb, c)
 
 
 def _subsonic_helpers():
@@ -446,7 +550,13 @@ def _sign_in(smbclient_mod, sub: dict, target: tuple, timeout: float, cache: dic
     if getattr(session, 'signing_key', None) is None:
         # A guest session cannot double-check the negotiation (it has no key) and smbclient insists on it.
         share_path = _smb_path(host, share)
-        if not any(t.share_name == share_path for t in list(session.tree_connect_table.values())):
+        share_low = share_path.lower()
+        tct = getattr(session, 'tree_connect_table', None)
+        already = False
+        if isinstance(tct, dict):
+            with contextlib.suppress(RuntimeError):
+                already = any(str(getattr(t, 'share_name', '') or '').lower() == share_low for t in list(tct.values()))
+        if not already:
             from smbprotocol.tree import TreeConnect  # type: ignore
             TreeConnect(session, share_path).connect(require_secure_negotiate=False)
     return kw
@@ -474,29 +584,45 @@ def _is_lost_connection(exc: BaseException) -> bool:
     return 'Connection timeout' in text or 'socket was closed' in text or 'Bad file descriptor' in text
 
 
-def _with_share(sub: dict, timeout: float, fn, *, hold: bool = False):
-    """Run fn(smbclient, kwargs, target) on the shared connection; a connection that died is replaced once."""
+def _is_credit_shortage(exc: BaseException) -> bool:
+    return 'credits are available' in str(exc).lower()
+
+
+def _with_share(sub: dict, timeout: float, fn, *, hold: bool = False, channel: str = 'meta'):
+    """Run fn(smbclient, kwargs, target) on the channel's connection; a connection that died is replaced once."""
     smb = _import_smbclient()
     for last in (False, True):
-        pool = _get_pool(sub, smb)
+        pool = _acquire_pool(sub, smb, channel=channel)
+        keep_held = False
+        broken = False
         try:
             if pool.target is None:
                 pool.target = _parse_smb_target(str(sub.get('url') or ''), resolve_dns=True)
             kw = _sign_in(smb, sub, pool.target, timeout, pool.cache)
             res = fn(smb, kw, pool.target)
+            pool.at = time.monotonic()
+            if hold:
+                keep_held = True
+                return res, pool
+            return res
         except Exception as exc:
+            if _is_credit_shortage(exc) and not last:
+                _release_pool(pool, broken=False)
+                pool = None
+                time.sleep(0.08)
+                continue
             lost = _is_lost_connection(exc)
-            if lost or not _nt_status(exc):
-                _drop_pool(sub, pool, smb)
+            is_file_lvl = isinstance(exc, (FileNotFoundError, IsADirectoryError, PermissionError))
+            nt_st = _nt_status(exc)
+            broken = bool(lost or (not nt_st and not is_file_lvl and not _is_credit_shortage(exc) and not isinstance(exc, SmbError)))
             if lost and not last:
+                _release_pool(pool, broken=True)
+                pool = None
                 continue
             raise
-        pool.at = time.monotonic()
-        if hold:
-            with _POOL_LOCK:
-                pool.users += 1
-            return res, pool
-        return res
+        finally:
+            if pool is not None and not keep_held:
+                _release_pool(pool, broken=broken)
     raise SmbError('SMB 连接已断开')
 
 
@@ -550,13 +676,23 @@ def set_index_dir(path: str | os.PathLike | None) -> None:
     _INDEX_DIR = Path(path) if path else None
 
 
-def _scandir_list(smbclient_mod, path: str, kw: dict) -> list:
+def _scandir_list(smbclient_mod, path: str, kw: dict, *, cancelled=None) -> list:
     it = smbclient_mod.scandir(path, **kw)
     if hasattr(it, '__enter__'):
         with it as entries:
-            return list(entries)
+            out = []
+            for ent in entries:
+                if cancelled is not None and cancelled():
+                    break
+                out.append(ent)
+            return out
     try:
-        return list(it)
+        out = []
+        for ent in it:
+            if cancelled is not None and cancelled():
+                break
+            out.append(ent)
+        return out
     finally:
         if hasattr(it, 'close'):
             with contextlib.suppress(Exception):
@@ -689,11 +825,13 @@ def _entry_seconds(info) -> int:
     return 0
 
 
-def _read_dir(sub: dict, rel_dir: str, timeout: float) -> tuple[list, list, list, dict]:
+def _read_dir(sub: dict, rel_dir: str, timeout: float, *, cancelled=None) -> tuple[list, list, list, dict]:
     """(sub-folders [(name, file id, mtime)], songs [(name, size)], pictures, {stem: .lrc name})"""
-    entries = _with_share(sub, timeout, lambda smb, kw, tgt: _scandir_list(smb, _smb_path(tgt[0], tgt[2], rel_dir), kw))
+    entries = _with_share(sub, timeout, lambda smb, kw, tgt: _scandir_list(smb, _smb_path(tgt[0], tgt[2], rel_dir), kw, cancelled=cancelled))
     dirs, songs, pictures, lrcs = [], [], [], {}
     for ent in entries:
+        if cancelled is not None and cancelled():
+            break
         nm = ent.name
         if not nm or nm.startswith('.'):
             continue
@@ -741,12 +879,14 @@ def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
         while todo and not lib.stop:
             rel_dir, depth, mtime, outer_picture, above = todo.pop()
             try:
-                dirs, songs, pictures, lrcs = _read_dir(sub, rel_dir, timeout)
+                dirs, songs, pictures, lrcs = _read_dir(sub, rel_dir, timeout, cancelled=lambda: lib.stop)
             except Exception as exc:
-                if depth == 0 or not _nt_status(exc) or _is_lost_connection(exc):
+                if lib.stop or depth == 0 or not _nt_status(exc) or _is_lost_connection(exc):
                     raise
                 idx.skipped += 1
                 continue
+            if lib.stop:
+                return
             own = _pick_cover(pictures)
             picture = (f'{rel_dir}/{own}' if rel_dir else own) if own else ''
             if not picture and _DISC_RE.match(os.path.basename(rel_dir)):
@@ -773,6 +913,8 @@ def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
             if show_growth and idx.tracks and time.monotonic() - shown >= _PUBLISH_S:
                 shown = time.monotonic()
                 lib.idx = idx.snapshot()
+            if _ACTIVE_STREAMS > 0 or _PLAYBACK_BUSY:
+                time.sleep(0.05 if show_growth else 0.15)
         if lib.stop:
             return
         _unique_folder_names(idx)
@@ -780,6 +922,7 @@ def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
         idx.at = time.monotonic()
         lib.idx = idx
         lib.err = None
+        _cancel_lib_timer(lib)
         _save_disk(lib, sub)
         log.info('SMB: %d songs in %d folders, %.1f s%s%s', len(idx.tracks), len(idx.folders), idx.at - started,
                  f', {idx.skipped} folders not readable' if idx.skipped else '', ', list cut' if idx.cut else '')
@@ -797,14 +940,18 @@ def _scan(lib: _Lib, sub: dict, timeout: float) -> None:
 
 def _lib_for(sub: dict) -> _Lib:
     sig = _cfg_sig(sub)
+    evicted: list[_Lib] = []
     with _LIB_LOCK:
         lib = _LIBS.get(sig)
         if lib is None:
             for other in _LIBS.values():
                 other.stop = True
+                evicted.append(other)
             _LIBS.clear()
             lib = _LIBS[sig] = _Lib(sig)
-        return lib
+    for other in evicted:
+        _cancel_lib_timer(other)
+    return lib
 
 
 def _library(sub: dict, *, wait: float = 0.0, refresh: str = 'stale', timeout: float = 6.0) -> _Lib:
@@ -1166,7 +1313,12 @@ def get_lyrics(sub: dict, song_id: str, timeout: float = 4.0) -> list[dict]:
 
 def _read_file(sub: dict, rel: str, timeout: float, fn):
     def go(smb, kw, tgt):
-        with smb.open_file(_smb_path(tgt[0], tgt[2], rel), mode='rb', share_access='rwd', **kw) as f:
+        path = _smb_path(tgt[0], tgt[2], rel)
+        try:
+            f = smb.open_file(path, mode='rb', share_access='rwd', buffering=262144, **kw)
+        except TypeError:
+            f = smb.open_file(path, mode='rb', share_access='rwd', **kw)
+        with f:
             return fn(f)
     return _with_share(sub, timeout, go)
 
@@ -1383,41 +1535,50 @@ def _read_id3_picture_stream(fobj) -> tuple[bytes, str] | None:
     return _extract_id3_picture(hdr + fobj.read(want))
 
 
-def _read_mp4_picture(fobj) -> tuple[bytes, str] | None:
-    """moov/udta/meta/ilst/covr/data of an .m4a file."""
-    pos = 0
-    for _ in range(64):
+def _find_mp4_atom(fobj, start_pos: int, end_pos: int | None, want: bytes, skip: int = 0) -> tuple[int, int] | None:
+    pos = start_pos
+    for _ in range(256):
+        if end_pos is not None and pos + 8 > end_pos:
+            return None
         fobj.seek(pos)
         hdr = fobj.read(16)
-        if len(hdr) < 16:
+        if len(hdr) < 8:
             return None
         size, kind, head = int.from_bytes(hdr[:4], 'big'), hdr[4:8], 8
         if size == 1:
+            if len(hdr) < 16:
+                return None
             size, head = int.from_bytes(hdr[8:16], 'big'), 16
-        if kind == b'moov':
-            break
+        elif size == 0:
+            if end_pos is None:
+                return None
+            size = end_pos - pos
         if size < head:
             return None
-        pos += size
-    else:
-        return None
-    if not head < size <= _MAX_COVER_BYTES * 2:
-        return None
-    fobj.seek(pos + head)
-    box = fobj.read(size - head)
-    for want, skip in ((b'udta', 0), (b'meta', 4), (b'ilst', 0), (b'covr', 0), (b'data', 8)):
-        at, found = 0, None
-        while at + 8 <= len(box):
-            n = int.from_bytes(box[at:at + 4], 'big')
-            if n < 8:
-                break
-            if box[at + 4:at + 8] == want:
-                found = box[at + 8 + skip:at + n]
-                break
-            at += n
-        if found is None:
+        if end_pos is not None and pos + size > end_pos:
             return None
-        box = found
+        if kind == want:
+            inner_start = pos + head + skip
+            inner_end = pos + size
+            return (inner_start, inner_end) if inner_start <= inner_end else None
+        pos += size
+    return None
+
+
+def _read_mp4_picture(fobj) -> tuple[bytes, str] | None:
+    """moov/udta/meta/ilst/covr/data of an .m4a file."""
+    span = _find_mp4_atom(fobj, 0, None, b'moov')
+    if span is None:
+        return None
+    for want, skip in ((b'udta', 0), (b'meta', 4), (b'ilst', 0), (b'covr', 0), (b'data', 8)):
+        span = _find_mp4_atom(fobj, span[0], span[1], want, skip)
+        if span is None:
+            return None
+    data_len = span[1] - span[0]
+    if data_len <= 4 or data_len > _MAX_COVER_BYTES:
+        return None
+    fobj.seek(span[0])
+    box = fobj.read(data_len)
     mime = 'image/png' if box[:4] == b'\x89PNG' else ('image/jpeg' if box[:2] == b'\xff\xd8' else '')
     return (box, mime) if mime else None
 
@@ -1426,17 +1587,20 @@ def _fit_picture(raw: bytes, ctype: str, size: int) -> tuple[bytes, str] | None:
     """Pictures beside the songs are often 3000 px wide; a page of them would not fit into this device's memory."""
     with contextlib.suppress(Exception):
         from PIL import Image  # type: ignore
-        im = Image.open(io.BytesIO(raw))
-        if im.width * im.height > 80_000_000:
-            return None
-        if max(im.size) <= size * 1.3 and len(raw) <= 400 * 1024:
-            return raw, ctype
-        im.draft('RGB', (size, size))          # JPEG: decodes at 1/2, 1/4 or 1/8 straight away
-        im = im.convert('RGB')
-        im.thumbnail((size, size), Image.LANCZOS)
-        out = io.BytesIO()
-        im.save(out, 'JPEG', quality=88)
-        return out.getvalue(), 'image/jpeg'
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.width * im.height > 25_000_000:
+                return None
+            if max(im.size) <= size * 1.3 and len(raw) <= 400 * 1024:
+                return raw, ctype
+            im.draft('RGB', (size, size))          # JPEG: decodes at 1/2, 1/4 or 1/8 straight away
+            rgb = im.convert('RGB')
+            try:
+                rgb.thumbnail((size, size), Image.LANCZOS)
+                out = io.BytesIO()
+                rgb.save(out, 'JPEG', quality=88)
+                return out.getvalue(), 'image/jpeg'
+            finally:
+                rgb.close()
     return (raw, ctype) if len(raw) <= _SERVE_COVER_BYTES else None
 
 
@@ -1498,6 +1662,13 @@ class _SmbStreamResponse:
         self._f = fobj
         self._reopen = reopen
         self._pool = pool
+        self._lock = threading.Lock()
+        self._close_ev = threading.Event()
+        self._closed = False
+        self._reading = False
+        self._pending_broken = False
+        self._stream_counted = True
+        _adj_active_streams(1)
         self._pos = max(0, start)
         self.status = status
         if status == 416:
@@ -1524,49 +1695,148 @@ class _SmbStreamResponse:
     def __exit__(self, *args):
         self.close()
 
-    def _let_go(self) -> None:
-        f, pool = self._f, self._pool
-        self._f = self._pool = None
+    def _let_go(self, *, broken: bool = False, mark_closed: bool = False) -> None:
+        counted = False
+        f = pool = None
+        with self._lock:
+            if mark_closed:
+                self._closed = True
+                self._reopen = None
+                self._remaining = 0
+                self._close_ev.set()
+                if self._stream_counted:
+                    self._stream_counted = False
+                    counted = True
+            if self._reading:
+                if broken:
+                    self._pending_broken = True
+            else:
+                f, pool = self._f, self._pool
+                self._f = self._pool = None
+        if counted:
+            _adj_active_streams(-1)
         if f is not None:
             with contextlib.suppress(Exception):
                 f.close()
         if pool is not None:
-            with _POOL_LOCK:
-                pool.users = max(0, pool.users - 1)
-                pool.at = time.monotonic()
+            _release_pool(pool, broken=broken)
+
+    def abort(self) -> None:
+        self._let_go(mark_closed=True)
 
     def read(self, n: int = 65536) -> bytes:
-        if self._remaining <= 0:
-            return b''
-        want = min(int(n or 65536), self._remaining)
         for tries in range(3):
+            fobj = None
+            reopen = None
+            pos = 0
+            want = 0
+            with self._lock:
+                if self._closed or self._remaining <= 0:
+                    return b''
+                want = min(max(1, int(n or 65536)), self._remaining)
+                fobj = self._f
+                if fobj is not None:
+                    self._reading = True
+                else:
+                    reopen = self._reopen
+                    pos = self._pos
+            if fobj is None:
+                if reopen is None or self._closed:
+                    return b''                           # closed by the caller
+                try:
+                    new_f, new_pool = reopen(pos)
+                except Exception as exc:
+                    if _is_credit_shortage(exc) and tries < 2:
+                        if self._close_ev.wait(0.08 + 0.08 * tries):
+                            return b''
+                        continue
+                    with self._lock:
+                        if self._closed:
+                            return b''
+                        rem_reopen = self._reopen
+                    if tries == 2 or rem_reopen is None or not (_is_lost_connection(exc) or 'Failed to connect' in str(exc)):
+                        with self._lock:
+                            self._remaining = 0
+                        raise OSError(f'SMB 流读取失败: {_subsonic_helpers()._redact_err_text(exc)}') from None
+                    log.info('SMB connection lost while playing, going on at byte %d', pos)
+                    if self._close_ev.wait(0.3 + tries):
+                        return b''
+                    continue
+                drop = False
+                with self._lock:
+                    if self._closed:
+                        drop = True
+                    else:
+                        self._f, self._pool = new_f, new_pool
+                        fobj = new_f
+                        self._reading = True
+                if drop:
+                    with contextlib.suppress(Exception):
+                        new_f.close()
+                    _release_pool(new_pool)
+                    return b''
             try:
-                if self._f is None:
-                    if self._reopen is None or not tries:
-                        return b''                           # closed by the caller
-                    self._f, self._pool = self._reopen(self._pos)
-                chunk = self._f.read(want)
-                break
+                chunk = fobj.read(want)
             except Exception as exc:
-                self._let_go()
+                df = dp = None
+                db = True
+                with self._lock:
+                    self._reading = False
+                    if self._closed:
+                        df, dp = self._f, self._pool
+                        self._f = self._pool = None
+                        db = self._pending_broken or True
+                if df is not None:
+                    with contextlib.suppress(Exception):
+                        df.close()
+                if dp is not None:
+                    _release_pool(dp, broken=db)
+                if self._closed:
+                    return b''
+                if _is_credit_shortage(exc) and tries < 2:
+                    if self._close_ev.wait(0.08 + 0.08 * tries):
+                        return b''
+                    continue
+                self._let_go(broken=not _is_credit_shortage(exc))
+                if self._closed:
+                    return b''
                 if tries == 2 or self._reopen is None or not (_is_lost_connection(exc) or 'Failed to connect' in str(exc)):
-                    self._remaining = 0
+                    with self._lock:
+                        self._remaining = 0
                     raise OSError(f'SMB 流读取失败: {_subsonic_helpers()._redact_err_text(exc)}') from None
                 log.info('SMB connection lost while playing, going on at byte %d', self._pos)
-                time.sleep(0.3 + tries)
-        if not chunk:
-            self._remaining = 0
+                if self._close_ev.wait(0.3 + tries):
+                    return b''
+                continue
+            df = dp = None
+            db = False
+            with self._lock:
+                self._reading = False
+                was_closed = self._closed
+                if was_closed:
+                    df, dp = self._f, self._pool
+                    self._f = self._pool = None
+                    db = self._pending_broken
+                else:
+                    if not chunk:
+                        self._remaining = 0
+                        return b''
+                    self._remaining = max(0, self._remaining - len(chunk))
+                    self._pos += len(chunk)
+                    return chunk
+            if df is not None:
+                with contextlib.suppress(Exception):
+                    df.close()
+            if dp is not None:
+                _release_pool(dp, broken=db)
             return b''
-        self._remaining -= len(chunk)
-        self._pos += len(chunk)
-        return chunk
+        return b''
 
     def read1(self, n: int = 65536) -> bytes:
         return self.read(n)
 
     def close(self) -> None:
-        self._reopen = None
-        self._let_go()
+        self._let_go(mark_closed=True)
 
 
 def _parse_byte_range(byte_range: str, total: int) -> tuple[int, int, int]:
@@ -1593,17 +1863,32 @@ def _parse_byte_range(byte_range: str, total: int) -> tuple[int, int, int]:
 
 
 def cache_track_duration(sub: dict, song_id: str, duration_sec: int) -> None:
-    """The player found out how long a song is: remember it for the lists."""
+    """The player found out how long a song is: remember it for the lists (debounced off-thread)."""
     if duration_sec <= 0:
         return
     with _LIB_LOCK:
         lib = _LIBS.get(_cfg_sig(sub))
-    trk = lib.idx.by_id.get(str(song_id or '').strip()) if lib and lib.idx else None
-    if trk is not None and trk.duration != int(duration_sec):
+    if not lib or not lib.idx:
+        return
+    sid = str(song_id or '').strip()
+    sub_copy = dict(sub) if isinstance(sub, dict) else {}
+    with lib.lock:
+        trk = lib.idx.by_id.get(sid) if lib.idx else None
+        if trk is None or trk.duration == int(duration_sec):
+            return
         trk.duration = int(duration_sec)
         lib.new_durations += 1
-        if lib.new_durations >= 10 and lib.scan is None:
-            _save_disk(lib, sub)
+        if lib.save_timer is None:
+            def _flush_dur_save(cur_lib=lib, cur_sub=sub_copy):
+                with cur_lib.lock:
+                    cur_lib.save_timer = None
+                    do_save = not cur_lib.stop and cur_lib.scan is None and cur_lib.new_durations > 0
+                if do_save:
+                    _save_disk(cur_lib, cur_sub)
+            tmr = threading.Timer(15.0, _flush_dur_save)
+            tmr.daemon = True
+            lib.save_timer = tmr
+            tmr.start()
 
 
 def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 8.0) -> _SmbStreamResponse:
@@ -1612,11 +1897,15 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
 
         def open_at(offset: int):
             def go(smb, kw, tgt):
-                f = smb.open_file(_smb_path(tgt[0], tgt[2], trk.rel), mode='rb', share_access='rwd', **kw)
+                path = _smb_path(tgt[0], tgt[2], trk.rel)
+                try:
+                    f = smb.open_file(path, mode='rb', share_access='rwd', buffering=262144, **kw)
+                except TypeError:
+                    f = smb.open_file(path, mode='rb', share_access='rwd', **kw)
                 if offset:
                     f.seek(offset, os.SEEK_SET)
                 return f
-            return _with_share(sub, timeout, go, hold=True)
+            return _with_share(sub, timeout, go, hold=True, channel='stream')
 
         fobj, pool = open_at(0)
     except SmbError:
@@ -1639,6 +1928,5 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
     except Exception:
         with contextlib.suppress(Exception):
             fobj.close()
-        with _POOL_LOCK:
-            pool.users = max(0, pool.users - 1)
+        _release_pool(pool)
         raise

@@ -2178,8 +2178,7 @@ function resetSearchState() {
   searchQuery = '';
   searchPage = 0;
   searchHasMore = false;
-  const box = document.getElementById('searchSongs');
-  if (box) box.innerHTML = '';
+  setListEmpty(document.getElementById('searchSongs'), '');
 }
 
 // 没选的拼音丢掉（点了联想、歌手格子：那一项就是要搜的）
@@ -2219,13 +2218,22 @@ function onSearchInputManual(ev) {
   scheduleSmartbox();
 }
 
+function parentOrigin() {
+  try {
+    if (document.referrer) {
+      const o = new URL(document.referrer).origin;
+      if (/^http:\/\/(127\.0\.0\.1|localhost):(8090|8095)$/.test(o)) return o;
+    }
+  } catch (e) {}
+  return 'http://127.0.0.1:8090';
+}
+
 function openMusicSettings(section, nasSource) {
   try {
     if (window.parent && window.parent !== window) {
-      const po = (() => { try { const o = new URL(document.referrer).origin; if (/^http:\/\/(127\.0\.0\.1|localhost):8090$/.test(o)) return o; } catch (e) {} return 'http://127.0.0.1:8090'; })();
       const msg = { ts: 'sub', cmd: 'brightness' };
       if (typeof section === 'string' && section) msg.section = NAS_SOURCE_ORDER.includes(nasSource) ? `${section}:${nasSource}` : section;
-      window.parent.postMessage(msg, po);
+      window.parent.postMessage(msg, parentOrigin());
     }
   } catch (e) {}
 }
@@ -2439,7 +2447,14 @@ function songRowHtml(t, i, listVarName) {
     `;
 }
 
-const ROWS_STEP = 240;
+const ROWS_STEP = 80;
+function setListEmpty(box, html) {
+  if (!box) return;
+  box._rSig = '';
+  if (box._moreObs) { box._moreObs.disconnect(); box._moreObs = null; }
+  box._more = null;
+  box.innerHTML = html;
+}
 function listMoreHtml(text) { return `<button type="button" class="list-more" onclick="listMore(this)">${esc(text)}</button>`; }
 function listMore(btn) {
   const box = btn.parentElement;
@@ -2463,15 +2478,14 @@ function watchListMore(box, more) {      // more(btn) puts the next part before 
 function renderSongRows(tracks, containerId, listVarName, highlightActive = false) {
   const box = document.getElementById(containerId);
   if (!tracks || tracks.length === 0) {
-    box._rSig = '';
-    box.innerHTML = '<div class="list-empty">这里还没有歌</div>';
+    setListEmpty(box, '<div class="list-empty">这里还没有歌</div>');
     return;
   }
   const rSig = (listVarName || '') + '\x1e' + tracks.map(t => `${t.mid||''}\t${t.url||''}\t${t.title||''}\t${t.artist||''}\t${t.duration||0}\t${t.vip?1:0}`).join('\x1f');
   const first = Math.min(tracks.length, ROWS_STEP);
   if (box._rSig !== rSig || box.children.length < first || (first === tracks.length && box.children.length !== first)) {
     box._rSig = rSig;
-    const put = n => {      // 2026-12-10 Claude r32：共享文件夹里一个目录可能有几千首，一次只画 240 行，滚到底再接着画
+    const put = n => {      // 2026-12-10 Claude r32：共享文件夹里一个目录可能有几千首，一次只画 80 行，滚到底再接着画
       const html = tracks.slice(n, n + ROWS_STEP).map((t, i) => songRowHtml(t, n + i, listVarName)).join('');
       const left = tracks.length - n - ROWS_STEP;
       return left > 0 ? html + listMoreHtml(`继续显示（还有 ${left} 首）`) : html;
@@ -2536,6 +2550,7 @@ let lastLocalSig = null, localSigTimer = 0;   // 2026-11-20 Claude: 本机歌曲
 let pollBusy = false;
 let pollBusyAt = 0;
 let pollPending = false;
+let pollPendingForce = false;
 let pollPromise = null;
 const wasPrewarm = window.name === 'ts-prewarm';
 if (wasPrewarm) { try { window.name = ''; } catch (e) {} }
@@ -2607,7 +2622,8 @@ function applyPlayingUi(playing) {
   }
   lastSongPlaying = playing;
   const isLiveSt = !!(state.track && state.track.is_live && !amb);
-  const npStateKey = amb ? `amb:${amb.preset || ''}:${amb.layer || ''}` : (!state.track ? 'idle' : (playing ? (isLiveSt ? 'live_on' : 'playing') : (isLiveSt ? 'live_paused' : 'paused')));
+  const isBufferingSt = !!(playing && state && state.buffering && !amb);
+  const npStateKey = amb ? `amb:${amb.preset || ''}:${amb.layer || ''}` : (!state.track ? 'idle' : (isBufferingSt ? 'buffering' : (playing ? (isLiveSt ? 'live_on' : 'playing') : (isLiveSt ? 'live_paused' : 'paused'))));
   if (window.__lastNpStateKey !== npStateKey) {
     window.__lastNpStateKey = npStateKey;
     const stTag = document.getElementById('npStateTag');
@@ -2615,7 +2631,7 @@ function applyPlayingUi(playing) {
     if (stTag && stTxt) {
       stTag.classList.toggle('playing', activeOut && !isLiveSt);
       stTag.classList.toggle('live-on', activeOut && isLiveSt);
-      stTxt.textContent = amb ? '声景播放中' : (npStateKey === 'live_on' ? '实时直播中' : (npStateKey === 'live_paused' ? '直播已暂停' : (npStateKey === 'playing' ? '正在播放' : (npStateKey === 'paused' ? '已暂停' : '待播放'))));
+      stTxt.textContent = amb ? '声景播放中' : (npStateKey === 'buffering' ? '正在缓冲…' : (npStateKey === 'live_on' ? '实时直播中' : (npStateKey === 'live_paused' ? '直播已暂停' : (npStateKey === 'playing' ? '正在播放' : (npStateKey === 'paused' ? '已暂停' : '待播放')))));
     }
   }
   if (typeof syncMusicTimers === 'function') syncMusicTimers();
@@ -2628,19 +2644,24 @@ async function pollStatus(force = false, allowHidden = false) {
   if (pollBusy && monoNow() - pollBusyAt < 6000) {
     if (force) {
       pollPending = true;
+      pollPendingForce = true;
       if (pollPromise) await pollPromise;
     }
     return;
   }
   pollBusy = true;
+  const wasDisconnected = document.body.classList.contains('disconnected');
+  const effForce = !!(force || pollPendingForce || wasDisconnected);
   pollPending = false;
+  pollPendingForce = false;
+  if (effForce) _qqEtagCache.delete('status');
   const myBusyAt = monoNow();
   pollBusyAt = myBusyAt;
   const run = (async () => {
   const myMutSeq = stateMutSeq;
   try {
     const stUrl = `/api/music/status?qseq=${clientQSeq}&lseq=${clientLSeq}`;
-    const stRes = await apiCached('status', (window._lastStUrl === stUrl) ? stUrl : ( _qqEtagCache.delete('status'), window._lastStUrl = stUrl, stUrl ), 5500, force);
+    const stRes = await apiCached('status', (window._lastStUrl === stUrl) ? stUrl : ( _qqEtagCache.delete('status'), window._lastStUrl = stUrl, stUrl ), 5500, effForce);
     if (pollBusyAt !== myBusyAt) return;
     if (stRes && stRes.notModified && state) {
       document.body.classList.remove('disconnected');
@@ -2651,6 +2672,7 @@ async function pollStatus(force = false, allowHidden = false) {
     document.body.classList.remove('disconnected');
     if (myMutSeq !== stateMutSeq) {
       pollPending = true;
+      pollPendingForce = true;
       return;
     }
     if (st.alarm_ringing && window.parent === window && ['127.0.0.1', 'localhost'].includes(location.hostname)) {
@@ -2660,7 +2682,7 @@ async function pollStatus(force = false, allowHidden = false) {
     if (st.boot_id) {
       if (lastBootId !== null && lastBootId !== st.boot_id) {
         if (window.parent !== window) {
-          try { window.parent.postMessage({ ts: 'sub', cmd: 'reloading' }, '*'); } catch (e) {}
+          try { window.parent.postMessage({ ts: 'sub', cmd: 'reloading' }, parentOrigin()); } catch (e) {}
         }
         window.location.reload();
         return;
@@ -2865,12 +2887,6 @@ async function pollStatus(force = false, allowHidden = false) {
           lastUsbSig = st.usb_sig;
           myUsbMounted = st.usb_sig !== '0' || hasMntUsb;
           if ((st.usb_sig !== '0') !== hasMntUsb) {
-            if (st.usb_sig !== '0') {
-              selectedPlId = 'usb';
-              libSource = 'usb';
-              libSourceUserPicked = true;
-              libFolder = '';
-            }
             libLocalOnlyNext = true;
             loadLibrary(true);
           }
@@ -2922,6 +2938,7 @@ async function pollStatus(force = false, allowHidden = false) {
     }
   } catch (e) {
     if (pollBusyAt !== myBusyAt) return;
+    _qqEtagCache.delete('status');
     document.body.classList.add('disconnected');
     window.__lastNpStateKey = null;
     document.getElementById('npStateTxt').textContent = '连接中断';
@@ -2932,8 +2949,12 @@ async function pollStatus(force = false, allowHidden = false) {
     if (pollBusyAt === myBusyAt) {
       pollBusy = false;
       if (pollPending && isPageActive()) {
+        const pf = pollPendingForce;
         pollPending = false;
-        await pollStatus(false);
+        pollPendingForce = false;
+        await pollStatus(pf);
+      } else {
+        pollPendingForce = false;
       }
     }
   }
@@ -3106,9 +3127,9 @@ function cancelSwitchAccount() {
 async function syncAccountPlaylists() {
   const txt = document.getElementById('syncBtnTxt');
   if (txt) txt.textContent = '正在同步…';
-  await loadMine(true, true);
+  const ok = await loadMine(true, true);
   if (txt) {
-    txt.textContent = '已同步最新歌单';
+    txt.textContent = ok ? '已同步最新歌单' : '同步失败，请重试';
     setTimeout(() => { if (txt) txt.textContent = '同步刷新歌单'; }, 1800);
   }
 }
@@ -3382,7 +3403,7 @@ function updateMineBackBtn() {
   if (b) b.style.display = String(selectedPlId || '').startsWith('subsonic:album:') ? 'inline-flex' : 'none';
 }
 
-let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libRetryAfter = 0, libLocalOnlyNext = false;
+let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libLocalReqSeq = 0, libRetryAfter = 0, libLocalOnlyNext = false;
 const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
 function _applyLocalAndUsbPayload(data) {
@@ -3396,26 +3417,29 @@ function _applyLocalAndUsbPayload(data) {
 async function loadLibrary(forceRefresh = false) {
   const localOnly = libLocalOnlyNext;
   libLocalOnlyNext = false;
-  if (!forceRefresh && !localOnly && (loadingLibrary || libraryLoaded)) return;
-  if (forceRefresh && !localOnly) {
-    plTracksCache.clear();
-    for (const s of NAS_SOURCE_ORDER) subAlbumsCacheBySrc[s] = { list: [], sort: '' };
-  }
-  const quiet = !forceRefresh && !localOnly && libWasScanning;      // only following the progress: leave the list on screen alone
-  const reqSeq = ++libMetaReqSeq;
-  loadingLibrary = true;
-  try {
-    if (localOnly) {
+  if (localOnly) {
+    const lSeq = ++libLocalReqSeq;
+    try {
       const res = await api('/api/music/playlists?qq=0&nas=0&refresh_local=1', null, 8000);
-      if (reqSeq !== libMetaReqSeq) return;
+      if (lSeq !== libLocalReqSeq) return;
       const data = res && res.data ? res.data : res;
       if (!data || data.error) throw new Error((data && data.error) || 'library local failed');
       _applyLocalAndUsbPayload(data);
       renderSearchSourceChips();
       renderLibrarySourceCards();
       if (currentTab === 'library' && !isNasNetSource(libSource)) renderLibraryView(false);
-      return;
-    }
+    } catch (e) {}
+    return;
+  }
+  if (!forceRefresh && (loadingLibrary || libraryLoaded || (!libWasScanning && libRetryAfter && monoNow() < libRetryAfter))) return;
+  if (forceRefresh) {
+    plTracksCache.clear();
+    for (const s of NAS_SOURCE_ORDER) subAlbumsCacheBySrc[s] = { list: [], sort: '' };
+  }
+  const quiet = !forceRefresh && libWasScanning;      // only following the progress: leave the list on screen alone
+  const reqSeq = ++libMetaReqSeq;
+  loadingLibrary = true;
+  try {
     const params = forceRefresh ? 'qq=0&refresh_nas=1' : 'qq=0';
     const res = await apiCached('localLibrary', `/api/music/playlists?${params}`, 8000, forceRefresh);
     if (reqSeq !== libMetaReqSeq) return;
@@ -3448,7 +3472,12 @@ async function loadLibrary(forceRefresh = false) {
     libraryLoaded = NAS_SOURCE_ORDER.every(s => !myNasSources[s] || !myNasSources[s].active || myNasSources[s].ok !== false);
     lastSubSig = buildNasSourcesSig(myNasSources, (mySubsonicInfo && mySubsonicInfo.subsonic_seq != null) ? mySubsonicInfo.subsonic_seq : ((state && state.subsonic_seq) || 0));
     renderSearchSourceChips();
+    const wasScanning = libWasScanning;
     libWasScanning = libScanFollow();
+    if (wasScanning && !libWasScanning) {
+      plTracksCache.clear();
+      subAlbumsCacheBySrc.smb = { list: [], sort: '' };
+    }
     if (currentTab === 'library' && quiet && !libViewThin() && !(!libWasScanning && libViewChanged())) {
       renderLibrarySourceCards(); renderLibNasSubChips(); syncLibNote();
     } else if (currentTab === 'library') renderLibraryView(quiet ? 'keep' : forceRefresh);
@@ -3458,14 +3487,14 @@ async function loadLibrary(forceRefresh = false) {
       libraryLoaded = false;
       libRetryAfter = monoNow() + 10000;
       renderLibrarySourceCards();
-      if (currentTab === 'library') renderLibraryView(false);
+      if (currentTab === 'library' && (!quiet || forceRefresh === true)) renderLibraryView(false);
     }
   } finally {
     if (reqSeq === libMetaReqSeq) { loadingLibrary = false; if (libWasScanning && !libraryLoaded) libScanFollow(); }
   }
 }
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
-  if (!forceRefresh && (loadingMine || mineLoadedForAcc)) return;
+  if (!forceRefresh && (loadingMine || mineLoadedForAcc)) return true;
   if (forceRefresh) {
     plTracksCache.delete('dir_201');
   }
@@ -3474,10 +3503,10 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
   try {
     const params = cloudRefresh ? 'nas=0&refresh=1' : 'nas=0';
     const res = await apiCached('playlists', `/api/music/playlists?${params}`, 8000, forceRefresh || cloudRefresh);
-    if (reqSeq !== mineReqSeq) return;
+    if (reqSeq !== mineReqSeq) return false;
     if (res && res.notModified && (myPlaylists.length > 0 || myUsbTracks.length > 0)) {
       mineRetryAfter = 0;
-      return;
+      return true;
     }
     const data = res && res.data ? res.data : res;
     if (!data || data.error) throw new Error((data && data.error) || 'playlists failed');
@@ -3503,21 +3532,23 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
       myPlaylistSongs = [];
       updateMineBackBtn();
       document.getElementById('curPlTitle').textContent = '我喜欢';
-      document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到 QQ 音乐歌单</div>';
+      setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">没有找到 QQ 音乐歌单</div>');
     }
     renderSearchSourceChips();
     renderLibrarySourceCards();
     if (currentTab === 'library' && !isNasNetSource(libSource)) renderLibFiles(libSource);
     updateAccountUi(state.user_profile);
+    return true;
   } catch (e) {
     if (reqSeq === mineReqSeq) {
       mineLoadedForAcc = '';
       mineRetryAfter = monoNow() + 10000;
       if (!myPlaylists.length) {
-        document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，正在重试…</div>';
+        setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">歌单加载失败，正在重试…</div>');
       }
       renderLibrarySourceCards();
     }
+    return false;
   } finally {
     if (reqSeq === mineReqSeq) loadingMine = false;
   }
@@ -3781,21 +3812,20 @@ function renderLibNas(force = false) {
     document.getElementById('libTitle').textContent = nasName;
     document.getElementById('libSub').textContent = nasInfo.configured ? '已经填好地址，打开就能用' : '还没有填地址';
     setLibPlayBtnsVisible(false);
-    box._rSig = '';
     const emptyDesc = src === 'fnmusic'
       ? '播放飞牛 NAS「飞牛音乐」里的歌，歌单、专辑、收藏和歌词都能用。'
       : (src === 'smb'
         ? '直接播放电脑或 NAS 共享文件夹里的歌，按文件夹选歌，自动显示封面和歌词。'
         : '播放 Navidrome、Gonic 这类音乐服务器里的歌，歌单、专辑、收藏和歌词都能用。');
     const emptyIco = src === 'fnmusic' ? 'i-fnmusic' : (src === 'smb' ? 'i-smb' : 'i-nas');
-    box.innerHTML = `<div class="lib-empty-card">
+    setListEmpty(box, `<div class="lib-empty-card">
       <div class="lib-empty-ico">${icon(emptyIco)}</div>
       <h3>${nasInfo.configured ? `${esc(nasName)} 没有打开` : `还没有连接 ${esc(nasName)}`}</h3>
       <p>${emptyDesc}</p>
       <div class="lib-empty-acts">
         <button type="button" class="btn-green" onclick="openMusicSettings('music', '${src}')"><svg class="i"><use href="#i-gear"/></svg>${nasInfo.configured ? '去设置里打开' : '去设置里填地址'}</button>
       </div>
-    </div>`;
+    </div>`);
     return;
   }
 
@@ -3806,9 +3836,8 @@ function renderLibNas(force = false) {
     document.getElementById('libTitle').textContent = `${nasName} · 连接失败`;
     document.getElementById('libSub').textContent = nasInfo.error || `请检查 ${protoLbl} 网络与服务状态`;
     setLibPlayBtnsVisible(false);
-    box._rSig = '';
     const errIco = src === 'fnmusic' ? 'i-fnmusic' : (src === 'smb' ? 'i-smb' : 'i-nas');
-    box.innerHTML = `<div class="lib-empty-card">
+    setListEmpty(box, `<div class="lib-empty-card">
       <div class="lib-empty-ico">${icon(errIco)}</div>
       <h3>暂时连不上 ${esc(nasName)}</h3>
       <p>${esc(nasInfo.error || `请检查 ${protoLbl} 服务是否运行，或设备与服务器是否处于同一局域网。`)}</p>
@@ -3816,7 +3845,7 @@ function renderLibNas(force = false) {
         <button type="button" class="btn-green" onclick="loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新连接</button>
         <button type="button" class="btn-ghost" onclick="openMusicSettings('music', '${src}')"><svg class="i"><use href="#i-gear"/></svg>检查设置</button>
       </div>
-    </div>`;
+    </div>`);
     return;
   }
 
@@ -3879,8 +3908,7 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     if (monoNow() - cached.at <= 180000) return;
   } else if (force !== 'keep' || !box.firstChild) {
     libTracks = [];
-    box._rSig = '';
-    box.innerHTML = `<div class="list-empty">正在读取${esc(nasName)}…</div>`;
+    setListEmpty(box, `<div class="list-empty">正在读取${esc(nasName)}…</div>`);
   }
   try {
     const res = await api('/api/music/playlist/tracks', { id: key }, 12000);
@@ -3888,7 +3916,7 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
     plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
-    while (plTracksCache.size > 20) plTracksCache.delete(plTracksCache.keys().next().value);
+    while (plTracksCache.size > 10) plTracksCache.delete(plTracksCache.keys().next().value);
     if (activeNasSource() !== src || !isNasNetSource(libSource) || libNasViewBySrc[src] !== key || reqSeq !== libReqSeq) return;
     libTracks = tracks;
     document.getElementById('libSub').textContent = key === `${src}:random`
@@ -3898,9 +3926,8 @@ async function selectLibNasView(viewId, btnEl, force = false) {
       renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
     }
   } catch (e) {
-    if (!cached && activeNasSource() === src && isNasNetSource(libSource) && libNasViewBySrc[src] === key && reqSeq === libReqSeq) {
-      box._rSig = '';
-      box.innerHTML = `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`;
+    if (!cached && activeNasSource() === src && isNasNetSource(libSource) && libNasViewBySrc[src] === key && reqSeq === libReqSeq && (force !== 'keep' || !box.querySelector('.song-row'))) {
+      setListEmpty(box, `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`);
     }
   }
 }
@@ -3952,13 +3979,12 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
   const here = () => isNasNetSource(libSource) && activeNasSource() === src && libNasViewBySrc[src] === albViewId && reqSeq === libReqSeq;
   const renderAlbums = () => {
     const albs = subAlbumsCacheBySrc[src].list;
-    box._rSig = '';
     if (!albs.length) {
       const busy = isSmb && myNasSources.smb && myNasSources.smb.scanning;
-      box.innerHTML = `<div class="list-empty">${busy ? '正在读取共享文件夹…' : isSmb ? '这个共享文件夹里没有找到歌' : `${esc(nasName)}里还没有专辑`}</div>`;
+      setListEmpty(box, `<div class="list-empty">${busy ? '正在读取共享文件夹…' : isSmb ? '这个共享文件夹里没有找到歌' : `${esc(nasName)}里还没有专辑`}</div>`);
       return;
     }
-    box.innerHTML = `<div class="sub-album-grid">${albumCards(albs, 0)}</div>` + (random ? listMoreHtml('换一批') : subAlbumsCacheBySrc[src].more ? listMoreHtml('加载更多') : '');
+    setListEmpty(box, `<div class="sub-album-grid">${albumCards(albs, 0)}</div>` + (random ? listMoreHtml('换一批') : subAlbumsCacheBySrc[src].more ? listMoreHtml('加载更多') : ''));
     if (random) { box._more = () => selectLibNasAlbums(true, src); if (box._moreObs) box._moreObs.disconnect(); return; }
     watchListMore(box, async btn => {
       const c = subAlbumsCacheBySrc[src];
@@ -3994,8 +4020,7 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
     return;
   }
   if (force !== 'keep' || !box.firstChild) {
-    box._rSig = '';
-    box.innerHTML = `<div class="list-empty">正在读取${wallLbl}…</div>`;
+    setListEmpty(box, `<div class="list-empty">正在读取${wallLbl}…</div>`);
   }
   try {
     const res = await api(albumUrl(0), null, 12000);
@@ -4005,9 +4030,8 @@ async function selectLibNasAlbums(force = false, srcArg = null) {
     setSub();
     renderAlbums();
   } catch (e) {
-    if (here()) {
-      box._rSig = '';
-      box.innerHTML = `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`;
+    if (here() && (force !== 'keep' || !box.querySelector('.sub-album-grid'))) {
+      setListEmpty(box, `<div class="list-empty">${esc(nasErrText(e, nasName))}</div>`);
     }
   }
 }
@@ -4085,9 +4109,8 @@ function renderLibFiles(kind) {
     renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
     return;
   }
-  box._rSig = '';
   if (isUsb) {
-    box.innerHTML = `<div class="lib-empty-card">
+    setListEmpty(box, `<div class="lib-empty-card">
       <div class="lib-empty-ico">${icon('i-usb')}</div>
       <h3>${myUsbMounted ? 'U盘已挂载，未发现音频文件' : '尚未检测到 U盘'}</h3>
       <p>${myUsbMounted
@@ -4096,16 +4119,16 @@ function renderLibFiles(kind) {
       <div class="lib-empty-acts">
         <button type="button" class="btn-ghost" onclick="libLocalOnlyNext=true;loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>重新扫描 U盘</button>
       </div>
-    </div>`;
+    </div>`);
   } else {
-    box.innerHTML = `<div class="lib-empty-card">
+    setListEmpty(box, `<div class="lib-empty-card">
       <div class="lib-empty-ico">${icon('i-folder')}</div>
       <h3>本机曲库目录还是空的</h3>
       <p>你可以通过电脑/手机打开设备管理后台，将 MP3、FLAC、WAV 无损歌曲上传到设备本机目录永久离线播放。</p>
       <div class="lib-empty-acts">
         <button type="button" class="btn-ghost" onclick="libLocalOnlyNext=true;loadLibrary(true)"><svg class="i"><use href="#i-refresh"/></svg>刷新目录</button>
       </div>
-    </div>`;
+    </div>`);
   }
 }
 
@@ -4155,12 +4178,11 @@ async function selectSubsonicAlbums(btnEl) {
   myPlaylistSongs = [];
   const box = document.getElementById('myPlaylistSongsBox');
   const renderAlbums = albs => {
-    box._rSig = '';
     if (!albs || !albs.length) {
-      box.innerHTML = '<div class="list-empty">私有曲库里还没有扫描到专辑</div>';
+      setListEmpty(box, '<div class="list-empty">私有曲库里还没有扫描到专辑</div>');
       return;
     }
-    box.innerHTML = `<div class="sub-album-grid">${albs.map((a, idx) => {
+    setListEmpty(box, `<div class="sub-album-grid">${albs.map((a, idx) => {
       const cov = safeImg(a.cover || '');
       const covHtml = cov ? `<img src="${esc(cov)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER">` : icon('i-nas');
       return `<button type="button" class="sub-album-card" onclick="openSubsonicAlbum(${idx})">
@@ -4168,14 +4190,14 @@ async function selectSubsonicAlbums(btnEl) {
         <div class="sub-album-title">${esc(a.name)}</div>
         <div class="sub-album-sub">${esc(a.artist)}${a.year ? ` · ${a.year}` : ''}</div>
       </button>`;
-    }).join('')}</div>`;
+    }).join('')}</div>`);
   };
   const albumsCacheObj = subAlbumsCacheBySrc.subsonic || { list: [], sort: '' };
   if (albumsCacheObj.list.length) {
     renderAlbums(albumsCacheObj.list);
     return;
   }
-  box.innerHTML = '<div class="list-empty">正在读取 NAS 专辑…</div>';
+  setListEmpty(box, '<div class="list-empty">正在读取 NAS 专辑…</div>');
   try {
     const res = await api('/api/music/subsonic/albums?source=subsonic&type=newest&size=48', null, 10000);
     if (selectedPlId !== 'subsonic:albums' || reqSeq !== plReqSeq) return;
@@ -4185,7 +4207,7 @@ async function selectSubsonicAlbums(btnEl) {
     renderAlbums(albs);
   } catch (e) {
     if (selectedPlId === 'subsonic:albums' && reqSeq === plReqSeq) {
-      box.innerHTML = '<div class="list-empty">专辑列表加载失败，请检查 NAS 连接</div>';
+      setListEmpty(box, '<div class="list-empty">专辑列表加载失败，请检查 NAS 连接</div>');
     }
   }
 }
@@ -4222,14 +4244,14 @@ async function selectMyPlaylist(plId, titleText, btnEl) {
     if (monoNow() - cached.at <= 180000) return;
   } else {
     myPlaylistSongs = [];
-    document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">正在加载…</div>';
+    setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">正在加载…</div>');
   }
   try {
     const res = await api('/api/music/playlist/tracks', { id: plId });
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
     plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
-    while (plTracksCache.size > 20) plTracksCache.delete(plTracksCache.keys().next().value);
+    while (plTracksCache.size > 10) plTracksCache.delete(plTracksCache.keys().next().value);
     if (selectedPlId !== key || reqSeq !== plReqSeq) return;
     myPlaylistSongs = tracks;
     if (key.startsWith('subsonic:')) {
@@ -4238,7 +4260,7 @@ async function selectMyPlaylist(plId, titleText, btnEl) {
     if (!cached || nextSig !== cached.sig) renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
   } catch (e) {
     if (!cached && selectedPlId === key && reqSeq === plReqSeq) {
-      document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，请稍后再试</div>';
+      setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">歌单加载失败，请稍后再试</div>');
     }
   }
 }
@@ -4263,7 +4285,7 @@ async function loadToplist(topId, btnEl, forceRefresh = false) {
     if (monoNow() - cached.at <= 180000) { topLoading = false; return; }
   } else {
     toplistTracks = [];
-    document.getElementById('toplistSongs').innerHTML = '<div class="list-empty">正在加载榜单…</div>';
+    setListEmpty(document.getElementById('toplistSongs'), '<div class="list-empty">正在加载榜单…</div>');
   }
   try {
     const cachedRes = await apiCached('toplist:' + topId, `/api/music/toplist?id=${topId}`, 30000, forceRefresh);
@@ -4286,7 +4308,7 @@ async function loadToplist(topId, btnEl, forceRefresh = false) {
     if (!cached || nextSig !== cached.sig) renderSongRows(toplistTracks, 'toplistSongs', 'toplistTracks', false);
   } catch (e) {
     if (!cached && selectedTopId === topId && reqSeq === topReqSeq) {
-      document.getElementById('toplistSongs').innerHTML = '<div class="list-empty">榜单加载失败，请稍后再试</div>';
+      setListEmpty(document.getElementById('toplistSongs'), '<div class="list-empty">榜单加载失败，请稍后再试</div>');
     }
   } finally {
     if (reqSeq === topReqSeq) topLoading = false;
@@ -4353,7 +4375,7 @@ async function doSearch() {
   ++searchReqSeq;
   searchQuery = q; searchPage = 0; searchTracks = []; searchHasMore = true; searchLoading = false; searchFailed = false; searchRetryAfter = 0;
   const box = document.getElementById('searchSongs');
-  box.innerHTML = '<div class="list-empty">正在搜索…</div>';
+  setListEmpty(box, '<div class="list-empty">正在搜索…</div>');
   box.scrollTop = 0;
   await loadMoreSearch();
 }
@@ -4399,7 +4421,7 @@ async function loadMoreSearch() {
         const message = NAS_SOURCE_ORDER.includes(searchSource)
           ? `暂时无法搜索 ${esc((myNasSources[searchSource] && myNasSources[searchSource].name) || NAS_DEFAULT_NAMES[searchSource])}，请检查曲库连接后重试`
           : '搜索失败，请稍后再试';
-        document.getElementById('searchSongs').innerHTML = `<div class="list-empty">${message}</div>`;
+        setListEmpty(document.getElementById('searchSongs'), `<div class="list-empty">${message}</div>`);
       }
     }
   } finally {
@@ -4793,7 +4815,8 @@ function switchQrMode(m) {
 // 2026-12-10 Claude：二维码等着人扫的时候不会有人碰屏幕；屏保一盖上这张码就作废了，所以码还有效时先别进屏保（码自己最多等 5 分钟）
 function holdSaverForQr() {
   if (window.parent === window) return;
-  const tell = on => { try { window.parent.postMessage({ ts: 'sub', cmd: 'saverHold', on }, '*'); } catch (e) {} };
+  const po = parentOrigin();
+  const tell = on => { try { window.parent.postMessage({ ts: 'sub', cmd: 'saverHold', on }, po); } catch (e) {} };
   const mine = qrTimer;
   tell(true);
   const t = setInterval(() => {
@@ -4887,15 +4910,15 @@ async function startQr() {
 
 // ===== 2026-11-12: 我喜欢 = the playing song's heart (tap: add / remove; long press: open the 我喜欢 list) =====
 let favMid = '', favLiked = null, favBusy = false, favHudT = 0, favPressT = 0, favLong = false;
-function favHud(txt, on = true, ms = 1800) {
+function favHud(txt, on = true, ms = 1800, heart = true) {
   const h = document.getElementById('favHud');
   document.getElementById('favHudTxt').textContent = txt;
   h.classList.toggle('off', !on);
-  h.classList.toggle('msg', ms > 1800);
+  h.classList.toggle('msg', !heart || ms > 1800);
   h.classList.add('show');
   clearTimeout(favHudT); favHudT = setTimeout(() => h.classList.remove('show'), ms);
 }
-let radioStations = [], radioFavSet = new Set(), selectedRadioCat = 'all', activeRadioId = '', radioLoading = false, radioPlayBusy = false;
+let radioStations = [], radioFavSet = new Set(), selectedRadioCat = 'all', activeRadioId = '', radioLoading = false, radioPlayBusy = false, radioLoadErr = false;
 let pickerRadioId = '', pickerEpisodes = [], pickerResume = null, pickerLoading = false, pickerDesc = false;
 let radioAudioMode = 'hifi';
 const RADIO_AUDIO_LABELS = { hifi: '臻享增强', voice: '清澈人声', raw: '原声直通' };
@@ -4955,11 +4978,15 @@ async function loadRadioCatalog(force = false) {
   radioLoading = true;
   const mySeq = ++radioReqSeq;
   try {
-    const rRes = await apiCached('radio', '/api/music/radio', 6000, false);
+    const rRes = await apiCached('radio', '/api/music/radio', 6000, force);
     if (mySeq !== radioReqSeq) return;
-    if (rRes && rRes.notModified && radioStations.length) return;
+    if (rRes && rRes.notModified && radioStations.length) {
+      radioLoadErr = false;
+      return;
+    }
     const r = rRes ? rRes.data : null;
     if (r && r.ok && Array.isArray(r.stations)) {
+      radioLoadErr = false;
       radioStations = r.stations;
       radioFavSet = new Set(Array.isArray(r.favs) ? r.favs : r.stations.filter(s => s.fav).map(s => s.id));
       if (typeof r.active_radio_id === 'string') activeRadioId = r.active_radio_id;
@@ -4967,8 +4994,16 @@ async function loadRadioCatalog(force = false) {
       syncRadioFavChip();
       if (!pickerRadioId) renderRadioView();
       renderFav();
+    } else if (!radioStations.length) {
+      radioLoadErr = true;
+      if (currentTab === 'radio' && !pickerRadioId) renderRadioView();
     }
-  } catch (e) {} finally {
+  } catch (e) {
+    if (mySeq === radioReqSeq && !radioStations.length) {
+      radioLoadErr = true;
+      if (currentTab === 'radio' && !pickerRadioId) renderRadioView();
+    }
+  } finally {
     if (mySeq === radioReqSeq) radioLoading = false;
   }
 }
@@ -5050,7 +5085,11 @@ function renderRadioView() {
 
   if (!list.length) {
     grid._rSig = '';
-    grid.innerHTML = `<div class="list-empty" style="grid-column:1/-1;padding:64px 12px">${selectedRadioCat === 'fav' ? '还没有收藏电台，点电台卡片右侧 ♡ 即可收藏常听频道' : '正在加载电台列表…'}</div>`;
+    if (selectedRadioCat !== 'fav' && radioLoadErr) {
+      grid.innerHTML = '<div class="list-empty" style="grid-column:1/-1;padding:64px 12px">电台列表加载失败，请检查网络<div style="margin-top:14px"><button type="button" class="btn-green" onclick="loadRadioCatalog(true)"><svg class="i"><use href="#i-refresh"/></svg>重试</button></div></div>';
+    } else {
+      grid.innerHTML = `<div class="list-empty" style="grid-column:1/-1;padding:64px 12px">${selectedRadioCat === 'fav' ? '还没有收藏电台，点电台卡片右侧 ♡ 即可收藏常听频道' : '正在加载电台列表…'}</div>`;
+    }
     return;
   }
   const activePlaying = !!(state && state.track && !state.ambient) ? activeRadioId : '';
@@ -5548,14 +5587,7 @@ async function setSleep(body) {
 
 function closeMusicOverlay() {
   if (window.parent && window.parent !== window) {
-    let target = '*';
-    try {
-      if (document.referrer) {
-        const o = new URL(document.referrer).origin;
-        if (/^http:\/\/(127\.0\.0\.1|localhost):(8090|8095)$/.test(o)) target = o;
-      }
-    } catch (e) {}
-    window.parent.postMessage({ type: 'CLOSE_QQMUSIC_OVERLAY' }, target);
+    window.parent.postMessage({ type: 'CLOSE_QQMUSIC_OVERLAY' }, parentOrigin());
   } else {
     const host = location.hostname || '127.0.0.1';
     const port = location.port === '18091' ? '18090' : '8090';
@@ -5749,10 +5781,10 @@ window.addEventListener('message', e => {
 document.addEventListener('visibilitychange', syncMusicVisibility);
 armMusicMotion();
 syncMusicTimers();
-if (window.parent !== window) window.parent.postMessage({ ts: 'sub', cmd: 'ready' }, '*');
+if (window.parent !== window) window.parent.postMessage({ ts: 'sub', cmd: 'ready' }, parentOrigin());
 // 2026-11-12: 深色 / 浅色 from the overlay (brightness panel); cached for a flash-free start
 window.addEventListener('message', e => {
-  if ((e.origin !== 'http://127.0.0.1:8090' && e.origin !== 'http://localhost:8090') || e.source !== window.parent) return;
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):(8090|8095)$/.test(e.origin) || e.source !== window.parent) return;
   const t = e.data && e.data.ts === 'sub' ? e.data.theme : '';
   if (t !== 'light' && t !== 'dark') return;
   try { localStorage.setItem('ts.theme', t); } catch (err) {}
@@ -5794,7 +5826,7 @@ let wakeRailClock = () => {};
 
   // 手指按下 / 松开告诉外层：按着屏幕时机器转了也先不转，松手再转（拖滑条、滑列表时不会突然换方向）
   if (framed) {
-    const PO = (() => { try { const o = new URL(document.referrer).origin; if (/^http:\/\/(127\.0\.0\.1|localhost):8090$/.test(o)) return o; } catch (e) {} return 'http://127.0.0.1:8090'; })();
+    const PO = parentOrigin();
     let down = 0, downT = 0;
     const tell = on => { try { window.parent.postMessage({ ts: 'touch', on }, PO); } catch (e) {} };
     const clearDown = () => { if (downT) { clearTimeout(downT); downT = 0; } if (down) { down = 0; tell(false); } };
