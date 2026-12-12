@@ -10,18 +10,28 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import time
 from typing import TYPE_CHECKING
 import urllib.request
 import uuid
 
 from core.utils import turn_gen
+
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[5] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+try:
+    import thinksmart_tz as _tz_mod
+except Exception:
+    _tz_mod = None
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
@@ -209,12 +219,15 @@ _CLASSIFY_RULES = (
 )
 
 _TIME_KINDS = frozenset({
-    "time", "date", "date_year", "year", "weekday",
+    "time", "time_beijing", "date", "date_year", "year", "weekday",
     "date_weekday", "time_date", "lunar", "date_lunar",
 })
+_BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 
 
 def _now() -> datetime:
+    if _tz_mod is not None:
+        return _tz_mod.local_now()
     return datetime.now().astimezone()
 
 
@@ -272,7 +285,7 @@ def classify(text: str, now: datetime | None = None) -> str | None:
 
     if _ACTION_TIME.match(p):
         if "北京" in p and not _is_utc8(cur_now):
-            return None
+            return "time_beijing"   # 2026-12-12 Claude：设备不在东八区时直接按北京时间答（以前交给大模型，它不知道设备在哪个时区）
         return "time"
     if _ACTION_ALARM.match(p):
         return "next_alarm"
@@ -293,7 +306,7 @@ def classify(text: str, now: datetime | None = None) -> str | None:
     for kind, pattern in _CLASSIFY_RULES:
         if pattern.match(core):
             if kind == "time" and "北京" in core and not _is_utc8(cur_now):
-                return None
+                return "time_beijing"
             if kind == "weather_sun" and "日出日落" not in core:
                 return "weather_sunrise" if "日出" in core or core.endswith("出来") else "weather_sunset"
             return kind
@@ -362,6 +375,12 @@ def build_reply(kind: str, now: datetime | None = None) -> str | None:
     weekday = _WEEKDAYS[cur_now.weekday()]
     if kind == "time":
         return f"现在是{format_spoken_time(cur_now)}"
+    if kind == "time_beijing":
+        aware = cur_now if cur_now.tzinfo is not None else cur_now.astimezone()
+        bj = aware.astimezone(_BEIJING_TZ)
+        gap = (bj.date() - aware.date()).days
+        day = "明天" if gap == 1 else ("昨天" if gap == -1 else "")
+        return f"北京时间现在是{day}{format_spoken_time(bj)}"
     if kind in ("date", "date_weekday"):
         return f"今天是{cur_now.month}月{cur_now.day}日，{weekday}"
     if kind == "date_year":

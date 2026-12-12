@@ -4,12 +4,14 @@ import logging
 
 from aiohttp import web
 
-from . import app as app_mod, audio, bridge, config, mcp
+from . import alarms, app as app_mod, audio, bridge, config, mcp
 from .app import Client
 from .web import make_app
 
 
 async def main():
+    if alarms._tz_mod is not None:   # 换了时区，屏保夜间时段、日志时间这些 time.localtime() 也跟着变
+        alarms._tz_mod.follow_system_timezone()
     bridge.install_native(audio, mcp, app_mod)
     cfg = config.load()
     client = Client(cfg)

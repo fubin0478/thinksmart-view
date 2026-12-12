@@ -177,7 +177,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_ota.py", "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py", "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt") else 0o755
+        mode = 0o644 if p.name in ("thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_ota.py", "thinksmart_tz.py", "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py", "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt") else 0o755
         add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
@@ -972,6 +972,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_smb_music.py': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},
+    '/usr/local/bin/thinksmart_tz.py': {{'home', 'client', 'hub', 'study', 'monitor', 'admin'}},
     '/usr/local/bin/thinksmart_plugins.py': {{'home', 'client', 'intercom', 'admin', 'tutor'}},
     '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},

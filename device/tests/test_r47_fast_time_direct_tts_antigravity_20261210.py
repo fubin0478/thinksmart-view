@@ -380,8 +380,9 @@ class TestFastTimeDirectResponder(unittest.TestCase):
                 self.assertIsNone(self.fast_time.classify(text, now=FIXED_UTC8))
 
     def test_03_beijing_time_utc8_guard(self):
-        self.assertIsNone(self.fast_time.classify("北京时间几点了", now=FIXED_UTC0))
-        self.assertIsNone(self.fast_time.classify("报一下现在的北京时间", now=FIXED_UTC0))
+        # 2026-12-12 Claude r57：设备不在东八区时不再交给大模型，直接换算成北京时间回答
+        self.assertEqual(self.fast_time.classify("北京时间几点了", now=FIXED_UTC0), "time_beijing")
+        self.assertEqual(self.fast_time.classify("报一下现在的北京时间", now=FIXED_UTC0), "time_beijing")
         self.assertEqual(self.fast_time.classify("现在几点了", now=FIXED_UTC0), "time")
         self.assertEqual(self.fast_time.classify("北京时间几点了", now=FIXED_UTC8), "time")
         self.assertEqual(self.fast_time.classify("报一下现在的北京时间", now=FIXED_UTC8), "time")

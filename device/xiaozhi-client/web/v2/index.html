@@ -228,21 +228,26 @@
       <section class="sec" data-sec="weather">
         <div id="wxStateMsg" class="loading">正在读取…</div>
         <div id="weatherBody" hidden>
-          <div class="grp">主页天气<small>支持输入拼音或城市名搜索全国县区市</small></div>
+          <div class="grp">主页天气<small>支持输入中英文或拼音搜索全球城市（如 多伦多 / Toronto / 北京）</small></div>
           <div class="box">
             <div class="rw">
               <div class="lb"><b>当前主页城市</b><span>主页卡片与默认语音查询显示这里</span></div>
               <span class="val"><b id="wxMainCur">—</b></span>
             </div>
+            <div class="rw" id="wxTzHint" hidden>
+              <div class="lb"><b>主页城市在另一个时区</b><span id="wxTzHintSub"></span></div>
+              <button type="button" class="bt" data-c="tz-from-city" id="wxTzHintBtn">去换时区</button>
+            </div>
             <div class="rw col">
               <div class="city-search">
-                <input id="wxMainInp" type="text" maxlength="20" placeholder="输入拼音或城市名找城市（如 beijing / linhe / 北京）" enterkeyhint="search" data-kb-enter="搜索" autocomplete="off" spellcheck="false">
+                <input id="wxMainInp" type="text" maxlength="40" placeholder="输入中英文或拼音找城市（如 Toronto / 多伦多 / 北京）" enterkeyhint="search" data-kb-enter="搜索" autocomplete="off" spellcheck="false">
                 <button type="button" class="bt" id="wxMainClear" hidden>清空</button>
                 <button type="button" class="bt solid" id="wxMainBtn">搜索</button>
               </div>
               <div class="city-results" id="wxMainRes"></div>
             </div>
           </div>
+          <p class="note" id="wxSourceHint" hidden></p>
           <div class="grp">常看的城市<small>天气详情页顶部切换，最多 8 个</small></div>
           <div class="box">
             <div class="rw col">
@@ -251,7 +256,7 @@
             </div>
             <div class="rw col">
               <div class="city-search">
-                <input id="wxExtraInp" type="text" maxlength="20" placeholder="输入拼音或城市名搜索添加常看城市…" enterkeyhint="search" data-kb-enter="搜索" autocomplete="off" spellcheck="false">
+                <input id="wxExtraInp" type="text" maxlength="40" placeholder="输入中英文或拼音搜索添加常看城市（如 Toronto）…" enterkeyhint="search" data-kb-enter="搜索" autocomplete="off" spellcheck="false">
                 <button type="button" class="bt" id="wxExtraClear" hidden>清空</button>
                 <button type="button" class="bt solid" id="wxExtraBtn">搜索</button>
               </div>
@@ -270,6 +275,21 @@
       <section class="sec" data-sec="sys">
         <div class="grp">这台设备</div>
         <div class="facts" id="facts"></div>
+        <div class="grp">时间与地区<small>切换后闹钟、夏令时和屏幕时钟自动跟着变，点两下确认</small></div>
+        <div class="box" id="tzCard">
+          <div class="rw">
+            <div class="lb"><b id="tzCur">—</b><span id="tzSub">正在读取当前系统时区…</span></div>
+            <span class="val"><b id="tzOffset">—</b></span>
+          </div>
+          <div class="rw col">
+            <div class="city-search">
+              <input id="tzSearchInp" type="text" maxlength="40" placeholder="搜城市、国家或时差（如 多伦多 / Toronto / 东八区 / UTC-5）" enterkeyhint="search" data-kb-enter="搜索" autocomplete="off" spellcheck="false">
+              <button type="button" class="bt" id="tzSearchClear" hidden>清空</button>
+              <button type="button" class="bt solid" id="tzSearchBtn">搜索</button>
+            </div>
+            <div class="city-results" id="tzResults"></div>
+          </div>
+        </div>
         <div class="grp">软件</div>
         <div class="box">
           <div class="upd" id="upd">

@@ -2155,6 +2155,7 @@
     try { return typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []; } catch (e) { return []; }
   })();
   const WC_LOCAL_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
+  const wcLocalTz = () => stTool.wcServerLocalTz || WC_LOCAL_TZ || 'Asia/Shanghai';
   const wcFmtCache = new Map();
   const wcDstCache = new Map();
   const _WC_NO_DST_ZONES = new Set(['Africa/Casablanca', 'Africa/El_Aaiun']);
@@ -2273,7 +2274,7 @@
   // 本地卡片写的是时区的代表城市，不一定是家里：按主页天气里今天的日出日落整体平移，前后一天也跟着移
   function wcSky(tz, dayNum, offMin) {
     const s = wcSkyAt(tz, dayNum, offMin), home = typeof sunTimes === 'undefined' ? null : sunTimes;
-    if (tz !== WC_LOCAL_TZ || !s.real || !home || !(home.set > home.rise)) return s;
+    if (tz !== wcLocalTz() || !s.real || !home || !(home.set > home.rise)) return s;
     const t = wcSkyAt(tz, wcDayNum(new Date()), offMin), half = (home.set - home.rise) / 2;
     const dn = home.rise + half - t.noon, dh = half - t.half;
     if (Math.abs(dn) > 180 || Math.abs(dh) > 120) return s;
@@ -2339,7 +2340,7 @@
     const rel = relMap[String(dDiff)] || '', md = `${p.mo}月${p.d}日 ${WC_WEEK[p.wdIdx]}`;
     const dateStr = rel ? `${rel} · ${md}` : md;
     const diffMin = p.offsetMin - localOffMin;
-    const isLocal = tz === WC_LOCAL_TZ;
+    const isLocal = tz === wcLocalTz();
     const diffStr = isLocal
       ? '本地时间'
       : (diffMin === 0 ? '与本地同区' : (diffMin > 0 ? `快 ${wcFmtHours(diffMin)}` : `慢 ${wcFmtHours(diffMin)}`));
@@ -2411,7 +2412,7 @@
   function wcScrubText() {
     if (!stTool.wcAt) return ['现在', '拖动滑块，换算别的时间'];
     const at = new Date(stTool.wcAt), mins = Math.round((stTool.wcAt - Math.floor(Date.now() / 60000) * 60000) / 60000);
-    const x = wcCompute(at, WC_LOCAL_TZ || 'Asia/Shanghai', stTool.wcHour12, wcDayNum(new Date()), -at.getTimezoneOffset(), false);
+    const x = wcCompute(at, wcLocalTz(), stTool.wcHour12, wcDayNum(new Date()), -at.getTimezoneOffset(), false);
     const when = x ? `本地${x.rel} ${x.ampm ? `${x.ampm} ` : ''}${x.hm}` : '换算中';
     return [when, mins ? `比现在${mins > 0 ? '晚' : '早'} ${wcFmtHours(mins)}` : '就是现在'];
   }
@@ -2425,6 +2426,7 @@
           if (seq0 === wcSaveSeq && j && Array.isArray(j.cities)) {
             stTool.wcCities = j.cities.slice();
             stTool.wcHour12 = !!j.hour12;
+            if (j.local_tz) stTool.wcServerLocalTz = j.local_tz;
             stTool.wcLoaded = true;
           }
           wcLoading = null;
@@ -2446,6 +2448,7 @@
         for (const tz of [...wcWxTried]) if (!keep.has(tz)) wcWxTried.delete(tz);
         stTool.wcCities = r.cities.slice();
         stTool.wcHour12 = !!r.hour12;
+        if (r.local_tz) stTool.wcServerLocalTz = r.local_tz;
         if (!stTool.wcCities.length) stTool.wcManage = false;
         stTool.wcLoaded = true;
       }
@@ -2760,7 +2763,7 @@
         <button type="button" class="wc-act-b" data-wcmv="${q}" data-wcdir="1" aria-label="往后移一位"${i === total - 1 ? ' disabled' : ''}>→</button>
         <button type="button" class="wc-act-b del" data-wcdel="${q}">删除</button>
       </div>` : '';
-    return `<article class="wc-card${tz === WC_LOCAL_TZ ? ' is-local' : ''}" data-wctz="${q}">
+    return `<article class="wc-card${tz === wcLocalTz() ? ' is-local' : ''}" data-wctz="${q}">
       <div class="wc-name${meta.zh.length > 8 ? ' long' : ''}"><b class="wc-city">${esc(meta.zh)}</b><span class="wc-country">${esc(meta.country)}</span></div>
       <span class="wc-diff"></span>
       <div class="wc-time num"><b class="wc-hm"></b><span class="wc-ampm"></span></div>
@@ -2797,8 +2800,9 @@
         </section>`;
 
   function wcMapHtml() {
+    const ltz = wcLocalTz();
     const pins = stTool.wcCities.filter(tz => wcCityMeta(tz).ll).map(tz =>
-      `<div class="wc-pin${tz === WC_LOCAL_TZ ? ' is-local' : ''}" data-wcpin="${esc(tz)}"><b>${esc(wcCityMeta(tz).zh.split(' / ')[0])}</b><span class="num">${stTool.wcHour12 ? '下午 00:00' : '00:00'}</span></div>`).join('');
+      `<div class="wc-pin${tz === ltz ? ' is-local' : ''}" data-wcpin="${esc(tz)}"><b>${esc(wcCityMeta(tz).zh.split(' / ')[0])}</b><span class="num">${stTool.wcHour12 ? '下午 00:00' : '00:00'}</span></div>`).join('');
     const n = stTool.wcCities.length;
     return `
         <section class="tl-card wc-map-card${n > 8 ? ' many' : ''}" aria-label="昼夜地图">

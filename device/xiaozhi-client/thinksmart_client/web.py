@@ -1,6 +1,7 @@
 """The page the kiosk shows (127.0.0.1 only): static files, an event stream and button actions."""
 import asyncio
 import contextlib
+import datetime
 import gzip
 import hashlib
 import json
@@ -747,6 +748,20 @@ def make_app(client: Client, display_ctl=None):
         client.clear_missed()
         return web.json_response({'ok': True})
 
+    async def alarm_refresh(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机服务操作'}, status=403)
+        changed = False
+        if alarms._tz_mod is not None:
+            alarms._tz_mod.invalidate_cache()
+            alarms._tz_mod.get_local_tz()
+        if getattr(client, 'alarms', None) is not None and callable(getattr(client.alarms, 'recompute_for_timezone', None)):
+            changed = bool(client.alarms.recompute_for_timezone(force=True))
+        _alarms_memo['key'] = None
+        if callable(getattr(client, 'publish_alarms', None)):
+            client.publish_alarms()
+        return web.json_response({'ok': True, 'changed': changed}, headers={'Cache-Control': 'no-store'})
+
     _alarms_memo = {'key': None, 'etag': '', 'raw': b''}
 
     async def alarms_list(request):
@@ -771,7 +786,8 @@ def make_app(client: Client, display_ctl=None):
             al_obj = client.alarms
             al_obj._sync_external()
             now_s = time.time()
-            day_ord = int((now_s + 28800) // 86400)
+            tz_cur = alarms._local_tz()
+            day_ord = (getattr(tz_cur, 'key', str(tz_cur)), datetime.datetime.fromtimestamp(now_s, tz_cur).date().toordinal())
             item_key = tuple(
                 (i['id'], i.get('at'), i.get('snooze'), i.get('label'), i.get('kind'),
                  max(0, round(t - now_s)) if t - now_s < 301 else round(t - now_s) // 60)
@@ -1113,6 +1129,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/alarms/snooze', alarm_snooze)
     app.router.add_post('/api/alarms/stop', alarm_stop)
     app.router.add_post('/api/alarms/missed/clear', alarm_missed_clear)
+    app.router.add_post('/api/alarms/refresh', alarm_refresh)
     app.router.add_post('/api/history/clear', clear_history)
     app.router.add_post('/api/bluetooth', bluetooth)
     app.router.add_get('/api/airplay', airplay_get)

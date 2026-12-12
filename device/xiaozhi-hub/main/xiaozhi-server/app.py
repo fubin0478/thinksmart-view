@@ -110,6 +110,12 @@ async def wait_for_exit() -> None:
 
 async def main():
     _init_native_hub_runtime()
+    try:   # 2026-12-12 Claude：设置里换了时区，提示词里的「现在」、聊天记录的时刻跟着变，不用重启网关
+        from core.agent import fast_time as _ft
+        if _ft._tz_mod is not None:
+            _ft._tz_mod.follow_system_timezone()
+    except Exception:
+        pass
     if os.environ.get("SKIP_DOCTOR") != "1":
         check_ffmpeg_installed()
     config = await load_config()

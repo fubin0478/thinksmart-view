@@ -10,17 +10,25 @@ import copy
 import hashlib
 import json
 import os
+import pathlib
 import re
 import secrets
 import shutil
+import sys
 import time
 from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
 
-from . import __version__, assistant, plugins as _plugins
+from . import __version__, assistant, net_ctl, plugins as _plugins
 from .app import local_ip
+
+for _tz_dir in ('/usr/local/bin', str(pathlib.Path(__file__).resolve().parents[2] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+
+import thinksmart_tz
 
 try:
     from thinksmart_http import etag_matches as _etag_matches
@@ -248,7 +256,17 @@ def register(app, client, origin_ok):
 
     async def read_home():
         st, data = await ask(HOME + '/api/home/config', timeout=2.5)
-        return {'home': {k: data.get(k) for k in ('city', 'extra_cities')} if st == 200 and data else None}
+        if st == 200 and data:
+            return {
+                'home': {
+                    'city': data.get('city'),
+                    'extra_cities': data.get('extra_cities'),
+                    'city_ids': data.get('city_ids') if isinstance(data.get('city_ids'), dict) else {},
+                    'qweather_configured': bool(data.get('qweather_configured')),
+                    'city_tz_hint': data.get('city_tz_hint') if isinstance(data.get('city_tz_hint'), dict) else None,
+                }
+            }
+        return {'home': None}
 
     async def read_study():
         if not _plugins.is_plugin_enabled('study'):
@@ -260,7 +278,15 @@ def register(app, client, origin_ok):
 
     async def read_system():
         facts = device_facts()
-        return {'system': {**facts, **client.health(), 'mic': client.keys.mic_on, 'state': client.state}}
+        return {
+            'system': {
+                **facts,
+                **client.health(),
+                'mic': client.keys.mic_on,
+                'state': client.state,
+                'timezone': thinksmart_tz.format_tz_info(),
+            }
+        }
 
     readers = {'assistant': read_assistant, 'music': read_music, 'home': read_home, 'study': read_study, 'system': read_system}
 
@@ -372,6 +398,28 @@ def register(app, client, origin_ok):
 
     async def set_system(values):
         act = values.get('action')
+        if act == 'set_timezone':
+            tz = str(values.get('timezone') or '').strip()
+            if not thinksmart_tz.is_valid_timezone(tz):
+                raise Failed('无效的时区名称', 400)
+            if client.state != 'idle' or client.ring:
+                raise Failed('正在对话或响铃，等结束了再切换时区', 409)
+            loop = asyncio.get_running_loop()
+            res = await loop.run_in_executor(None, net_ctl.set_timezone_sync, tz)
+            if not isinstance(res, dict) or not res.get('ok'):
+                raise Failed(str((res or {}).get('error') or '设置系统时区失败'), 502)
+            thinksmart_tz.invalidate_cache()   # 刚换完：别让 1 秒的缓存答出旧时区，闹钟按新时区重算
+            thinksmart_tz.get_local_tz()
+            if getattr(client, 'alarms', None) is not None and callable(getattr(client.alarms, 'recompute_for_timezone', None)):
+                client.alarms.recompute_for_timezone(force=True)
+            if callable(getattr(client, 'publish_alarms', None)):
+                client.publish_alarms()
+            label = str(res.get('label') or tz)
+            if not res.get('changed'):
+                return f'当前已经是「{label}」({tz})'
+            if res.get('deferred_reload'):
+                return f'已切换时区为「{label}」({tz})，闹钟已同步；通话或投屏结束后屏幕时钟将自动刷新'
+            return f'已切换时区为「{label}」({tz})，屏幕即将自动刷新以同步时钟与日历'
         if client.state != 'idle' or client.ring:
             raise Failed('正在对话或响铃，等结束了再操作', 409)
         if act == 'restart_hub':
@@ -446,14 +494,32 @@ def register(app, client, origin_ok):
                                  headers={'Cache-Control': 'no-store'})
 
     async def cities_search(request):
-        q = (request.query.get('q') or '').strip()[:30]
+        q = (request.query.get('q') or '').strip()[:40]
         if not q:
             return web.json_response({'ok': True, 'items': []}, headers={'Cache-Control': 'no-store'})
         st, data = await ask(HOME + '/api/home/cities/search?' + urlencode({'q': q}), timeout=7.0)
         if st == 200 and isinstance(data, dict) and data.get('ok'):
-            return web.json_response({'ok': True, 'items': data.get('items') or []}, headers={'Cache-Control': 'no-store'})
+            return web.json_response({
+                'ok': True,
+                'items': data.get('items') or [],
+                'source': data.get('source') or ('qweather' if data.get('qweather_configured') else 'builtin'),
+                'reason': data.get('reason') or '',
+                'qweather_configured': bool(data.get('qweather_configured')),
+            }, headers={'Cache-Control': 'no-store'})
         return web.json_response({'ok': False, 'items': [], 'error': '天气城市搜索暂时没有响应'}, status=502 if st == 0 else 400,
                                  headers={'Cache-Control': 'no-store'})
+
+    async def timezones_search(request):
+        q = (request.query.get('q') or '').strip()[:64]
+        try:
+            lim = max(1, min(40, int(request.query.get('limit') or 24)))
+        except ValueError:
+            lim = 24
+        return web.json_response({
+            'ok': True,
+            'current': thinksmart_tz.format_tz_info(),
+            'items': thinksmart_tz.search_timezones(q, limit=lim),
+        }, headers={'Cache-Control': 'no-store'})
 
     async def music_subsonic(request):
         if not origin_ok(request):
@@ -588,6 +654,7 @@ def register(app, client, origin_ok):
     app.router.add_get('/api/settings', get)
     app.router.add_post('/api/settings', post)
     app.router.add_get('/api/settings/cities', cities_search)
+    app.router.add_get('/api/settings/timezones', timezones_search)
     app.router.add_post('/api/settings/music/subsonic', music_subsonic)
     app.router.add_post('/api/settings/wake/preview', wake_preview)
     app.router.add_post('/api/settings/wake/custom', wake_custom)

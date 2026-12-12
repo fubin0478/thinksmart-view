@@ -729,10 +729,10 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 (()=>{'use strict';
 const $=id=>document.getElementById(id), cards=new Map(), hist=new Map(), srvLatCache=new Map(), latInFlight=new Set(), latFailAt=new Map();
 const monoNow=()=>performance.now();
-const RESET_FMT=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'});
-const DATE_FMT=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
-const HM_FMT=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
-const MDHM_FMT=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+const RESET_FMT=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit'});
+const DATE_FMT=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});
+const HM_FMT=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+const MDHM_FMT=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 const serversEl=$('servers'),upHdr=$('upload'),downHdr=$('download'),connEl=$('connection'),connTxt=connEl.querySelector('span'),carrierBtn=$('carrierBtn'),pinBtn=$('pinBtn'),pinTxt=$('pinTxt');
 const CARRIER_RANK={'联通':0,'电信':1,'移动':2};
 const USD_CNY=7.25, AUTO_HOME_MS=300000;

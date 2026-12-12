@@ -29,6 +29,17 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
 
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'bin')):
+    if _tz_dir not in sys.path:
+        sys.path.insert(0, _tz_dir)   # 最后插入的在最前：先用和自己放在一起的 thinksmart_tz.py
+
+import thinksmart_tz
+
+TIMEDATECTL_BIN = '/usr/bin/timedatectl'
+SYSTEMCTL_BIN = '/usr/bin/systemctl'
+INTERCOM_CALL_FLAG = Path('/run/user/1000/intercom-call-active')
+UXPLAY_MIRROR_FLAG = Path('/run/user/1000/uxplay-mirroring-active')
+
 DEFAULT_NO_PROXY = (
     '127.0.0.1',
     'localhost',
@@ -1106,6 +1117,82 @@ def cmd_apply_active(_payload: dict) -> dict:
         return _wifi_changed(exc)
 
 
+KIOSK_TZ_RELOAD_UNIT = 'thinksmart-tz-kiosk-reload'
+
+
+def _start_kiosk_reload() -> bool:
+    """Restart the kiosk once, now or after the call / AirPlay mirroring ends, from its own transient unit
+    (not a child of whoever called us: a restart of that service must not cancel it)."""
+    flags = f'[ -e {shlex.quote(str(INTERCOM_CALL_FLAG))} ] || [ -e {shlex.quote(str(UXPLAY_MIRROR_FLAG))} ]'
+    script = (f'sleep 1; n=0; while {flags}; do n=$((n+1)); [ "$n" -ge 4320 ] && break; sleep 5; done; '
+              f'[ "$n" -gt 0 ] && sleep 3; exec {SYSTEMCTL_BIN} restart thinksmart-kiosk.service')
+    with contextlib.suppress(Exception):
+        subprocess.run([SYSTEMCTL_BIN, 'stop', f'{KIOSK_TZ_RELOAD_UNIT}.service'],
+                       capture_output=True, timeout=8, env={**os.environ, 'LC_ALL': 'C'})
+    try:
+        r = subprocess.run(
+            ['/usr/bin/systemd-run', '--quiet', '--collect', f'--unit={KIOSK_TZ_RELOAD_UNIT}',
+             '--description=ThinkSmart: reload the screen after a time zone change', '/bin/sh', '-c', script],
+            capture_output=True, text=True, timeout=10, env={**os.environ, 'LC_ALL': 'C'},
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def cmd_get_timezone(_payload: dict) -> dict:
+    return {'ok': True, **thinksmart_tz.format_tz_info()}
+
+
+def cmd_set_timezone(payload: dict) -> dict:
+    raw_tz = payload.get('timezone')
+    tz = str(raw_tz or '').strip()
+    if not thinksmart_tz.is_valid_timezone(tz):
+        return {'ok': False, 'error': '无效的时区名称'}
+    real_tz = thinksmart_tz.canonical_timezone(tz)   # 旧名（Asia/Calcutta）按正式名存
+    if real_tz != tz and thinksmart_tz.is_valid_timezone(real_tz):
+        tz = real_tz
+    skip_restart = bool(payload.get('skip_restart'))
+    prev_tz = thinksmart_tz.read_system_timezone_name(fresh=True)
+    changed = (tz != prev_tz)
+    if changed and not _no_systemctl():
+        res = subprocess.run(
+            [TIMEDATECTL_BIN, 'set-timezone', tz],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env={**os.environ, 'LC_ALL': 'C'},
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or f'exit {res.returncode}').strip()[:120]
+            return {'ok': False, 'error': f'设置系统时区失败: {detail}'}
+
+    kiosk_reloading = False
+    deferred_reload = False
+    if changed and not skip_restart:
+        # 2026-12-12 Claude：屏幕里的网页（WebKit）只在启动时读时区，所以要重开一次屏幕。通话或投屏时先不重开：
+        # 以前只回了个 deferred_reload，没有谁真去等，屏幕时钟就一直停在旧时区；现在交给一个独立的
+        # systemd 临时任务，等通话、投屏都结束再重开（最多等 6 小时，之后照常重开）。
+        busy = INTERCOM_CALL_FLAG.exists() or UXPLAY_MIRROR_FLAG.exists()
+        if not _no_systemctl():
+            started = _start_kiosk_reload()
+            deferred_reload = busy and started
+            kiosk_reloading = (not busy) and started
+        else:
+            deferred_reload = busy
+
+    thinksmart_tz.invalidate_cache()
+    info = thinksmart_tz.format_tz_info(tz)
+    return {
+        'ok': True,
+        'changed': changed,
+        'previous': prev_tz,
+        'kiosk_reloading': kiosk_reloading,
+        'deferred_reload': deferred_reload,
+        **info,
+    }
+
+
 _DISPATCH = {
     'status': cmd_status,
     'set-dns': cmd_set_dns,
@@ -1113,6 +1200,8 @@ _DISPATCH = {
     'set-proxy': cmd_set_proxy,
     'test-proxy': cmd_test_proxy,
     'apply-active': cmd_apply_active,
+    'get-timezone': cmd_get_timezone,
+    'set-timezone': cmd_set_timezone,
 }
 
 

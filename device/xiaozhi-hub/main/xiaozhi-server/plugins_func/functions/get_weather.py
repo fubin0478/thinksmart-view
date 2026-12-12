@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from config.logger import setup_logging
@@ -390,10 +391,15 @@ def _format_home_weather_report(data: dict) -> str:
     air = data.get("air") or {}
     daily = data.get("daily") if isinstance(data.get("daily"), list) else []
     hourly = data.get("hourly") if isinstance(data.get("hourly"), list) else []
+    city_tz = None   # 2026-12-12 Claude：外地城市按它自己的时区说「现在」「今天」（多伦多晚上 7 点时，北京已经是明天早上）
+    with contextlib.suppress(Exception):
+        tz_name = str(data.get("tz") or "").strip()
+        if tz_name:
+            city_tz = ZoneInfo(tz_name)
     try:
-        now_dt = datetime.fromtimestamp(float(data["updated"])) if data.get("updated") else datetime.now()
+        now_dt = datetime.fromtimestamp(float(data["updated"]), tz=city_tz) if data.get("updated") else datetime.now(city_tz)
     except (TypeError, ValueError, OSError):
-        now_dt = datetime.now()
+        now_dt = datetime.now(city_tz)
 
     lines = [f"地点：{city}（主页同源实况）"]
     cond = str(now_w.get("text") or "未知").strip()
@@ -447,7 +453,7 @@ def _format_home_weather_report(data: dict) -> str:
             span = wet[0][0] if len(wet) == 1 else f"{wet[0][0]}到{wet[-1][0]}"
             lines.append(f"接下来 12 小时：{span}可能{what}" + (f"，降水概率最高 {top_pop}%" if top_pop > 0 else ""))
 
-    today = date.today()
+    today = now_dt.date() if city_tz is not None else date.today()
     for d in daily[:FORECAST_DAYS]:
         if not isinstance(d, dict) or not d.get("date"):
             continue

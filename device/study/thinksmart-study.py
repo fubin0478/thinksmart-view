@@ -65,6 +65,13 @@ try:
     from thinksmart_display import send_preview as _send_display_preview
 except Exception:
     _send_display_preview = None
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+try:
+    import thinksmart_tz as _tz_mod
+except Exception:
+    _tz_mod = None
 
 STATE = Path(os.environ.get('STATE_DIRECTORY', '/var/lib/thinksmart-study'))
 _ORIG_CLIENT_SESSION = aiohttp.ClientSession
@@ -130,7 +137,14 @@ def _trim_idle_heap() -> bool:
     except Exception:
         return False
 
-LOCAL_TZ = ZoneInfo('Asia/Taipei')
+_INIT_LOCAL_TZ = _tz_mod.get_local_tz() if _tz_mod is not None else ZoneInfo('Asia/Shanghai')
+LOCAL_TZ = _INIT_LOCAL_TZ
+
+
+def _local_tz():
+    if LOCAL_TZ is not _INIT_LOCAL_TZ:
+        return LOCAL_TZ
+    return _tz_mod.get_local_tz() if _tz_mod is not None else LOCAL_TZ
 ACTIVITIES = {'studying', 'reading', 'phone', 'playing', 'daydreaming', 'sleeping', 'absent', 'other'}
 POSTURES = {'good', 'slouch', 'lying', 'tilted', 'unknown'}
 
@@ -428,7 +442,7 @@ def unseal(secret, direction, env, max_age=300):
 
 
 def local_now(timestamp=None):
-    return dt.datetime.fromtimestamp(time.time() if timestamp is None else timestamp, LOCAL_TZ)
+    return dt.datetime.fromtimestamp(time.time() if timestamp is None else timestamp, _local_tz())
 
 
 def parse_result(text):
@@ -2627,7 +2641,7 @@ def app_for(c):
         return {'enabled': cfg['enabled'], 'since': cfg['enabled_at'] or None, 'auto_off_at': _effective_auto_off(cfg),
                 'auto_off_hours': cfg.get('auto_off_hours'), 'interval': cfg['interval'],
                 'burst': [n, gap], 'last': c.last_today(today), 'focus': c.focus_public(), 'now': int(now),
-                'today': today}
+                'today': today, 'tz': getattr(_local_tz(), 'key', None) or 'Asia/Shanghai'}
 
     with contextlib.suppress(OSError):
         for _w_name in (PARENT_PAGE, PARENT_PAGE.parent / 'favicon.svg', PARENT_PAGE.parent / 'apple-touch-icon.png'):
@@ -2890,6 +2904,8 @@ def app_for(c):
 
 
 if __name__ == '__main__':
+    if _tz_mod is not None:   # 2026-12-12 Claude：换了时区，夜里安静时段（time.localtime）跟着变
+        _tz_mod.follow_system_timezone()
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format='%(levelname)s study: %(message)s')
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)

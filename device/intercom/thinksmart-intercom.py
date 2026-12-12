@@ -37,6 +37,10 @@ try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
     _ts_plugins = None
+try:
+    import thinksmart_tz as _ts_tz
+except Exception:
+    _ts_tz = None
 
 
 def _plugin_enabled(pid: str) -> bool:
@@ -808,6 +812,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-time.on { background: rgba(255,181,71,.18); border-color: rgba(255,181,71,.5); color: #ffd28a; }
   .msg-when { display: none; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: #ffd28a; flex-wrap: wrap; }
   .msg-when.on { display: flex; }
+  .msg-when small { flex-basis: 100%; font-size: 13px; opacity: .85; }
   .msg-when select, .msg-when input { height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; padding: 0 8px; }
   .msg-item .who { font-weight: 700; margin-right: 6px; color: #b9cbff; }
   .msg-item.from-screen .who { color: #7bf5ca; }
@@ -1293,7 +1298,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     <button type="button" class="msg-time" id="msgTimeBtn" onclick="toggleMsgWhen()" aria-label="定时提醒" title="定时提醒"><svg class="i"><use href="#i-alarm"/></svg></button>
     <button class="msg-send" id="msgSend" onclick="sendMsg()">发送</button>
   </div>
-  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option></select><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option></select></div>
+  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option></select><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option></select><small id="msgTzHint" hidden></small></div>
   <div class="vrec-bar" id="vrecBar">
     <span class="vrec-dot"></span>
     <span id="vrecTime">正在录音 0:00 / 1:00</span>
@@ -2276,6 +2281,7 @@ function toggleMsgWhen() {
   const on = !$('msgWhen').classList.contains('on');
   $('msgWhen').classList.toggle('on', on); $('msgTimeBtn').classList.toggle('on', on);
   $('msgSend').textContent = on ? '定时' : '发送';
+  if (on) syncMsgTzHint();
 }
 function msgRepeatPick() {
   const v = $('msgRepeat').value || '';
@@ -2285,6 +2291,47 @@ function msgRepeatPick() {
 function syncMsgRepeat() {
   $('msgDay').style.display = msgRepeatPick() ? 'none' : '';   // a repeating one starts on the next day that fits
 }
+// 2026-12-12 Claude: reminder times are the device's clock (its time zone comes with the messages), not
+// Beijing time and not the phone's own clock: the phone may be elsewhere, and the device may have moved.
+let devTz = { name: '', offset: 480 }, devFmtName = null, devFmtObj = null;
+function devFmt() {
+  if (devFmtName !== devTz.name) {
+    devFmtName = devTz.name; devFmtObj = null;
+    if (devTz.name) {
+      try { devFmtObj = new Intl.DateTimeFormat('en-US', { timeZone: devTz.name, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); } catch (e) { devFmtObj = null; }
+    }
+  }
+  return devFmtObj;
+}
+function devParts(ms) {   // the device's clock at ms: {y, mo (0-11), d, h, mi}
+  const f = devFmt();
+  if (f) {
+    try {
+      const p = {};
+      f.formatToParts(new Date(ms)).forEach(x => { p[x.type] = x.value; });
+      const r = { y: +p.year, mo: +p.month - 1, d: +p.day, h: (+p.hour) % 24, mi: +p.minute };
+      if ([r.y, r.mo, r.d, r.h, r.mi].every(Number.isFinite)) return r;
+    } catch (e) {}
+  }
+  const t = new Date(ms + devTz.offset * 60000);
+  return { y: t.getUTCFullYear(), mo: t.getUTCMonth(), d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes() };
+}
+function devWallMs(y, mo, d, h, mi) {   // that date and clock time on the device -> epoch ms (twice round: summer time)
+  const want = Date.UTC(y, mo, d, h, mi);
+  let ms = want - devTz.offset * 60000;
+  for (let i = 0; i < 2; i++) {
+    const p = devParts(ms);
+    ms += want - Date.UTC(p.y, p.mo, p.d, p.h, p.mi);
+  }
+  return ms;
+}
+function syncMsgTzHint() {   // the phone is in another time zone: say whose clock the time is
+  const el = $('msgTzHint');
+  if (!el) return;
+  const other = devTz.offset !== -new Date().getTimezoneOffset();
+  if (other) { const n = devParts(Date.now()); el.textContent = `按屏幕那边的时间（那边现在 ${msgPad(n.h)}:${msgPad(n.mi)}）`; }
+  el.hidden = !other;
+}
 function msgDue() {
   if (!$('msgWhen').classList.contains('on')) return null;
   const t = ($('msgClock').value || '').split(':');
@@ -2292,10 +2339,10 @@ function msgDue() {
   const hh = Number(t[0]), mm = Number(t[1]);
   if (!Number.isFinite(hh) || !Number.isFinite(mm)) return NaN;
   const rp = msgRepeatPick();
-  const tpNow = new Date(Date.now() + 8 * 3600000);
+  const n = devParts(Date.now());
   const dayOff = rp ? 0 : Number($('msgDay').value || 0);
-  let targetMs = Date.UTC(tpNow.getUTCFullYear(), tpNow.getUTCMonth(), tpNow.getUTCDate() + dayOff, hh, mm, 0, 0) - 8 * 3600000;
-  if (rp && targetMs < Date.now() + 60000) targetMs += 86400000;
+  let targetMs = devWallMs(n.y, n.mo, n.d + dayOff, hh, mm);
+  if (rp && targetMs < Date.now() + 60000) targetMs = devWallMs(n.y, n.mo, n.d + 1, hh, mm);
   return Math.floor(targetMs / 1000);
 }
 const MSG_RECALL_SEC = 120;
@@ -2389,10 +2436,10 @@ function ackPhoneMsg(id) {
 }
 function msgPad(n) { return String(n).padStart(2, '0'); }
 function msgTime(ts) {
-  const d = new Date(ts * 1000 + 8 * 3600000), now = new Date(Date.now() + 8 * 3600000);
-  const hm = msgPad(d.getUTCHours()) + ':' + msgPad(d.getUTCMinutes());
-  const sameDay = d.getUTCFullYear() === now.getUTCFullYear() && d.getUTCMonth() === now.getUTCMonth() && d.getUTCDate() === now.getUTCDate();
-  return sameDay ? '今天 ' + hm : (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + hm;
+  const d = devParts(ts * 1000), now = devParts(Date.now());
+  const hm = msgPad(d.h) + ':' + msgPad(d.mi);
+  const sameDay = d.y === now.y && d.mo === now.mo && d.d === now.d;
+  return sameDay ? '今天 ' + hm : (d.mo + 1) + '/' + d.d + ' ' + hm;
 }
 function msgEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function maybeAckVisibleReplies() {
@@ -2415,7 +2462,7 @@ window.addEventListener('resize', () => {
 });
 function renderMsgs(list, force = false) {
   msgListCache = Array.isArray(list) ? list : [];
-  const tzDayKey = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const dn = devParts(Date.now()), tzDayKey = `${dn.y}-${dn.mo}-${dn.d}|${devTz.name}|${devTz.offset}`;
   const sig = tzDayKey + '|' + playingMsgId + '|' + msgManage + '|' + JSON.stringify(msgListCache.map(m => [m.id, m.read_at, m.kind, m.source, m.who, m.transcript, m.due, m.fired, m.no_speech, m.repeat, m.days]));
   if (!force && sig === msgSig) {
     maybeAckVisibleReplies();
@@ -2665,6 +2712,10 @@ async function loadMsgs() {
     if (seq !== msgReqSeq) return;
     const et = r.headers.get('ETag');
     if (et) msgEtag = et;
+    if (j && j.tz && Number.isFinite(j.tz.offset) && j.tz.offset >= -720 && j.tz.offset <= 840) {
+      devTz = { name: typeof j.tz.name === 'string' ? j.tz.name : '', offset: j.tz.offset };
+      syncMsgTzHint();
+    }
     if (j && Array.isArray(j.family) && j.family.length) { const fam = j.family.filter(x => typeof x === 'string'); if (fam.join() !== msgFamily.join()) { msgFamily = fam; renderWho(false); } }
     if (j) fillQuick(j.quick);
     if (j && Array.isArray(j.messages)) renderMsgs(j.messages);
@@ -2690,6 +2741,7 @@ async function sendMsg() {
   if (due !== null) payload.due = due;
   const rp = due !== null ? msgRepeatPick() : null;
   if (rp) Object.assign(payload, rp);
+  if (due !== null) { payload.clock = ($('msgClock').value || '').slice(0, 5); payload.day = rp ? 0 : Number($('msgDay').value || 0); }
   msgInFlight++; syncMsgBtns();
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
@@ -5250,6 +5302,25 @@ async def keepalive_304(_req, resp):
         resp.headers["Content-Length"] = "0"
 
 
+def _dev_tz_info():
+    """2026-12-12: the device's time zone for the phone page, which showed and set reminder times in Beijing
+    time; reminders come up on the device's clock, and the phone may be somewhere else."""
+    import datetime as _dt
+    name, tz = "", None
+    if _ts_tz is not None:
+        try:
+            tz = _ts_tz.get_local_tz()
+            name = _ts_tz.tz_key(tz) or ""
+        except Exception:
+            tz, name = None, ""
+    try:
+        now_d = _dt.datetime.now(tz) if tz is not None else _dt.datetime.now().astimezone()
+        off = int(now_d.utcoffset().total_seconds() // 60)
+    except Exception:
+        off = 480
+    return {"name": name if isinstance(name, str) and len(name) <= 64 else "", "offset": off}
+
+
 def _pub_msg(m):
     d = {k: m.get(k) for k in ("id", "text", "at", "read_at")}
     if m.get("source") == "screen":
@@ -5303,6 +5374,10 @@ async def handle_messages(request):
                 body["repeat"] = data["repeat"]
             if isinstance(data.get("days"), list) and len(data["days"]) <= 7 and all(type(x) is int for x in data["days"]):
                 body["days"] = data["days"]
+            # 2026-12-12: the picked day and clock time; the home service works the time out on the device's clock
+            if isinstance(data.get("clock"), str) and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", data["clock"]):
+                body["clock"] = data["clock"]
+                body["day"] = data["day"] if (type(data.get("day")) is int and 0 <= data["day"] <= 7) else 0
     sess = _app_item(request, STUDY_SESSION_KEY, "study_session")
     if sess is None:
         raise web.HTTPServiceUnavailable()
@@ -5317,9 +5392,10 @@ async def handle_messages(request):
             _MSG_RELAY_EPOCH += 1
             _MSG_RELAY_CACHE.update(up_etag="", etag="", body=b"")
             cm = sess.post(f"{HOME_API}/api/home/messages", json=body, headers={"X-TS-Internal": "1"})
+        tz_now = _dev_tz_info() if body is None else None
         async with cm as r:
             if body is None and r.status == 304:
-                if my_ep == _MSG_RELAY_EPOCH and _MSG_RELAY_CACHE["etag"]:
+                if my_ep == _MSG_RELAY_EPOCH and _MSG_RELAY_CACHE["etag"] and _MSG_RELAY_CACHE.get("tz") == tz_now:
                     etag, raw_out = _MSG_RELAY_CACHE["etag"], _MSG_RELAY_CACHE["body"]
                     if hdr_l.get("if-none-match") == etag:
                         return web.Response(status=304, headers={"Cache-Control": "no-store", "ETag": etag})
@@ -5351,12 +5427,13 @@ async def handle_messages(request):
                 for k in ("quick", "family"):
                     if isinstance(payload.get(k), list):
                         out[k] = [x for x in payload[k] if isinstance(x, str)][:12]
+                out["tz"] = tz_now   # times on the page are the device's clock
                 if r_status == 200 and decode_ok:
                     raw_out = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     etag = f'"{hashlib.blake2b(raw_out, digest_size=8).hexdigest()}"'
                     up_et = r_up_et
                     if up_et and my_ep == _MSG_RELAY_EPOCH:
-                        _MSG_RELAY_CACHE.update(up_etag=up_et, etag=etag, body=raw_out)
+                        _MSG_RELAY_CACHE.update(up_etag=up_et, etag=etag, body=raw_out, tz=tz_now)
                     if hdr_l.get("if-none-match") == etag:
                         return web.Response(status=304, headers={"Cache-Control": "no-store", "ETag": etag})
                     return web.Response(body=raw_out, status=200, content_type="application/json", charset="utf-8",
@@ -6659,4 +6736,9 @@ async def main():
 
 if __name__ == "__main__":
     os.umask(0o077)
+    try:   # 2026-12-12 Claude：设置里换了时区，按 time.localtime() 算的夜间时段跟着变，不用重启
+        import thinksmart_tz
+        thinksmart_tz.follow_system_timezone()
+    except Exception:
+        pass
     asyncio.run(main())

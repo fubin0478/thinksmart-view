@@ -836,6 +836,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_smb_music.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {'qqmusic'},
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},
+    '/usr/local/bin/thinksmart_tz.py': {'home', 'client', 'hub', 'study', 'monitor', 'admin'},
     '/usr/local/bin/thinksmart_plugins.py': {'home', 'client', 'intercom', 'admin', 'tutor'},
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},

@@ -374,7 +374,13 @@ function setVal(node, parts) {
   node.textContent = parts[0];
   if (parts[1]) { const s = el('small', null, parts[1]); node.appendChild(s); }
 }
-const HM_FMT = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});
+// 2026-12-12 Claude：按设备的时区显示（以前写死东八区；设备换了时区，手机上看到的时刻要和设备一致）
+let HM_TZ = 'Asia/Shanghai';
+let HM_FMT = new Intl.DateTimeFormat('zh-CN',{timeZone:HM_TZ,hour:'2-digit',minute:'2-digit',hour12:false});
+function useTz(tz) {
+  if (!tz || tz === HM_TZ) return;
+  try { HM_FMT = new Intl.DateTimeFormat('zh-CN',{timeZone:tz,hour:'2-digit',minute:'2-digit',hour12:false}); HM_TZ = tz; } catch (e) {}
+}
 function hm(ts) { return HM_FMT.format(new Date(ts*1000)); }
 function addDays(iso, n) {
   const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n);
@@ -538,6 +544,7 @@ $('toggle').addEventListener('click', async () => {
     if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     state = j;
+    useTz(j && j.tz);
     if (j && j.ok === false) {
       toast(j.error || '暂时无法开启，请确认家里 Mac 在线');
       busy = false; renderState(); syncPollTimer();
@@ -889,7 +896,7 @@ async function refresh(first) {
     const fresh = await getJSON('api/parent/state');
     if (version !== switchVersion || busy) return;
     const oldToday = today, dayChanged = today && today !== fresh.today;
-    state = fresh; today = state.today;
+    state = fresh; today = state.today; useTz(state.tz);
     syncPollTimer();
     $('date').disabled = false; $('date').max = today; $('date').min = addDays(today, -29);
     renderState();

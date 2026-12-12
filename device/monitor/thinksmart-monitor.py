@@ -16,11 +16,20 @@ import math
 import os
 import re
 import stat
+import sys
 import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
+
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+try:
+    import thinksmart_tz as _tz_mod
+except Exception:
+    _tz_mod = None
 
 import aiohttp
 from aiohttp import web
@@ -92,7 +101,14 @@ NUMBERS = (
     'uptime', 'load_1', 'load_5', 'load_15',
     'tcp_conn_count', 'udp_conn_count', 'process_count',
 )
-SH_TZ = ZoneInfo('Asia/Shanghai')
+_INIT_SH_TZ = _tz_mod.get_local_tz() if _tz_mod is not None else ZoneInfo('Asia/Shanghai')
+SH_TZ = _INIT_SH_TZ
+
+
+def _local_tz():
+    if SH_TZ is not _INIT_SH_TZ:
+        return SH_TZ
+    return _tz_mod.get_local_tz() if _tz_mod is not None else SH_TZ
 _CPU_CORE_RE = re.compile(r'(\d+)\s*(?:Virtual|Physical)?\s*Core', re.IGNORECASE)
 _CPU_CLEAN_RE = re.compile(
     r'\((?:R|TM|tm)\)|\b(?:CPU|Processor)\b|@\s*[\d.]+\s*GHz|\b\d+\s*(?:Virtual|Physical)?\s*Core\b.*$',
@@ -556,19 +572,20 @@ def normalize_extra_traffic_rules(payload, skip_rule_id=None, valid_sids=None, n
 
 
 def compute_billing_cycle(reset_day: int, now_dt: dt.datetime | None = None) -> tuple[dt.datetime, dt.datetime]:
-    """Compute [start, end) monthly billing window in Asia/Shanghai anchored at 00:00 on reset_day."""
+    """Compute [start, end) monthly billing window in local system timezone anchored at 00:00 on reset_day."""
     rday = max(1, min(31, int(reset_day)))
-    cur = dt.datetime.now(SH_TZ) if now_dt is None else now_dt.astimezone(SH_TZ)
+    tz = _local_tz()
+    cur = dt.datetime.now(tz) if now_dt is None else now_dt.astimezone(tz)
     y, m = cur.year, cur.month
     cand_day = min(rday, calendar.monthrange(y, m)[1])
-    cand = dt.datetime(y, m, cand_day, 0, 0, 0, tzinfo=SH_TZ)
+    cand = dt.datetime(y, m, cand_day, 0, 0, 0, tzinfo=tz)
     if cur >= cand:
         ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
         end_day = min(rday, calendar.monthrange(ny, nm)[1])
-        return cand, dt.datetime(ny, nm, end_day, 0, 0, 0, tzinfo=SH_TZ)
+        return cand, dt.datetime(ny, nm, end_day, 0, 0, 0, tzinfo=tz)
     py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
     start_day = min(rday, calendar.monthrange(py, pm)[1])
-    return dt.datetime(py, pm, start_day, 0, 0, 0, tzinfo=SH_TZ), cand
+    return dt.datetime(py, pm, start_day, 0, 0, 0, tzinfo=tz), cand
 
 
 def _read_small_text(path: Path, limit: int = 8192) -> str | None:
@@ -730,16 +747,17 @@ def _parse_billing_stamp(value) -> float | None:
     if not isinstance(value, str):
         return None
     s = value.strip()
+    tz = _local_tz()
     if len(s) == 10 and s[4:5] == '-' and s[7:8] == '-':
         try:
             d = dt.date.fromisoformat(s)
-            return dt.datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=SH_TZ).timestamp()
+            return dt.datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=tz).timestamp()
         except (ValueError, OverflowError, OSError):
             return None
     try:
         parsed = dt.datetime.fromisoformat(s)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=SH_TZ)
+            parsed = parsed.replace(tzinfo=tz)
         return parsed.timestamp()
     except (ValueError, TypeError, OverflowError, OSError):
         return None
@@ -750,7 +768,7 @@ def _derive_reset_day(start_date_str) -> int | None:
     if not ts or ts <= 0:
         return None
     try:
-        d = dt.datetime.fromtimestamp(ts, tz=SH_TZ).day
+        d = dt.datetime.fromtimestamp(ts, tz=_local_tz()).day
         return d if 1 <= d <= 31 else None
     except (OSError, OverflowError, ValueError):
         return None
@@ -999,8 +1017,9 @@ def _fmt_dur_zh(seconds: float) -> str:
 
 def _fmt_hm_zh(wall_ts: float) -> str:
     try:
-        d_ev = dt.datetime.fromtimestamp(float(wall_ts), tz=SH_TZ)
-        d_now = dt.datetime.fromtimestamp(time.time(), tz=SH_TZ)
+        tz = _local_tz()
+        d_ev = dt.datetime.fromtimestamp(float(wall_ts), tz=tz)
+        d_now = dt.datetime.fromtimestamp(time.time(), tz=tz)
         delta_days = (d_now.date() - d_ev.date()).days
         prefix = '' if delta_days == 0 else ('昨日' if delta_days == 1 else f'{d_ev.month}月{d_ev.day}日')
         return f'{prefix}{d_ev.hour:02d}点{d_ev.minute:02d}分'
@@ -1115,7 +1134,7 @@ def build_voice_summary(snap: dict, query: str = '', focus: str = '') -> str:
         reset_txt = f'每月{int(rday)}日零点' if isinstance(rday, int) and 1 <= rday <= 31 else '每月16日'
         daily_txt = ''
         try:
-            to_dt = dt.datetime.fromisoformat(tr_obj['to'].replace('Z', '+00:00')).astimezone(SH_TZ)
+            to_dt = dt.datetime.fromisoformat(tr_obj['to'].replace('Z', '+00:00')).astimezone(_local_tz())
             if isinstance(rday, int) and 1 <= rday <= 31:
                 reset_txt = f'{to_dt.month}月{to_dt.day}日零点（每月{rday}日）'
             else:
@@ -2106,7 +2125,7 @@ class Monitor:
             }
             sd_ts = _parse_billing_stamp(s.get('start_date'))
             if sd_ts:
-                s_dt, _ = compute_billing_cycle(rday, dt.datetime.fromtimestamp(sd_ts, tz=SH_TZ))
+                s_dt, _ = compute_billing_cycle(rday, dt.datetime.fromtimestamp(sd_ts, tz=_local_tz()))
                 rule['complete_from'] = s_dt.isoformat()
             elif isinstance(ledger, dict):
                 rec = ledger.get(str(sid))
@@ -2179,7 +2198,7 @@ class Monitor:
         local_rules = self._effective_local_rules()
         if not isinstance(local_rules, dict) or not local_rules:
             return
-        now_dt = dt.datetime.fromtimestamp(now_wall, tz=SH_TZ)
+        now_dt = dt.datetime.fromtimestamp(now_wall, tz=_local_tz())
         srv_by_id = {s['id']: s for s in self.servers}
         save_now = False
         for raw_sid, rule in local_rules.items():
@@ -2337,7 +2356,7 @@ class Monitor:
             return {}
         quota_sid = self.traffic_config.get('server_id', 3)
         known_ids = self._known_id_set()
-        now_dt = dt.datetime.fromtimestamp(now_s, tz=SH_TZ)
+        now_dt = dt.datetime.fromtimestamp(now_s, tz=_local_tz())
         out = {}
         for raw_sid, rule in local_rules.items():
             if not isinstance(rule, dict):
@@ -2925,7 +2944,7 @@ class Monitor:
         if self._has_offline_server():
             return IDLE_PROBE_OFFLINE_INTERVAL
         try:
-            d = dt.datetime.fromtimestamp(time.time() if now_wall is None else now_wall, tz=SH_TZ)
+            d = dt.datetime.fromtimestamp(time.time() if now_wall is None else now_wall, tz=_local_tz())
             if 0 <= d.hour * 60 + d.minute < 390:
                 return IDLE_PROBE_NIGHT_INTERVAL
         except Exception:

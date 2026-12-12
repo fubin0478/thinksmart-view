@@ -83,10 +83,12 @@ class Workdays:
         self.next_look = 0.0    # monotonic
         self.trouble = ''       # said once
 
-    def __call__(self, date):
+    def __call__(self, date, *, china_schedule=True):
         self._look()
         if date in self.extra_days:
             return self.extra_days[date]
+        if not china_schedule:
+            return date.isoweekday() <= 5
         worked = self.days.get(date)
         return date.isoweekday() <= 5 if worked is None else worked
 

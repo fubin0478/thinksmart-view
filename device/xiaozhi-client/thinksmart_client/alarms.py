@@ -11,6 +11,12 @@ rule. One scheduler (app.py) rings whatever is due first. A one-off entry stays 
 for SNOOZE_WINDOW after it rang, so "再睡 10 分钟" can still find it, then goes; a repeating one gets
 its next time written back.
 
+A time-zone switch keeps clock times (the user's call, 2026-12-12: "国内设置 7 点，换成多伦多就是多伦多
+7 点响"): a repeating entry rings at its clock time on the new clock, and so does a one-off set by
+clock time, which keeps its date and clock time ("wall"); if the switch took the clock past it, it
+rings the next time the clock shows that time. Countdowns ("20 分钟后") and snoozes stay that many
+minutes away.
+
 The device has no clock battery: until the system clock is synchronised nothing is judged due
 (clock_synced). Due longer ago than LATE when first seen means the device was off (or the client
 down): under CATCH_UP it rings once, saying which one was missed; older is only noted as missed.
@@ -26,8 +32,21 @@ import math
 import os
 import pathlib
 import re
+import sys
 import time
 from zoneinfo import ZoneInfo
+
+for _tz_dir in (
+    '/usr/local/bin',
+    str(pathlib.Path(__file__).resolve().parents[2] / 'system' / 'bin'),
+):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)   # 放最后：/usr/local/bin 里那一堆 .py 不该挡在别的模块前面
+
+try:
+    import thinksmart_tz as _tz_mod
+except ImportError:
+    _tz_mod = None
 
 import numpy as np
 
@@ -40,11 +59,40 @@ DIR = pathlib.Path.home() / '.local' / 'share' / 'thinksmart-client' / 'alarms'
 TIMESYNC = pathlib.Path('/run/systemd/timesync/synchronized')   # systemd-timesyncd, removed at every boot
 _DEFAULT_TIMESYNC = TIMESYNC
 _SYNC_MEMO = [0.0, False]
-LOCAL_TZ = ZoneInfo('Asia/Shanghai')
+_INIT_LOCAL_TZ = _tz_mod.get_local_tz() if _tz_mod is not None else ZoneInfo('Asia/Shanghai')
+LOCAL_TZ = _INIT_LOCAL_TZ
+
+
+def _local_tz():
+    if LOCAL_TZ is not _INIT_LOCAL_TZ:
+        return LOCAL_TZ
+    return _tz_mod.get_local_tz() if _tz_mod is not None else LOCAL_TZ
+
+
+def _tz_key(tz=None):
+    tz_obj = _local_tz() if tz is None else tz
+    if _tz_mod is not None:
+        return _tz_mod.tz_key(tz_obj)
+    return getattr(tz_obj, 'key', None) or str(tz_obj)
+
+
+def _is_china_tz(tz=None):
+    tz_obj = _local_tz() if tz is None else tz
+    if _tz_mod is not None:
+        return _tz_mod.is_china_timezone(tz_obj)
+    return _tz_key(tz_obj) in ('Asia/Shanghai', 'Asia/Chongqing', 'Asia/Harbin', 'Asia/Urumqi', 'Asia/Kashgar', 'PRC')
 
 
 def _local_dt(ts):
-    return datetime.datetime.fromtimestamp(ts, tz=LOCAL_TZ)
+    return datetime.datetime.fromtimestamp(ts, tz=_local_tz())
+
+
+def _make_local_dt(day, h, m, tz):
+    cand = datetime.datetime(day.year, day.month, day.day, h, m, fold=0, tzinfo=tz)
+    try:
+        return cand.astimezone(datetime.timezone.utc).astimezone(tz)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return cand
 
 
 def _finite_num(val, name='数值'):
@@ -76,6 +124,7 @@ SNOOZE_WINDOW = 900       # "再睡" finds an entry ringing or rung this recentl
 SNOOZE_MINUTES = 10
 MAX_AHEAD = 366 * 86400   # nothing further ahead than a year
 TIME = re.compile(r'^([01]?\d|2[0-3]):([0-5]\d)$')
+WALL = re.compile(r'^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d)$')   # a one-off's date and clock time
 WEEKDAY = '一二三四五六日'
 
 
@@ -189,12 +238,12 @@ def parse_time(hhmm):
     return int(m.group(1)), int(m.group(2))
 
 
-def _on_day(rule, date):
+def _on_day(rule, date, tz=None):
     kind = rule['type']
     if kind == 'daily':
         return True
     if kind == 'workdays':
-        return workdays.is_workday(date)
+        return workdays.is_workday(date, china_schedule=_is_china_tz(tz))
     if kind == 'weekly':
         return date.isoweekday() in rule['days']
     return False
@@ -205,22 +254,48 @@ def next_time(rule, hhmm, after):
     doesn't have (31st, 29th of February) rings on that month's last day; 工作日 can skip a whole
     holiday (春节 9 days and the weekend beside it)."""
     h, m = parse_time(hhmm)
-    tz = after.tzinfo
+    tz = after.tzinfo or _local_tz()
+    after_ts = after.timestamp()
     if rule['type'] == 'monthly':
         year, month = after.year, after.month
         for _ in range(14):
             day = min(rule['day'], calendar.monthrange(year, month)[1])
-            t = datetime.datetime(year, month, day, h, m, tzinfo=tz)
-            if t > after:
+            t = _make_local_dt(datetime.date(year, month, day), h, m, tz)
+            if t.timestamp() > after_ts:
                 return t
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     else:
         for i in range(32):
             date = after.date() + datetime.timedelta(days=i)
-            t = datetime.datetime.combine(date, datetime.time(h, m), tzinfo=tz)
-            if t > after and _on_day(rule, date):
+            t = _make_local_dt(date, h, m, tz)
+            if t.timestamp() > after_ts and _on_day(rule, date, tz=tz):
                 return t
     raise ValueError('算不出下一次的时间')
+
+
+def wall_of(at, hhmm):
+    """The "wall" of a one-off set by clock time: its date on the device's clock and the clock time asked for."""
+    h, m = parse_time(hhmm)
+    return f'{_local_dt(at).date().isoformat()}T{h:02d}:{m:02d}'
+
+
+def wall_at(wall, now, tz=None):
+    """When a one-off set by clock time rings on the device's clock as it is now: its date and clock
+    time there; if that has gone by already (a time-zone switch took the clock past it), the next time
+    the clock shows that time. None if `wall` is not one."""
+    m = WALL.match(str(wall or ''))
+    if not m:
+        return None
+    tz = _local_tz() if tz is None else tz
+    try:
+        day = datetime.date.fromisoformat(m.group(1))
+        h, mi = parse_time(m.group(2))
+        t = _make_local_dt(day, h, mi, tz).timestamp()
+        if t <= now:
+            t = next_time({'type': 'daily'}, m.group(2), datetime.datetime.fromtimestamp(now, tz=tz)).timestamp()
+    except (ValueError, OverflowError):
+        return None
+    return t
 
 
 def plan(now, hours=None, minutes=None, seconds=None, time=None, date=None, days_from_today=None, repeat=None):
@@ -260,11 +335,13 @@ def plan(now, hours=None, minutes=None, seconds=None, time=None, date=None, days
             except (TypeError, ValueError, OverflowError):
                 raise ValueError('最多只能设一年以内的') from None
         else:
+            tz = _local_tz()
             day = now_dt.date()
-            if datetime.datetime.combine(day, datetime.time(h, m), tzinfo=LOCAL_TZ) <= now_dt:
+            if _make_local_dt(day, h, m, tz).timestamp() <= now:
                 day += datetime.timedelta(days=1)   # "7 点叫我" said after 7: tomorrow's
         try:
-            at = datetime.datetime.combine(day, datetime.time(h, m), tzinfo=LOCAL_TZ).timestamp()
+            tz = _local_tz()
+            at = _make_local_dt(day, h, m, tz).timestamp()
         except (ValueError, OverflowError):
             raise ValueError('最多只能设一年以内的') from None
         if at <= now:
@@ -285,7 +362,7 @@ def describe_repeat(rule):
     if kind == 'daily':
         return '每天'
     if kind == 'workdays':
-        return '工作日（放假不响，调休上班照响）'
+        return '工作日（放假不响，调休上班照响）' if _is_china_tz() else '工作日（周一至周五）'
     if kind == 'weekly':
         return '每周' + '、'.join(WEEKDAY[d - 1] for d in rule['days'])
     return f"每月 {rule['day']} 号" + ('（没有这一天的月份在最后一天）' if rule['day'] > 28 else '')
@@ -330,7 +407,10 @@ class Alarms:
         self._file_sig = None
         self._unreadable = False
         self._rev = 0
+        self._tz_name = _tz_key(_local_tz())
+        self._loaded_tz = None
         self.load()
+        self.recompute_for_timezone(self.clock())
 
     def _stat_sig(self):
         try:
@@ -345,6 +425,42 @@ class Alarms:
         sig = self._stat_sig()
         if sig != self._file_sig and sig != 'err':
             self.load()
+        self.recompute_for_timezone(self.clock())
+
+    def recompute_for_timezone(self, now=None, *, force=False):
+        cur_tz = _tz_key(_local_tz())
+        saved_tz = getattr(self, '_loaded_tz', None)
+        if not force and cur_tz == getattr(self, '_tz_name', cur_tz) and (not saved_tz or saved_tz == cur_tz):
+            return False
+        now = self.clock() if now is None else now
+        now_dt = _local_dt(now)
+        now_ts = now_dt.timestamp()
+        changed = False
+        for item in self.items:
+            if item.get('repeat') and item.get('time') and item.get('at') is not None:
+                after_ts = max(now_ts, float(item.get('rang') or 0.0))
+                try:
+                    new_at = next_time(item['repeat'], item['time'], _local_dt(after_ts)).timestamp()
+                except ValueError:
+                    continue
+                if new_at != item['at']:
+                    item['at'] = new_at
+                    changed = True
+            elif not item.get('repeat') and item.get('wall') and item.get('at') is not None and item['at'] > now_ts:
+                # a one-off set by clock time: the same date and clock time on the new clock (one already
+                # due is left to take_due, which rings it late or notes it as missed)
+                new_at = wall_at(item['wall'], now_ts)
+                if new_at is not None and new_at != item['at']:
+                    item['at'] = new_at
+                    changed = True
+        self._tz_name = cur_tz
+        self._loaded_tz = cur_tz
+        if changed:
+            self.save()
+            log.info('alarms recomputed for timezone %s', cur_tz)
+        elif saved_tz and saved_tz != cur_tz and self.path.exists():
+            self.save()
+        return changed
 
     @staticmethod
     def _clean_loaded_item(i):
@@ -362,6 +478,14 @@ class Alarms:
                 tm = None
         except ValueError:
             return None
+        wall = i.get('wall')
+        if rep or not isinstance(wall, str) or not WALL.match(wall):
+            wall = None
+        else:
+            try:
+                datetime.date.fromisoformat(wall[:10])
+            except ValueError:
+                wall = None
         rang_raw = i.get('rang')
         rang = float(rang_raw) if (rang_raw is not None and _valid_ts(rang_raw)) else None
         cr_raw = i.get('created')
@@ -373,6 +497,7 @@ class Alarms:
             'say': str(i.get('say') or '').strip()[:200],
             'repeat': rep,
             'time': tm,
+            'wall': wall,
             'at': float(i['at']) if i.get('at') is not None else None,
             'snooze': float(i['snooze']) if i.get('snooze') is not None else None,
             'rang': rang,
@@ -422,6 +547,7 @@ class Alarms:
             self.next_id = max([int(raw_nid or 1), 1] + [i['id'] + 1 for i in self.items])
             self._unreadable = False
             self._file_sig = self._stat_sig()
+            self._loaded_tz = str(data.get('timezone') or '').strip() or None
             self._rev = getattr(self, '_rev', 0) + 1
         except FileNotFoundError:
             self.items = []
@@ -429,6 +555,7 @@ class Alarms:
             self.next_id = 1
             self._unreadable = False
             self._file_sig = None
+            self._loaded_tz = None
             self._rev = getattr(self, '_rev', 0) + 1
         except (ValueError, TypeError, AttributeError, UnicodeDecodeError, OverflowError):
             # can't happen with write_atomic, unless the storage itself broke: keep it for a look
@@ -451,7 +578,10 @@ class Alarms:
     def save(self):
         if getattr(self, '_unreadable', False) and self._stat_sig() == 'err':
             return
-        data = {'version': 1, 'next_id': self.next_id, 'items': self.items, 'missed': self.missed}
+        cur_tz = _tz_key(_local_tz())
+        self._tz_name = cur_tz
+        self._loaded_tz = cur_tz
+        data = {'version': 1, 'timezone': cur_tz, 'next_id': self.next_id, 'items': self.items, 'missed': self.missed}
         write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode('utf-8'))
         self._unreadable = False
         self._file_sig = self._stat_sig()
@@ -479,8 +609,9 @@ class Alarms:
             return [{'kind': 'alarm', 'label': i['label'], 'at': due(i)}
                     for i in active if i['kind'] == 'alarm']
         day = now.date() + datetime.timedelta(days=day_offset)
-        start = datetime.datetime.combine(day, datetime.time.min, tzinfo=LOCAL_TZ)
-        after = start - datetime.timedelta(microseconds=1)
+        tz = _local_tz()
+        start = _make_local_dt(day, 0, 0, tz)
+        after = _local_dt(start.timestamp() - 0.001)
         start_ts, now_ts = start.timestamp(), now.timestamp()
         upcoming = []
         for item in active:
@@ -504,9 +635,11 @@ class Alarms:
         now = self.clock()
         repeat = normalize_repeat(repeat)
         at = plan(now, repeat=repeat, **when)
+        req_time = f'{parse_time(when["time"])[0]:02d}:{parse_time(when["time"])[1]:02d}' if (repeat and when.get('time') is not None) else None
         item = {'id': self.next_id, 'kind': kind, 'label': str(label or '').strip()[:60],
                 'say': str(say or '').strip()[:200], 'repeat': repeat,
-                'time': _local_dt(at).strftime('%H:%M') if repeat else None,
+                'time': (req_time or _local_dt(at).strftime('%H:%M')) if repeat else None,
+                'wall': wall_of(at, when['time']) if (not repeat and when.get('time') is not None) else None,
                 'at': at, 'snooze': None, 'rang': None, 'created': now, 'clip': None}
         self.next_id += 1
         self.items.append(item)

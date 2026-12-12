@@ -362,14 +362,18 @@ def wifi_forget_sync(msg: dict) -> dict:
 
 
 _NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
-_ALLOWED_NET_CTL_ACTIONS = ('status', 'set-dns', 'test-dns', 'set-proxy', 'test-proxy', 'apply-active')
+_ALLOWED_NET_CTL_ACTIONS = (
+    'status', 'set-dns', 'test-dns', 'set-proxy', 'test-proxy', 'apply-active',
+    'get-timezone', 'set-timezone',
+)
 
 
 def _call_net_ctl(action: str, payload: dict | None = None, timeout: float = 22.0) -> dict:
     if action not in _ALLOWED_NET_CTL_ACTIONS:
-        return {'ok': False, 'error': '未知网络操作'}
+        return {'ok': False, 'error': '未知系统控制操作'}
     script = os.environ.get('TS_NET_CTL_BIN', _NET_CTL_SCRIPT)
-    cmd = [script, action] if os.geteuid() == 0 else ['sudo', '-n', script, action]
+    direct = os.geteuid() == 0 or os.environ.get('TS_NET_CTL_DIRECT') == '1'
+    cmd = [script, action] if direct else ['sudo', '-n', script, action]
     raw_in = json.dumps(payload or {}, ensure_ascii=False)
     try:
         r = subprocess.run(cmd, input=raw_in, capture_output=True, text=True, timeout=timeout)
@@ -411,6 +415,14 @@ def wifi_test_proxy_sync(msg: dict) -> dict:
 
 def wifi_apply_active_proxy_sync() -> dict:
     return _call_net_ctl('apply-active', {}, timeout=10.0)
+
+
+def get_timezone_sync() -> dict:
+    return _call_net_ctl('get-timezone', {}, timeout=10.0)
+
+
+def set_timezone_sync(timezone: str, skip_restart: bool = False) -> dict:
+    return _call_net_ctl('set-timezone', {'timezone': str(timezone or '').strip(), 'skip_restart': bool(skip_restart)}, timeout=15.0)
 
 
 # ---- AirPlay (ubuntu user systemd unit: thinksmart-airplay.service) ----

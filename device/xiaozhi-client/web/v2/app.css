@@ -429,6 +429,8 @@ html.ts-portrait .city-results { grid-template-columns: repeat(2, 1fr); }
 .city-hit b { font-size: 18px; line-height: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .city-hit small { font-size: 15px; line-height: 20px; font-weight: 400; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .city-hit.on small { color: var(--sel-ink); }
+.city-hit.armed { background: var(--bad-soft); color: var(--bad-ink); box-shadow: inset 0 0 0 2px var(--bad); }
+.city-hit.armed small { color: var(--bad-ink); }
 .city-tags { display: flex; flex-wrap: wrap; gap: 10px; }
 .city-tag { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 10px 0 16px; border-radius: 15px; background: var(--sel-soft); color: var(--sel-ink); box-shadow: inset 0 0 0 2px var(--sel); font-size: 18px; font-weight: 700; transition: transform .12s; }
 .city-tag:active { transform: scale(.96); }

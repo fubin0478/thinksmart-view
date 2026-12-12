@@ -1,9 +1,26 @@
 from datetime import datetime
 import json
+import os
+from pathlib import Path
+import sys
 import time
 import urllib.request
 import cnlunar
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
+
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[5] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+try:
+    import thinksmart_tz as _tz_mod
+except Exception:
+    _tz_mod = None
+
+
+def _local_naive_now() -> datetime:
+    if _tz_mod is not None:
+        return _tz_mod.local_now().replace(tzinfo=None)
+    return datetime.now()
 
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _ORIG_NO_PROXY_OPEN = _NO_PROXY_OPENER.open
@@ -122,9 +139,9 @@ def get_lunar(date=None, query=None):
                     None,
                 )
         else:
-            now = datetime.now()
+            now = _local_naive_now()
     else:
-        now = datetime.now()
+        now = _local_naive_now()
 
     current_date = now.strftime("%Y-%m-%d")
 

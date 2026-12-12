@@ -83,6 +83,10 @@ try:
     import thinksmart_wakeword as _ts_wk
 except Exception:
     _ts_wk = None
+try:
+    import thinksmart_tz as _ts_tz
+except Exception:
+    _ts_tz = None
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s admin: %(message)s')
 log = logging.getLogger('admin')
@@ -4851,7 +4855,7 @@ class Admin:
             home_city = str(home_cfg.get('city') or clean_text_val(gw.get('default_location')) or clean_text_val(gw.get('location')) or DEFAULT_HOME_CITY).strip()
             ex_cities = home_cfg.get('extra_cities')
             if isinstance(ex_cities, list):
-                extra_cities = [str(x).strip() for x in ex_cities[:8] if isinstance(x, str) and 0 < len(x.strip()) <= 20]
+                extra_cities = [str(x).strip() for x in ex_cities[:8] if isinstance(x, str) and 0 < len(x.strip()) <= 40]
             else:
                 extra_cities = list(DEFAULT_EXTRA_CITIES)
 
@@ -5026,6 +5030,10 @@ class Admin:
                 'intercom_listeners': 0,
                 'voice_state': 'idle',
                 'desk_timer': None,
+                'timezone': _ts_tz.format_tz_info() if _ts_tz is not None else {
+                    'timezone': 'Asia/Shanghai', 'label': '北京 / 上海', 'country': '中国',
+                    'offset': 'UTC+08:00', 'dst': False, 'china_holiday': True, 'local_time': '',
+                },
                 'sys_stats': _read_sys_stats(),
                 'update': update_out,
                 'hub_version': {'current': {}, 'check': None, 'update': None, 'checks': [], 'active_sessions': 0},
@@ -6757,15 +6765,15 @@ class Admin:
         if qw_key and not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', qw_key):
             raise ApiError('和风天气 API Key 格式不对（8~128 位字母数字）')
         city = str(qw.get('city') or DEFAULT_HOME_CITY).strip()
-        if not (1 <= len(city) <= 20):
-            raise ApiError('主城市名请在 1~20 个字以内')
+        if not (1 <= len(city) <= 40):
+            raise ApiError('主城市名请在 1~40 个字符以内')
         raw_ex = qw.get('extra_cities')
         has_extra = isinstance(raw_ex, list)
         extra_cities = []
         if has_extra:
             for x in raw_ex[:8]:
                 xs = str(x).strip()
-                if 0 < len(xs) <= 20 and xs != city and xs not in extra_cities:
+                if 0 < len(xs) <= 40 and xs != city and xs not in extra_cities:
                     extra_cities.append(xs)
 
         ws_enabled = bool(ws.get('enabled', True))
@@ -6864,13 +6872,29 @@ class Admin:
                     hcfg = read_json(HOME_STATE / 'config.json', {})
                     if not isinstance(hcfg, dict):
                         hcfg = {}
+                    prev_city = str(hcfg.get('city') or '').strip()
+                    prev_extras = [str(x).strip() for x in (hcfg.get('extra_cities') or []) if isinstance(x, str) and x.strip()]
                     hcfg['city'] = city
                     if has_extra:
                         hcfg['extra_cities'] = extra_cities
                     elif isinstance(hcfg.get('extra_cities'), list):
-                        hcfg['extra_cities'] = [str(x).strip() for x in hcfg['extra_cities'][:8] if isinstance(x, str) and 0 < len(x.strip()) <= 20 and x.strip() != city]
+                        hcfg['extra_cities'] = [str(x).strip() for x in hcfg['extra_cities'][:8] if isinstance(x, str) and 0 < len(x.strip()) <= 40 and x.strip() != city]
                     else:
                         hcfg['extra_cities'] = [x for x in DEFAULT_EXTRA_CITIES if x != city]
+                    old_ids = hcfg.get('city_ids') if isinstance(hcfg.get('city_ids'), dict) else {}
+                    if old_ids:
+                        kept_names = {city, *hcfg['extra_cities']}
+                        prev_names = {prev_city, *prev_extras}
+                        cleaned_ids = {
+                            k: v for k, v in old_ids.items()
+                            if k in kept_names and (k in prev_names or k != city)
+                        }
+                        if city != prev_city:
+                            cleaned_ids.pop(city, None)
+                        if cleaned_ids:
+                            hcfg['city_ids'] = cleaned_ids
+                        else:
+                            hcfg.pop('city_ids', None)
                     write_private_json(HOME_STATE / 'config.json', hcfg)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
@@ -7421,9 +7445,59 @@ class Admin:
         log.info('settings/extra updated: nezha_host=%s', _hostname(nz_host) if nz_host else 'default')
         return jok(note='探针设置已保存（2 秒内自动热生效）', **(await self._full_settings()))
 
+    async def get_timezones(self, request):
+        q = (request.query.get('q') or '').strip()[:64]
+        if _ts_tz is None:
+            cur = {'timezone': 'Asia/Shanghai', 'label': '北京 / 上海', 'country': '中国', 'offset': 'UTC+08:00', 'dst': False, 'china_holiday': True, 'local_time': ''}
+            return jok(current=cur, items=[])
+        return jok(current=_ts_tz.format_tz_info(), items=_ts_tz.search_timezones(q, limit=30))
+
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
         action = str(d.get('action') or '').strip()
+        if action == 'set_timezone':
+            tz = str(d.get('timezone') or '').strip()
+            if _ts_tz is None or not _ts_tz.is_valid_timezone(tz):
+                raise ApiError('无效的时区名称')
+            script = os.environ.get('TS_NET_CTL_BIN', '/usr/local/sbin/thinksmart-net-ctl')
+            direct = os.geteuid() == 0 or os.environ.get('TS_NET_CTL_DIRECT') == '1'
+            cmd = [script, 'set-timezone'] if direct else ['sudo', '-n', script, 'set-timezone']
+            raw_in = json.dumps({'timezone': tz}, ensure_ascii=False).encode('utf-8')
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                out_b, err_b = await _communicate_bounded(proc, raw_in, 15.0)
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '系统时区设置助手'), 502)
+            res = None
+            out_txt = (out_b or b'').decode('utf-8', errors='replace').strip()
+            if out_txt:
+                with contextlib.suppress(ValueError):
+                    res = json.loads(out_txt.splitlines()[-1])
+            if not isinstance(res, dict) or not res.get('ok'):
+                err_s = (res.get('error') if isinstance(res, dict) else '') or (err_b or b'').decode('utf-8', errors='replace').strip()
+                raise ApiError(err_s[:140] or '设置系统时区失败', 502)
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    CLIENT_API + '/api/alarms/refresh',
+                    json={},
+                    headers={'Origin': CLIENT_API},
+                    timeout=aiohttp.ClientTimeout(total=3, sock_connect=1.5),
+                ) as ra:
+                    await ra.read()
+            label = str(res.get('label') or tz)
+            if not res.get('changed'):
+                note_tz = f'当前系统时区已经是「{label}」({tz})'
+            elif res.get('deferred_reload'):
+                note_tz = f'已切换系统时区为「{label}」({tz})，闹钟已重算；通话或投屏结束后大屏将自动刷新'
+            else:
+                note_tz = f'已切换系统时区为「{label}」({tz})，大屏时钟、日历与闹钟已同步'
+            log.info('settings/device set_timezone: tz=%s changed=%s', tz, res.get('changed'))
+            return jok(note=note_tz, timezone=res, **(await self._full_settings()))
         if action == 'clear_history':
             mem_only = bool(d.get('memory_only', False))
             cleared = False
@@ -8130,7 +8204,7 @@ class Admin:
                     raise ApiError('修改和风天气 API Host 后请重新填写 API Key')
             if not key and not jwt_tok:
                 raise ApiError('请填写和风天气 API Key')
-            city = str(d.get('city') or clean_text_val(gw.get('default_location')) or DEFAULT_HOME_CITY).strip()[:20]
+            city = str(d.get('city') or clean_text_val(gw.get('default_location')) or DEFAULT_HOME_CITY).strip()[:40]
             base_u = f'{QWEATHER_PROTO}://{host}'
             await _verify_outbound_url(base_u, '和风天气 API Host')
             auth_candidates: list[dict[str, str]] = []
@@ -8195,7 +8269,7 @@ class Admin:
 
         if kind == 'voice_weather':
             gw = (merged.get('plugins') or {}).get('get_weather') or {}
-            city = str(d.get('city') or clean_text_val(gw.get('location') or gw.get('default_location')) or DEFAULT_HOME_CITY).strip()[:20]
+            city = str(d.get('city') or clean_text_val(gw.get('location') or gw.get('default_location')) or DEFAULT_HOME_CITY).strip()[:40]
             if not city:
                 city = DEFAULT_HOME_CITY
             q_cands = [city]
@@ -8351,7 +8425,7 @@ class Admin:
                 ak = str(ws.get('amap_key')).strip()
             if not ak:
                 raise ApiError('请先填写高德地图 Web 服务 Key')
-            city = str(d.get('city') or DEFAULT_HOME_CITY).strip()[:20]
+            city = str(d.get('city') or DEFAULT_HOME_CITY).strip()[:40]
             try:
                 async with self.sess.get(
                     AMAP_TEST_URL,
@@ -10051,6 +10125,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/study', admin.save_settings_study)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)
     r.add_post('/admin/api/settings/failover', admin.save_settings_failover)
+    r.add_get('/admin/api/timezones', admin.get_timezones)
     r.add_post('/admin/api/settings/device', admin.save_settings_device)
     r.add_post('/admin/api/settings/test', admin.test_settings)
     r.add_get('/admin/api/backup/info', admin.backup_info_ep)

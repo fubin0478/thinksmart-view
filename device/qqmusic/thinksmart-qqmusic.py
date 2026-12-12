@@ -416,6 +416,10 @@ try:   # the calendar's holidays (the home page uses the same library): no 温�
     from lunar_python.util import HolidayUtil as _HolidayUtil
 except Exception:   # noqa: BLE001 - without it, only weekends count as days off
     _HolidayUtil = None
+try:   # 2026-12-12 Claude：系统时区（设置里能换），夜里几点、温柔叫醒按它算
+    import thinksmart_tz as _ts_tz
+except Exception:   # noqa: BLE001
+    _ts_tz = None
 SLEEP_DEFAULT_VOLUME = 25
 SLEEP_DEFAULT_MINUTES = 45
 SLEEP_DEFAULT_FADE = 600        # a sleep session fades out over its last 10 minutes
@@ -558,7 +562,9 @@ def _wake_day_info(y, m, d):
         is_work = bool(extra[iso])
         return (not is_work), ('调休上班' if is_work else '节假日休假')
     wd = _dt.date(y, m, d).isoweekday()
-    if _HolidayUtil is not None:
+    # 国务院的放假和调休只在中国大陆的时区算（闹钟、主页日历也是这样）；在海外就是周一到周五
+    china = _ts_tz is None or _ts_tz.is_china_timezone()
+    if _HolidayUtil is not None and china:
         try:
             h = _HolidayUtil.getHoliday(y, m, d)
         except Exception:   # noqa: BLE001
@@ -11372,6 +11378,8 @@ def make_app(ctrl_pool=None) -> web.Application:
 
 async def main():
     os.umask(0o077)
+    if _ts_tz is not None:   # 换了时区，time.localtime() 算的夜间时段、温柔叫醒、登录提醒跟着变（不用重启音乐）
+        _ts_tz.follow_system_timezone()
     loop = asyncio.get_running_loop()
     io_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix='qqm-io')
     ctrl_pool = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix='qqm-ctrl')

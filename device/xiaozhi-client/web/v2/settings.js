@@ -520,10 +520,10 @@
   }
   function thrLabel(t) { $('thrTxt').textContent = thrWord(t) + (t <= .14 ? '，可能会误醒' : ''); $('thrNum').textContent = thrToPct(t); }
 
-  /* ---- 天气：输入搜索找城市（拼音 / 中文均可，不重建输入框以保住焦点与虚拟键盘） ---- */
+  /* ---- 天气：输入搜索找城市（拼音 / 中英文均可，不重建输入框以保住焦点与虚拟键盘） ---- */
   const wxSearch = {
-    main: { q: '', items: [], busy: false, err: '', seq: 0, timer: 0 },
-    extra: { q: '', items: [], busy: false, err: '', seq: 0, timer: 0 },
+    main: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0 },
+    extra: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0 },
   };
   async function runCitySearch(slot, immediate) {
     const st = wxSearch[slot];
@@ -536,6 +536,8 @@
     if (!q) {
       ++st.seq;
       st.items = [];
+      st.source = '';
+      st.reason = '';
       st.busy = false;
       st.err = '';
       paintWeatherResults(slot);
@@ -551,9 +553,19 @@
       st.busy = false;
       if (j && j.ok) {
         st.items = Array.isArray(j.items) ? j.items : [];
-        st.err = st.items.length ? '' : `没找到与「${q}」匹配的城市，可试试拼音（如 beijing）或区县名`;
+        st.source = j.source || '';
+        st.reason = j.reason || '';
+        if (st.items.length) {
+          st.err = '';
+        } else if (st.source === 'builtin' || j.qweather_configured === false) {
+          st.err = `当前未配置或暂无法连接和风天气，仅可在内置 50 个中国城市中搜索，未找到「${q}」。请在网页管理后台 → 天气与搜索 API 配置和风天气，即可搜索多伦多等海外城市。`;
+        } else {
+          st.err = `没找到与「${q}」匹配的城市，可试试英文名或拼音（如 Toronto / beijing）`;
+        }
       } else {
         st.items = [];
+        st.source = '';
+        st.reason = '';
         st.err = (j && j.error) || '搜索失败，请稍后再试';
       }
       paintWeatherResults(slot);
@@ -567,6 +579,8 @@
     ++st.seq;
     st.q = '';
     st.items = [];
+    st.source = '';
+    st.reason = '';
     st.busy = false;
     st.err = '';
     const inp = $(slot === 'main' ? 'wxMainInp' : 'wxExtraInp');
@@ -580,6 +594,7 @@
     if (!h0) return;
     const city = val('home', 'city', h0.city) || '';
     const ex = val('home', 'extra_cities', h0.extra_cities) || [];
+    const ids = (h0.city_ids && typeof h0.city_ids === 'object') ? h0.city_ids : {};
     const st = wxSearch[slot];
     const resId = slot === 'main' ? 'wxMainRes' : 'wxExtraRes';
     if (st.busy) {
@@ -595,13 +610,18 @@
       return;
     }
     const act = slot === 'main' ? 'pick-main-city' : 'add-extra-city';
-    const html = st.items.map(it => {
+    const noteHtml = st.source === 'builtin'
+      ? '<div class="city-empty" style="grid-column:1 / -1">当前仅在内置中国城市列表中搜索；在网页管理后台 → 天气与搜索 API 配置和风天气后，即可搜索多伦多等全球城市。</div>'
+      : '';
+    const html = noteHtml + st.items.map(it => {
       const name = String(it.name || '');
-      const on = slot === 'main' ? (name === city) : (ex.includes(name) || name === city);
+      const cid = String(it.id || '');
+      const idMatch = !cid || !ids[name] || ids[name] === cid;
+      const on = slot === 'main' ? (name === city && idMatch) : ((ex.includes(name) || name === city) && idMatch);
       const sub = slot === 'main'
-        ? (name === city ? '当前主城市' : (it.sub || '点击设为主页天气'))
-        : (name === city ? '已是主页城市' : ex.includes(name) ? '已在常看列表' : (it.sub ? '＋ ' + it.sub : '＋ 点击添加'));
-      return `<button type="button" class="city-hit${on ? ' on' : ''}" data-c="${act}" data-v="${esc(name)}"><b>${esc(name)}</b><small>${esc(sub)}</small></button>`;
+        ? (on ? '当前主城市' : (it.sub || '点击设为主页天气'))
+        : (name === city && idMatch ? '已是主页城市' : on ? '已在常看列表' : (it.sub ? '＋ ' + it.sub : '＋ 点击添加'));
+      return `<button type="button" class="city-hit${on ? ' on' : ''}" data-c="${act}" data-v="${esc(name)}" data-id="${esc(cid)}"><b>${esc(name)}</b><small>${esc(sub)}</small></button>`;
     }).join('');
     put(resId, html);
   }
@@ -636,6 +656,24 @@
         }).join('')
       : '<span class="city-empty">还没有常看城市，在下方输入搜索即可添加</span>';
     put('wxExtraTags', tagsHtml);
+    const tzh = (h0.city_tz_hint && typeof h0.city_tz_hint === 'object' && h0.city_tz_hint.timezone) ? h0.city_tz_hint : null;
+    const tzRow = $('wxTzHint');
+    if (tzRow) {
+      tzRow.hidden = !tzh;
+      if (tzh) {
+        const sub = `${tzh.label || tzh.timezone} ${tzh.offset || ''}，本机 ${tzh.device || ''} ${tzh.device_offset || ''}。设备搬到那边了，可以把系统时区也换过去`;
+        if ($('wxTzHintSub').textContent !== sub) $('wxTzHintSub').textContent = sub;
+        $('wxTzHintBtn').dataset.v = tzh.timezone;
+      }
+    }
+    const hintEl = $('wxSourceHint');
+    if (hintEl) {
+      const noQw = h0.qweather_configured === false;
+      hintEl.hidden = !noQw;
+      hintEl.textContent = noQw
+        ? '当前未配置和风天气 API，仅支持搜索内置 50 个中国城市；如需搜索多伦多等海外城市并获取实况与预报，请先在网页管理后台 → 天气与搜索 API 中填写和风天气。'
+        : '';
+    }
     paintWeatherResults('main');
     paintWeatherResults('extra');
   }
@@ -1014,6 +1052,106 @@
       + f('地址', s.ip || '没有联网') + f('开机', up)
       + f('存储', diskText, '', diskBar)
       + f('内存 · 温度', `${s.mem ? '空闲 ' + gb(s.mem.available) : '—'}${s.temp != null ? ` · ${s.temp}°` : ''}`));
+    paintTz();
+  }
+
+  /* ---- 时间与地区（系统时区选择与实时同步） ---- */
+  const tzSearch = { q: '', items: [], current: null, busy: false, saving: false, err: '', seq: 0, timer: 0, loadedAt: 0 };
+  let tzArmed = null;   // 换时区要点两下：第一下只是选中（误触一下就重开屏幕、闹钟全挪，太容易了）
+  function paintTz() {
+    const info = (D.system && D.system.timezone) || tzSearch.current;
+    if ($('tzCur')) {
+      $('tzCur').textContent = info ? `${info.label || info.timezone}（${info.timezone}）` : '—';
+    }
+    if ($('tzSub')) {
+      $('tzSub').textContent = info
+        ? `当前本地时间 ${info.local_time || '—'}${info.dst ? ' · 夏令时生效中' : ''}${info.china_holiday === false ? ' · 工作日闹钟按周一至周五' : ''}`
+        : '正在读取当前系统时区…';
+    }
+    if ($('tzOffset')) {
+      $('tzOffset').textContent = info ? (info.offset || '—') : '—';
+    }
+    const resEl = $('tzResults');
+    if (!resEl) return;
+    if (tzSearch.busy && !tzSearch.items.length) {
+      put('tzResults', '<div class="city-empty">正在检索时区列表…</div>');
+      return;
+    }
+    if (tzSearch.err) {
+      put('tzResults', `<div class="city-empty">${esc(tzSearch.err)}</div>`);
+      return;
+    }
+    if (!tzSearch.items.length) {
+      put('tzResults', '');
+      return;
+    }
+    const curTz = (info && info.timezone) || '';
+    const armedTz = tzArmed && Date.now() < tzArmed.until ? tzArmed.tz : '';
+    const html = tzSearch.items.map(it => {
+      const tzId = String(it.timezone || '');
+      const on = tzId === curTz;
+      const armed = !on && tzId === armedTz;
+      const title = it.name && it.name !== tzId ? `${it.name}` : tzId;
+      const sub = on ? `当前使用 · ${it.offset || tzId}` : (armed ? `再点一下换成这个时区 · ${it.offset || ''}` : (it.sub || tzId));
+      return `<button type="button" class="city-hit${on ? ' on' : ''}${armed ? ' armed' : ''}" data-c="pick-tz" data-v="${esc(tzId)}"${tzSearch.saving ? ' disabled' : ''}><b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
+    }).join('');
+    put('tzResults', html);
+  }
+  async function loadTimezones(force, immediate) {
+    const inp = $('tzSearchInp'), clr = $('tzSearchClear');
+    const q = (inp ? inp.value : '').trim();
+    tzSearch.q = q;
+    if (clr) clr.hidden = !inp || !inp.value.length;
+    clearTimeout(tzSearch.timer);
+    if (!force && !q && tzSearch.items.length && Date.now() - tzSearch.loadedAt < 30000) {
+      paintTz();
+      return;
+    }
+    const exec = async () => {
+      const mySeq = ++tzSearch.seq;
+      tzSearch.busy = true;
+      tzSearch.err = '';
+      paintTz();
+      const j = await api('/api/settings/timezones?q=' + encodeURIComponent(q) + '&limit=' + (q ? 12 : 9));
+      if (mySeq !== tzSearch.seq) return;
+      tzSearch.busy = false;
+      if (j && j.ok) {
+        if (j.current) tzSearch.current = j.current;
+        tzSearch.items = Array.isArray(j.items) ? j.items : [];
+        if (!q) tzSearch.loadedAt = Date.now();
+        tzSearch.err = tzSearch.items.length ? '' : `没找到与「${q}」匹配的时区，可输入英文城市或 IANA 名称（如 Toronto / America/Toronto）`;
+      } else {
+        tzSearch.items = [];
+        tzSearch.err = (j && j.error) || '读取时区列表失败';
+      }
+      paintTz();
+    };
+    if (immediate !== false) exec();
+    else tzSearch.timer = setTimeout(exec, 220);
+  }
+  function clearTzSearch() {
+    clearTimeout(tzSearch.timer);
+    ++tzSearch.seq;
+    tzSearch.q = '';
+    tzSearch.err = '';
+    const inp = $('tzSearchInp'), clr = $('tzSearchClear');
+    if (inp && inp.value) inp.value = '';
+    if (clr) clr.hidden = true;
+    tzSearch.loadedAt = 0;
+    if (cur === 'sys' && $('settings').classList.contains('on')) loadTimezones(true, true);
+    else { tzSearch.items = []; paintTz(); }
+  }
+  {
+    const inp = $('tzSearchInp'), btn = $('tzSearchBtn'), clr = $('tzSearchClear');
+    let composing = false;
+    if (inp) {
+      inp.addEventListener('compositionstart', () => { composing = true; });
+      inp.addEventListener('compositionend', () => { composing = false; loadTimezones(true, false); });
+      inp.addEventListener('input', () => { if (!composing) loadTimezones(true, false); });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !composing) { e.preventDefault(); blurSheetInput(); loadTimezones(true, true); } });
+    }
+    if (btn) btn.addEventListener('click', () => { blurSheetInput(); loadTimezones(true, true); });
+    if (clr) clr.addEventListener('click', () => { clearTzSearch(); if (inp) inp.focus(); });
   }
 
   /* ---- 插件中心（独立设置页签：4 大分类 + 15 项可控制开关） ---- */
@@ -1265,7 +1403,7 @@
     if (cur === 'plugins') loadPlugins(false);
     else {
       for (const p of [].concat(PART[cur] || [])) load(p).then(() => { if (p === 'music') nasCheckLive(); });
-      if (cur === 'sys') loadOta(false); else stopOtaPoll();
+      if (cur === 'sys') { loadOta(false); loadTimezones(false, true); } else stopOtaPoll();
     }
     paint();
   });
@@ -1316,7 +1454,7 @@
       if (cur === 'plugins') loadPlugins(false);
       else {
         for (const p of [].concat(PART[cur] || [])) load(p);
-        if (cur === 'sys') loadOta(false);
+        if (cur === 'sys') { loadOta(false); loadTimezones(false, true); }
       }
       sysTimer = setInterval(() => { if (cur === 'sys' && !document.hidden) load('system', true); }, 10000);
       paint();
@@ -1328,6 +1466,7 @@
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
+      clearTzSearch();
       for (const src of NAS_ORDER) {
         nasDrafts[src].dirty = false;
         nasDrafts[src].password = '';
@@ -1430,13 +1569,18 @@
     } else if (c === 'pick-main-city') {
       const chosen = b.dataset.v;
       if (!chosen) return;
+      const chosenId = (b.dataset.id || '').trim();
       blurSheetInput();
       clearCitySearch('main');
-      change('home', { city: chosen });
+      const patch = { city: chosen };
+      if (chosenId) patch.city_id = chosenId;
+      change('home', patch);
     } else if (c === 'add-extra-city') {
       const chosen = b.dataset.v;
       if (!chosen || !D.home) return;
+      const chosenId = (b.dataset.id || '').trim();
       const mainCity = val('home', 'city', D.home.city) || '';
+      const curIds = (D.home.city_ids && typeof D.home.city_ids === 'object') ? D.home.city_ids : {};
       if (chosen === mainCity) return toast(`「${chosen}」已经是主页天气城市`);
       const ex = (val('home', 'extra_cities', D.home.extra_cities) || []).slice();
       if (ex.includes(chosen)) return toast(`「${chosen}」已在常看城市里`);
@@ -1444,7 +1588,60 @@
       ex.push(chosen);
       blurSheetInput();
       clearCitySearch('extra');
-      change('home', { extra_cities: ex });
+      if (chosenId) {
+        const nextIds = Object.assign({}, curIds, { [chosen]: chosenId });
+        change('home', { extra_cities: ex, extra_city_ids: nextIds });
+      } else {
+        change('home', { extra_cities: ex });
+      }
+    } else if (c === 'tz-from-city') {
+      const want = (b.dataset.v || '').trim();
+      if (!want || typeof window.__tsOpenSettings !== 'function') return;
+      blurSheetInput();
+      const inp = $('tzSearchInp');
+      if (inp) inp.value = want;
+      tzSearch.loadedAt = 0;
+      window.__tsOpenSettings('sys');
+      setTimeout(() => {
+        const card = $('tzCard');
+        if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+      }, 350);
+    } else if (c === 'pick-tz') {
+      const chosenTz = (b.dataset.v || '').trim();
+      if (!chosenTz || tzSearch.saving) return;
+      const curTz = (D.system && D.system.timezone && D.system.timezone.timezone) || (tzSearch.current && tzSearch.current.timezone) || '';
+      if (chosenTz === curTz) return toast(`当前已是该时区（${chosenTz}）`);
+      if (!(tzArmed && tzArmed.tz === chosenTz && Date.now() < tzArmed.until)) {
+        tzArmed = { tz: chosenTz, until: Date.now() + 5000 };
+        paintTz();
+        setTimeout(() => { if (tzArmed && tzArmed.tz === chosenTz && Date.now() >= tzArmed.until) { tzArmed = null; paintTz(); } }, 5100);
+        const hit = tzSearch.items.find(x => x.timezone === chosenTz);
+        return toast(`再点一下「${(hit && hit.name) || chosenTz}」就换过去，屏幕会刷新一次`);
+      }
+      tzArmed = null;
+      blurSheetInput();
+      tzSearch.saving = true;
+      setSaveBadge('busy');
+      paintTz();
+      (async () => {
+        try {
+          const j = await api('/api/settings', { part: 'system', values: { action: 'set_timezone', timezone: chosenTz } }, { timeoutMs: 20000 });
+          if (j && j.ok) {
+            take(j);
+            if (D.system && D.system.timezone) tzSearch.current = D.system.timezone;
+            setSaveBadge('ok');
+            toast(j.note || `已切换时区为 ${chosenTz}`);
+            tzSearch.loadedAt = 0;
+            loadTimezones(true, true);
+          } else {
+            setSaveBadge('');
+            toast((j && j.error) || '切换时区失败', 'error');
+          }
+        } finally {
+          tzSearch.saving = false;
+          paintTz();
+        }
+      })();
     } else if (c === 'rm-extra-city') {
       if (!D.home) return;
       const cityVal = b.dataset.v;

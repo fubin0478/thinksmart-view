@@ -1561,12 +1561,12 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
               </div>
             </div>
             <div class="cfg-grid">
-              <label class="field">首页默认主城市（可精确到区县）
-                <input class="inp" type="text" id="qwCity" maxlength="20" placeholder="北京">
+              <label class="field">首页默认主城市（支持全球城市如 北京 / Toronto）
+                <input class="inp" type="text" id="qwCity" maxlength="40" placeholder="北京 / Toronto">
               </label>
               <div class="field">天气详情页常驻切换城市（最多 8 个）
                 <div style="display:flex;gap:8px">
-                  <input class="inp" type="text" id="qwAddCityInp" maxlength="20" placeholder="输入城市名如 上海" style="min-height:44px">
+                  <input class="inp" type="text" id="qwAddCityInp" maxlength="40" placeholder="输入城市名如 上海 / Toronto" style="min-height:44px">
                   <button class="btn sm" type="button" id="qwAddCityBtn"><svg class="i s"><use href="#i-plus"/></svg>添加</button>
                 </div>
                 <div class="chips" id="qwExtraChips"></div>
@@ -1911,6 +1911,20 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
                   <button class="btn sm" type="button" id="btnOpenBtWindow">开放手机搜索配对</button>
                 </div>
                 <div class="chips" id="devBtDevsBox"></div>
+              </div>
+            </div>
+
+            <div class="cfg-grid" style="margin-top:12px">
+              <div class="field" style="grid-column:1 / -1">系统时区（时间与地区 · 默认跟随 Ubuntu，自动处理夏令时与闹钟）
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 8px">
+                  <span class="pill ok" id="devTzCur"><i></i>读取中</span>
+                  <span class="muted small" id="devTzNote"></span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <input class="inp" type="text" id="devTzFilter" maxlength="40" placeholder="搜城市、国家或时差（如 多伦多 / Toronto / 东八区 / UTC-5）" spellcheck="false" style="flex:1;min-width:170px;min-height:42px">
+                  <select class="sel" id="devTzSel" style="flex:1.4;min-width:210px;min-height:42px"></select>
+                  <button class="btn sm tint" type="button" id="btnApplyTz"><svg class="i s"><use href="#i-check"/></svg>应用时区</button>
+                </div>
               </div>
             </div>
 
@@ -3944,8 +3958,8 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
-  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'qwJwtPubKey', 'devTzFilter', 'devTzSel', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp', 'otaRepoInp', 'otaMirrorInp', 'otaAutoSel', 'otaProxySel']);
+  const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnApplyTz', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen', 'btnClearFoDoubao', 'btnClearFoDeepseek', 'btnGenQwPubKey', 'btnCopyQwPubKey', 'btnSaveQwJwt', 'btnClearQwJwt', 'btnStorageCleanup', 'btnOtaCheck', 'btnOtaApply', 'btnOtaSaveCfg']);
   const onEdit = e => {
     const t = e.target;
     if (t && t.matches && t.matches('input, select, textarea') && !notSetting.has(t.id)) setCfgDirty(cfgGroupOf(t), true);
@@ -5017,6 +5031,7 @@ function renderSettings(j, keep) {
   $('devBtEn').checked = dv.bluetooth !== false;
   }
   const btd = dv.bluetooth_detail || {};
+  renderAdminTz(dv.timezone || null);
   const btDevs = Array.isArray(btd.devices) ? btd.devices : [];
   $('btnOpenBtWindow').textContent = btd.window > 0 ? `可搜索配对中（${btd.window}s）` : '开放手机搜索配对';
   $('devBtDevsBox').innerHTML = btDevs.map(d => {
@@ -5770,6 +5785,104 @@ $('btnSaveDevice').addEventListener('click', e => runBtnSave(e.currentTarget, 'a
   },
   bluetooth: $('devBtEn').checked,
 }));
+
+const adminTzState = { items: [], current: null, loadedAt: 0, timer: 0, seq: 0, userPicked: '' };
+function renderAdminTz(info) {
+  if (info && info.timezone) adminTzState.current = info;
+  const cur = adminTzState.current;
+  const pill = $('devTzCur'), note = $('devTzNote'), sel = $('devTzSel');
+  if (pill) {
+    pill.className = 'pill ' + (cur && cur.timezone ? 'ok' : '');
+    pill.innerHTML = cur && cur.timezone
+      ? `<i></i>${esc((cur.label && cur.label !== cur.timezone ? cur.label + ' · ' : '') + cur.timezone)} (${esc(cur.offset || '')})`
+      : '<i></i>读取中';
+  }
+  if (note) {
+    note.textContent = cur && cur.timezone
+      ? `当前当地时间 ${cur.local_time || '—'}${cur.dst ? ' · 夏令时生效' : ''}${cur.china_holiday === false ? ' · 海外工作日按周一至周五' : ''}`
+      : '';
+  }
+  if (sel) {
+    const curId = (cur && cur.timezone) || '';
+    const list = adminTzState.items.slice();
+    if (curId && !list.some(x => x.timezone === curId)) {
+      list.unshift({
+        timezone: curId,
+        name: (cur && cur.label) || curId,
+        offset: (cur && cur.offset) || '',
+      });
+    }
+    if (!list.length && curId) {
+      list.push({ timezone: curId, name: (cur && cur.label) || curId, offset: (cur && cur.offset) || '' });
+    }
+    const wantVal = (adminTzState.userPicked && list.some(x => x.timezone === adminTzState.userPicked))
+      ? adminTzState.userPicked
+      : (curId || (list[0] && list[0].timezone) || '');
+    const sig = list.map(x => `${x.timezone}|${x.offset || ''}`).join(';');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = list.length
+        ? list.map(it => {
+            const lbl = it.name && it.name !== it.timezone ? `${it.name} (${it.timezone})` : it.timezone;
+            return `<option value="${esc(it.timezone)}">${esc(lbl)}${it.offset ? ' · ' + esc(it.offset) : ''}</option>`;
+          }).join('')
+        : '<option value="">正在读取时区…</option>';
+    }
+    if (wantVal && sel.value !== wantVal) sel.value = wantVal;
+  }
+  if (!adminTzState.loadedAt && cur) loadAdminTimezones('', false);
+}
+async function loadAdminTimezones(q, force) {
+  const query = String(q || '').trim();
+  if (!force && !query && adminTzState.items.length && Date.now() - adminTzState.loadedAt < 30000) {
+    renderAdminTz(null);
+    return;
+  }
+  const mySeq = ++adminTzState.seq;
+  try {
+    const j = await api('api/timezones?q=' + encodeURIComponent(query));
+    if (mySeq !== adminTzState.seq) return;
+    if (j && j.ok) {
+      if (j.current) adminTzState.current = j.current;
+      adminTzState.items = Array.isArray(j.items) ? j.items : [];
+      if (!query) adminTzState.loadedAt = Date.now();
+      adminTzState.userPicked = adminTzState.items.length && query ? adminTzState.items[0].timezone : '';
+      renderAdminTz(null);
+    }
+  } catch (e) { /* keep current list */ }
+}
+$('devTzFilter').addEventListener('input', () => {
+  clearTimeout(adminTzState.timer);
+  const v = $('devTzFilter').value;
+  adminTzState.timer = setTimeout(() => loadAdminTimezones(v, true), 220);
+});
+$('devTzSel').addEventListener('change', () => {
+  adminTzState.userPicked = $('devTzSel').value;
+});
+$('btnApplyTz').addEventListener('click', async e => {
+  const tz = $('devTzSel').value.trim();
+  if (!tz) { toast('请先选择要切换的时区'); return; }
+  const curTz = (adminTzState.current && adminTzState.current.timezone) || '';
+  if (tz === curTz) { toast(`系统时区已经是 ${tz}`); return; }
+  const optTxt = ($('devTzSel').selectedOptions[0] || {}).textContent || tz;
+  if (!confirm(`把系统时区换成「${optTxt}」？\n闹钟按新时区重排，大屏会刷新一次（通话或投屏时等结束再刷新）。`)) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const j = await api('api/settings/device', { method: 'POST', json: { action: 'set_timezone', timezone: tz }, timeout: 20000 });
+    cfgState = j;
+    if (j && j.timezone) adminTzState.current = j.timezone;
+    adminTzState.userPicked = '';
+    adminTzState.loadedAt = 0;
+    renderSettings(j, new Set(cfgDirty));
+    loadAdminTimezones($('devTzFilter').value, true);
+    toast(j.note || `已切换系统时区为 ${tz}`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $('btnSaveExtra').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/extra', {
   nezha_host: $('nzHost').value.trim(),
