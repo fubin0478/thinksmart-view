@@ -805,6 +805,20 @@ def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0, *
         return [], _redact_err_text(exc) or 'NAS 曲库读取失败'
 
 
+def get_cue_range(cfg: object, song_id: str, timeout: float = 6.0, *, source: str | None = None,
+                  album_id: str = '') -> dict | None:
+    """Start/duration of a track inside a whole-image CUE album (fnOS Music only)."""
+    sub = _extract_sub_dict(cfg, source=source)
+    if not is_subsonic_active(sub) or _protocol_of(sub) != 'fnmusic':
+        return None
+    sid = str(song_id or '').strip()
+    aid = str(album_id or '').strip()
+    if not sid or not aid or not _SONG_ID_RE.fullmatch(sid) or not _SONG_ID_RE.fullmatch(aid):
+        return None
+    import thinksmart_fnmusic as fnm
+    return fnm.get_cue_range(sub, sid, aid, timeout=timeout)
+
+
 def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dict]:
     sname = str(pub['name'])
     if pid == 'subsonic:random':

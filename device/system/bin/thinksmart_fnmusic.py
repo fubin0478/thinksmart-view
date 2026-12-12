@@ -17,6 +17,7 @@ import json
 import math
 import random
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -51,6 +52,11 @@ _STAR_LOCK = threading.Lock()
 _STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
 _PL_LOCK = threading.Lock()
 _PL_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_CUE_CACHE_TTL = 1800.0
+_CUE_LOCK = threading.Lock()
+_CUE_ALBUM_CACHE: dict[tuple[str, str], tuple[float, dict[str, dict]]] = {}
+_CUE_IMAGE_DUR_CACHE: dict[tuple[str, str, str, int], tuple[float, float]] = {}
+_CUE_WARMING: set[tuple[str, str]] = set()
 
 
 def clear_caches() -> None:
@@ -63,6 +69,10 @@ def clear_caches() -> None:
         _STAR_CACHE.clear()
     with _PL_LOCK:
         _PL_CACHE.clear()
+    with _CUE_LOCK:
+        _CUE_ALBUM_CACHE.clear()
+        _CUE_IMAGE_DUR_CACHE.clear()
+        _CUE_WARMING.clear()
 
 
 def _login_lock_for(sig: str) -> threading.Lock:
@@ -309,6 +319,7 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
     artist = ' / '.join(str(a.get('name') or '').strip() for a in artists_raw if isinstance(a, dict) and a.get('name')) or '未知歌手'
     album_obj = t.get('album') if isinstance(t.get('album'), dict) else {}
     album = str(album_obj.get('name') or '').strip()
+    album_id = str(album_obj.get('guid') or '').strip()
     cover_id = str(album_obj.get('coverId') or t.get('coverId') or '').strip()
     cover, cover_thumb = _cover_urls(cover_id)
     dur_raw = t.get('duration')
@@ -352,6 +363,8 @@ def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
         'is_live': False,
         'is_subsonic': True,
         'nas_source': 'fnmusic',
+        'album_id': album_id,
+        'is_cue': bool(t.get('isCue')),
         **({'starred': True} if t.get('isFavorite') is True else {}),
     }
 
@@ -519,7 +532,13 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
-            return _track_list(data, name), None
+            tracks = _track_list(data, name)
+            if any(tr.get('is_cue') for tr in tracks):
+                # A CUE album is one whole image; probing its duration now keeps the
+                # first tap on a track from waiting for ffprobe later.
+                with contextlib.suppress(Exception):
+                    threading.Thread(target=_warm_album_cue, args=(dict(sub), aid, timeout), daemon=True, name='fn-cue-warm').start()
+            return tracks, None
         if pid.startswith('pl:'):
             real_id = pid[len('pl:'):]
             if not ss._SONG_ID_RE.fullmatch(real_id):
@@ -667,6 +686,156 @@ def _media_request(sub: dict, path: str, params: dict, token: str, extra: dict |
         'authx': _sign_request('GET', pathname, params, ''),
         **(extra or {}),
     })
+
+
+def _probe_image_duration(sub: dict, album_id: str, song_id: str, audio_path: str, audio_size: int,
+                          token: str, timeout: float = 20.0) -> float:
+    """Whole-file duration of the image behind a CUE album, cached per album/file."""
+    if not song_id:
+        return 0.0
+    cache_key = (_cfg_sig(sub), str(album_id or ''), str(audio_path or ''), int(audio_size or 0))
+    now = time.monotonic()
+    with _CUE_LOCK:
+        hit = _CUE_IMAGE_DUR_CACHE.get(cache_key)
+        if hit and (now - hit[0]) < _CUE_CACHE_TTL:
+            return hit[1]
+    try:
+        req = _media_request(sub, '/track/stream', {'guid': song_id}, token)
+        auth_hdr = 'Cookie: ' + _cookie(token).replace('\r', '').replace('\n', '') + '\r\n'
+    except Exception:
+        return 0.0
+    proc = None
+    out = ''
+    try:
+        proc = subprocess.Popen(
+            ['ffprobe', '-v', 'error', '-threads', '1', '-http_proxy', '',
+             '-headers', auth_hdr,
+             '-rw_timeout', str(max(5, int(timeout * 1000)) * 1000),
+             '-probesize', '1048576', '-analyzeduration', '500000',
+             '-protocol_whitelist', 'http,tcp',
+             '-show_entries', 'format=duration',
+             '-of', 'default=noprint_wrappers=1:nokey=1',
+             req.full_url],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        out, _ = proc.communicate(timeout=max(5.0, timeout))
+    except Exception:
+        return 0.0
+    finally:
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
+    try:
+        val = float((out or '').strip().splitlines()[0])
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+    if not math.isfinite(val) or val <= 0 or val > 86400 * 2:
+        return 0.0
+    with _CUE_LOCK:
+        _cap_put(_CUE_IMAGE_DUR_CACHE, cache_key, (time.monotonic(), val), max_entries=24)
+    return val
+
+
+def _album_cue_data(sub: dict, album_id: str, timeout: float = 6.0) -> dict[str, dict]:
+    """Reconstruct each CUE track's start inside the shared image.
+
+    fnOS gives every track of a CUE album the same whole-image stream and only the
+    per-track duration.  The image is longer than the sum of the tracks by the
+    pregaps, and those pregaps are uniform in the albums checked, so a missing
+    `startTime` can be rebuilt as prefix(durations) + index * uniform_gap.
+    """
+    aid = str(album_id or '').strip()
+    if not aid:
+        return {}
+    ckey = (_cfg_sig(sub), aid)
+    now = time.monotonic()
+    with _CUE_LOCK:
+        hit = _CUE_ALBUM_CACHE.get(ckey)
+        if hit and (now - hit[0]) < _CUE_CACHE_TTL:
+            return hit[1]
+    data = _api(sub, 'GET', '/track/album-detail/list',
+                params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
+    rows = [r for r in _rows(data) if r.get('guid') and r.get('accessStatus') in (None, 0)]
+    groups: dict[tuple[str, int], list[dict]] = {}
+    for r in rows:
+        if not r.get('isCue'):
+            continue
+        spec = r.get('audioSpec') if isinstance(r.get('audioSpec'), dict) else {}
+        try:
+            size = int(spec.get('size') or 0)
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+        groups.setdefault((str(spec.get('path') or '').strip(), size), []).append(r)
+    ranges: dict[str, dict] = {}
+    token = ''
+    if groups:
+        with contextlib.suppress(Exception):
+            token = _get_token(sub, timeout=timeout)
+    for (path, size), grows in groups.items():
+        durs = []
+        for r in grows:
+            raw_d = r.get('duration')
+            try:
+                d = float(raw_d) / 1000.0 if (raw_d is not None and not isinstance(raw_d, bool)) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                d = 0.0
+            durs.append(d if math.isfinite(d) and d > 0 else 0.0)
+        if not durs or any(d <= 0 for d in durs):
+            continue
+        file_dur = _probe_image_duration(sub, aid, str(grows[0].get('guid') or ''), path, size, token) if token else 0.0
+        gap = 0.0
+        if len(durs) > 1 and file_dur > 0:
+            raw_gap = (file_dur - sum(durs)) / (len(durs) - 1)
+            if math.isfinite(raw_gap) and 0.0 < raw_gap <= 60.0:
+                gap = raw_gap
+        start = 0.0
+        for r, d in zip(grows, durs):
+            gid = str(r.get('guid') or '').strip()
+            if gid:
+                ranges[gid] = {'start': round(start, 3), 'duration': round(d, 3), 'end': round(start + d, 3)}
+            start += d + gap
+    with _CUE_LOCK:
+        _cap_put(_CUE_ALBUM_CACHE, ckey, (time.monotonic(), ranges), max_entries=16)
+    return ranges
+
+
+def get_cue_range(sub: dict, song_id: str, album_id: str = '', timeout: float = 6.0) -> dict | None:
+    """Where one CUE-album track starts and ends inside the whole-image stream."""
+    sid = str(song_id or '').strip()
+    aid = str(album_id or '').strip()
+    if not sid or not aid:
+        return None
+    try:
+        rng = _album_cue_data(sub, aid, timeout=timeout).get(sid)
+    except Exception:
+        return None
+    if not isinstance(rng, dict):
+        return None
+    try:
+        start = float(rng.get('start') or 0.0)
+        duration = float(rng.get('duration') or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(start) or not math.isfinite(duration) or start < 0.0 or duration <= 0.0:
+        return None
+    return {'start': start, 'duration': duration}
+
+
+def _warm_album_cue(sub: dict, album_id: str, timeout: float = 6.0) -> None:
+    ckey = (_cfg_sig(sub), str(album_id or ''))
+    with _CUE_LOCK:
+        if ckey in _CUE_WARMING:
+            return
+        _CUE_WARMING.add(ckey)
+    try:
+        _album_cue_data(sub, album_id, timeout=timeout)
+    except Exception:
+        pass
+    finally:
+        with _CUE_LOCK:
+            _CUE_WARMING.discard(ckey)
 
 
 def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 20.0):

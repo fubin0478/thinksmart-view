@@ -4964,6 +4964,8 @@ class QQMusicEngine:
             'is_subsonic': bool(t.get('is_subsonic')),
             'subsonic_id': str(t.get('subsonic_id') or ''),
             **({'nas_source': _track_nas_source(t)} if t.get('is_subsonic') else {}),
+            **({'is_cue': True} if t.get('is_cue') else {}),
+            **({'album_id': str(t.get('album_id') or '')[:64]} if t.get('album_id') else {}),
             'radio_id': str(t.get('radio_id') or ''),
             'desc': str(t.get('desc') or ''),
         }
@@ -5302,6 +5304,8 @@ class QQMusicEngine:
                             'is_subsonic': bool(x.get('is_subsonic')),
                             'subsonic_id': str(x.get('subsonic_id') or ''),
                             **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
+                            **({'is_cue': True} if x.get('is_cue') else {}),
+                            **({'album_id': str(x.get('album_id') or '')[:64]} if x.get('album_id') else {}),
                             'radio_id': x.get('radio_id', ''),
                             'desc': x.get('desc', ''),
                             **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -7294,6 +7298,8 @@ class QQMusicEngine:
                                 'is_subsonic': bool(x.get('is_subsonic')),
                                 'subsonic_id': str(x.get('subsonic_id') or ''),
                                 **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
+                                **({'is_cue': True} if x.get('is_cue') else {}),
+                                **({'album_id': str(x.get('album_id') or '')[:64]} if x.get('album_id') else {}),
                                 'radio_id': x.get('radio_id', ''),
                                 'desc': x.get('desc', ''),
                                 **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
@@ -8843,6 +8849,23 @@ class QQMusicEngine:
                     self._starting_gen = -1
             self._advance_on_eof(gen, force_next=True)
             return
+        if nas_src == 'fnmusic' and track.get('is_cue') and track.get('album_id'):
+            # fnOS CUE albums stream the whole image from byte 0 for every track;
+            # resolve the real start/end so progress, title and lyrics stay in sync.
+            try:
+                cue = subsonic.get_cue_range(src_cfg, sid, timeout=6.0, source='fnmusic',
+                                             album_id=str(track.get('album_id') or ''))
+            except Exception:
+                cue = None
+            if isinstance(cue, dict):
+                try:
+                    cue_start = float(cue.get('start') or 0.0)
+                    cue_duration = float(cue.get('duration') or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    cue_start = cue_duration = 0.0
+                if math.isfinite(cue_start) and math.isfinite(cue_duration) and cue_start >= 0.0 and cue_duration > 0.0:
+                    track['_cue_start'] = cue_start
+                    track['_cue_duration'] = cue_duration
         need_dur = self._safe_dur(track.get('duration')) <= 0
         ticket = secrets.token_urlsafe(24)
         with self._lock:
@@ -8948,6 +8971,17 @@ class QQMusicEngine:
         url = track.get('url')
         is_local = bool(track.get('is_local'))
         is_subsonic = bool(ticket)
+        cue_start = 0.0
+        cue_duration = 0.0
+        if is_subsonic:
+            try:
+                cue_start = float(track.get('_cue_start') or 0.0)
+                cue_duration = float(track.get('_cue_duration') or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                cue_start = cue_duration = 0.0
+            if not math.isfinite(cue_start) or not math.isfinite(cue_duration) or cue_start < 0.0 or cue_duration <= 0.0:
+                cue_start = cue_duration = 0.0
+        seek_pos = max(0.0, float(seek_sec or 0.0))
         if is_local:
             if not _is_allowed_local_audio(url):
                 with self._lock:
@@ -9005,8 +9039,9 @@ class QQMusicEngine:
                 return
             url = resolved_url
         cmd = ['ffmpeg', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1']
-        if seek_sec > 0:
-            cmd.extend(['-ss', f'{seek_sec:.1f}'])
+        input_seek = seek_pos + cue_start
+        if input_seek > 0:
+            cmd.extend(['-ss', f'{input_seek:.1f}'])
         if is_local:
             cmd.extend(['-protocol_whitelist', 'file,pipe'])
         elif is_subsonic:
@@ -9041,8 +9076,11 @@ class QQMusicEngine:
             ])
         # High-precision conversion + radio broadcast/voice mastering to 48kHz float stereo pipeline.
         af_chain = _build_audio_filter(track)
-        cmd.extend(['-i', url, '-vn', '-af', af_chain,
-                    '-f', 'f32le', '-ac', '2', '-ar', str(OUT_RATE), 'pipe:1'])
+        cmd.extend(['-i', url, '-vn'])
+        if cue_duration > 0:
+            remain = max(0.05, cue_duration - seek_pos)
+            cmd.extend(['-t', f'{remain:.2f}'])
+        cmd.extend(['-af', af_chain, '-f', 'f32le', '-ac', '2', '-ar', str(OUT_RATE), 'pipe:1'])
 
         env = {**os.environ, 'XDG_RUNTIME_DIR': '/run/user/1000', 'PULSE_SERVER': 'unix:/run/user/1000/pulse/native'}
         pacat = None
@@ -10416,6 +10454,12 @@ def make_app(ctrl_pool=None) -> web.Application:
                     if not tr['mid']:
                         mid_pref = {'fnmusic': 'fn:', 'smb': 'smb:'}.get(inferred_ns, 'sub:')
                         tr['mid'] = f'{mid_pref}{sub_id}'
+                    if inferred_ns == 'fnmusic':
+                        if item.get('is_cue'):
+                            tr['is_cue'] = True
+                        aid = _s(item.get('album_id'), 64)
+                        if aid and subsonic._SONG_ID_RE.fullmatch(aid):
+                            tr['album_id'] = aid
                     valid_sub = True
                 else:
                     continue
