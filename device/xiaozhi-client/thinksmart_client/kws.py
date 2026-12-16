@@ -45,7 +45,7 @@ _MU_YISI_BAD_FOLLOW = frozenset({
     ('y', 'a'), ('l', 'a'), ('sh', 'uo'), ('zh', 'e'), ('n', 'a'),
     ('w', 'en'), ('y', 'ao'), ('q', 'u'), ('l', 'ai'),
 })
-_LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯'})
+_LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯', '缪斯缪斯'})
 
 
 def _load_model_tokens(model_dir: str) -> frozenset[str] | None:
@@ -342,7 +342,9 @@ class Kws:
         """Verify unbiased pinyin token sequence against structural/tonal wake-word constraints."""
         syls = _tokens_to_syllables(tokens)
         if len(syls) <= 2:
-            return True, 'short_unclear'
+            # 缪斯缪斯 needs two units (>= 4 syllables); a 2-syllable decode is one
+            # loose lyric match, not an unclear repeated wake phrase
+            return (False, 'mumu_reject') if label == '缪斯缪斯' else (True, 'short_unclear')
 
         if label == '你好小智':
             for i in range(1, len(syls) - 1):
@@ -449,6 +451,45 @@ class Kws:
                                      or (strong and si[0] in ('sh', 'c') and (m_len == 1 or si[3] in (1, 0)))):
                     return True, ('mu_split_ok' if m_len == 2 else 'mu_ok')
             return False, 'mu_reject'
+
+        if label == '缪斯缪斯':
+            # Repeated Muse wake phrase ("Muse Muse"). Playback from other apps
+            # (QQ music / AirPlay) is not in the echo canceller's far reference, so
+            # song audio reaches the mic uncancelled and lyrics kept false-waking
+            # this label (65 hits/48 h on-device vs 3 for 菠萝菠萝) while it had no
+            # second-stage verification. Require TWO mu-si units in sequence in the
+            # unbiased decode; a single loose match (one méi yǒu sī / miù sī from a
+            # song) is not enough.
+            n = len(syls)
+
+            def unit_at(k):
+                """Length in syllables of one 缪斯 unit starting at k, else 0."""
+                a = syls[k]
+                # split form: méi yǒu sī (3 syllables)
+                if (k + 2 < n and a[0] == 'm' and a[2] in ('ei', 'i')
+                        and syls[k + 1][0] in ('y', '') and syls[k + 1][2] in ('ou', 'iu')):
+                    si = syls[k + 2]
+                    if si[2] == 'i' and ((si[0] == 's' and si[3] != 4)
+                                         or (si[0] == 'z' and si[3] in (1, 0))):
+                        return 3
+                    return 0
+                if a[0] == 'm' and a[2] in _MU_FINALS and k + 1 < n:
+                    si = syls[k + 1]
+                    if si[2] == 'i' and si[0] in ('s', 'z', 'sh', 'c'):
+                        return 2
+                return 0
+
+            for k in range(n):
+                first = unit_at(k)
+                if not first:
+                    continue
+                j = k + first
+                # second unit right after (allow one filler syllable gap)
+                if j < n and unit_at(j):
+                    return True, 'mumu_ok'
+                if j + 1 < n and unit_at(j + 1):
+                    return True, 'mumu_ok_gap'
+            return False, 'mumu_reject'
 
         return True, 'other'
 

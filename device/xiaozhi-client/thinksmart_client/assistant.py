@@ -81,9 +81,17 @@ def local_verify_labels(cfg) -> frozenset[str]:
     mode = normalize_local_verify_mode((cfg or {}).get('wake_local_verify', True))
     if mode is False:
         return frozenset()
+    # a custom Muse wake phrase (e.g. 缪斯缪斯) needs the same second-stage check as
+    # 你好缪斯: without it, music lyrics false-wake it (other apps' playback is not in
+    # the echo canceller's far reference)
+    muse_labels = {MUSE_DEFAULT_LABEL}
+    if cfg and cfg.get('muse_wake_enabled'):
+        custom = label_of(str(cfg.get('muse_wake_word') or '').strip())
+        if custom:
+            muse_labels.add(custom)
     if mode == 'muse':
-        return frozenset({MUSE_DEFAULT_LABEL})
-    return frozenset({'你好小智', MUSE_DEFAULT_LABEL})
+        return frozenset(muse_labels)
+    return frozenset({'你好小智'} | muse_labels)
 
 
 def effective_wake_words(cfg, *, muse_allowed=True):
