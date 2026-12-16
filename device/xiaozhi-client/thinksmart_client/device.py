@@ -89,11 +89,11 @@ class Screen:
             self.saver_preview_style = ''
             self._write(activity=True)
 
-    def release(self):
+    def release(self, *, activity=True):
         if self.held is not False:
             self.held = False
             self.saver_preview_style = ''
-            self._write(activity=True)
+            self._write(activity=activity)
 
     def alarm(self, on):
         """An alarm rings: light the screen (it may be blank) and keep it on; when it stops, blank after

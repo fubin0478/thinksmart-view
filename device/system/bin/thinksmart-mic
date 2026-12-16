@@ -37,6 +37,20 @@ STDOUT_PIPE_BYTES = 1048576  # 1 MiB (~5.4 s) cushion so CPU/eMMC spikes never s
 FIFO_PIPE_BYTES = 262144
 MAX_ARECORD_RESPAWNS = 5
 RESPAWN_WINDOW_SECONDS = 60.0
+ARECORD_FAST_DELAY = 0.15
+ARECORD_BACKOFF_BASE = 5.0
+ARECORD_BACKOFF_MAX = 300.0
+ARECORD_HEALTHY_SECONDS = 10.0
+ARECORD_BACKOFF_LOG_INTERVAL = 600.0
+
+
+def compute_arecord_backoff(consec_fails):
+    """Fast in-process retry for transient XRUNs, then exponential backoff without restarting
+    the daemon or unloading PipeWire pipe-sources (which crashes pipewire-pulse on wedged DSP)."""
+    if consec_fails <= MAX_ARECORD_RESPAWNS:
+        return ARECORD_FAST_DELAY
+    exp = min(consec_fails - MAX_ARECORD_RESPAWNS - 1, 10)
+    return min(ARECORD_BACKOFF_MAX, ARECORD_BACKOFF_BASE * (2 ** exp))
 
 
 def _try_enlarge_pipe(fd, size):
@@ -159,11 +173,11 @@ def main():
     # which on msm8953 q6asm fails with "Buffer already allocated" and wedges DSP.
     # Closing the exited child FD and respawning arecord in-process keeps the two
     # PipeWire pipe-sources alive without a 3s RestartSec gap or stream teardown.
-    def _spawn_arecord():
+    def _spawn_arecord(quiet=False):
         proc = subprocess.Popen(
             ['arecord', '-q', '--fatal-errors', '-D', 'hw:cd18781y,1', '-f', 'S16_LE', '-r', '48000',
              '-c', '2', '-t', 'raw', '--period-time=20000', '--buffer-time=1000000'],
-            stdout=subprocess.PIPE, bufsize=0,
+            stdout=subprocess.PIPE, stderr=(subprocess.DEVNULL if quiet else None), bufsize=0,
         )
         if proc.stdout is not None:
             _try_enlarge_pipe(proc.stdout.fileno(), STDOUT_PIPE_BYTES)
@@ -188,8 +202,12 @@ def main():
             except OSError:
                 pass
 
-    respawn_times = []
-    rec = _spawn_arecord()
+    consec_fails = 0
+    in_backoff = False
+    last_backoff_log = 0.0
+    started_at = time.monotonic()
+    got_audio = False
+    rec = _spawn_arecord(quiet=False)
     try:
         rest = b''
         while True:
@@ -199,17 +217,36 @@ def main():
                 _stop_arecord(rec)
                 rec = None
                 now_m = time.monotonic()
-                respawn_times = [t for t in respawn_times if now_m - t < RESPAWN_WINDOW_SECONDS]
-                if len(respawn_times) >= MAX_ARECORD_RESPAWNS:
-                    sys.exit(f'arecord exited ({rc}) {len(respawn_times) + 1} times within {int(RESPAWN_WINDOW_SECONDS)}s')
-                respawn_times.append(now_m)
-                print(f'arecord exited ({rc}), respawning in-process ({len(respawn_times)}/{MAX_ARECORD_RESPAWNS})',
-                      file=sys.stderr, flush=True)
+                if got_audio and (now_m - started_at) >= ARECORD_HEALTHY_SECONDS:
+                    consec_fails = 0
+                    in_backoff = False
+                consec_fails += 1
+                delay = compute_arecord_backoff(consec_fails)
+                if consec_fails <= MAX_ARECORD_RESPAWNS:
+                    print(f'arecord exited ({rc}), respawning in-process ({consec_fails}/{MAX_ARECORD_RESPAWNS})',
+                          file=sys.stderr, flush=True)
+                elif not in_backoff or (now_m - last_backoff_log) >= ARECORD_BACKOFF_LOG_INTERVAL:
+                    in_backoff = True
+                    last_backoff_log = now_m
+                    print(
+                        f'arecord exited ({rc}) {consec_fails} times consecutively; '
+                        f'backing off {delay:.0f}s in-process without reloading PipeWire sources (DSP may need reboot)',
+                        file=sys.stderr, flush=True,
+                    )
                 rest = b''
-                time.sleep(0.15)
+                time.sleep(delay)
                 pactl('set-card-profile', 'alsa_card.comprC0', 'off')
-                rec = _spawn_arecord()
+                started_at = time.monotonic()
+                got_audio = False
+                rec = _spawn_arecord(quiet=(consec_fails >= 1))
                 continue
+            got_audio = True
+            if consec_fails > 0 and (time.monotonic() - started_at) >= ARECORD_HEALTHY_SECONDS:
+                if in_backoff:
+                    print(f'arecord recovered after {consec_fails} failures', file=sys.stderr, flush=True)
+                consec_fails = 0
+                in_backoff = False
+                last_backoff_log = 0.0
             data, rest = rest + data, b''
             cut = len(data) - len(data) % FRAME
             data, rest = data[:cut], data[cut:]

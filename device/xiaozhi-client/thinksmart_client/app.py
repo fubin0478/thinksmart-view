@@ -63,6 +63,11 @@ _DEFAULT_CALL_FLAG_STR = str(_DEFAULT_CALL_FLAG)
 _UX_MIRROR_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-mirroring-active'))
 _UX_AUDIO_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-audio-active'))
 _TUTOR_SPEAK_STR = str(_DEFAULT_CALL_FLAG.with_name('thinksmart-tutor-speaking'))
+AUDIO_STALL_STATE = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-audio-stall.json'
+AUDIO_STALL_MAX_EXITS = 2          # max os._exit(1) restarts in window before staying alive in degraded mode
+AUDIO_STALL_WINDOW = 300.0         # rolling window (monotonic seconds) for stall-triggered restarts
+AUDIO_HEALTHY_CLEAR_SEC = 60.0     # continuous healthy audio before clearing recent stall-exit history
+AUDIO_DEGRADED_LOG_INTERVAL = 600.0  # throttle reminder logs while staying alive with wedged audio/ADSP
 _CALL_FLAG_MEMO = [0.0, False]
 _BG_FLAGS_MEMO = [0.0, False, False]
 _ORIG_SOCKET = socket.socket
@@ -399,6 +404,9 @@ class Client:
         self._internal_say_tags: dict[str, int] = {}
         self._internal_say_lock = asyncio.Lock()
         self._suppress_followup_once = False
+        self._audio_degraded: str | None = None
+        self._audio_degraded_log_at = 0.0
+        self._audio_ok_since = 0.0
         self.muse_voice = muse_voice.MuseVoiceManager(self)
         bridge.register_client(self)
 
@@ -414,11 +422,25 @@ class Client:
             self._send_q = asyncio.Queue(maxsize=200)
         self._ticker_wake = asyncio.Event()
         self._alarm_wake = asyncio.Event()
-        await asyncio.to_thread(self.audio.start)
+        try:
+            await asyncio.to_thread(self.audio.start)
+        except Exception as e:
+            now_m = time.monotonic()
+            recent = self._read_audio_stall_exits(now_m)
+            if len(recent) < AUDIO_STALL_MAX_EXITS:
+                recent.append(now_m)
+                self._write_audio_stall_exits(recent)
+                raise
+            self._audio_degraded = f'audio start failed: {e}'
+            self._audio_degraded_log_at = now_m
+            log.error(
+                'audio start failed after %d restarts (%s): staying in degraded mode so UI and screen blanker keep working',
+                len(recent), e,
+            )
         self.keys.start()
         self._open_phase_socket()
         self.screen.ui_hold = False
-        self.screen.release()   # a hold left by a previous run must not keep the screen on
+        self.screen.release(activity=False)   # clear stale hold without waking a sleeping screen or resetting idle timer
         asyncio.create_task(self._sender())
         asyncio.create_task(self._ticker())
         def _trim_cli_heap_sync():
@@ -745,8 +767,117 @@ class Client:
 
     def health(self):
         """For the updater's self-test after installing a version (thinksmart-update)."""
-        return {'audio': bool(self.audio._streams) and all(s.active for s in self.audio._streams),
-                'hub': self.hub_seen > 0 and time.monotonic() - self.hub_seen < 30}
+        stalled = self.audio.stalled() if callable(getattr(self.audio, 'stalled', None)) else None
+        degraded = stalled or getattr(self, '_audio_degraded', None)
+        out = {
+            'audio': bool(self.audio._streams) and all(s.active for s in self.audio._streams) and not degraded,
+            'hub': self.hub_seen > 0 and time.monotonic() - self.hub_seen < 30,
+        }
+        if degraded:
+            out['audio_error'] = str(degraded)
+        return out
+
+    @staticmethod
+    def _read_audio_stall_exits(now: float) -> list[float]:
+        try:
+            if not AUDIO_STALL_STATE.is_file() or AUDIO_STALL_STATE.is_symlink():
+                return []
+            raw = json.loads(AUDIO_STALL_STATE.read_text(encoding='utf-8'))
+            items = raw.get('exits') if isinstance(raw, dict) else None
+            if not isinstance(items, list):
+                return []
+            return [
+                float(t) for t in items
+                if not isinstance(t, bool) and isinstance(t, (int, float))
+                and math.isfinite(t) and 0.0 <= now - float(t) <= AUDIO_STALL_WINDOW
+            ]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    @staticmethod
+    def _write_audio_stall_exits(exits: list[float]) -> None:
+        if not exits:
+            try:
+                AUDIO_STALL_STATE.unlink()
+            except OSError:
+                pass
+            return
+        tmp = AUDIO_STALL_STATE.with_name(f'.thinksmart-audio-stall.{os.getpid()}.{time.monotonic_ns()}.tmp')
+        try:
+            AUDIO_STALL_STATE.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({'exits': exits[-8:]}), encoding='utf-8')
+            tmp.replace(AUDIO_STALL_STATE)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def _handle_audio_stall(self, stalled: str | None, now: float) -> bool:
+        """Handle audio stall without entering an infinite 20s crash-loop when ADSP is wedged.
+
+        Allows up to AUDIO_STALL_MAX_EXITS restarts within AUDIO_STALL_WINDOW (so transient
+        PipeWire restarts still heal automatically), then stays alive in degraded mode so
+        :8090 UI, settings, OTA and idle-blanker keep working cleanly.
+        """
+        degraded = getattr(self, '_audio_degraded', None)
+        if stalled:
+            self._audio_ok_since = 0.0
+            if degraded:
+                self._audio_degraded = stalled
+                last_log = float(getattr(self, '_audio_degraded_log_at', 0.0) or 0.0)
+                if now - last_log >= AUDIO_DEGRADED_LOG_INTERVAL:
+                    self._audio_degraded_log_at = now
+                    log.warning(
+                        'audio still degraded (%s): keeping UI and screen blanker alive (reboot if ADSP is wedged)',
+                        stalled,
+                    )
+                return False
+            recent = self._read_audio_stall_exits(now)
+            if len(recent) < AUDIO_STALL_MAX_EXITS:
+                recent.append(now)
+                self._write_audio_stall_exits(recent)
+                log.error(
+                    'audio is dead (%s): exiting to be restarted (%d/%d)',
+                    stalled, len(recent), AUDIO_STALL_MAX_EXITS,
+                )
+                os._exit(1)
+                return True
+            self._audio_degraded = stalled
+            self._audio_degraded_log_at = now
+            log.error(
+                'audio remains dead after %d restarts (%s): staying in degraded mode so UI and screen blanker keep working (reboot if ADSP is wedged)',
+                len(recent), stalled,
+            )
+            if getattr(self, 'state', 'idle') != 'idle' and not (
+                callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active()
+            ):
+                self.set_state('idle')
+            return False
+
+        streams = getattr(getattr(self, 'audio', None), '_streams', None)
+        if degraded and not streams:
+            last_log = float(getattr(self, '_audio_degraded_log_at', 0.0) or 0.0)
+            if now - last_log >= AUDIO_DEGRADED_LOG_INTERVAL:
+                self._audio_degraded_log_at = now
+                log.warning(
+                    'audio still degraded (%s): keeping UI and screen blanker alive (reboot if ADSP is wedged)',
+                    degraded,
+                )
+            return False
+        if degraded:
+            log.info('audio recovered from degraded mode')
+            self._audio_degraded = None
+            self._audio_degraded_log_at = 0.0
+            self._write_audio_stall_exits([])
+            self._audio_ok_since = now
+            return False
+        ok_since = float(getattr(self, '_audio_ok_since', 0.0) or 0.0)
+        if ok_since == 0.0:
+            self._audio_ok_since = now
+        elif now - ok_since >= AUDIO_HEALTHY_CLEAR_SEC and AUDIO_STALL_STATE.exists():
+            self._write_audio_stall_exits([])
+        return False
 
     def snapshot(self, brief=False):
         out = {'status': self.status(), 'alarms': self.alarm_view(), 'bluetooth': self.bt.view()}
@@ -3946,7 +4077,7 @@ class Client:
                 and not self.ring
                 and not (self.preview and not self.preview.done())
                 and not getattr(self.bt, 'capture', None)
-                and self.audio.player.buffered() == 0
+                and (self.audio.player.buffered() == 0 or bool(getattr(self, '_audio_degraded', None)))
             ):
                 tw.clear()
                 try:
@@ -3977,12 +4108,7 @@ class Client:
                         await self.bt.pause()
                 now = time.monotonic()
                 await self._sync_external_plugins(now)
-                stalled = self.audio.stalled()
-                if stalled:
-                    # PipeWire restarted (or died): the streams won't come back by themselves. systemd
-                    # restarts the service, which waits for PipeWire's socket and opens them again.
-                    log.error('audio is dead (%s): exiting to be restarted', stalled)
-                    os._exit(1)
+                self._handle_audio_stall(self.audio.stalled(), now)
                 if self.uploading and self.audio.mic_level > SPEECH_RMS:
                     self.speech_end = now
                     if self.recognising:   # talking again: the hub listens on

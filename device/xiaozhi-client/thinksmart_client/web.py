@@ -33,8 +33,9 @@ from thinksmart_http import accepts_gzip, etag_matches
 
 log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
-# changes on every restart (every deploy restarts the client): the page reloads itself when it
-# reconnects to a different run, so the kiosk never keeps running an old app.js
+# Fallback token when v2 static assets cannot be stat'd. Normal builds fingerprint only
+# the v2 frontend assets + version so backend-only restarts reconnect SSE in-place without
+# triggering a disruptive location.reload() white flash on the kiosk desktop.
 BUILD = str(int(time.time()))
 _BUILD_MEMO = {'at': 0.0, 'val': ''}
 
@@ -43,14 +44,17 @@ def _current_build() -> str:
     now_m = time.monotonic()
     if _BUILD_MEMO['val'] and now_m - _BUILD_MEMO['at'] < 10.0:
         return _BUILD_MEMO['val']
-    acc = [BUILD]
+    acc = []
     for fn in ('index.html', 'app.css', 'app.js', 'settings.js'):
         try:
             st = os.lstat(WEB / 'v2' / fn)
-            acc.append(f'{st.st_ino}:{st.st_mtime_ns}:{st.st_size}')
+            acc.append(f'{fn}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}')
         except OSError:
             pass
-    val = BUILD if len(acc) == 1 else f"{BUILD}-{hashlib.blake2b('|'.join(acc).encode(), digest_size=4).hexdigest()}"
+    if not acc:
+        val = BUILD
+    else:
+        val = f"{__version__}-{hashlib.blake2b('|'.join(acc).encode(), digest_size=6).hexdigest()}"
     _BUILD_MEMO['at'] = now_m
     _BUILD_MEMO['val'] = val
     return val
