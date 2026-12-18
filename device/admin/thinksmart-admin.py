@@ -4125,6 +4125,39 @@ class Admin:
             snap = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         return jok(plugin_enabled=_photos_plugin_enabled(), sync_status=snap['sync_status'], nas=snap['nas'], storage=snap['storage'], rev=snap['rev'])
 
+    async def immich_photos_ep(self, request):
+        if _ts_photos is None:
+            raise ApiError('电子相框模块未安装', 500)
+        _require_photos_plugin()
+        try:
+            if request.method == 'GET':
+                return jok(immich=await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE))
+            body = await json_body(request, 4096)
+            action = body.get('action')
+            if action == 'albums':
+                albums = await asyncio.to_thread(_ts_photos.list_immich_albums, body, HOME_STATE)
+                return jok(albums=albums)
+            if action == 'save':
+                saved = await asyncio.to_thread(_ts_photos.save_immich_config, body, HOME_STATE)
+                return jok(immich=saved)
+            if action == 'sync':
+                status = await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE)
+                if not status['album_id'] or not status['has_key']:
+                    raise ApiError('请先保存要跟随的 Immich 相册', 400)
+                if not status['running']:
+                    def sync():
+                        try:
+                            _ts_photos.sync_immich(HOME_STATE)
+                        except _ts_photos.PhotoError:
+                            # A scheduled sync may have acquired the lock first.
+                            pass
+
+                    threading.Thread(target=sync, name='adm-immich-sync', daemon=True).start()
+                return jok(message='正在同步 Immich 相册')
+            raise ApiError('不支持的 Immich 操作', 400)
+        except _ts_photos.PhotoError as exc:
+            raise ApiError(exc.message, exc.status)
+
     async def post_components_check(self, request):
         if _ts_ota is None:
             raise ApiError('系统运维模块未安装', 500)
@@ -12295,6 +12328,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/photos/nas', admin.nas_photos_ep)
     r.add_post('/admin/api/photos/nas/sync', admin.nas_sync_photos_ep)
     r.add_get('/admin/api/photos/nas/status', admin.nas_status_photos_ep)
+    r.add_get('/admin/api/photos/immich', admin.immich_photos_ep)
+    r.add_post('/admin/api/photos/immich', admin.immich_photos_ep)
     r.add_get('/admin/api/ota', admin.get_ota)
     r.add_post('/admin/api/ota', admin.post_ota)
     r.add_get('/admin/api/deps/status', admin.get_deps_status)

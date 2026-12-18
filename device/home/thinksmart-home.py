@@ -11343,6 +11343,10 @@ def make_app(inbox=None, countdowns=None):
                                 if (time.time() - last_at) >= interval_s:
                                     await _photo_bg_io(lambda: _ts_photos.sync_nas_blocking(STATE))
                                     _forget_state()
+                    # Immich checks its own schedule. No request is sent before an album is configured.
+                    with contextlib.suppress(_ts_photos.PhotoError):
+                        if await _photo_bg_io(lambda: _ts_photos.sync_immich(STATE, automatic=True)):
+                            _forget_state()
                 await asyncio.sleep(30.0)
         nas_auto_task['t'] = asyncio.create_task(_nas_loop())
 

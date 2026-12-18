@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import stat
@@ -118,6 +119,13 @@ DEFAULT_NAS: dict[str, Any] = {
 DEFAULT_ALBUMS: list[dict[str, Any]] = [
     {'id': 'default', 'name': '家庭相册', 'builtin': True, 'created_at': 0},
 ]
+IMMICH_ALBUM = 'immich'
+IMMICH_UUID = re.compile(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}')
+IMMICH_PAGE_SIZE = 100
+DEFAULT_IMMICH = {
+    'server': '', 'api_key': '', 'album_id': '', 'auto_sync': True,
+    'last_sync_at': 0, 'last_error': '', 'message': '',
+}
 
 _SYNC_LOCK = threading.Lock()
 _SYNC_STATE: dict[str, Any] = {
@@ -717,6 +725,20 @@ def _redact_nas(nas: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _normalize_immich(raw: object) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    settings = dict(DEFAULT_IMMICH)
+    for field, length in (('server', 240), ('api_key', 256), ('album_id', 36),
+                          ('last_error', 200), ('message', 200)):
+        settings[field] = str(src.get(field) or '').strip()[:length]
+    settings['auto_sync'] = bool(src.get('auto_sync', True))
+    try:
+        settings['last_sync_at'] = max(0, int(src.get('last_sync_at') or 0))
+    except (ValueError, TypeError):
+        pass
+    return settings
+
+
 def _normalize_index(raw: object) -> dict[str, Any]:
     src = raw if isinstance(raw, dict) else {}
     albums_in = src.get('albums') if isinstance(src.get('albums'), list) else []
@@ -807,6 +829,294 @@ def _normalize_index(raw: object) -> dict[str, Any]:
         'settings': settings,
         'nas': nas,
     }
+
+
+def _immich_settings(root: Path) -> dict[str, Any]:
+    path = root / 'immich.json'
+    try:
+        if path.is_symlink():
+            raise OSError('symlink refused')
+        return _normalize_immich(json.loads(path.read_text(encoding='utf-8')))
+    except (OSError, ValueError):
+        return dict(DEFAULT_IMMICH)
+
+
+def _write_immich_settings(root: Path, cfg: dict[str, Any]) -> None:
+    _atomic_write_bytes(root / 'immich.json', json.dumps(cfg, ensure_ascii=False).encode('utf-8'))
+
+
+def _immich_server(value: str) -> str:
+    if len(value) > 240:
+        raise PhotoError('Immich 服务器地址过长')
+    try:
+        parts = urllib.parse.urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise PhotoError('Immich 服务器地址或端口无效') from None
+    if (parts.scheme not in ('http', 'https') or not parts.hostname or port == 0
+            or parts.username is not None or parts.query or parts.fragment
+            or not re.fullmatch(r'(?:/[A-Za-z0-9_-]+)*/?', parts.path)):
+        raise PhotoError('请填写 Immich 服务器地址，例如 http://immich.local:2283')
+    _assert_safe_nas_host(parts.hostname)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip('/').removesuffix('/api'), '', ''))
+
+
+def _immich_config(patch: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
+    cfg = dict(saved)
+    if 'server' in patch:
+        cfg['server'] = _immich_server(str(patch['server'] or '').strip())
+    if cfg['server'] != saved['server']:
+        cfg['api_key'] = ''
+    if patch.get('api_key'):
+        key = patch['api_key']
+        if not isinstance(key, str) or not re.fullmatch(r'[!-~]{1,256}', key.strip()):
+            raise PhotoError('API Key 格式无效')
+        cfg['api_key'] = key.strip()
+    if 'album_id' in patch:
+        cfg['album_id'] = str(patch['album_id'] or '').strip().lower()
+        if not IMMICH_UUID.fullmatch(cfg['album_id']):
+            raise PhotoError('请选择一个 Immich 相册')
+    if 'auto_sync' in patch:
+        cfg['auto_sync'] = bool(patch['auto_sync'])
+    if not cfg['server'] or not cfg['api_key']:
+        raise PhotoError('请填写 Immich 服务器地址和 API Key')
+    if (cfg['server'], cfg['album_id'], cfg['api_key']) != (saved['server'], saved['album_id'], saved['api_key']):
+        cfg.update(last_sync_at=0, last_error='', message='')
+    return cfg
+
+
+class _ImmichNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward x-api-key, including to a different path on the same origin.
+        return None
+
+
+def _immich_request(cfg: dict[str, Any], path: str, payload=None, *, image: bool = False):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _ImmichNoRedirect())
+    headers = {'x-api-key': cfg['api_key'], 'Accept': 'image/*' if image else 'application/json'}
+    if payload is not None:
+        headers['Content-Type'] = 'application/json'
+    data = json.dumps(payload).encode('utf-8') if payload is not None else None
+    req = urllib.request.Request(_immich_server(cfg['server']) + '/api' + path, data=data, headers=headers)
+    limit = 8 * 1024 * 1024 if image else 4 * 1024 * 1024
+    try:
+        with opener.open(req, timeout=10) as response:
+            raw = response.read(limit + 1)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        if exc.code in (401, 403):
+            raise PhotoError('Immich 拒绝访问，请核对 API Key 权限和相册共享', 403) from None
+        if exc.code == 404:
+            raise PhotoError('Immich 找不到相册或照片预览', 404) from None
+        raise PhotoError(f'Immich 返回 HTTP {exc.code}，请核对服务器地址和版本', 502) from None
+    except (OSError, http.client.HTTPException, ValueError):
+        raise PhotoError('无法连接 Immich，请核对服务器地址和网络', 502) from None
+    if len(raw) > limit:
+        raise PhotoError('Immich 返回的数据超过相框读取上限', 413)
+    if image:
+        return raw
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise PhotoError('Immich 返回了无效的接口数据', 502) from None
+
+
+def list_immich_albums(patch: dict[str, Any], home_state: Path | None = None) -> list[dict[str, str]]:
+    saved = _immich_settings(photos_root(home_state))
+    cfg = _immich_config(patch, saved)
+    albums = _immich_request(cfg, '/albums')
+    if not isinstance(albums, list):
+        raise PhotoError('Immich 返回了无效的相册列表', 502)
+    return [
+        {'id': a['id'], 'name': str(a.get('albumName') or '未命名相册')[:100]}
+        for a in albums if isinstance(a, dict) and IMMICH_UUID.fullmatch(str(a.get('id') or ''))
+    ]
+
+
+@contextlib.contextmanager
+def _immich_lock(root: Path):
+    _ensure_dirs(root)
+    fd = os.open(root / '.immich.lock', os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PhotoError('Immich 正在同步，请稍后再试', 409) from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def immich_status(home_state: Path | None = None) -> dict[str, Any]:
+    root = photos_root(home_state)
+    busy = False
+    if (root / '.immich.lock').is_file():
+        try:
+            with _immich_lock(root):
+                pass
+        except PhotoError:
+            busy = True
+    data = _read_index_unlocked(root)
+    cfg = _immich_settings(root)
+    cfg['has_key'] = bool(cfg.pop('api_key'))
+    cfg['running'] = busy
+    cfg['count'] = sum(p['source'] == IMMICH_ALBUM for p in data['photos'])
+    return cfg
+
+
+def save_immich_config(patch: dict[str, Any], home_state: Path | None = None) -> dict[str, Any]:
+    root = photos_root(home_state)
+    with _immich_lock(root):
+        saved = _immich_settings(root)
+        cfg = _immich_config(patch, saved)
+        if not IMMICH_UUID.fullmatch(cfg['album_id']):
+            raise PhotoError('请选择一个 Immich 相册')
+        if cfg != saved:
+            _write_immich_settings(root, cfg)
+    return immich_status(home_state)
+
+
+def _immich_assets(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    album_path = '/albums/' + cfg['album_id']
+    before = _immich_request(cfg, album_path)
+    photos: dict[str, dict[str, Any]] = {}
+    for page in range(1, MAX_PHOTOS // IMMICH_PAGE_SIZE + 2):
+        result = _immich_request(cfg, '/search/metadata', {
+            'albumIds': [cfg['album_id']], 'type': 'IMAGE', 'withExif': False,
+            'page': page, 'size': IMMICH_PAGE_SIZE,
+        })
+        assets = result.get('assets') if isinstance(result, dict) else None
+        items = assets.get('items') if isinstance(assets, dict) else None
+        if not isinstance(items, list) or 'nextPage' not in assets:
+            raise PhotoError('Immich 返回了不完整的照片列表', 502)
+        for photo in items:
+            aid = photo.get('id') if isinstance(photo, dict) else None
+            if not isinstance(aid, str) or not IMMICH_UUID.fullmatch(aid) or photo.get('type') != 'IMAGE' or aid in photos:
+                raise PhotoError('Immich 照片列表有异常，请重新同步', 502)
+            photos[aid] = photo
+        if len(photos) > MAX_PHOTOS:
+            raise PhotoError(f'此相册超过相框可管理的 {MAX_PHOTOS} 张照片', 507)
+        next_page = assets['nextPage']
+        if next_page is None:
+            break
+        if str(next_page) != str(page + 1) or not items:
+            raise PhotoError('Immich 返回了不完整的分页数据', 502)
+    else:
+        raise PhotoError(f'此相册超过相框可管理的 {MAX_PHOTOS} 张照片', 507)
+    after = _immich_request(cfg, album_path)
+    if (not isinstance(before, dict) or not isinstance(after, dict) or after.get('id') != cfg['album_id']
+            or any(before.get(k) != after.get(k) for k in ('id', 'assetCount', 'updatedAt', 'lastModifiedAssetTimestamp'))):
+        raise PhotoError('Immich 相册刚有变动，请重新同步', 409)
+    return photos
+
+
+def _commit_immich(root: Path, stage: Path, wanted: set[str], additions: list[dict]) -> int:
+    with _index_lock(root):
+        data = _read_index_unlocked(root)
+        kept = [p for p in data['photos'] if p['source'] != IMMICH_ALBUM or p['source_key'] in wanted]
+        dropped = {p['id'] for p in data['photos']} - {p['id'] for p in kept}
+        local = [p for p in kept if not p.get('remote_ref')]
+        if len(local) + len(additions) > MAX_PHOTOS or sum(p['size_bytes'] for p in local + additions) > MAX_TOTAL_BYTES:
+            raise PhotoError('相框存储已满，Immich 上次同步的照片仍可播放', 507)
+        album_exists = any(a['id'] == IMMICH_ALBUM for a in data['albums'])
+        if album_exists and not (additions or dropped):
+            return 0
+        if not album_exists:
+            data['albums'].append({'id': IMMICH_ALBUM, 'name': 'Immich 相册', 'builtin': True, 'created_at': int(time.time())})
+        existing_ids = {p['id'] for p in data['photos']}
+        written: list[Path] = []
+        try:
+            for entry in additions:
+                pid = secrets.token_hex(6)
+                while pid in existing_ids:
+                    pid = secrets.token_hex(6)
+                existing_ids.add(pid)
+                for part in ('display', 'thumb'):
+                    src = stage / f"{entry['source_key']}.{part}"
+                    dst = root / part / f'{pid}.webp'
+                    os.replace(src, dst)
+                    written.append(dst)
+                entry['id'] = pid
+            data['photos'] = additions + kept
+            _write_index_unlocked(root, data)
+        except Exception:
+            for path in written:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+            raise
+    for pid in dropped:
+        for part in ('display', 'thumb'):
+            with contextlib.suppress(OSError):
+                (root / part / f'{pid}.webp').unlink()
+    return len(dropped)
+
+
+def sync_immich(home_state: Path | None = None, *, automatic: bool = False) -> bool:
+    root = photos_root(home_state)
+    cfg = _immich_settings(root)
+    if not cfg['album_id'] or (automatic and not cfg['auto_sync']):
+        return False
+    with _immich_lock(root):
+        cfg = _immich_settings(root)
+        if automatic:
+            interval = 300 if cfg['last_error'] else 3600
+            if not cfg['auto_sync'] or time.time() - cfg['last_sync_at'] < interval:
+                return False
+        try:
+            # Recover staging space if the device shut down in the middle of the previous sync.
+            for stale in root.glob('.immich-preview-*'):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale)
+            assets = _immich_assets(cfg)
+            base = cfg['server'] + '/' + cfg['album_id']
+            photos = {
+                hashlib.sha256(f'{base}/{aid}'.encode()).hexdigest(): asset for aid, asset in assets.items()
+            }
+            data = _read_index_unlocked(root)
+            cached = {p['source_key'] for p in data['photos'] if p['source'] == IMMICH_ALBUM}
+            additions = []
+            skipped = 0
+            prepared_bytes = 0
+            with tempfile.TemporaryDirectory(prefix='.immich-preview-', dir=root) as tmp:
+                stage = Path(tmp)
+                for key, asset in photos.items():
+                    if key in cached:
+                        continue
+                    try:
+                        preview = _immich_request(cfg, f"/assets/{asset['id']}/thumbnail?size=preview", image=True)
+                        display, thumb, w, h, orientation, bg, taken = _transcode_photo_bytes(preview)
+                    except PhotoError as exc:
+                        if exc.status not in (400, 404, 413, 415, 422):
+                            raise
+                        skipped += 1
+                        continue
+                    prepared_bytes += len(display) + len(thumb)
+                    if prepared_bytes > MAX_TOTAL_BYTES:
+                        raise PhotoError('Immich 预览超过相框的存储上限', 507)
+                    (stage / f'{key}.display').write_bytes(display)
+                    (stage / f'{key}.thumb').write_bytes(thumb)
+                    name = re.sub(r'[\r\n\x00/\\]+', '_', str(asset.get('originalFileName') or '照片'))[:80]
+                    date = str(asset.get('localDateTime') or asset.get('fileCreatedAt') or '')[:10]
+                    additions.append({
+                        'album': IMMICH_ALBUM, 'name': name, 'taken_at': taken or _extract_date_from_name(date),
+                        'uploaded_at': int(time.time()), 'source': IMMICH_ALBUM, 'source_key': key,
+                        'w': w, 'h': h, 'orientation': orientation, 'bg_color': bg,
+                        'size_bytes': len(display) + len(thumb), 'opt_v': 1,
+                    })
+                if skipped and not additions and not (photos.keys() & cached):
+                    raise PhotoError('Immich 暂无可读取的照片预览', 502)
+                pruned = _commit_immich(root, stage, set(photos), additions)
+            message = f'同步完成：新增 {len(additions)} 张，移出 {pruned} 张'
+            if skipped:
+                message += f'，{skipped} 张预览暂不可用'
+            cfg.update(last_sync_at=int(time.time()), last_error='', message=message)
+            _write_immich_settings(root, cfg)
+            return True
+        except (PhotoError, OSError) as exc:
+            message = exc.message if isinstance(exc, PhotoError) else '相框无法保存 Immich 缓存，请检查可用空间'
+            cfg.update(last_sync_at=int(time.time()), last_error=message, message='')
+            _write_immich_settings(root, cfg)
+            return False
 
 
 def _read_index_unlocked(root: Path) -> dict[str, Any]:
@@ -2226,6 +2536,8 @@ def ingest_photo_bytes(
     home_state: Path | None = None,
 ) -> dict[str, Any]:
     """Transcode and add one photo to the gallery index atomically."""
+    if album == IMMICH_ALBUM:
+        raise PhotoError('Immich 相册由远程同步管理，请在 Immich 中添加照片')
     root = photos_root(home_state)
     clean_name = re.sub(r'[\r\n\x00/\\]+', '_', str(filename or '').strip())[:80] or 'photo.webp'
     clean_cap = str(caption or '').strip()[:80]
@@ -2371,6 +2683,8 @@ def update_photos(ids: list[str], patch: dict[str, Any], home_state: Path | None
                 alb = str(patch.get('album') or '').strip().lower()
                 if alb not in valid_albums:
                     raise PhotoError('目标相册不存在')
+                if alb != p['album'] and (alb == IMMICH_ALBUM or p['album'] == IMMICH_ALBUM):
+                    raise PhotoError('Immich 相册由远程同步管理，请在 Immich 中调整照片')
                 p['album'] = alb
             if 'taken_at' in patch:
                 raw_t = str(patch.get('taken_at') or '').strip()[:16]
@@ -2471,6 +2785,8 @@ def mutate_album(action: str, *, album_id: str = '', name: str = '', home_state:
             aid = str(album_id or '').strip().lower()
             if aid == 'default':
                 raise PhotoError('默认「家庭相册」不能删除')
+            if aid == IMMICH_ALBUM:
+                raise PhotoError('Immich 相册由远程同步管理，请在 Immich 中移出照片')
             before = len(data['albums'])
             data['albums'] = [a for a in data['albums'] if a['id'] != aid]
             if len(data['albums']) == before:
@@ -3920,6 +4236,8 @@ def save_nas_config(patch: dict[str, Any], home_state: Path | None = None) -> di
         elif host_changed or user_changed or proto_changed:
             merged['password'] = ''
         norm = _normalize_nas(merged)
+        if norm['album'] == IMMICH_ALBUM:
+            raise PhotoError('Immich 相册只用于同步 Immich 照片')
         if norm['host']:
             if norm['protocol'] == 'webdav':
                 _build_webdav_base_url(norm)

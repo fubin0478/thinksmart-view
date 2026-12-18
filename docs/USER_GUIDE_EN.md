@@ -10,6 +10,7 @@ Most features work right after the installation. This page covers the accounts y
 - [Settings on the screen](#settings-on-the-screen)
 - [Your own wake word](#your-own-wake-word)
 - [Connecting your music library](#connecting-your-music-library)
+- [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver)
 - [AI tutor and document camera](#ai-tutor-and-document-camera)
 - [Updates, backups and a new device](#updates-backups-and-a-new-device)
 - [Optional: Mac companion](#optional-mac-companion)
@@ -125,6 +126,14 @@ Enter it on the screen under **设置 → 音乐** (Settings → Music) or in th
 You can rename each library. fnOS Music support is new; if it does not connect, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
 
 Songs on the device or a USB drive need no setup: file names like "artist - title" are recognized, and covers and `.lrc` lyrics in the same folder are shown as well.
+
+## Using an Immich album as a screensaver
+
+1. Create an Immich API key for the photo frame with `album.read`, `asset.read`, and `asset.view`. You can share the album with a dedicated account as a viewer and create the key from that account.
+2. In the web admin, open **电子相框 → Immich 相册** (Photo Frame → Immich album). Enter the server address and key, click **读取相册** (Load albums), select one album, and click **保存并同步** (Save and sync).
+3. After syncing, click **设为播放相册** (Set as playback album). To show it while the device is idle, select **设置 → 显示 → 屏保样式 → 电子相框** (Settings → Display → Screensaver style → Photo frame) on the display.
+
+When hourly sync is enabled, additions and removals are picked up on the next sync. Cached previews remain available during a network outage.
 
 ## AI tutor and document camera
 

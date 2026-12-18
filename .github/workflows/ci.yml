@@ -41,6 +41,7 @@ jobs:
             device.tests.test_r72_clash_subscription_import_antigravity_20261215 \
             device.tests.test_r73_theme_store_dock_order_antigravity_20261215 \
             device.tests.test_r75_digital_photo_frame_antigravity_20261215 \
+            device.tests.test_photo_immich \
             device.tests.test_r76_adsp_resilience_antigravity_20261216 \
             device.tests.test_r77_round4_deep_audit_antigravity_20261216 \
             device.tests.test_r78_dual_hardware_ota_and_vpn_ports_antigravity_20261216 \
