@@ -1,0 +1,54 @@
+Description: libweston: treat invalid or non-monotonic vblank timestamps as missing
+ weston_output_finish_frame() asserts that the vblank timestamp reported by
+ the backend never goes backwards compared to the previous frame.  The DRM
+ backend passes the kernel's page-flip completion timestamp and drmWaitVBlank
+ query reply straight through.  Some drivers/kernels (e.g. msm DPU on the
+ Lenovo ThinkSmart View, whose vblank timestamp query can fail with "no
+ encoder found for crtc" or estimate the vblank time from a command-mode
+ panel counter) occasionally report a zero or earlier timestamp; the assert
+ then aborts the whole compositor with SIGABRT and takes every client down,
+ including AirPlay mirroring.
+ .
+ Instead of aborting, log a rate-limited warning and fall back to the
+ existing no-timestamp path (WP_PRESENTATION_FEEDBACK_INVALID), which
+ repaints as soon as possible without updating output->frame_time.
+Author: khao1110 <5157448+khao1110@users.noreply.github.com>
+Last-Update: 2026-12-20
+
+--- a/libweston/compositor.c
++++ b/libweston/compositor.c
+@@ -3707,6 +3707,7 @@
+ 			   const struct timespec *stamp,
+ 			   uint32_t presented_flags)
+ {
++	static struct weston_log_pacer invalid_stamp_pacer;
+ 	struct weston_compositor *compositor = output->compositor;
+ 	int32_t refresh_nsec;
+ 	struct timespec now;
+@@ -3718,7 +3719,26 @@
+ 	/*
+ 	 * If timestamp of latest vblank is given, it must always go forwards.
+ 	 * If not given, INVALID flag must be set.
++	 *
++	 * A zero or non-monotonic timestamp is a driver or kernel bug, but
++	 * aborting the compositor over it would take down every client.
++	 * Treat such a timestamp as missing instead: log a warning (rate
++	 * limited) and use the no-timestamp path below, which repaints as
++	 * soon as possible without updating output->frame_time.
+ 	 */
++	if (stamp && ((stamp->tv_sec == 0 && stamp->tv_nsec == 0) ||
++		      timespec_sub_to_nsec(stamp, &output->frame_time) < 0)) {
++		weston_log_paced(&invalid_stamp_pacer, 1, 60 * 1000,
++				 "output %s: invalid or non-monotonic vblank timestamp "
++				 "%lld.%09ld, previous frame %lld.%09ld; ignoring\n",
++				 output->name,
++				 (long long)stamp->tv_sec, (long)stamp->tv_nsec,
++				 (long long)output->frame_time.tv_sec,
++				 (long)output->frame_time.tv_nsec);
++		stamp = NULL;
++		presented_flags |= WP_PRESENTATION_FEEDBACK_INVALID;
++	}
++
+ 	if (stamp)
+ 		assert(timespec_sub_to_nsec(stamp, &output->frame_time) >= 0);
+ 	else

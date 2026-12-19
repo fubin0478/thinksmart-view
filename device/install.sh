@@ -288,6 +288,29 @@ if [ "$(uname -m)" = "aarch64" ] && [ -f "$PREBUILT_DIR/SHA256SUMS" ]; then
       install -D -m 0644 "$PREBUILT_DIR/libspa-codec-bluez5-aac.so" \
         /usr/lib/aarch64-linux-gnu/spa-0.2/bluez5/libspa-codec-bluez5-aac.so
     fi
+    # libweston-13 防崩溃补丁：内核 msm DPU 偶发返回 0 或倒退的 vblank/page-flip 时间戳时，
+    # 原版 libweston-13 会在 weston_output_finish_frame() 断言失败直接 SIGABRT（kiosk 被 systemd
+    # 重启、AirPlay 投屏中断）。补丁版改为限频告警并走“无时间戳”回退路径，ABI 不变。
+    # 仅当现有文件哈希为 Ubuntu 原厂 13.0.0-4build3 时才自动替换；原厂库备份放到 ldconfig
+    # 搜索路径之外的 /var/backups/thinksmart/（否则 ldconfig 会把 .bak 误当作同名 SONAME 库）。
+    LIBWESTON="/usr/lib/aarch64-linux-gnu/libweston-13.so.0.0.0"
+    STOCK_LIBWESTON_SHA="d51df2d0cb52be91093307aa1d094a74d7b4fba634f6d7070fdf9f078679a3c3"
+    FIXED_LIBWESTON_SHA="7a8f282f0f13ddcc19e79a5e403d51893c72aac32e44b4d35b1524ec10d51047"
+    LIBWESTON_BAK="/var/backups/thinksmart/libweston-13.so.0.0.0.stock-13.0.0-4build3.bak"
+    if [ -f "$LIBWESTON" ]; then
+      CUR_LIBWESTON_SHA="$(sha256sum "$LIBWESTON" | awk '{print $1}')"
+      if [ "$CUR_LIBWESTON_SHA" = "$STOCK_LIBWESTON_SHA" ] || [ "${FORCE_WESTON_FIX:-0}" = "1" ]; then
+        if [ "$CUR_LIBWESTON_SHA" != "$FIXED_LIBWESTON_SHA" ]; then
+          install -d -m 0755 /var/backups/thinksmart
+          [ -f "$LIBWESTON_BAK" ] || cp -p "$LIBWESTON" "$LIBWESTON_BAK"
+          install -m 0644 "$PREBUILT_DIR/libweston-13.so.0.0.0" "${LIBWESTON}.new"
+          mv -f "${LIBWESTON}.new" "$LIBWESTON"
+          echo "[Weston] 已自动备份原厂库到 ${LIBWESTON_BAK} 并写入修复非单调 vblank 时间戳崩溃的 libweston-13（重启 thinksmart-kiosk 后生效）。"
+        fi
+      elif [ "$CUR_LIBWESTON_SHA" != "$FIXED_LIBWESTON_SHA" ]; then
+        echo "[Weston] 当前 $LIBWESTON 哈希非 13.0.0-4build3 原厂库，未自动覆盖；源码补丁见 $PREBUILT_DIR/weston-treat-invalid-vblank-timestamps-as-missing.patch。"
+      fi
+    fi
     ldconfig 2>/dev/null || true
     BOOT_DTB="/boot/apq8053-lenovo-cd-18781y.dtb"
     STOCK_DTB_SHA="0136683ca0c096cca2287ce4afd4f3a899290c7b902ec884fbbcf882038792f7"
