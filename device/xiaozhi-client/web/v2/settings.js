@@ -492,7 +492,15 @@
       }
     }
 
-    let h = grp('听和答');
+    let h = '';
+    const live = v && v.gpt_live;
+    if (live && live.enabled && live.roles.length) {
+      const active = val('assistant', 'live_role', live.role_id);
+      h += grp('GPT Live 对话角色', '下次唤醒生效')
+        + box(`<div class="rw col"><div class="opts">${live.roles.map(r =>
+          `<button type="button" class="${r.id === active ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="live_role" data-v="${esc(r.id)}">${esc(r.name)}</button>`).join('')}</div></div>`);
+    }
+    h += grp('听和答');
     const fu = val('assistant', 'follow_up_seconds', a.follow_up_seconds);
     const asr = v && v.asr && v.asr.engines.length > 1 ? `<div class="rw col"><div class="lb"><b>听写用谁</b><span>把说的话转成文字</span></div><div class="opts">${v.asr.engines.map(e => `<button type="button" class="${e.id === val('assistant', 'asr_engine', v.asr.selected) ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="asr_engine" data-v="${esc(e.id)}">${esc(e.label)}<small>${esc(e.note)}</small></button>`).join('')}</div></div>` : '';
     const listenAdv = v ? adv('listen', '高级收音与断句',

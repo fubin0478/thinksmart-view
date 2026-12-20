@@ -2527,6 +2527,42 @@ def _load_yaml_file(p: Path) -> dict:
     return {}
 
 
+def live_role_settings(live):
+    presets = (_load_yaml_file(HUB_DIR / 'config.yaml').get('gpt_live') or {}).get('roles', [])
+    if not presets:
+        return {}
+    defaults = dict(voice=live.get('voice', 'bailin'), eagerness=live.get('eagerness', 'medium'))
+    return {'presets': [defaults | r for r in presets],
+            'roles': [defaults | r for r in live.get('roles', presets)],
+            'role_id': live.get('role_id', 'butler')}
+
+
+def validate_live_roles(live, current):
+    roles = live.get('roles', current.get('roles', []))
+    presets = {r['id'] for r in current.get('presets', [])}
+    if not isinstance(roles, list) or not 1 <= len(roles) <= 15:
+        raise ApiError('最多保留 15 个角色')
+    ids, names = set(), set()
+    limits = {'name': 24, 'language': 24, 'prompt': 800}
+    for r in roles:
+        if not isinstance(r, dict) or set(r) != {'id', 'voice', 'eagerness', 'speed', *limits}:
+            raise ApiError('角色字段不完整')
+        for k, limit in limits.items():
+            if not isinstance(r[k], str) or not 0 < len(r[k].strip()) <= limit or len(r[k]) > limit:
+                raise ApiError('请检查角色名称、语言和角色设定')
+        if (not isinstance(r['id'], str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,39}', r['id'])
+                or r['id'] in ids or r['name'].strip() in names):
+            raise ApiError('角色标识或名称无效或重复')
+        if (r['voice'] not in ('bailin', 'tanyang') or r['speed'] not in ('slow', 'normal', 'fast')
+                or r['eagerness'] not in ('low', 'medium', 'high')):
+            raise ApiError('请检查角色音色、语速和回应时机')
+        ids.add(r['id'])
+        names.add(r['name'].strip())
+    active = live.get('role_id', current.get('role_id'))
+    if not presets <= ids or not isinstance(active, str) or active not in ids:
+        raise ApiError('请保留预设并选择有效角色，若设备已切换角色请刷新')
+
+
 def load_hub_configs() -> tuple[dict, dict]:
     base_cfg = _load_yaml_file(HUB_DIR / 'config.yaml')
     custom_cfg = _load_yaml_file(HUB_DIR / 'data' / '.config.yaml')
@@ -5549,6 +5585,7 @@ class Admin:
             live = merged.get('gpt_live') or {}
             voice_out = {
                 'gpt_live': {
+                    **live_role_settings(live),
                     'enabled': bool(live.get('enabled')),
                     'voice': live.get('voice', 'bailin'),
                     'eagerness': live.get('eagerness', 'medium'),
@@ -7346,13 +7383,18 @@ class Admin:
         if live is not None:
             if not isinstance(live, dict) or live.get('voice') not in ('bailin', 'tanyang') or live.get('eagerness') not in ('low', 'medium', 'high'):
                 raise ApiError('请检查 GPT Live 音色和回应时机')
-            ops.append({'op': 'set', 'path': ['gpt_live'], 'value': {
+            live_fields = {
                 'enabled': live.get('enabled') is True,
                 'voice': live['voice'], 'eagerness': live['eagerness'],
                 'idle_seconds': _int_or(live.get('idle_seconds'), 15, 5, 120),
                 'max_seconds': _int_or(live.get('max_seconds'), 600, 30, 1800),
                 'fallback': live.get('fallback', True) is True,
-            }})
+            }
+            for field in ('roles', 'role_id'):
+                if field in live:
+                    live_fields[field] = live[field]
+            for field, value in live_fields.items():
+                ops.append({'op': 'set', 'path': ['gpt_live', field], 'value': value})
             reload_secs.append('gpt_live')
 
         sess_in = d.get('session') if isinstance(d.get('session'), dict) else None
@@ -7497,6 +7539,8 @@ class Admin:
             nonlocal study_num_payload, wk_changed, tts_cache_stale
             with self.cfg_lock:
                 merged, _ = load_hub_configs()
+                if live and ('roles' in live or 'role_id' in live):
+                    validate_live_roles(live, live_role_settings(merged.get('gpt_live') or {}))
                 if live and live.get('enabled'):
                     oa = (merged.get('LLM') or {}).get('OpenAILLM') or {}
                     endpoint = (oa.get('base_url') or oa.get('url') or '').rstrip('/')

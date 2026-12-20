@@ -3222,7 +3222,21 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <label class="field">对话模式<select class="inp" id="liveMode">
                   <option value="off">普通语音</option><option value="on">GPT Live 1.2 · 纯语音</option>
                 </select></label>
-                <label class="field">普通话音色<select class="inp" id="liveVoice">
+                <label class="field">对话角色（下次唤醒生效）<select class="inp" id="liveRole"></select></label>
+                <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn" type="button" id="liveAdd">复制为自定义角色</button>
+                  <button class="btn" type="button" id="liveReset">恢复此预设</button>
+                  <button class="btn" type="button" id="liveDelete">删除此角色</button>
+                </div>
+                <label class="field">角色名称<input class="inp" id="liveName" maxlength="24"></label>
+                <label class="field">对话语言<input class="inp" id="liveLanguage" maxlength="24" placeholder="普通话、English 等"></label>
+                <label class="field" style="grid-column:1/-1">角色设定（会发送给 OpenAI，请勿填写敏感信息）
+                  <textarea class="inp" id="livePrompt" rows="4" maxlength="800"></textarea>
+                </label>
+                <label class="field">语速偏好<select class="inp" id="liveSpeed">
+                  <option value="slow">舒缓</option><option value="normal">自然</option><option value="fast">轻快</option>
+                </select></label>
+                <label class="field">角色音色<select class="inp" id="liveVoice">
                   <option value="bailin">Bailin · 女声</option><option value="tanyang">Tanyang · 男声</option>
                 </select></label>
                 <label class="field">回应时机<select class="inp" id="liveEagerness">
@@ -7768,8 +7782,9 @@ function renderSettings(j, keep) {
   $('vadThresholdLow').value = vad.threshold_low != null ? Number(vad.threshold_low).toFixed(2) : '0.30';
   const live = vc.gpt_live || {};
   $('liveMode').value = live.enabled ? 'on' : 'off';
-  $('liveVoice').value = live.voice || 'bailin';
-  $('liveEagerness').value = live.eagerness || 'medium';
+  liveBase = live;
+  liveRoles = (live.roles || []).map(r => ({...r}));
+  showLiveRole(live.role_id);
   $('liveIdle').value = live.idle_seconds || 15;
   $('liveMax').value = live.max_seconds || 600;
   $('liveFallback').checked = live.fallback !== false;
@@ -8599,7 +8614,69 @@ $('btnWkAddCustom').addEventListener('click', async () => {
   }
 });
 
+let liveBase, liveRoles = [], liveId;
+const liveFields = {name:'liveName', language:'liveLanguage', prompt:'livePrompt',
+  speed:'liveSpeed', voice:'liveVoice', eagerness:'liveEagerness'};
+
+function showLiveRole(id) {
+  const role = liveRoles.find(r => r.id === id) || liveRoles[0];
+  if (!role) return;
+  liveId = role.id;
+  const preset = liveBase.presets.some(r => r.id === liveId);
+  $('liveRole').replaceChildren(...liveRoles.map(r => new Option(r.name || '未命名', r.id)));
+  $('liveRole').value = liveId;
+  for (const [key, field] of Object.entries(liveFields)) $(field).value = role[key];
+  $('liveReset').hidden = !preset;
+  $('liveDelete').hidden = preset;
+  $('liveAdd').disabled = liveRoles.length >= 15;
+}
+function readLiveRole() {
+  const role = liveRoles.find(r => r.id === liveId);
+  if (role) for (const [key, field] of Object.entries(liveFields)) role[key] = $(field).value.trim();
+  return role;
+}
+function editLiveRole(id) {
+  showLiveRole(id);
+  markSubDirty($('liveRole'), 'voice');
+  setCfgDirty('voice', true);
+}
+$('liveRole').onchange = () => {
+  readLiveRole();
+  showLiveRole($('liveRole').value);
+};
+$('liveAdd').onclick = () => {
+  const source = readLiveRole();
+  if (!source) return;
+  const id = 'custom-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
+  liveRoles.push({...source, id, name: '自定义角色'});
+  editLiveRole(id);
+  $('liveName').select();
+};
+$('liveReset').onclick = async () => {
+  const preset = liveBase.presets.find(r => r.id === liveId);
+  if (preset && await confirmSheet('恢复预设', '将覆盖这个角色的所有修改。', '恢复')) {
+    liveRoles = liveRoles.map(r => r.id === preset.id ? {...preset} : r);
+    editLiveRole(preset.id);
+  }
+};
+$('liveDelete').onclick = async () => {
+  if (liveBase.presets.some(r => r.id === liveId)) return;
+  if (await confirmSheet('删除自定义角色', '保存后将删除这个角色，并选中第一个预设。', '删除')) {
+    liveRoles = liveRoles.filter(r => r.id !== liveId);
+    editLiveRole(liveRoles[0].id);
+  }
+};
+
 $('btnSaveVoice').addEventListener('click', e => {
+  readLiveRole();
+  const names = new Set();
+  for (const r of liveRoles) {
+    if (!r.name || !r.language || !r.prompt || names.has(r.name)) {
+      showLiveRole(r.id);
+      return toast('请填写角色名称、语言和设定，名称不能重复', 'error');
+    }
+    names.add(r.name);
+  }
   const maxAct = Number((cfgState && cfgState.voice && cfgState.voice.wakeup && cfgState.voice.wakeup.max_active) || 2);
   const pickedWw = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked')).map(x => x.dataset.ww);
   if (!pickedWw.length) return toast('请至少保留 1 个唤醒词', 'error');
@@ -8684,7 +8761,9 @@ $('btnSaveVoice').addEventListener('click', e => {
     },
     gpt_live: {
       enabled: $('liveMode').value === 'on',
-      voice: $('liveVoice').value, eagerness: $('liveEagerness').value,
+      voice: liveBase.voice, eagerness: liveBase.eagerness,
+      ...(liveId !== liveBase.role_id ? {role_id: liveId} : {}),
+      ...(JSON.stringify(liveRoles) !== JSON.stringify(liveBase.roles) ? {roles: liveRoles} : {}),
       idle_seconds: Number($('liveIdle').value), max_seconds: Number($('liveMax').value),
       fallback: $('liveFallback').checked,
     },

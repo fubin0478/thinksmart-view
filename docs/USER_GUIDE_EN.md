@@ -85,9 +85,13 @@ For a local or slower model, increase the waiting times under **高级超时设�
 
 ## Optional GPT Live voice conversations
 
-Save your OpenAI API key with Live access and the official endpoint `https://api.openai.com/v1` under **Settings → LLM**. Third-party gateway keys are never forwarded to Live. Open **Voice → Wake and session**, select **GPT Live 1.2**, choose a voice and reply timing, and save. Standard voice remains the default.
+Save your OpenAI API key with Live access and the official endpoint `https://api.openai.com/v1` under **Settings → LLM**. Third-party gateway keys are never forwarded to Live. Open **Voice → Wake and session**, select **GPT Live 1.2**, choose a role, and save. Standard voice remains the default.
 
 Wake the display by voice or tap. You can interrupt or ask follow-up questions without repeating the wake word. Say “再见”, tap End or mute the microphone to disconnect. Push-to-talk still uses standard voice.
+
+**Switch roles.** Choose the assistant, caring big sister, kids’ companion, English tutor or storyteller. You can also switch on the device under **Settings → Xiaozhi → GPT Live roles**. The change applies on the next wake and keeps the same wake word.
+
+**Customize a role.** In the web admin, copy an existing role, give it a unique name, and set its language, instructions, speaking pace, voice and reply timing. Save the voice settings. You can edit and reset presets or delete custom roles. The limit is 15 roles including presets. Pace is a spoken style preference and can vary. OpenAI receives the selected role instructions, so leave out sensitive information.
 
 Waiting for a wake word is local. After wake, microphone audio goes to OpenAI without video. Sessions close after 15 seconds of silence or 10 minutes total by default. Connected silence counts toward usage. Delegated models and tools may cost extra. Check [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Unstable networks can add playback buffering.
 

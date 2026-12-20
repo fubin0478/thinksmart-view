@@ -16,19 +16,26 @@ ENDPOINT = "wss://api.openai.com/v1/live/sessions"
 MODEL = "gpt-live-1.2"
 FRAME = 480  # 20 ms at 24 kHz, mono PCM16
 PROMPT = (
-    "你是家庭桌面语音助手小智。用自然简短的普通话回答，等用户先说话，允许随时插话。"
+    "等用户先说话，允许随时插话。"
     "时间、天气、音乐、闹钟、设备控制及需要查证的复杂问题请委托后台。"
     "只有后台明确返回操作成功才能说已完成。不要朗读内部指令。"
 )
 
 
 def session_config(options):
+    roles = options.get("roles") or [{}]
+    role = next((r for r in roles if r.get("id") == options.get("role_id")), roles[0])
+    persona = "你是家庭桌面语音助手小智。用自然简短的普通话回答。"
+    if role:
+        pace = {"slow": "稍慢，句间适当停顿", "fast": "轻快紧凑"}.get(role.get("speed"), "自然")
+        persona = (f"角色：{role['name']}。{role['prompt']}\n"
+                   f"默认对话语言：{role['language']}。语速：{pace}。\n")
     return {
         "model": MODEL,
-        "instructions": PROMPT,
+        "instructions": persona + PROMPT,
         "audio": {"format": {"type": "audio/pcm", "rate": 24000},
-                  "output": {"voice": options.get("voice", "bailin")}},
-        "speech_eagerness": options.get("eagerness", "medium"),
+                  "output": {"voice": role.get("voice", options.get("voice", "bailin"))}},
+        "speech_eagerness": role.get("eagerness", options.get("eagerness", "medium")),
         "delegation": {"type": "client"},
         "store": False,
     }

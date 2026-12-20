@@ -96,7 +96,13 @@ def describe(merged: dict) -> dict:
     vad = _entry(merged, "VAD", _vad_name(merged))
     history = merged.get("chat_history") if isinstance(merged.get("chat_history"), dict) else {}
     names = merged.get("call_names") if isinstance(merged.get("call_names"), dict) else {}
+    live = merged.get("gpt_live") or {}
     return {
+        "gpt_live": {
+            "enabled": bool(live.get("enabled")),
+            "role_id": live.get("role_id", "butler"),
+            "roles": [{"id": r["id"], "name": r["name"]} for r in live.get("roles", [])],
+        },
         "tts": {
             "selected": selected,
             "engines": [{"id": i, "label": label, "note": note} for i, label, note in ENGINES if engine_ready(merged, i)],
@@ -160,7 +166,12 @@ def plan(values: dict, merged: dict) -> list:
     vad = _vad_name(merged)
     out = []
     for key, v in values.items():
-        if key == "tts_engine":
+        if key == "live_role":
+            live = merged.get("gpt_live") or {}
+            if not live.get("enabled") or not any(r["id"] == v for r in live.get("roles", [])):
+                raise ValueError("该对话角色不可用，请刷新设置")
+            out.append((("gpt_live", "role_id"), v, "gpt_live"))
+        elif key == "tts_engine":
             if v not in [i for i, _, _ in ENGINES] or not engine_ready(merged, v):
                 raise ValueError("这个音色来源还没配置好，请先在管理后台填写")
             out.append((("selected_module", "TTS"), v, "TTS"))
