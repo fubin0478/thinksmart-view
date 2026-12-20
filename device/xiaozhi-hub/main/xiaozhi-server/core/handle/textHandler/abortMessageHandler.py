@@ -13,4 +13,7 @@ class AbortTextMessageHandler(TextMessageHandler):
         return TextMessageType.ABORT
 
     async def handle(self, conn, msg_json: Dict[str, Any]) -> None:
+        if getattr(conn, "gpt_live", None) is not None:
+            await conn.gpt_live.stop()
+            conn.gpt_live = None
         await handleAbortMessage(conn, msg_json.get("played_ms"), drop_audio=True)

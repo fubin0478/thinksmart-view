@@ -167,6 +167,7 @@ class ConnectionHandler:
         # 客户端状态相关
         self.client_abort = False
         self.client_is_speaking = False
+        self.gpt_live = None
         self.client_listen_mode = "auto"
         self.client_aec = False  # 是否启用了服务端AEC
         self._wake_route = "default"
@@ -403,6 +404,9 @@ class ConnectionHandler:
         # 不需要绑定，继续处理消息
 
         if isinstance(message, (bytes, bytearray)):
+            if self.gpt_live is not None:
+                self.gpt_live.feed(message)
+                return
             if self.vad is None or self.asr is None:
                 return
 
@@ -1866,6 +1870,9 @@ class ConnectionHandler:
             return
         self._closed = True
         try:
+            if self.gpt_live is not None:
+                await self.gpt_live.stop()
+                self.gpt_live = None
             if getattr(self, "mcp_client", None) and hasattr(self.mcp_client, "cancel_all_pending"):
                 self.mcp_client.cancel_all_pending(ConnectionError("连接已关闭"))
             # [xiaozhi-hub] 从管理后台注销；通知这个连接用过的每个 LLM 连接关闭（claude_cli 结束对应的 Claude Code 进程）

@@ -49,6 +49,9 @@ class ListenTextMessageHandler(TextMessageHandler):
                 f"客户端拾音模式：{conn.client_listen_mode}"
             )
         state = msg_json.get("state")
+        if getattr(conn, "gpt_live", None) is not None:
+            await conn.gpt_live.stop()
+            conn.gpt_live = None
         if state == "start":
             from core.utils import turn_gen
             turn_gen.bump(conn)
@@ -69,6 +72,12 @@ class ListenTextMessageHandler(TextMessageHandler):
                     pass
             conn.reset_audio_states()
             conn._client_listening = True
+            if (mode == "realtime" and msg_json.get("live_capable") is True
+                    and conn._wake_route == "default" and (conn.config.get("gpt_live") or {}).get("enabled")):
+                from core.agent.gpt_live import LiveSession
+                live = conn.gpt_live = LiveSession(conn)
+                await live.notify("connecting")
+                live.task = asyncio.create_task(live.run())
         elif state == "stop":
             conn._client_listening = False
             conn.last_activity_time = time.time() * 1000

@@ -347,6 +347,8 @@ class Client:
         self._seq = 0
         self._send_q = None
         self.encoder = Encoder(16000, 1)
+        self._live_active = False
+        self._live_message = None
         self._active_route = 'default'
         self._muse_live_stt = ''
         self._muse_live_stt_at = 0.0
@@ -843,6 +845,10 @@ class Client:
                 self.events.publish('toast', {'kind': 'info', 'text': '麦克风已关，已挂断 Muse 语音通话'})
             except RuntimeError:
                 pass
+        if not on and getattr(self, '_live_active', False):
+            self.uploading = False
+            asyncio.create_task(self.end('mic_muted'))
+            return
         if not on and (self.uploading or self.vad_ended or self.awaiting_text):
             self._reply_gen += 1
             self.vad_ended = self.recognising = self.awaiting_text = self.hub_pending = False
@@ -1528,7 +1534,7 @@ class Client:
                 if self.state == 'connecting':
                     self.set_state('idle')
             return
-        started = await self.start_listening('realtime')
+        started = await self.start_listening('realtime', live_capable=eff_route == 'default')
         if (
             not started
             and reused
@@ -1549,7 +1555,7 @@ class Client:
                 and not self._muse_call_active()
                 and self.keys.mic_on
             ):
-                started = await self.start_listening('realtime')
+                started = await self.start_listening('realtime', live_capable=eff_route == 'default')
         if not started:
             if gen == self._reply_gen:
                 self._active_route = 'default'
@@ -1557,13 +1563,16 @@ class Client:
                     self.set_state('idle')
             return
         self.heard = False
-        self.deadline = time.monotonic() + max(WAKE_LISTEN, self.cfg['follow_up_seconds'])
+        if not getattr(self, '_live_active', False):
+            self.deadline = time.monotonic() + max(WAKE_LISTEN, self.cfg['follow_up_seconds'])
 
-    async def start_listening(self, mode):
+    async def start_listening(self, mode, *, live_capable=False):
         self._blank_after_reply = False
         eff_route = 'muse' if (getattr(self, '_active_route', 'default') == 'muse' and self._muse_plugin_enabled()) else 'default'
         self._active_route = eff_route
         msg_start = {'type': 'listen', 'state': 'start', 'mode': mode, 'route': eff_route}
+        if live_capable:
+            msg_start['live_capable'] = True
         if not await self.hub.send(msg_start) or not self.hub.connected:
             return False
         if self._send_q is not None:
@@ -1627,6 +1636,7 @@ class Client:
             else:
                 await self.muse_voice.barge_in()
             return
+        self._live_active = False
         self._silent_verifying = False
         self._reply_gen += 1
         self._user_gen = getattr(self, '_user_gen', 0) + 1
@@ -1680,7 +1690,10 @@ class Client:
             self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self.backlog = None
         self.ptt_held = False
-        if self.in_turn():
+        if getattr(self, '_live_active', False):
+            self.audio.player.trim(0)
+            self._silent_close = True
+        elif self.in_turn():
             await self.abort()
         self.uploading = self.listen_after_reply = False
         self._suppress_followup_once = False
@@ -1946,8 +1959,59 @@ class Client:
             return True
         return False
 
+    def _live_event(self, msg):
+        state = msg.get('state')
+        if state in ('connecting', 'ready'):
+            if state == 'connecting':
+                self.audio.player.ran_out.clear()
+                self.audio.player.late.clear()
+            self._live_active = True
+            self._live_message = None
+            self.deadline = None
+            self.mute_audio = False
+            self.decoder = None
+            self.set_state('listening')
+            if state == 'ready':
+                self.events.publish('toast', {'kind': 'info', 'text': 'GPT Live 语音已连接'})
+        elif state == 'buffer' and self._live_active:
+            # Prime the existing playback queue once per utterance, never block mic or UI.
+            seconds = min(1.65, max(0., msg['seconds'] - self.audio.player.buffered()))
+            if seconds:
+                self.audio.player.push(np.zeros((round(OUT_RATE * seconds), 2), dtype=np.float32))
+        elif state == 'interrupt' and self._live_active:
+            self.audio.player.trim(0)
+        elif state == 'transcript' and self._live_active:
+            role, text = msg['role'], msg['text']
+            last = self._live_message
+            if not last or last['role'] != role or time.time() - last['time'] > 2:
+                self._live_message = self.add_message(role, text.lstrip())
+            else:
+                last['text'] += text
+                last['time'] = time.time()
+                self.publish_message(last)
+            if role == 'user':
+                # Transcripts can arrive after the first reply audio. Don't cut that reply.
+                if self.state != 'listening':
+                    self.set_state('listening')
+            elif self.state != 'speaking':
+                self.set_state('speaking')
+        elif state == 'fallback':
+            self._live_active = False
+            self.audio.player.trim(0)
+            self.decoder = None
+            self.deadline = time.monotonic() + max(WAKE_LISTEN, self.cfg['follow_up_seconds'])
+            self.set_state('listening')
+            self.events.publish('toast', {'kind': 'info', 'text': 'GPT Live 不可用，已切回普通语音'})
+        elif state == 'end':
+            self.uploading = False
+            self._silent_close = True
+
     async def _on_json(self, msg):
         kind = msg.get('type')
+        if kind == 'gpt_live':
+            if self.uploading:
+                self._live_event(msg)
+            return
         if self._stale(msg):
             return
         if (getattr(self, 'ring', None) or (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())) and kind in ('stt', 'vad', 'tts'):
@@ -2279,6 +2343,14 @@ class Client:
             log.exception('cannot decode reply audio')
 
     async def _on_closed(self):
+        if getattr(self, '_live_active', False):
+            player = self.audio.player
+            log.info('Live playback: %d cuts, %d late callbacks',
+                     sum(tail > .01 for tail in player.ran_out), len(player.late))
+            player.trim(0)
+            self._live_active = False
+            self._live_message = None
+            self.decoder = None
         # the conversation is over (the hub's idle timeout, an exit word, the end button)
         verifying = getattr(self, '_verifying_wake', 0) > 0 and self.state == 'connecting' and not self.uploading
         muse_call = bool(callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())
@@ -4414,6 +4486,11 @@ class Client:
                         asyncio.create_task(self._try_recover_audio())
                 elif callable(getattr(self.audio, 'callbacks_healthy', None)) and self.audio.callbacks_healthy():
                     self._on_audio_healthy(now=now)
+                if getattr(self, '_live_active', False) and self._intercom_active():
+                    await self.end('intercom')
+                if getattr(self, '_live_active', False) and self.state == 'speaking' and not self.audio.player.buffered():
+                    if time.time() - (self._live_message or {}).get('time', 0) > .45:
+                        self.set_state('listening')
                 if self.uploading and self.audio.mic_level > SPEECH_RMS:
                     self.speech_end = now
                     if self.recognising:   # talking again: the hub listens on

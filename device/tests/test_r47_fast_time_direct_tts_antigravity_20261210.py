@@ -211,6 +211,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             ("请问现在北京时间是几点几分呢", "time"),
             ("北京时间现在是几点", "time"),
             ("告诉我现在几点了", "time"),
+            ("请告诉我现在几点了？", "time"),
             ("报时", "time"),
             ("喂，报一下时间呀", "time"),
             ("帮我看一下时间", "time"),

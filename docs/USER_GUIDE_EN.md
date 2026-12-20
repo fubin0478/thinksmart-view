@@ -7,6 +7,7 @@ Most features work right after the installation. This page covers the accounts y
 - [What you need](#what-you-need)
 - [First visit to the web admin](#first-visit-to-the-web-admin)
 - [Choosing an LLM](#choosing-an-llm)
+- [Optional GPT Live voice conversations](#optional-gpt-live-voice-conversations)
 - [Settings on the screen](#settings-on-the-screen)
 - [Switch the desktop theme](#switch-the-desktop-theme)
 - [Your own wake word](#your-own-wake-word)
@@ -81,6 +82,16 @@ By default the web admin opens only from your home network, and access from outs
 - **兜底备份** (takes over when the other two fail): preferably from another provider
 
 For a local or slower model, increase the waiting times under **高级超时设置** (advanced time limits) in the same place.
+
+## Optional GPT Live voice conversations
+
+Save your OpenAI API key with Live access and the official endpoint `https://api.openai.com/v1` under **Settings → LLM**. Third-party gateway keys are never forwarded to Live. Open **Voice → Wake and session**, select **GPT Live 1.2**, choose a voice and reply timing, and save. Standard voice remains the default.
+
+Wake the display by voice or tap. You can interrupt or ask follow-up questions without repeating the wake word. Say “再见”, tap End or mute the microphone to disconnect. Push-to-talk still uses standard voice.
+
+Waiting for a wake word is local. After wake, microphone audio goes to OpenAI without video. Sessions close after 15 seconds of silence or 10 minutes total by default. Connected silence counts toward usage. Delegated models and tools may cost extra. Check [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Unstable networks can add playback buffering.
+
+If the connection fails, standard voice takes over by default. Already transmitted requests are not replayed. To disable Live, end the current session, switch back to standard voice and save.
 
 ## Settings on the screen
 

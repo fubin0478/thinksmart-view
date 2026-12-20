@@ -740,6 +740,7 @@ class AdminHandler:
         evicted_llm_names = set()
         to_retire = []
         merged = await self._blocking(self._merged)
+        self._sync_optional_config("gpt_live", merged)
         self._sync_optional_config("asr_corrections", merged)
         self._sync_optional_config("asr_hotwords", merged)
         self._push_config("chat_history", merged.get("chat_history") or {})

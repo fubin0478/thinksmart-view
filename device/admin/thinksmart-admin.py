@@ -5546,7 +5546,16 @@ class Admin:
             ]
             kws_paths = _int_or(ccfg.get('kws_paths'), 8, 4, 16)
 
+            live = merged.get('gpt_live') or {}
             voice_out = {
+                'gpt_live': {
+                    'enabled': bool(live.get('enabled')),
+                    'voice': live.get('voice', 'bailin'),
+                    'eagerness': live.get('eagerness', 'medium'),
+                    'idle_seconds': _int_or(live.get('idle_seconds'), 15, 5, 120),
+                    'max_seconds': _int_or(live.get('max_seconds'), 600, 30, 1800),
+                    'fallback': bool(live.get('fallback', True)),
+                },
                 'tts': {
                     'selected': sel_tts,
                     'prebuffer_count': prebuf,
@@ -7333,6 +7342,19 @@ class Admin:
                     ops.append({'op': 'set', 'path': ['ASR', 'DoubaoStreamASRV2', 'access_token'], 'value': '' if dc.get('clear_access_token') else tok})
                 ops.append({'op': 'set', 'path': ['ASR', 'DoubaoStreamASRV2', 'api_key'], 'value': ''})
 
+        live = d.get('gpt_live')
+        if live is not None:
+            if not isinstance(live, dict) or live.get('voice') not in ('bailin', 'tanyang') or live.get('eagerness') not in ('low', 'medium', 'high'):
+                raise ApiError('请检查 GPT Live 音色和回应时机')
+            ops.append({'op': 'set', 'path': ['gpt_live'], 'value': {
+                'enabled': live.get('enabled') is True,
+                'voice': live['voice'], 'eagerness': live['eagerness'],
+                'idle_seconds': _int_or(live.get('idle_seconds'), 15, 5, 120),
+                'max_seconds': _int_or(live.get('max_seconds'), 600, 30, 1800),
+                'fallback': live.get('fallback', True) is True,
+            }})
+            reload_secs.append('gpt_live')
+
         sess_in = d.get('session') if isinstance(d.get('session'), dict) else None
         if sess_in is not None:
             if 'no_voice_close_sec' in sess_in:
@@ -7475,6 +7497,11 @@ class Admin:
             nonlocal study_num_payload, wk_changed, tts_cache_stale
             with self.cfg_lock:
                 merged, _ = load_hub_configs()
+                if live and live.get('enabled'):
+                    oa = (merged.get('LLM') or {}).get('OpenAILLM') or {}
+                    endpoint = (oa.get('base_url') or oa.get('url') or '').rstrip('/')
+                    if endpoint not in ('https://api.openai.com', 'https://api.openai.com/v1') or is_placeholder_secret(oa.get('api_key')):
+                        raise ApiError('请先在大模型中配置 OpenAI 官方接口和 API Key')
                 ttss = merged.get('TTS') if isinstance(merged.get('TTS'), dict) else {}
                 asrs = merged.get('ASR') if isinstance(merged.get('ASR'), dict) else {}
                 prev_tts_sel = str((merged.get('selected_module') or {}).get('TTS') or '')

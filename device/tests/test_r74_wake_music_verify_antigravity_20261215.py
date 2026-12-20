@@ -412,7 +412,8 @@ class SilentVerifyDuckingTests(unittest.TestCase):
             cli.hub.connected = True
             return True
 
-        async def _fake_start_listening(_mode):
+        async def _fake_start_listening(_mode, *, live_capable=False):
+            self.assertTrue(live_capable)
             cli.set_state('listening')
             return True
 

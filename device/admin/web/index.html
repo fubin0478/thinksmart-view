@@ -3216,6 +3216,27 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 
             <div class="card">
               <div class="card-hd">
+                <h2>唤醒后的语音对话</h2>
+              </div>
+              <div class="cfg-grid">
+                <label class="field">对话模式<select class="inp" id="liveMode">
+                  <option value="off">普通语音</option><option value="on">GPT Live 1.2 · 纯语音</option>
+                </select></label>
+                <label class="field">普通话音色<select class="inp" id="liveVoice">
+                  <option value="bailin">Bailin · 女声</option><option value="tanyang">Tanyang · 男声</option>
+                </select></label>
+                <label class="field">回应时机<select class="inp" id="liveEagerness">
+                  <option value="low">多等一会</option><option value="medium">自然</option><option value="high">积极</option>
+                </select></label>
+                <label class="field">静默退出（秒）<input class="inp" id="liveIdle" type="number" min="5" max="120" value="15"></label>
+                <label class="field">单次上限（秒）<input class="inp" id="liveMax" type="number" min="30" max="1800" value="600"></label>
+                <label class="chk-card"><input id="liveFallback" type="checkbox" checked>连接异常时切回普通语音</label>
+              </div>
+              <p>使用大模型中保存的 OpenAI 官方密钥。唤醒后才上传音频并按连接时长计费，静默等待也计费。说“再见”或点结束即可断开。按住说话仍使用普通语音。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
                 <h2>断句、追问与会话</h2>
               </div>
               <div class="cfg-grid">
@@ -7745,6 +7766,13 @@ function renderSettings(j, keep) {
   $('vadSilenceMs').value = vad.silence_ms != null ? vad.silence_ms : 800;
   $('vadThreshold').value = vad.threshold != null ? Number(vad.threshold).toFixed(2) : '0.50';
   $('vadThresholdLow').value = vad.threshold_low != null ? Number(vad.threshold_low).toFixed(2) : '0.30';
+  const live = vc.gpt_live || {};
+  $('liveMode').value = live.enabled ? 'on' : 'off';
+  $('liveVoice').value = live.voice || 'bailin';
+  $('liveEagerness').value = live.eagerness || 'medium';
+  $('liveIdle').value = live.idle_seconds || 15;
+  $('liveMax').value = live.max_seconds || 600;
+  $('liveFallback').checked = live.fallback !== false;
   const sess = vc.session || {};
   $('sessNoVoiceSec').value = sess.no_voice_close_sec != null ? sess.no_voice_close_sec : 120;
   $('sessExitCmds').value = sess.exit_commands_text != null ? sess.exit_commands_text : '退出，关闭';
@@ -8653,6 +8681,12 @@ $('btnSaveVoice').addEventListener('click', e => {
       silence_ms: Number($('vadSilenceMs').value) || 800,
       threshold: Number($('vadThreshold').value) || 0.50,
       threshold_low: Number($('vadThresholdLow').value) || 0.30,
+    },
+    gpt_live: {
+      enabled: $('liveMode').value === 'on',
+      voice: $('liveVoice').value, eagerness: $('liveEagerness').value,
+      idle_seconds: Number($('liveIdle').value), max_seconds: Number($('liveMax').value),
+      fallback: $('liveFallback').checked,
     },
     session: {
       no_voice_close_sec: Number($('sessNoVoiceSec').value) || 120,
