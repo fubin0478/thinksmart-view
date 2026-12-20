@@ -2159,6 +2159,11 @@ def is_placeholder_secret(val) -> bool:
     )
 
 
+def _chat_token_limit_key(model: str) -> str:
+    leaf = model.strip().lower().rsplit('/', 1)[-1]
+    return 'max_completion_tokens' if leaf.startswith(('gpt-5', 'gpt-6', 'o1', 'o3', 'o4')) else 'max_tokens'
+
+
 def clean_text_val(val) -> str:
     return '' if is_placeholder_secret(val) else str(val).strip()
 
@@ -9287,7 +9292,7 @@ class Admin:
             req_body = {
                 'model': model,
                 'messages': [{'role': 'user', 'content': '请只回复OK两个字母'}],
-                'max_tokens': 128,
+                _chat_token_limit_key(model): 128,
                 'stream': False,
             }
             if 'reasoner' not in m_low:
@@ -9389,7 +9394,7 @@ class Admin:
                 is_ds = bool(mod_t == ds_def or mod_t.lower().startswith('deepseek'))
                 u_t, k_t = (ds_v1, ds_k) if (is_ds and ds_v1 and ds_k) else (pri_v1, pri_k)
                 cu = u_t + '/chat/completions'
-                rb = {'model': mod_t, 'messages': [{'role': 'user', 'content': '只回复OK'}], 'max_tokens': 64, 'stream': False}
+                rb = {'model': mod_t, 'messages': [{'role': 'user', 'content': '只回复OK'}], _chat_token_limit_key(mod_t): 64, 'stream': False}
                 if 'deepseek.com' in cu.lower() and 'reasoner' not in mod_t.lower():
                     rb['thinking'] = {'type': 'disabled'}
                 _v_cu = await _verify_outbound_url(cu, '讲题网关地址')

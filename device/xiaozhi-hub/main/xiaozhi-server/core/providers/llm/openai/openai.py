@@ -157,6 +157,10 @@ class LLMProvider(LLMProviderBase):
 
     _DOMAIN_CACHE = {}
 
+    def _uses_completion_tokens(self):
+        leaf = str(self.model_name or "").strip().lower().rsplit("/", 1)[-1]
+        return leaf.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
     def _apply_thinking_disabled(self, request_params: dict):
         """根据域名或模型名自动禁用语音对话思考模式（减少首字延迟与冗余推理 token）"""
         raw_url = str(getattr(self, "base_url", "") or "")
@@ -178,7 +182,7 @@ class LLMProvider(LLMProviderBase):
             m_leaf = m_raw.rsplit("/", 1)[-1]
             if "deepseek" in m_leaf and "reasoner" not in m_leaf and "-r1" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
-            elif m_leaf.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+            elif self._uses_completion_tokens():
                 request_params.setdefault("extra_body", {}).update({"reasoning_effort": "low"})
             elif m_leaf.startswith("qwen3") and "thinking" not in m_leaf and "qwq" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"chat_template_kwargs": {"enable_thinking": False}})
@@ -188,18 +192,10 @@ class LLMProvider(LLMProviderBase):
         if has_user_extra:
             request_params.setdefault("extra_body", {}).update(self.extra_body)
 
-    def response(self, session_id, dialogue, **kwargs):
-        dialogue = self.normalize_dialogue(dialogue)
-
-        request_params = {
-            "model": self.model_name,
-            "messages": dialogue,
-            "stream": True,
-        }
-
-        # 添加可选参数,只有当参数不为None时才添加
+    def _apply_chat_options(self, request_params, kwargs):
+        limit_key = "max_completion_tokens" if self._uses_completion_tokens() else "max_tokens"
         optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
+            limit_key: kwargs.get("max_tokens", self.max_tokens),
             "temperature": kwargs.get("temperature", self.temperature),
             "top_p": kwargs.get("top_p", self.top_p),
             "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
@@ -211,6 +207,17 @@ class LLMProvider(LLMProviderBase):
 
         # 禁用思考模式
         self._apply_thinking_disabled(request_params)
+
+    def response(self, session_id, dialogue, **kwargs):
+        dialogue = self.normalize_dialogue(dialogue)
+
+        request_params = {
+            "model": self.model_name,
+            "messages": dialogue,
+            "stream": True,
+        }
+
+        self._apply_chat_options(request_params, kwargs)
 
         responses = self.client.chat.completions.create(**request_params)
 
@@ -285,19 +292,7 @@ class LLMProvider(LLMProviderBase):
         if functions:
             request_params["tools"] = functions
 
-        optional_params = {
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-            "temperature": kwargs.get("temperature", self.temperature),
-            "top_p": kwargs.get("top_p", self.top_p),
-            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-        }
-
-        for key, value in optional_params.items():
-            if value is not None:
-                request_params[key] = value
-
-        # 禁用思考模式
-        self._apply_thinking_disabled(request_params)
+        self._apply_chat_options(request_params, kwargs)
 
         stream = self.client.chat.completions.create(**request_params)
 
