@@ -2527,12 +2527,23 @@ def _load_yaml_file(p: Path) -> dict:
     return {}
 
 
+LIVE_VOICES = {
+    'bailin': 'Bailin · 普通话女声',
+    'tanyang': 'Tanyang · 普通话男声',
+    'marin': 'Marin · 女声',
+    'gleam': 'Gleam · 北美女声',
+    'meridian': 'Meridian · 北美男声',
+    'halo': 'Halo · 英伦女声',
+}
+
+
 def live_role_settings(live):
     presets = (_load_yaml_file(HUB_DIR / 'config.yaml').get('gpt_live') or {}).get('roles', [])
     if not presets:
         return {}
     defaults = dict(voice=live.get('voice', 'bailin'), eagerness=live.get('eagerness', 'medium'))
-    return {'presets': [defaults | r for r in presets],
+    return {'voices': LIVE_VOICES,
+            'presets': [defaults | r for r in presets],
             'roles': [defaults | r for r in live.get('roles', presets)],
             'role_id': live.get('role_id', 'butler')}
 
@@ -2553,7 +2564,8 @@ def validate_live_roles(live, current):
         if (not isinstance(r['id'], str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,39}', r['id'])
                 or r['id'] in ids or r['name'].strip() in names):
             raise ApiError('角色标识或名称无效或重复')
-        if (r['voice'] not in ('bailin', 'tanyang') or r['speed'] not in ('slow', 'normal', 'fast')
+        if (not isinstance(r['voice'], str) or r['voice'] not in LIVE_VOICES
+                or r['speed'] not in ('slow', 'normal', 'fast')
                 or r['eagerness'] not in ('low', 'medium', 'high')):
             raise ApiError('请检查角色音色、语速和回应时机')
         ids.add(r['id'])

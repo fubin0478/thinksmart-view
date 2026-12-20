@@ -11,21 +11,21 @@ gpt_live:
       prompt: 耐心倾听，先回应感受，再给一个切实的小建议。语气温暖，不说教。
       language: 普通话
       speed: slow
-      voice: bailin
+      voice: marin
       eagerness: low
     - id: kids
       name: 儿童伙伴
       prompt: 用孩子听得懂的短句和有趣的比喻回答，每次只问一个问题。避免危险指导，不索取隐私。
       language: 普通话
       speed: slow
-      voice: tanyang
+      voice: gleam
       eagerness: medium
     - id: english
       name: 英语外教
       prompt: Speak in simple English. Ask one short question at a time and gently correct one mistake. Explain in Chinese only when asked.
       language: English
       speed: slow
-      voice: bailin
+      voice: meridian
       eagerness: low
     - id: story
       name: 故事大王

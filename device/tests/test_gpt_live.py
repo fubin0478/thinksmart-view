@@ -70,6 +70,7 @@ class Settings(Base):
         await save(400, roles=roles[1:])
         await save(400, roles=initial['roles'])
         await save(400, role_id='missing')
+        await save(400, roles=roles[:-1] + [dict(custom, voice='invalid')])
         await save(400, roles=roles[:-1] + [dict(custom, speed='invalid')])
         self.assertEqual((await save())['roles'], roles)
         updated = await save(roles=initial['roles'], role_id='story')
@@ -153,7 +154,11 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('稍慢', english['instructions'])
         self.assertIn(live.PROMPT, english['instructions'])
         self.assertEqual(english['speech_eagerness'], 'low')
-        self.assertEqual(english['audio']['output']['voice'], 'bailin')
+        self.assertEqual(english['audio']['output']['voice'], 'meridian')
+        voices = {live.session_config({'roles': PRESETS, 'role_id': r['id']})['audio']['output']['voice']
+                  for r in PRESETS}
+        self.assertEqual(len(voices), len(PRESETS))
+        self.assertTrue(voices <= A.LIVE_VOICES.keys())
 
     async def test_voice_only(self):
         session = live.session_config({})

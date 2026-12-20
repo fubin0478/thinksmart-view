@@ -89,7 +89,7 @@ Save your OpenAI API key with Live access and the official endpoint `https://api
 
 Wake the display by voice or tap. You can interrupt or ask follow-up questions without repeating the wake word. Say “再见”, tap End or mute the microphone to disconnect. Push-to-talk still uses standard voice.
 
-**Switch roles.** Choose the assistant, caring big sister, kids’ companion, English tutor or storyteller. You can also switch on the device under **Settings → Xiaozhi → GPT Live roles**. The change applies on the next wake and keeps the same wake word.
+**Switch roles.** Choose the assistant (Bailin), caring big sister (Marin), kids’ companion (Gleam), English tutor (Meridian) or storyteller (Tanyang). On upgrade the assistant inherits your previous voice and reply timing. You can also switch on the device under **Settings → Xiaozhi → GPT Live roles**. The change applies on the next wake and keeps the same wake word.
 
 **Customize a role.** In the web admin, copy an existing role, give it a unique name, and set its language, instructions, speaking pace, voice and reply timing. Save the voice settings. You can edit and reset presets or delete custom roles. The limit is 15 roles including presets. Pace is a spoken style preference and can vary. OpenAI receives the selected role instructions, so leave out sensitive information.
 

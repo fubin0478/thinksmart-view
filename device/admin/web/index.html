@@ -3236,9 +3236,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <label class="field">语速偏好<select class="inp" id="liveSpeed">
                   <option value="slow">舒缓</option><option value="normal">自然</option><option value="fast">轻快</option>
                 </select></label>
-                <label class="field">角色音色<select class="inp" id="liveVoice">
-                  <option value="bailin">Bailin · 女声</option><option value="tanyang">Tanyang · 男声</option>
-                </select></label>
+                <label class="field">角色音色<select class="inp" id="liveVoice"></select></label>
                 <label class="field">回应时机<select class="inp" id="liveEagerness">
                   <option value="low">多等一会</option><option value="medium">自然</option><option value="high">积极</option>
                 </select></label>
@@ -7783,6 +7781,7 @@ function renderSettings(j, keep) {
   const live = vc.gpt_live || {};
   $('liveMode').value = live.enabled ? 'on' : 'off';
   liveBase = live;
+  $('liveVoice').replaceChildren(...Object.entries(live.voices || {}).map(([id, label]) => new Option(label, id)));
   liveRoles = (live.roles || []).map(r => ({...r}));
   showLiveRole(live.role_id);
   $('liveIdle').value = live.idle_seconds || 15;
