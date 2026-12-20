@@ -318,6 +318,15 @@ def _num_int(val) -> int:
     return int(round(f)) if math.isfinite(f) and f >= 0 else 0
 
 
+def _album_rows_in_play_order(rows: list[dict]) -> list[dict]:
+    """Order fnOS album rows by (disc, track). fnOS leaves discNo null on some CUE rows and lists them after disc 1."""
+    def _key(pair: tuple[int, dict]) -> tuple[int, int, int]:
+        idx, row = pair
+        disc = _num_int(row.get('discNo') or row.get('diskNo') or row.get('discNumber')) or 1
+        return (disc, _num_int(row.get('trackNo') or row.get('trackNumber')), idx)
+    return [row for _, row in sorted(enumerate(rows), key=_key)]
+
+
 def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
     guid = str(t.get('guid') or '').strip()
     title = str(t.get('title') or '未知歌曲').strip()
@@ -539,7 +548,8 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
-            tracks = _track_list(data, name)
+            album_rows = [r for r in _rows(data) if r.get('guid') and r.get('accessStatus') in (None, 0)]
+            tracks = [_format_track(r, name) for r in _album_rows_in_play_order(album_rows)]
             for tr in tracks:
                 tr.setdefault('album_id', aid)
             if any(tr.get('is_cue') for tr in tracks):
@@ -939,12 +949,7 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
     degraded = False
     partial = False
     for (path, size), indexed_rows in group_items:
-        indexed_rows.sort(key=lambda pair: (
-            _num_int(pair[1].get('discNo') or pair[1].get('diskNo') or pair[1].get('discNumber')),
-            _num_int(pair[1].get('trackNo') or pair[1].get('trackNumber')),
-            pair[0],
-        ))
-        grows = [pair[1] for pair in indexed_rows]
+        grows = _album_rows_in_play_order([pair[1] for pair in indexed_rows])
         durs: list[float] = []
         for r in grows:
             raw_d = r.get('duration')

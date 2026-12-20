@@ -122,6 +122,7 @@ class FnMusicCueHeaderAndResolverTests(unittest.TestCase):
     def test_02_fnmusic_cue_http_range_multidisc_and_fallback(self):
         # Spin up a tiny HTTP server simulating fnOS Music with both FLAC header Range and malformed header (Tier-2 test)
         flac_img = _make_flac_bytes(44100, int(round(754.0 * 44100))) + (b'\x00' * 128000)
+        flac_nd = _make_flac_bytes(44100, int(round(469.0 * 44100))) + (b'\x00' * 128000)
         opaque_img = b'OPQ0' + b'\x00' * 2048
         requests_seen = []
 
@@ -178,6 +179,29 @@ class FnMusicCueHeaderAndResolverTests(unittest.TestCase):
                     'audioSpec': {'path': '/track1.flac', 'size': len(flac_img)},
                 },
             ],
+            # fnOS lists rows with discNo null after disc 1 on some CUE albums (e.g. 许巍《那一年》)
+            'alb-null-disc': [
+                {
+                    'guid': 'nd-1', 'title': '第一首', 'duration': 100000, 'isCue': True,
+                    'discNo': 1, 'trackNo': 1, 'album': {'guid': 'alb-null-disc', 'name': '缺碟号'},
+                    'audioSpec': {'path': '/ND/CDImage.flac', 'size': len(flac_nd), 'format': 'FLAC'},
+                },
+                {
+                    'guid': 'nd-2', 'title': '第二首', 'duration': 110000, 'isCue': True,
+                    'discNo': 1, 'trackNo': 2, 'album': {'guid': 'alb-null-disc', 'name': '缺碟号'},
+                    'audioSpec': {'path': '/ND/CDImage.flac', 'size': len(flac_nd), 'format': 'FLAC'},
+                },
+                {
+                    'guid': 'nd-4', 'title': '第四首', 'duration': 130000, 'isCue': True,
+                    'discNo': 1, 'trackNo': 4, 'album': {'guid': 'alb-null-disc', 'name': '缺碟号'},
+                    'audioSpec': {'path': '/ND/CDImage.flac', 'size': len(flac_nd), 'format': 'FLAC'},
+                },
+                {
+                    'guid': 'nd-3', 'title': '第三首', 'duration': 120000, 'isCue': True,
+                    'discNo': None, 'trackNo': 3, 'album': {'guid': 'alb-null-disc', 'name': '缺碟号'},
+                    'audioSpec': {'path': '/ND/CDImage.flac', 'size': len(flac_nd), 'format': 'FLAC'},
+                },
+            ],
         }
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -212,7 +236,7 @@ class FnMusicCueHeaderAndResolverTests(unittest.TestCase):
                     return
                 if sp.path == '/music/api/v1/track/stream':
                     gid = (qs.get('guid') or [''])[0]
-                    payload = opaque_img if gid.startswith('opq-') else flac_img
+                    payload = opaque_img if gid.startswith('opq-') else (flac_nd if gid.startswith('nd-') else flac_img)
                     rng = self.headers.get('Range', '')
                     if rng.startswith('bytes=0-'):
                         end = min(len(payload) - 1, int(rng.split('-')[1]))
@@ -267,6 +291,16 @@ class FnMusicCueHeaderAndResolverTests(unittest.TestCase):
                 # CD2 is grouped independently by (path, size) -> starts at 0.0 and 180.0 + gap
                 rd2 = fnm.get_cue_range(sub, 'trk-d2-1', 'alb-cue-1', timeout=5.0)
                 self.assertAlmostEqual(rd2['start'], 0.0, places=2)
+
+                # 2b) Rows whose discNo is null belong on disc 1: the album list and the CUE
+                #     offsets must both order by (disc or 1, trackNo), not by the server's row order.
+                trks_nd, err_nd = fnm.get_playlist_tracks_checked(sub, 'album:alb-null-disc', timeout=5.0)
+                self.assertIsNone(err_nd)
+                self.assertEqual([t['subsonic_id'] for t in trks_nd], ['nd-1', 'nd-2', 'nd-3', 'nd-4'])
+                # Image 469s, sum(100+110+120+130)=460s -> uniform gap 3.0s: starts 0, 103, 216, 339
+                self.assertAlmostEqual(fnm.get_cue_range(sub, 'nd-2', 'alb-null-disc', timeout=5.0)['start'], 103.0, places=2)
+                self.assertAlmostEqual(fnm.get_cue_range(sub, 'nd-3', 'alb-null-disc', timeout=5.0)['start'], 216.0, places=2)
+                self.assertAlmostEqual(fnm.get_cue_range(sub, 'nd-4', 'alb-null-disc', timeout=5.0)['start'], 339.0, places=2)
 
                 # 3) Future-proof server slicing: file_dur (754s) < sum(400+400) - 5s -> returns None (no double slice)
                 self.assertIsNone(fnm.get_cue_range(sub, 'sl-2', 'alb-sliced', timeout=5.0))
