@@ -15,6 +15,7 @@ import posixpath
 import re
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 OTA_CONF_ENV = 'THINKSMART_OTA_CONF'
@@ -145,6 +146,40 @@ def ota_sock_path() -> str:
     return os.environ.get(OTA_SOCK_ENV, DEFAULT_OTA_SOCK)
 
 
+_MIRROR_FQDN_RE = re.compile(r'^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
+_MIRROR_PATH_RE = re.compile(r'^/(?:[A-Za-z0-9._~-]+/)*$')
+_MIRROR_LOCAL_SUFFIXES = ('.local', '.lan', '.internal', '.localdomain', '.home.arpa')
+
+
+def normalize_ota_mirror(raw: object) -> tuple[str, str | None]:
+    """Normalize an https ghproxy-style prefix (e.g. https://gh-proxy.org/); '' disables it."""
+    text = str(raw or '').strip()
+    if not text:
+        return '', None
+    if len(text) > 160 or any(ch in text for ch in ' \t\r\n?#@'):
+        return '', '更新镜像地址格式无效'
+    try:
+        sp = urllib.parse.urlsplit(text)
+        port = sp.port
+    except ValueError:
+        return '', '更新镜像地址格式无效'
+    host = (sp.hostname or '').lower()
+    if sp.scheme != 'https' or sp.username is not None or sp.password is not None or port not in (None, 443):
+        return '', '更新镜像需为 https:// 开头的公网地址（如 https://gh-proxy.org/）'
+    if (
+        not _MIRROR_FQDN_RE.fullmatch(host)
+        or host.endswith(_MIRROR_LOCAL_SUFFIXES)
+        or host in ('github.com', 'api.github.com', 'codeload.github.com')
+    ):
+        return '', '更新镜像需填写公网域名，不能是本机、内网或 GitHub 自身'
+    path = sp.path or '/'
+    if not path.endswith('/'):
+        path += '/'
+    if not _MIRROR_PATH_RE.fullmatch(path):
+        return '', '更新镜像地址格式无效'
+    return f'https://{host}{path}', None
+
+
 def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, str | None]:
     """Allow UI preferences while keeping the system update source fixed."""
     if not isinstance(patch, dict) or not patch:
@@ -184,9 +219,10 @@ def validate_ota_config_patch(patch: object) -> tuple[dict[str, object] | None, 
         out['auto_window'] = w
 
     if 'mirror' in patch:
-        if str(patch['mirror'] or '').strip():
-            return None, '更新包需从 GitHub 获取，可使用本机代理'
-        out['mirror'] = ''
+        mirror, mirror_err = normalize_ota_mirror(patch['mirror'])
+        if mirror_err:
+            return None, mirror_err
+        out['mirror'] = mirror
 
     return out, None
 
@@ -228,6 +264,9 @@ def load_ota_config(path: str | Path | None = None) -> dict[str, object]:
             for key in ('auto_update', 'use_local_proxy'):
                 if isinstance(raw.get(key), bool):
                     cfg[key] = raw[key]
+            mirror, mirror_err = normalize_ota_mirror(raw.get('mirror'))
+            if not mirror_err:
+                cfg['mirror'] = mirror
     except Exception:
         pass
     cfg['channel'] = 'release'

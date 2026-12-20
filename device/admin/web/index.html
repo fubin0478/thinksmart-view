@@ -4133,6 +4133,9 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                       <option value="0">关闭（直连）</option>
                     </select>
                   </label>
+                  <label class="field">更新包镜像加速（ghproxy 前缀，留空直连 GitHub）
+                    <input class="inp" id="otaMirrorInp" placeholder="https://gh-proxy.org/" autocomplete="off" spellcheck="false">
+                  </label>
                 </div>
                 <div class="act-bar">
                   <button class="btn sm" type="button" id="btnOtaSaveCfg">保存更新设置</button>
@@ -12590,7 +12593,7 @@ document.querySelectorAll('.ic-probe[data-ic-focus]').forEach(btn => {
 // ==================== GitHub OTA 在线更新 ====================
 let _otaPollFails = 0;
 let _otaCfgDirty = false;
-for (const id of ['otaAutoSel', 'otaProxySel']) {
+for (const id of ['otaAutoSel', 'otaProxySel', 'otaMirrorInp']) {
   const el = $(id);
   if (el) el.addEventListener('input', () => { _otaCfgDirty = true; });
   if (el) el.addEventListener('change', () => { _otaCfgDirty = true; });
@@ -12654,6 +12657,7 @@ function renderOta(d) {
     $('otaRepoInp').value = cfg.repo || 'fubin0478/thinksmart-view';
     $('otaAutoSel').value = cfg.auto_update ? '1' : '0';
     $('otaProxySel').value = cfg.use_local_proxy === false ? '0' : '1';
+    $('otaMirrorInp').value = cfg.mirror || '';
   }
   $('btnOtaCheck').disabled = busy || _otaReqBusy;
   $('btnOtaCheck').textContent = (_otaReqBusy && _otaReqAction === 'check') ? '检查中…' : '检查更新';
@@ -12818,6 +12822,7 @@ $('btnOtaSaveCfg').addEventListener('click', () => {
     channel: 'release',
     auto_update: $('otaAutoSel').value === '1',
     use_local_proxy: $('otaProxySel').value === '1',
+    mirror: ($('otaMirrorInp').value || '').trim(),
   };
   postOta({ action: 'config', config: cfg }, 'OTA 更新设置已保存');
 });

@@ -125,12 +125,27 @@ class TestR32OtaUpdater(unittest.TestCase):
             {'mirror': 'https://10.0.0.5/gh'},
             {'mirror': 'https://nas.local/gh'},
             {'mirror': 'https://github.com/..'},
-            {'mirror': 'https://public-mirror.example.org'},
+            {'mirror': 'https://user:pass@gh-proxy.org/'},
+            {'mirror': 'https://gh-proxy.org:8443/'},
+            {'mirror': 'https://gh-proxy.org/?x=1'},
         ]
         for patch in bad_cases:
             res, e = ota.validate_ota_config_patch(patch)
             self.assertIsNone(res, f'Should reject {patch}')
             self.assertTrue(e)
+
+        # ghproxy-style https prefix is allowed, normalized with a trailing slash and reloaded from disk.
+        for raw_m in ('https://gh-proxy.org', 'https://gh-proxy.org/', ' https://GH-PROXY.org '):
+            m_ok, m_err = ota.validate_ota_config_patch({'mirror': raw_m})
+            self.assertIsNone(m_err, raw_m)
+            assert m_ok is not None
+            self.assertEqual(m_ok['mirror'], 'https://gh-proxy.org/')
+        with tempfile.TemporaryDirectory(prefix='ts_ota_conf_') as td:
+            conf_p = Path(td) / 'ota.json'
+            saved, save_err = ota.save_ota_config({'mirror': 'https://gh-proxy.org'}, conf_p)
+            self.assertIsNone(save_err)
+            self.assertEqual((saved or {}).get('mirror'), 'https://gh-proxy.org/')
+            self.assertEqual(ota.load_ota_config(conf_p).get('mirror'), 'https://gh-proxy.org/')
 
         p_ok, p_err = ota.validate_ota_payload({'action': 'rollback', 'backup': 'thinksmart-ota-20261207-033000'})
         self.assertIsNone(p_err)
@@ -143,6 +158,23 @@ class TestR32OtaUpdater(unittest.TestCase):
         ref_bad, re_err = ota.validate_ota_payload({'action': 'apply', 'ref': 'main'})
         self.assertIsNone(ref_bad)
         self.assertTrue(re_err)
+
+    def test_mirror_prefix_routes_and_redirect_guard(self):
+        ctl = _load_ota_ctl()
+        cfg = {'mirror': 'https://gh-proxy.org/', 'use_local_proxy': False}
+        tar_url = 'https://codeload.github.com/fubin0478/thinksmart-view/tar.gz/' + 'a' * 40
+        routes = ctl._build_routes(tar_url, cfg)
+        self.assertEqual(routes[0], (None, 'https://gh-proxy.org/' + tar_url))
+        self.assertEqual(routes[-1], (None, tar_url))
+        api_url = 'https://api.github.com/repos/fubin0478/thinksmart-view/releases/latest'
+        self.assertEqual(ctl._build_routes(api_url, cfg), [(None, api_url)])
+        self.assertEqual(ctl._build_routes(tar_url, {'use_local_proxy': False}), [(None, tar_url)])
+        self.assertTrue(ctl._is_trusted_url('https://gh-proxy.org/' + tar_url, cfg))
+        self.assertFalse(ctl._is_trusted_url('https://evil.example/' + tar_url, cfg))
+        self.assertFalse(ctl._is_trusted_url('https://gh-proxy.org/https://evil.example/x', cfg))
+        with self.assertRaises(urllib.error.URLError):
+            ctl._GitHubRedirect(cfg).redirect_request(
+                mock.Mock(), None, 302, 'Found', {}, 'https://evil.example/' + tar_url)
 
     def test_13_module_manifest_and_legacy_untouched(self):
         # Ensure forbidden restart list protects mic/audio/tunnel

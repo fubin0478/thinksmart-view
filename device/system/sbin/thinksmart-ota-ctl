@@ -276,16 +276,29 @@ def _local_proxy_reachable() -> bool:
         return False
 
 
+def _mirror_prefix(cfg: dict) -> str:
+    """https ghproxy-style download prefix configured by the admin ('' keeps direct GitHub)."""
+    raw = str(cfg.get('mirror') or '').strip()
+    if not raw:
+        return ''
+    return raw if raw.endswith('/') else raw + '/'
+
+
 def _build_routes(url: str, cfg: dict) -> list[tuple[str | None, str]]:
-    routes: list[tuple[str | None, str]] = []
+    proxies: list[str | None] = []
     if cfg.get('use_local_proxy', True):
         wifi_proxy = _active_wifi_http_proxy()
         if wifi_proxy:
-            routes.append((wifi_proxy, url))
+            proxies.append(wifi_proxy)
         if _local_proxy_reachable() and wifi_proxy != 'http://127.0.0.1:7890':
-            routes.append(('http://127.0.0.1:7890', url))
-    routes.append((None, url))
-    return routes
+            proxies.append('http://127.0.0.1:7890')
+    proxies.append(None)
+    targets = [url]
+    mirror = _mirror_prefix(cfg)
+    # Release archives/assets may use the ghproxy prefix; small GitHub API metadata stays direct.
+    if mirror and _is_github_url(url) and not url.startswith('https://api.github.com/'):
+        targets.insert(0, mirror + url)
+    return [(proxy, target) for target in targets for proxy in proxies]
 
 
 def _is_github_url(url: str) -> bool:
@@ -301,16 +314,26 @@ def _is_github_url(url: str) -> bool:
     )
 
 
+def _is_trusted_url(url: str, cfg: dict) -> bool:
+    if _is_github_url(url):
+        return True
+    mirror = _mirror_prefix(cfg)
+    return bool(mirror and url.startswith(mirror) and _is_github_url(url[len(mirror):]))
+
+
 class _GitHubRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, cfg: dict):
+        self._cfg = cfg
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _is_github_url(newurl):
+        if not _is_trusted_url(newurl, self._cfg):
             raise urllib.error.URLError('GitHub 更新重定向的目标不受信任')
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, str] | None = None, dest_file: Path | None = None, timeout: int = 20, total_timeout: int | None = None, progress_cb=None) -> tuple[bytes, int]:
-    """Download from GitHub with TLS verification and bounded body reads."""
-    if not _is_github_url(url):
+    """Download from GitHub (optionally via a ghproxy prefix for package files) with TLS verification and bounded body reads."""
+    if not _is_trusted_url(url, cfg):
         raise RuntimeError('更新地址不属于 GitHub')
     ctx = ssl.create_default_context()
     hdrs = {'User-Agent': 'ThinkSmart-View-OTA/1.0'}
@@ -328,7 +351,7 @@ def _download_bytes(url: str, cfg: dict, *, max_bytes: int, headers: dict[str, s
         if remaining <= 0:
             last_exc = TimeoutError('网络请求超过总时限')
             break
-        handlers = [urllib.request.HTTPSHandler(context=ctx), _GitHubRedirect()]
+        handlers = [urllib.request.HTTPSHandler(context=ctx), _GitHubRedirect(cfg)]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({'https': proxy_url, 'http': proxy_url}))
         else:
