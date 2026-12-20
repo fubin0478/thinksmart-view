@@ -60,6 +60,15 @@ class HubTokenLimits(unittest.TestCase):
         llm.client = MagicMock()
         llm._track = MagicMock()
         create = llm.client.chat.completions.create
+        llm.max_tokens = None
+        tools = [{'type': 'function', 'function': {'name': 'get_weather'}}]
+        for model, functions, effort in [('gpt-6-luna', tools, 'none'), ('codex/gpt-6-luna', tools, 'none'),
+                                         ('gpt-6-luna', [], 'low'), ('gpt-6.1-terra', tools, 'low')]:
+            llm.model_name = model
+            list(llm.response_with_functions('test', [], functions=functions))
+            self.assertEqual(create.call_args.kwargs['extra_body']['reasoning_effort'], effort)
+            self.assertEqual(create.call_args.kwargs.get('tools', []), functions)
+
         for respond in (llm.response, llm.response_with_functions):
             llm.model_name = 'codex/gpt-6-luna'
             llm.max_tokens = 512

@@ -183,7 +183,9 @@ class LLMProvider(LLMProviderBase):
             if "deepseek" in m_leaf and "reasoner" not in m_leaf and "-r1" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
             elif self._uses_completion_tokens():
-                request_params.setdefault("extra_body", {}).update({"reasoning_effort": "low"})
+                # Chat Completions 下 gpt-6-luna 携带工具时只接受 none。
+                effort = "none" if m_leaf == "gpt-6-luna" and request_params.get("tools") else "low"
+                request_params.setdefault("extra_body", {})["reasoning_effort"] = effort
             elif m_leaf.startswith("qwen3") and "thinking" not in m_leaf and "qwq" not in m_leaf:
                 request_params.setdefault("extra_body", {}).update({"chat_template_kwargs": {"enable_thinking": False}})
             elif m_leaf.startswith(("claude-", "glm-", "doubao-", "kimi-")) and "thinking" not in m_leaf:
