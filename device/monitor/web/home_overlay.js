@@ -4000,6 +4000,9 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       if (typeof triggerOrientPoll === 'function') triggerOrientPoll(null);
       if (typeof pollServerBadge === 'function') pollServerBadge();
     } else if (prevPhase === 'blank') {
+      if (homeOk && svPhase === 'awake') {
+        try { frame.contentWindow?.postMessage({ ts: 'home', screenWake: true }, HOME); } catch (e) {}
+      }
       if (typeof triggerOrientPoll === 'function') triggerOrientPoll(200);
       if (typeof triggerInboxPoll === 'function') triggerInboxPoll();
       if (typeof pollServerBadge === 'function') pollServerBadge();
