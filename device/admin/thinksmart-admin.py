@@ -3296,7 +3296,7 @@ class Admin:
 
     async def asset(self, request):
         name = request.match_info['name']
-        types = {'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png'}
+        types = {'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.png': 'image/png'}
         # Claude 12-16：主题商店的预览图（设备上真实拍的桌面截图，演示数据），只认这一种文件名
         ctype = types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
         if not ctype:
@@ -3485,6 +3485,21 @@ class Admin:
         log.info('wan_access changed: enabled=%s', enabled)
         resp = jok(wan_enabled=enabled, wan_url=_wan_public_url())
         return self._sync_wan_cookie(resp, request) if enabled else resp
+
+    async def remote_mic(self, request):
+        body = await json_body(request, 4096) if request.method == 'POST' else None
+        try:
+            async with self.sess.request(
+                'POST' if body is not None else 'GET', CLIENT_API + '/api/remote-mic',
+                headers={'X-ThinkSmart-Admin': 'remote-mic'}, json=body, allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=6, sock_connect=2),
+            ) as resp:
+                data = await resp.json()
+                if resp.status != 200 or not data.get('ok'):
+                    raise ApiError(data.get('error') or '无线麦操作失败', 400)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
+            raise ApiError('无线麦暂时不可用，请稍后重试', 502)
+        return web.json_response(data, headers=NO_STORE)
 
     async def get_plugins(self, _request):
         if _ts_plugins is None:
@@ -12407,13 +12422,15 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)
+    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|remote-mi-2\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)
     r.add_post('/admin/api/password', admin.change_password)
     r.add_post('/admin/api/wan_access', admin.set_wan_access)
     r.add_get('/admin/api/plugins', admin.get_plugins)
+    r.add_get('/admin/api/remote-mic', admin.remote_mic)
+    r.add_post('/admin/api/remote-mic', admin.remote_mic)
     r.add_post('/admin/api/plugins', admin.set_plugins)
     r.add_get('/admin/api/themes', admin.get_themes)
     r.add_post('/admin/api/themes', admin.post_themes)
