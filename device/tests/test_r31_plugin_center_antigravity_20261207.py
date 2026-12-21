@@ -83,8 +83,8 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 18)
-        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family'])
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 19)
+        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
         self.assertGreaterEqual(len(self.tp.CORE_LOCKED), 8)
@@ -101,21 +101,23 @@ class PluginCenterTests(unittest.TestCase):
             self.assertNotIn(locked, all_ids)
             self.assertTrue(self.tp.is_plugin_enabled(locked))
 
-        # Fail-open for core plugins (muse & tide default OFF until explicitly enabled)
+        # Fail-open for core plugins (muse, tide & remote_mic default OFF until explicitly enabled)
         flags = self.tp.effective_flags()
         self.assertEqual(set(flags.keys()), all_ids | set(self.tp.GROUP_ALIASES.keys()))
+        self.assertFalse(flags['remote_mic'])
         self.assertFalse(flags['muse'])
         self.assertFalse(flags['tide'])
-        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide')))
+        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic')))
         self.assertEqual(self.tp.disabled_mcp_tools(), set())
 
         # Corrupt JSON preserves default flags cleanly
         cfg.write_text('{broken json', encoding='utf-8')
         self.tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
         bad_flags = self.tp.effective_flags()
+        self.assertFalse(bad_flags['remote_mic'])
         self.assertFalse(bad_flags['muse'])
         self.assertFalse(bad_flags['tide'])
-        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide')))
+        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic')))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -194,7 +196,7 @@ class PluginCenterTests(unittest.TestCase):
         })
         self.assertTrue(res['ok'])
         self.assertTrue(cfg.is_file())
-        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family'])
+        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
         self.assertEqual(res['presets'], [])
         self.assertTrue(all('group' in it for it in res['plugins']))
         for on_id in ('mihomo', 'sleep', 'alarms', 'focus_sleep'):

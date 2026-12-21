@@ -602,7 +602,9 @@ print("TUTOR_DICT_VOICE_OK")
 
                 plan = smc.collect_plan(targets)
                 res = smc.apply_plan(plan, targets, keep_backups=2, restart=False)
-                self.assertEqual(res['applied'], 7)
+                self.assertEqual(res['applied'], 8)
+                self.assertEqual((voice_dir / 'asr_speedups.py').read_bytes(),
+                                 (DEV_DIR.parent / 'mac-companion/voice-server/asr_speedups.py').read_bytes())
 
                 # Protected user files untouched
                 self.assertEqual((voice_dir / 'asr_context.txt').read_text(encoding='utf-8'), 'USER_PRIVATE_ASR_CONTEXT')

@@ -186,7 +186,9 @@ class ThemeStoreCoreTests(unittest.TestCase):
                 head = f.read_bytes()[:16]
                 self.assertEqual((head[:4], head[8:12]), (b'RIFF', b'WEBP'), f.name)
                 self.assertGreater(f.stat().st_size, 40_000, f.name)
-        # 后台只放行这一种图片名，别的（路径、别的后缀、别的方向）一律 404
+        self.assertIn('src="remote-mi-2.png"', adm_html)
+        self.assertTrue((web_dir / 'remote-mi-2.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+        # 主题预览只放行这一种图片名，别的（路径、别的后缀、别的方向）一律 404
         admin_src = ADMIN_PY.read_text(encoding='utf-8')
         m2 = re.search(r"^THEME_SHOT_RE = re\.compile\(r'([^']+)'\)", admin_src, re.M)
         self.assertIsNotNone(m2, 'Missing THEME_SHOT_RE in admin')
@@ -196,7 +198,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
         for bad in ('theme-classic-side-dark.webp', 'theme-classic-land-dark.webp.bak', 'theme-../x-land-dark.webp',
                     'theme--land-dark.webp', 'index.html', 'theme-classic-land-dark.png'):
             self.assertIsNone(rx.fullmatch(bad), bad)
-        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)", admin_src)
+        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|remote-mi-2\.png|theme-[a-z0-9_-]+\.webp}', admin.asset)", admin_src)
         # 效果图里底栏的尺寸来自大屏的 CSS：这几条一变，截图和 _TS_SHOT_GEO 就过时了
         home_html = HOME_HTML.read_text(encoding='utf-8')
         for rule in ('.dock.dock-10 { gap: 6px; }',
