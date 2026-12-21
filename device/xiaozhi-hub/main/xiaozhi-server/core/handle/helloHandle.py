@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from config.config_loader import get_project_dir
 from core.utils.dialogue import Message
+from core.providers.asr.dto.dto import InterfaceType
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.wakeup_word import WakeupWordsConfig
@@ -73,6 +74,16 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
     if isinstance(features, dict) and features.get("vad_end"):
         # [xiaozhi-hub] 告诉客户端这个网关会发 VAD 事件（含"什么也没识别出来"），它不必干等兜底超时
         welcome = {**welcome, "features": {**(welcome.get("features") or {}), "vad_end": True}}
+    # Optional, local-only raw input for manual remote turns. A streaming
+    # provider, MQTT gateway or an older client keeps the usual Opus path.
+    conn._remote_pcm_allowed = (
+        isinstance(features, dict) and features.get("remote_pcm_v1") is True
+        and getattr(conn, "client_ip", "") in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        and not getattr(conn, "conn_from_mqtt_gateway", False)
+        and getattr(getattr(conn, "_asr", None), "interface_type", None) == InterfaceType.NON_STREAM
+    )
+    if conn._remote_pcm_allowed:
+        welcome = {**welcome, "features": {**(welcome.get("features") or {}), "remote_pcm_v1": True}}
     await conn.websocket.send(json.dumps(welcome))
 
     # The device waits for the server hello before processing MCP messages.
