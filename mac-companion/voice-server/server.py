@@ -106,6 +106,7 @@ TTS_IDLE_SLEEP_SECONDS = int(os.environ.get("TTS_IDLE_SLEEP_SECONDS", "600" if A
 MAX_ASR_UPLOAD_BYTES = int(os.environ.get("MAX_ASR_UPLOAD_BYTES", str(25 * 1024 * 1024)))
 ASR_CONTEXT_FILE = Path(os.environ.get("ASR_CONTEXT_FILE", str(BASE_DIR / "asr_context.txt")))
 _asr_context_cache = {"mtime": None, "text": ""}
+_remote_prefix_enabled = os.environ.get("REMOTE_MIC_PREFIX_CACHE", "1") == "1"
 
 
 def _default_asr_context() -> str:
@@ -188,6 +189,10 @@ _last_asr_activity_time: float = 0.0
 _active_asr_count: int = 0
 _active_translation_count: int = 0
 _last_keepwarm_time: float = 0.0
+_remote_warm_task = None
+_remote_warm_attempt = 0.0
+_remote_tts_attempt = 0.0
+_remote_tts_task = None
 _keepwarm_count: int = 0
 _keepwarm_arrays: List[mx.array] = []
 
@@ -1016,8 +1021,9 @@ def _decode_pcm16_16k_fast(raw_bytes: Optional[bytes], audio_path: Optional[str]
 
 def _transcribe_file(audio_path: Optional[str], language: str = "auto", use_itn: bool = False,
                      model: str = "SenseVoiceSmall", context: Optional[str] = None,
-                     raw_bytes: Optional[bytes] = None) -> dict:
+                     raw_bytes: Optional[bytes] = None, *, remote_mic: bool = False) -> dict:
     global _last_inference_time, _active_asr_count
+    global _remote_prefix_enabled
     _last_inference_time = time.time()
     _touch_voice_activity(is_asr=True)
     t0 = time.perf_counter()
@@ -1036,25 +1042,38 @@ def _transcribe_file(audio_path: Optional[str], language: str = "auto", use_itn:
             return {"text": "", "language": "nospeech", "emotion": None,
                     "event": "nospeech", "model": model,
                     "duration_ms": round((time.perf_counter() - t0) * 1000, 1)}
-        audio = mx.array(waveform)
         pause_token = _acquire_study_vision_pause("asr", max_hold_sec=20.0)
         with _gpu_lock:
+            gpu_start = time.perf_counter()
+            prefix_used = False
             if model == "Qwen3-ASR-1.7B":
                 qwen_language = None if lang_arg == "auto" else LANGUAGE_NAMES.get(
                     lang_arg, "cantonese" if lang_arg == "yue" else lang_arg
                 )
                 dur_s = max(0.5, float(waveform.size) / 16000.0)
                 qwen_max_tok = min(384, max(24, int(math.ceil(dur_s * 14.0)) + 16))
-                result = _translation_asr_model.generate(
-                    audio, language=qwen_language, max_tokens=qwen_max_tok,
-                    temperature=0, verbose=False, system_prompt=context or None,
-                )
+                result = None
+                if remote_mic and _remote_prefix_enabled and not qwen_language and context and dur_s <= 30:
+                    try:
+                        from asr_speedups import remote_prefix
+                        result = remote_prefix.transcribe(_translation_asr_model, waveform, context, qwen_max_tok)
+                        prefix_used = True
+                    except Exception as exc:
+                        # Never retry an incompatible MLX fast path on every request.
+                        _remote_prefix_enabled = False
+                        logger.warning("Remote ASR cache disabled (%s), using normal decoder", type(exc).__name__)
+                if result is None:
+                    result = _translation_asr_model.generate(
+                        mx.array(waveform), language=qwen_language, max_tokens=qwen_max_tok,
+                        temperature=0, verbose=False, system_prompt=context or None,
+                    )
             else:
                 result = _asr_model.generate(
-                    audio, language=lang_arg, use_itn=use_itn, verbose=False,
+                    mx.array(waveform), language=lang_arg, use_itn=use_itn, verbose=False,
                 )
     finally:
         try:
+            gpu_end = time.perf_counter()
             _release_study_vision_pause(pause_token)
         finally:
             _last_inference_time = time.time()
@@ -1062,6 +1081,9 @@ def _transcribe_file(audio_path: Optional[str], language: str = "auto", use_itn:
             with _active_asr_lock:
                 _active_asr_count = max(0, _active_asr_count - 1)
 
+    if remote_mic:
+        logger.info("Remote ASR setup_ms=%.0f decode_ms=%.0f prefix=%d",
+                    (gpu_start - t0) * 1000, (gpu_end - gpu_start) * 1000, prefix_used)
     raw_text = (result.text or "").strip()
     clean_text = TAG_CLEAN_RE.sub("", raw_text).strip()
     if not PRONOUNCEABLE_RE.search(clean_text):
@@ -1141,10 +1163,15 @@ def _is_on_ac_power() -> bool:
         return True
 
 
-def _collect_keepwarm_arrays() -> List[mx.array]:
+def _collect_keepwarm_arrays(stage: str = "all") -> List[mx.array]:
     arrays: List[mx.array] = []
     seen_ids = set()
-    for obj in (_asr_model, _translation_asr_model, _tts_model):
+    models = (_asr_model, _translation_asr_model, _tts_model)
+    if stage == "asr":
+        models = (_translation_asr_model,)
+    elif stage == "tts":
+        models = (_tts_model,)
+    for obj in models:
         if obj is None or not hasattr(obj, "parameters"):
             continue
         try:
@@ -1154,6 +1181,8 @@ def _collect_keepwarm_arrays() -> List[mx.array]:
                     arrays.append(arr)
         except Exception:
             pass
+    if stage == "asr":
+        return arrays
     for emb in _spk_embed_cache.values():
         if isinstance(emb, mx.array) and emb.size > 0 and id(emb) not in seen_ids:
             seen_ids.add(id(emb))
@@ -1167,32 +1196,60 @@ def _collect_keepwarm_arrays() -> List[mx.array]:
     return arrays
 
 
-def _touch_mlx_weights_once() -> float:
-    """Stride-touch every 16KB macOS VM page of ASR+TTS weights on Metal so unified memory
-    pages stay marked active and never suffer swap-in stalls after idle periods.
-    """
+def _memory_pressure_level() -> int:
+    """Read macOS VM pressure on a worker thread. Never wait in a request."""
+    try:
+        return int(subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+            stderr=subprocess.DEVNULL, timeout=0.20))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def _touch_mlx_weights_once(stage: str = "all") -> float:
+    """Best-effort Metal page prefetch. Check the deadline between batches."""
     global _last_keepwarm_time, _keepwarm_count
     if _tts_sleeping or _tts_session_lock.locked() or _active_asr_count > 0 or _active_translation_count > 0:
         return -1.0
     t0 = time.perf_counter()
-    arrays = _keepwarm_arrays or _collect_keepwarm_arrays()
-    batch_size = 32
+    deadline = None
+    if stage == "all":
+        arrays = _keepwarm_arrays or _collect_keepwarm_arrays()
+    else:
+        # Avoid reading several GB of TTS while ASR is about to be used.
+        # Tiny tensors are cheap to read lazily. Yield between GPU batches.
+        pressure = _memory_pressure_level()
+        if pressure >= 4 or (pressure >= 2 and stage == "tts"):
+            logger.info("Remote prefetch skipped stage=%s pressure=%d", stage, pressure)
+            return -1.0
+        deadline = t0 + (1.3 if stage == "asr" else 0.55)
+        arrays = [a for a in _collect_keepwarm_arrays(stage) if a.nbytes >= 16384]
+    batch_size = 32 if stage == "all" else 12
     for i in range(0, len(arrays), batch_size):
+        if deadline is not None and time.perf_counter() >= deadline:
+            logger.info("Remote prefetch budget reached stage=%s", stage)
+            return -1.0
         if _tts_session_lock.locked() or _active_asr_count > 0 or _active_translation_count > 0:
             return -1.0
         if not _gpu_lock.acquire(timeout=0.05):
             return -1.0
         try:
+            if _active_asr_count or _active_translation_count or _tts_session_lock.locked():
+                return -1.0
             batch = arrays[i : i + batch_size]
             probes = []
             for arr in batch:
                 flat = arr.reshape(-1)
-                step = 4096 if flat.size > 4096 else max(1, flat.size)
+                step = max(1, 16384 // arr.itemsize)
                 probes.append(flat[::step].astype(mx.float32).sum())
             if probes:
                 mx.eval(*probes)
         finally:
             _gpu_lock.release()
+    if stage != "all":
+        # A single stage must not defer the normal maintenance timer or
+        # clear the shared allocator just before a foreground request.
+        return (time.perf_counter() - t0) * 1000.0
     if not _tts_session_lock.locked() and _active_asr_count == 0 and _gpu_lock.acquire(timeout=0.05):
         try:
             mx.clear_cache()
@@ -1201,6 +1258,85 @@ def _touch_mlx_weights_once() -> float:
     _last_keepwarm_time = time.time()
     _keepwarm_count += 1
     return (time.perf_counter() - t0) * 1000.0
+
+
+def _prefetch_remote_stage(stage: str) -> float:
+    """Temporarily request Metal residency only during a pressured remote press."""
+    if stage != "asr" or _memory_pressure_level() != 2:
+        return _touch_mlx_weights_once(stage)
+    if (_active_asr_count or _active_translation_count or _tts_session_lock.locked()
+            or not _gpu_lock.acquire(blocking=False)):
+        return -1.0
+    previous = None
+    start = time.monotonic()
+    activity = _last_asr_activity_time
+    try:
+        try:
+            info = mx.device_info()
+            # A request for existing GPU allocations, not a system-wide limit.
+            # Never change another app's settings or allocate a second model.
+            budget = 2496 * 1024**2
+            if (info.get("memory_size", 0) >= 32 * 1024**3
+                    and info.get("max_recommended_working_set_size", 0) > budget
+                    and not _active_asr_count and not _active_translation_count
+                    and not _tts_session_lock.locked()):
+                previous = mx.set_wired_limit(budget)
+                if previous:
+                    # Leave an existing residency policy in charge.
+                    mx.set_wired_limit(previous)
+                    previous = None
+        except (AttributeError, RuntimeError, ValueError):
+            pass
+    finally:
+        _gpu_lock.release()
+    if previous is None:
+        return _touch_mlx_weights_once(stage)
+    try:
+        elapsed = _touch_mlx_weights_once(stage)
+        # Page preparation runs in a worker. Never hold the GPU lock while
+        # waiting. A cancelled tap expires without requiring an audio upload.
+        while (time.monotonic() - start < 3.0 and _last_asr_activity_time == activity
+               and not _tts_session_lock.locked() and not _active_translation_count):
+            time.sleep(0.20)
+            if _memory_pressure_level() >= 4:
+                break
+        return elapsed
+    finally:
+        with _gpu_lock:
+            mx.set_wired_limit(previous)
+        logger.info("Remote ASR residency reset after %.0fms", (time.monotonic()-start)*1000)
+
+
+def _prepare_remote_voice(*, after_asr: bool = False) -> None:
+    """Stage the next model, never a transcript. Called only on the event loop."""
+    global _remote_warm_task, _remote_warm_attempt, _remote_tts_task, _remote_tts_attempt
+    now = time.monotonic()
+    if (_active_asr_count or _active_translation_count or _tts_session_lock.locked()
+            or _tts_sleeping or _STUDY_VISION_MARKER.exists()):
+        return
+    if after_asr:
+        if ((_remote_tts_task is not None and not _remote_tts_task.done())
+                or now - _remote_tts_attempt < 4.0):
+            return
+    elif ((_remote_warm_task is not None and not _remote_warm_task.done())
+            or now - _remote_warm_attempt < 3.0
+            or time.time() - _last_asr_activity_time < 2.0):
+        return
+
+    async def warm(stage):
+        try:
+            elapsed = await asyncio.to_thread(_prefetch_remote_stage, stage)
+            if elapsed >= 0:
+                logger.info("Remote voice prepared in %.0fms stage=%s", elapsed, stage)
+        except Exception as exc:
+            logger.warning("Remote voice preparation skipped (%s)", type(exc).__name__)
+
+    if after_asr:
+        _remote_tts_attempt = now
+        _remote_tts_task = asyncio.create_task(warm("tts"))
+    else:
+        _remote_warm_attempt = now
+        _remote_warm_task = asyncio.create_task(warm("asr"))
 
 
 _keepwarm_clip: Optional[mx.array] = None
@@ -1466,6 +1602,10 @@ async def _mlx_memory_keepwarm_loop():
             idle_sec = now - max(_last_inference_time, _last_keepwarm_time, _startup_time)
             if idle_sec < 280 or _tts_session_lock.locked() or not _is_on_ac_power():
                 continue
+            # Avoid repeatedly paging both models back in under pressure.
+            # This skips background work only, never unloading a model.
+            if await asyncio.to_thread(_memory_pressure_level) >= 2:
+                continue
             dt_ms = await asyncio.to_thread(_touch_mlx_weights_once)
             if dt_ms >= 0:
                 logger.info("MLX memory keep-warm touched %d weight tensors in %.1fms", len(_keepwarm_arrays), dt_ms)
@@ -1511,6 +1651,14 @@ async def lifespan(app: FastAPI):
                 _asr_model.generate(dummy_audio, language="zh", use_itn=True)
             if _translation_asr_model is not None:
                 _translation_asr_model.generate(dummy_audio, language=None, max_tokens=8, temperature=0)
+                if _remote_prefix_enabled:
+                    try:
+                        from asr_speedups import remote_prefix
+                        context = _default_asr_context()
+                        if context:
+                            remote_prefix.warmup(_translation_asr_model, context)
+                    except Exception as exc:
+                        logger.warning("Remote ASR warmup skipped (%s)", type(exc).__name__)
 
     with _tts_lifecycle_lock:
         total_variants = _load_tts_and_voices_locked(run_decode_warmup=True)
@@ -1652,7 +1800,11 @@ def _normalize_asr_model_name(raw_model: Optional[str]) -> Optional[str]:
 
 
 @app.get("/v1/models")
-async def list_models():
+async def list_models(response: Response):
+    # Existing gateway route. Only updated Mac workers accept speculative
+    # local synthesis. No changes to the public list of models.
+    if not ASR_DISABLED and not _tts_sleeping:
+        response.headers["X-ThinkSmart-Muse-Preview"] = "1"
     ids = ["SenseVoiceSmall", "Qwen3-ASR-1.7B", "Qwen3-TTS-12Hz-1.7B-Base-bf16"]
     for extra_id in (TRANSLATION_ASR_MODEL_DIR.name, TTS_MODEL_DIR.name):
         if extra_id and extra_id not in ids:
@@ -1671,6 +1823,7 @@ async def create_transcription(
     response_format: Optional[str] = Form("json"),
     use_itn: bool = Form(False),
     prompt: Optional[str] = Form(None),
+    remote_mic: Optional[str] = Form(None),
 ):
     if ASR_DISABLED or _translation_asr_model is None:
         raise HTTPException(status_code=503, detail="ASR is disabled on this worker")
@@ -1699,6 +1852,9 @@ async def create_transcription(
         chunks.append(chunk)
     content = b"".join(chunks)
     if not content:
+        if (remote_mic == "prepare" and prompt == "@default" and model == "Qwen3-ASR-1.7B"
+                and language == "auto" and response_format == "json"):
+            _prepare_remote_voice()
         if response_format == "text":
             return PlainTextResponse("")
         return {"text": ""}
@@ -1718,7 +1874,17 @@ async def create_transcription(
             context = _default_asr_context()
         else:
             context = prompt[:600] or None
-        res = await asyncio.to_thread(_transcribe_file, tmp_path, language, use_itn, model, context, content)
+        # Only reuse our own fixed context. Custom prompts, language metadata,
+        # translation and non-remote clients always use the original decoder.
+        fast = (remote_mic == "1" and prompt == "@default" and response_format == "json"
+                and model == "Qwen3-ASR-1.7B" and language == "auto")
+        res = await asyncio.to_thread(_transcribe_file, tmp_path, language, use_itn, model, context, content,
+                                      remote_mic=fast)
+        if (fast and res.get("text") and
+                (res.get("duration_ms", 0) >= 850 or time.monotonic() - _remote_warm_attempt < 15)):
+            # Overlap this stage with the assistant, with the same priority
+            # and cancellation gates as the initial ASR prefetch.
+            _prepare_remote_voice(after_asr=True)
     except Exception as e:
         logger.exception("ASR transcription failed: %s", e)
         raise HTTPException(status_code=500, detail="ASR transcription failed") from e
@@ -1846,7 +2012,15 @@ async def wake_tts_worker():
 async def xiaozhi_index_stream_tts(req: IndexStreamTTSRequest):
     """Streaming 24kHz 16-bit mono PCM endpoint for Xiaozhi IndexStreamTTS."""
     global _tts_inflight
-    if TTS_OVERFLOW_URL and (_tts_inflight > 0 or _tts_session_lock.locked()):
+    if req.mode == "muse_preview":
+        # Never wake another worker or queue speculative work behind a
+        # foreground request. The Hub can use the ordinary path at any time.
+        if (ASR_DISABLED or _tts_sleeping or _tts_waking or _tts_model is None
+                or _tts_inflight or _tts_session_lock.locked() or _active_asr_count
+                or _active_translation_count or _STUDY_VISION_MARKER.exists()
+                or not re.fullmatch(r"[一-鿿]{4,36}[，。！？]?", req.text)):
+            return Response(status_code=409)
+    elif TTS_OVERFLOW_URL and (_tts_inflight > 0 or _tts_session_lock.locked()):
         overflow = await _try_overflow_tts(req)
         if overflow is not None:
             return overflow
