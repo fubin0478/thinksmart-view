@@ -23,7 +23,7 @@
 
 The ThinkSmart View was built as an office meeting display. With this system it becomes a standalone home screen you can talk to or tap, in landscape or portrait.
 
-**New in v1.2: Muse, Meta's cloud AI assistant, is built in.** Say "你好缪斯" (Hello Muse) to the screen at home, or send Muse a line from your phone when you are out, and the screen at home does it. When something comes up at home, it tells your phone first.
+**New in v2.0.0** — [Use a Xiaomi Bluetooth Remote 2 or 2 Pro](docs/USER_GUIDE_EN.md#wireless-mic-and-xiaomi-remote) to talk to XiaoZhi, edit Muse drafts or control music. The wireless mic is off by default.
 
 <sub>The top picture is a design mock-up. Everything below shows the real interface, with made-up conversations, names, songs and servers. The interface and the voice assistants are in Chinese.</sub>
 
