@@ -109,6 +109,11 @@ class LLMProvider(LLMProviderBase):
         self._streams_lock = threading.Lock()
         self._closing = False
 
+    def prepare_voice_sdk(self):
+        """Load the SDK's lazy resources locally. Never invoke create or send a prompt."""
+        if self._http_client is not None and not getattr(self, "_closing", False):
+            _ = self.client.chat.completions.create
+
     def _track(self, session_id, stream, on=True):
         hc_to_close = None
         with self._streams_lock:
