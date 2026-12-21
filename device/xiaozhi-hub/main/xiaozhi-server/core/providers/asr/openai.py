@@ -35,6 +35,9 @@ logger = setup_logging()
 # hub 每次对话都会新建一个识别实例；全局线程池共享长连接池，避免跨线程重复握手
 _SESSIONS: dict[bool, requests.Session] = {}
 _SESSION_AT: dict[bool, float] = {}
+# Provider instances can change between presses. Keep only the last slow
+# endpoint fingerprint and its expiry per proxy setting. No speech or URLs.
+_REMOTE_SLOW: dict[bool, tuple[int, float]] = {}
 _SESSIONS_LOCK = threading.Lock()
 _PREWARM_INFLIGHT: set[tuple[str, bool]] = set()
 _PREWARM_LOCK = threading.Lock()
@@ -110,7 +113,7 @@ class ASRProvider(ASRProviderBase):
             w.writeframes(pcm)
         return buf.getvalue()
 
-    def _post(self, wav: bytes) -> str:
+    def _post(self, wav: bytes, remote_mic: bool = False) -> str:
         from core.admin import config_store
         ak = str(self.api_key or "").strip()
         headers = {}
@@ -125,6 +128,8 @@ class ASRProvider(ASRProviderBase):
             data["language"] = self.language
         if self.prompt:
             data["prompt"] = self.prompt
+        if remote_mic and self.prompt == "@default" and self.model == "Qwen3-ASR-1.7B":
+            data["remote_mic"] = "1"
         last = None
         eff_retries = self.retries
         try:
@@ -165,7 +170,13 @@ class ASRProvider(ASRProviderBase):
                 if not isinstance(payload, dict):
                     raise RuntimeError("invalid JSON")
                 with _SESSIONS_LOCK:
-                    _SESSION_AT[getattr(self, "use_proxy", False)] = time.monotonic()
+                    proxy = bool(getattr(self, "use_proxy", False))
+                    ended = _SESSION_AT[proxy] = time.monotonic()
+                    if data.get("remote_mic") == "1":
+                        if ended - start >= 0.85:
+                            _REMOTE_SLOW[proxy] = (hash(self.api_url.strip()), ended + 45.0)
+                        else:
+                            _REMOTE_SLOW.pop(proxy, None)
                 text = str(payload.get("text") or "")
                 logger.bind(tag=TAG).info(
                     f"远程识别 {self.model}：{len(wav) / 32000:.1f} 秒音频，用时 {time.monotonic() - start:.2f} 秒"
@@ -178,7 +189,10 @@ class ASRProvider(ASRProviderBase):
                     + ("重试" if attempt < eff_retries else "放弃"))
         raise last
 
-    def prewarm(self) -> None:
+    def prepare_remote_input(self) -> None:
+        self.prewarm(remote_mic=True)
+
+    def prewarm(self, *, remote_mic: bool = False) -> None:
         """Non-blocking WAN TCP/keep-alive prewarm triggered once user speech starts."""
         url = str(getattr(self, "api_url", "") or "").strip()
         if not url or "127.0.0.1" in url or "localhost" in url or requests.Session is not _ORIG_REQ_SESSION_CLS:
@@ -195,6 +209,9 @@ class ASRProvider(ASRProviderBase):
             last_at = _SESSION_AT.get(use_proxy, 0.0)
             if use_proxy in _SESSIONS and last_at > 0.0 and (now_m - last_at) <= 2.8:
                 return
+            slow_url, until = _REMOTE_SLOW.get(use_proxy, (None, 0.0))
+        idle_limit = 3.0 if now_m < until and slow_url == hash(url) else 20.0
+        cold_remote = remote_mic and (not last_at or now_m - last_at >= idle_limit)
         key = (url, use_proxy)
         with _PREWARM_LOCK:
             if key in _PREWARM_INFLIGHT:
@@ -214,7 +231,16 @@ class ASRProvider(ASRProviderBase):
                             pass
                         _SESSIONS.pop(use_proxy, None)
                 sess = _session(use_proxy)
-                resp = sess.head(url, timeout=(min(1.2, self.connect_timeout), 1.5))
+                timeout = (min(1.2, self.connect_timeout), 1.5)
+                if (cold_remote and self.model == "Qwen3-ASR-1.7B" and self.prompt == "@default"
+                        and self.language in (None, "", "auto")):
+                    # The companion gateway accepts POST, not HEAD. An empty
+                    # upload never submits a recording or starts a chat turn.
+                    resp = sess.post(url, timeout=timeout, allow_redirects=False,
+                                     files={"file": ("prepare.wav", b"", "audio/wav")},
+                                     data={"model": self.model, "prompt": self.prompt, "remote_mic": "prepare"})
+                else:
+                    resp = sess.head(url, timeout=timeout)
                 try:
                     resp.close()
                 except Exception:
@@ -240,7 +266,10 @@ class ASRProvider(ASRProviderBase):
         msg = str(exc)
         return msg in ("HTTP 400", "HTTP 413", "HTTP 415", "HTTP 422")
 
-    def recognize_pcm(self, pcm: bytes) -> str:
+    def recognize_remote_pcm(self, pcm: bytes) -> str:
+        return self.recognize_pcm(pcm, remote_mic=True)
+
+    def recognize_pcm(self, pcm: bytes, *, remote_mic: bool = False) -> str:
         """给 hub 的 /kiosk/asr 用（设备客户端复核唤醒词 wake_verify=hub 及讲题语音输入）：同步识别一段 16kHz 单声道
         16 位 PCM，只返回文字。Mac 连不上时自动走豆包备用识别。"""
         from core.utils import mac_failover
@@ -255,7 +284,8 @@ class ASRProvider(ASRProviderBase):
             if bak is not None:
                 return bak
         try:
-            text = self._post(self._wav(even_pcm))
+            wav = self._wav(even_pcm)
+            text = self._post(wav, True) if remote_mic else self._post(wav)
             mac_failover.note_ok("asr")
             return text
         except Exception as e:
@@ -283,7 +313,11 @@ class ASRProvider(ASRProviderBase):
                 return text, artifacts.file_path
         try:
             wav = self._wav(artifacts.pcm_bytes)
-            text = await asyncio.get_running_loop().run_in_executor(None, self._post, wav)
+            loop = asyncio.get_running_loop()
+            if getattr(artifacts, "remote_mic", False):
+                text = await loop.run_in_executor(None, self._post, wav, True)
+            else:
+                text = await loop.run_in_executor(None, self._post, wav)
             mac_failover.note_ok("asr")
             return text, artifacts.file_path
         except Exception as e:

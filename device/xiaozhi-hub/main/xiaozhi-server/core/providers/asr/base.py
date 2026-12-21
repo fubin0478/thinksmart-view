@@ -86,6 +86,11 @@ class ASRProviderBase(ABC):
             target=self.asr_text_priority_thread, args=(conn,), daemon=True
         )
         conn.asr_priority_thread.start()
+        # A manual press can arrive immediately after hello, while the
+        # connection worker is still creating its own recognition provider.
+        ready = getattr(conn, "_remote_asr_ready", None)
+        if ready is not None and not ready.done() and self is conn.asr:
+            ready.set_result(self)
 
     # 有序处理ASR音频
     def asr_text_priority_thread(self, conn: "ConnectionHandler"):
@@ -255,7 +260,7 @@ class ASRProviderBase(ABC):
 
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes],
-                                segments=None, segmented_bytes: int = 0, *, last_voice_ms=None):
+                                segments=None, segmented_bytes: int = 0, *, last_voice_ms=None, remote_mic=False):
         """并行处理ASR和声纹识别
 
         [xiaozhi-hub] segments：说话期间已经送去识别的前几段（future），asr_audio_task 的前 segmented_bytes
@@ -284,10 +289,10 @@ class ASRProviderBase(ABC):
                 async def nothing():
                     return "", None
                 asr_task = nothing()
+            elif remote_mic:
+                asr_task = self.speech_to_text_wrapper(asr_audio_task, conn.session_id, remote_mic=True)
             else:
-                asr_task = self.speech_to_text_wrapper(
-                    asr_audio_task, conn.session_id
-                )
+                asr_task = self.speech_to_text_wrapper(asr_audio_task, conn.session_id)
 
             asr_result = await asr_task
 
@@ -425,6 +430,7 @@ class ASRProviderBase(ABC):
         """WAV文件路径"""
         temp_path: Optional[str]
         """临时WAV文件路径"""
+        remote_mic: bool = False
 
     def get_current_artifacts(self) -> Optional["ASRProviderBase.AudioArtifacts"]:
         return self._current_artifacts
@@ -467,7 +473,7 @@ class ASRProviderBase(ABC):
         return file_path
 
     async def speech_to_text_wrapper(
-        self, pcm_data: List[bytes], session_id: str
+        self, pcm_data: List[bytes], session_id: str, *, remote_mic: bool = False
     ) -> Tuple[Optional[str], Optional[str]]:
         file_path = None
         temp_path = None
@@ -497,6 +503,7 @@ class ASRProviderBase(ABC):
                     pcm_bytes=combined_pcm_data,
                     file_path=file_path,
                     temp_path=temp_path,
+                    remote_mic=remote_mic,
                 )
 
             text, _ = await self.speech_to_text(
