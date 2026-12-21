@@ -485,6 +485,10 @@ class Client:
         self.alarm_volume = max(0, min(100, int(level)))
         self.alarm_tone = cfg.get('alarm_tone') if cfg.get('alarm_tone') in alarms.TONES else alarms.DEFAULT_TONE
         self.bt = bt.Bluetooth(self.audio.background, self.events.publish, cfg.get('bluetooth') is not False)
+        from . import plugins
+        from .remote_mic import RemoteMic
+        self.remote_mic = self.bt.remote = RemoteMic(
+            self, config.PATH.with_name('remote-mic.json'), plugins.is_plugin_enabled('remote_mic'))
         self._airplay_pref = cfg.get('airplay') if isinstance(cfg.get('airplay'), bool) else None
         self._airplay_pref_explicit = cfg.get('airplay_pref_v') == AIRPLAY_PREF_V and isinstance(cfg.get('airplay'), bool)
         self.airplay_state = None
@@ -626,6 +630,11 @@ class Client:
             self.backlog = None
             self.muse_voice.on_mic_block(block)
             return
+        if getattr(self, 'remote_mic', None) and self.remote_mic.capturing:
+            self.audio.want_mic_level = False
+            self._kws_paused = True
+            self.backlog = None
+            return
         want_lvl = bool(self.uploading or self.state != 'idle')
         if self.audio.want_mic_level != want_lvl:
             self.audio.want_mic_level = want_lvl
@@ -734,7 +743,7 @@ class Client:
     async def _sender(self):
         while True:
             packet = await self._send_q.get()
-            if self.uploading:
+            if self.uploading and not (getattr(self, 'remote_mic', None) and self.remote_mic.capturing):
                 try:
                     await self.hub.send_audio(packet)
                 except asyncio.CancelledError:
@@ -746,6 +755,8 @@ class Client:
 
     def set_state(self, state, *, wake_screen=True):
         prev_state = self.state
+        if state in ('idle', 'listening', 'connecting'):
+            self._remote_reply = None
         if state == 'idle':
             self._active_route = 'default'
         if state != 'connecting':
@@ -827,6 +838,8 @@ class Client:
     def _on_mic(self, on):
         log.info('mic switch: %s', 'on' if on else 'off')
         if not on:
+            if getattr(self, 'remote_mic', None) and self.remote_mic.session:
+                self.remote_mic.session.cancel()
             self.ptt_held = False
             self._user_gen = getattr(self, '_user_gen', 0) + 1
             if hasattr(self, '_cancel_wake_test'):
@@ -1564,6 +1577,9 @@ class Client:
         eff_route = 'muse' if (getattr(self, '_active_route', 'default') == 'muse' and self._muse_plugin_enabled()) else 'default'
         self._active_route = eff_route
         msg_start = {'type': 'listen', 'state': 'start', 'mode': mode, 'route': eff_route}
+        press = getattr(getattr(self, 'remote_mic', None), 'session', None)
+        if mode == 'manual' and press is not None and press.pid == self._ptt_active_press_id:
+            press.prepare_input(self.hub, msg_start)
         if not await self.hub.send(msg_start) or not self.hub.connected:
             return False
         if self._send_q is not None:
@@ -1621,6 +1637,7 @@ class Client:
         return True
 
     async def abort(self, reason=None, *, keep_backlog=False):
+        self._remote_reply = None
         if callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active():
             if reason in ('alarm_ringing', 'intercom', 'mic_muted', 'shutdown', 'plugin_disabled'):
                 await self.muse_voice.stop(reason=reason)
@@ -1778,6 +1795,9 @@ class Client:
         return seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0)
 
     async def ptt_start(self, seq=None, route='default', press_id=None):
+        active = getattr(getattr(self, 'remote_mic', None), 'session', None)
+        if active and press_id != active.pid:
+            return
         seq_i = seq if type(seq) is int and seq > 0 else None
         pid = press_id.strip()[:64] if isinstance(press_id, str) and press_id.strip() else None
         if self._ptt_is_cancelled(seq_i, pid):
@@ -1900,6 +1920,9 @@ class Client:
             await self.ptt_stop(seq_i, press_id=pid)
 
     async def ptt_stop(self, seq=None, press_id=None):
+        active = getattr(getattr(self, 'remote_mic', None), 'session', None)
+        if active and press_id != active.pid:
+            return
         pid = press_id.strip()[:64] if isinstance(press_id, str) and press_id.strip() else None
         if pid is not None:
             cids = getattr(self, '_ptt_cancelled_ids', None)
@@ -1981,6 +2004,13 @@ class Client:
                 self.hub_pending = False
                 self.deadline = None
                 self.recognised += 1
+                timing = getattr(self, '_remote_reply', None)
+                if timing is not None:
+                    if (timing.recognised is None and timing.route == msg.get('route', 'default')
+                            and time.monotonic() - timing.released < 30):
+                        timing.recognised = time.monotonic()
+                    else:
+                        self._remote_reply = None
                 self.reply_samples = 0    # an abort before this turn's audio has heard nothing of it
                 if late:
                     self.listen_after_reply = True
@@ -2043,6 +2073,7 @@ class Client:
             if state != 'sentence_start':
                 log.info('reply %s (%.1f s queued)', state, self.audio.player.buffered())
             if state == 'stop':
+                self._remote_reply = None
                 player = self.audio.player
                 log.info('reply audio: %d packets (%d dropped muted), %.2f s; buffer ran dry %d times (last sample %s); '
                          'speaker callback flags %s', self.reply_packets, self.muted_packets, self.reply_samples / OUT_RATE,
@@ -2274,7 +2305,13 @@ class Client:
             stereo[:, 0] = mono
             stereo[:, 1] = mono
             _interrupt_internal_clip(self)
-            self.audio.player.push(stereo)
+            timing = getattr(self, '_remote_reply', None)
+            marker = timing.marker(mono, OUT_RATE) if timing else None
+            if marker is not None:
+                self._remote_reply = None
+                self.audio.player.push(stereo, marker=marker)
+            else:
+                self.audio.player.push(stereo)
         except Exception:
             log.exception('cannot decode reply audio')
 
@@ -4124,6 +4161,8 @@ class Client:
                 self._plugins_watch_sig = (0, 0, 0)
             self._plugins_watch_at = time.monotonic()
         eff = plugins.effective_flags() if profile_present or not isinstance(flags, dict) or not flags else flags
+        if getattr(self, 'remote_mic', None):
+            self.remote_mic.sync(eff.get('remote_mic') is True)
         self.events.publish('plugins', {'flags': eff})
         new_muse = bool(eff.get('muse', False))
         prev_muse = getattr(self, '_muse_plugin_on', None)

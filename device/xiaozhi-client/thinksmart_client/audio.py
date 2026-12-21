@@ -88,10 +88,11 @@ class Player:
         self._tail = 0.0        # |last sample| played
         self._fade_in = False
         self._size = 0          # samples in _chunks
+        self._onset = None
         self.dropped = 0        # samples refused by push() (buffer full)
         self._music_state = {'rem': np.zeros((0, 2), dtype=np.float32), 'last_flush': 0}
 
-    def push(self, stereo):
+    def push(self, stereo, *, marker=None):
         """Queue sound; refused while MAX_BUFFER seconds are already queued. The newest is dropped,
         not the oldest: the oldest is what is playing (cutting it would click), and if the speaker
         stopped nothing is heard either way (Audio.stalled() restarts the client)."""
@@ -102,21 +103,28 @@ class Player:
                 self.dropped += len(stereo)
                 return
             self.dropped = 0
+            if marker is not None:
+                self._onset = (stereo, *marker)
             self._chunks.append(stereo)
             self._size += len(stereo)
 
-    def pull(self, n, out=None):
+    def pull(self, n, out=None, *, clock=None):
         if out is None:
             out = np.zeros((n, 2), dtype=np.float32)
             need_zero_tail = False
         else:
             need_zero_tail = True
         got = 0
+        onset = None
         if self._chunks:
             with self._lock:
                 while got < n and self._chunks:
                     chunk = self._chunks[0]
                     take = min(n - got, len(chunk) - self._pos)
+                    if self._onset is not None and self._onset[0] is chunk and self._onset[1] < self._pos + take:
+                        _, index, timing = self._onset
+                        self._onset = None
+                        onset = (timing, (got + index - self._pos) / OUT_RATE)
                     out[got:got + take] = chunk[self._pos:self._pos + take]
                     got += take
                     self._pos += take
@@ -124,6 +132,14 @@ class Player:
                         self._chunks.popleft()
                         self._size -= len(chunk)
                         self._pos = 0
+        if onset is not None:
+            timing, offset = onset
+            delay = getattr(clock, 'outputBufferDacTime', 0.0) - getattr(clock, 'currentTime', 0.0)
+            try:
+                timing.loop.call_soon_threadsafe(timing.played, time.monotonic(), offset,
+                                                 delay if 0 < delay < 1.0 else None)
+            except RuntimeError:
+                pass  # the client is closing
         if need_zero_tail and got < n:
             (out if got == 0 else out[got:]).fill(0.0)
         if got and self._fade_in:
@@ -178,6 +194,7 @@ class Player:
                 if not left:
                     break
             self._chunks = self._deque_cls(kept)
+            self._onset = None
             self._size = sum(len(c) for c in kept)
 
 
@@ -369,7 +386,7 @@ class Audio:
                 self.aec.feed_far_zeros(frames)
             return
         out_arr = outdata if type(outdata) is _NDARRAY else np.frombuffer(outdata, dtype=_F32).reshape(frames, 2)
-        out = player.pull(frames, out_arr) if getattr(player, '_FAST_OUT_BUF', False) else player.pull(frames)
+        out = player.pull(frames, out_arr, clock=_time) if getattr(player, '_FAST_OUT_BUF', False) else player.pull(frames)
         bg_out = bg.pull(frames)
         if bg_out is not None:
             np.add(out, bg_out, out=out_arr)

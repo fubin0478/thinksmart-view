@@ -63,6 +63,7 @@ class Bluetooth:
         self._streaming_since = None
         self._send_lock = asyncio.Lock()
         self._capture_ev = None
+        self.remote = None
 
     # ---- what the page shows ----
 
@@ -101,6 +102,8 @@ class Bluetooth:
                 self.proc.stdout._limit = 262144
             # the switch decides, also after a restart of the client, the helper or bluetoothd's AutoEnable
             await self._send({'cmd': 'power', 'on': self.enabled})
+            if self.remote and self.remote.enabled:
+                await self.remote.configure()
             err = asyncio.create_task(self._log_stderr(self.proc))
             try:
                 async for line in self.proc.stdout:
@@ -112,6 +115,11 @@ class Bluetooth:
                         continue
                     if isinstance(msg.get('state'), dict):
                         self._on_state(msg['state'])
+                    elif self.remote and isinstance(msg.get('remote'), dict):
+                        try:
+                            self.remote.receive(msg['remote'])
+                        except Exception:
+                            log.exception('remote event rejected')
                     elif 'error' in msg:
                         log.warning('bluetooth: %s', msg['error'])
             except (ValueError, asyncio.LimitOverrunError) as e:
@@ -124,6 +132,8 @@ class Bluetooth:
             await err
             log.warning('bluetooth: helper exited (%s), restarting in %d s', self.proc.returncode, RESTART_AFTER)
             self.proc = None
+            if self.remote:
+                self.remote.offline()
             if self.capture:
                 await self._stop_capture()
             reset_devs = [dict(d, connected=False, streaming=False) for d in self.state.get('devices', [])]

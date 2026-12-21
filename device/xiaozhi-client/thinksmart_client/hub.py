@@ -7,6 +7,7 @@ llm, tts start/sentence_start/stop, mcp requests, server, binary Opus frames.
 import asyncio
 import json
 import logging
+from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
@@ -45,7 +46,8 @@ class Hub:
                 # ready_on_tts_start: messages and audio are handled in order, so audio right after "tts start"
                 # plays (the hub need not wait before a cached reply such as "我在")
                 # emoji: False — ThinkSmart View renders clean spoken text + native rich cards (no ESP32 LCD faces)
-                'features': {'mcp': True, 'vad_end': True, 'ready_on_tts_start': True, 'emoji': False},
+                'features': {'mcp': True, 'vad_end': True, 'ready_on_tts_start': True, 'emoji': False,
+                             'remote_pcm_v1': urlsplit(self.url).hostname in ('127.0.0.1', '::1')},
                 'audio_params': {'format': 'opus', 'sample_rate': 16000, 'channels': 1, 'frame_duration': 20},
             }))
             deadline = asyncio.get_running_loop().time() + 10.0
@@ -106,12 +108,15 @@ class Hub:
         except (ConnectionClosed, OSError):
             return False
 
-    async def send_audio(self, packet):
-        if self.ws is not None and not self._closing:
-            try:
-                await self.ws.send(packet)
-            except (ConnectionClosed, OSError):
-                pass
+    async def send_audio(self, packet, *, expected_ws=None):
+        ws = self.ws
+        if ws is None or self._closing or (expected_ws is not None and ws is not expected_ws):
+            return False
+        try:
+            await ws.send(packet)
+            return self.ws is ws and not self._closing
+        except (ConnectionClosed, OSError):
+            return False
 
     async def close(self):
         ws, reader = self.ws, self._reader

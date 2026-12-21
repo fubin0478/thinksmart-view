@@ -61,6 +61,9 @@ class Agent(dbus.service.Object):
         self.helper = helper
 
     def _allow(self, device):
+        remote = getattr(self.helper, 'remote', None)
+        if remote and remote.pairing == device and remote.pair_until > time.monotonic():
+            return
         if not self.helper.window_open():
             raise Rejected('not pairable now')
 
@@ -118,6 +121,7 @@ class Helper:
         self.pending = None           # GLib source id of the coalesced state report
         self.last = None
         self.desired_power = None
+        self.remote = None
         self.agent = Agent(self.bus, self)
         self.registered = False
 
@@ -237,10 +241,40 @@ class Helper:
 
     # ---- commands ----
 
+    def remote_command(self, msg):
+        epoch = msg.get('epoch')
+
+        def emit(event, **values):
+            out({'remote': dict(event=event, epoch=epoch, **values)})
+
+        try:
+            if msg.get('action') == 'configure':
+                self.remote_epoch = epoch
+                if self.remote:
+                    path = self.remote.path
+                    self.remote.close()
+                    self.remote = None
+                    if path and not msg.get('enabled'):
+                        # Do not leave the remote sending unclaimed keys to the kiosk.
+                        try:
+                            dbus.Interface(self.bus.get_object(BUS, path), DEVICE).Disconnect(timeout=3)
+                        except dbus.DBusException:
+                            pass
+                if msg.get('enabled'):
+                    from remote_ble import RemoteLink
+                    self.remote = RemoteLink(self, emit, msg.get('address', ''))
+            elif self.remote and epoch == self.remote_epoch:
+                self.remote.command(msg)
+        except (dbus.DBusException, OSError, ImportError, TypeError, ValueError, KeyError) as exc:
+            emit('error', error=str(exc) if type(exc) is ValueError else '蓝牙操作失败，请检查连接并重试')
+
     def command(self, msg):
         if not isinstance(msg, dict):
             return
         cmd = msg.get('cmd')
+        if cmd == 'remote':
+            self.remote_command(msg)
+            return
         if cmd == 'power':
             self.desired_power = bool(msg.get('on'))
         try:
@@ -254,6 +288,8 @@ class Helper:
                 self.set_prop(self.adapter, ADAPTER, 'Powered', dbus.Boolean(bool(msg.get('on'))))
             elif cmd == 'window':
                 if msg.get('seconds'):
+                    if self.remote and (self.remote.scan_until or self.remote.pairing):
+                        raise RuntimeError('finish remote pairing first')
                     self.open_window(msg['seconds'])
                 else:
                     self.close_window()
@@ -313,6 +349,10 @@ class Helper:
             d = ifaces.get(DEVICE)
             if not d or not (d.get('Paired') or d.get('Connected')):
                 continue
+            # A remote is not a phone. Keep it out of the speaker controls.
+            if ('ab5e0001-5a21-4f05-bc7d-af01f617b664' in d.get('UUIDs', ()) or
+                    (self.remote and path in (self.remote.pairing, self.remote.path))):
+                continue
             track = players.get(str(path), {}).get('Track') or {}
             devices.append({'address': str(d.get('Address')), 'name': str(d.get('Alias') or d.get('Name') or d.get('Address')),
                             'paired': bool(d.get('Paired')), 'connected': bool(d.get('Connected')),
@@ -351,6 +391,14 @@ class Helper:
     })
 
     def _changed(self, iface, changed, _invalidated, path=None):
+        if self.remote:
+            try:
+                self.remote.changed(path, iface, changed)
+            except (dbus.DBusException, OSError, ValueError, ImportError):
+                self.remote.error = '遥控器连接异常，正在重试'
+                self.remote.detach()
+            if path == self.remote.pairing:
+                return
         if iface == DEVICE and changed.get('Paired') and path:
             # a phone just paired in the window: trust it (reconnects later) and close the window
             self.trust(path)
@@ -386,6 +434,8 @@ class Helper:
         return False
 
     def _removed(self, _path, ifaces):
+        if self.remote and (_path == self.remote.path or _path in self.remote.subscribed):
+            self.remote.detach()
         if any(k in ifaces for k in (ADAPTER, DEVICE, TRANSPORT, PLAYER)):
             self.report()
 
@@ -397,6 +447,8 @@ class Helper:
 
     def _owner(self, _name, _old, new):
         # bluetoothd restarted: our agent registration went with it
+        if self.remote:
+            self.remote.offline()
         if new:
             self.registered = False
             self.adapter = None

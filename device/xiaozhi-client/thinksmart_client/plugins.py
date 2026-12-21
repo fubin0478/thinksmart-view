@@ -48,9 +48,11 @@ def has_profile() -> bool:
 
 def is_plugin_enabled(plugin_id: str, path=None) -> bool:
     m = _load_mod()
+    if plugin_id == 'remote_mic':
+        return bool(m is not None and m.effective_flags(path=path).get(plugin_id) is True)
     if m is not None:
         return m.is_plugin_enabled(plugin_id, path=path)
-    return plugin_id != 'muse'
+    return plugin_id not in ('muse', 'remote_mic')
 
 
 def disabled_mcp_tools(path=None) -> set[str]:

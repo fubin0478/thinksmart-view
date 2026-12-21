@@ -1041,6 +1041,38 @@ def make_app(client: Client, display_ctl=None):
         st = await client.set_airplay(body['enabled'])
         return web.json_response(st, status=200 if st.get('ok') else 502, headers={'Cache-Control': 'no-store'})
 
+    async def remote_input(request):
+        # Only the kiosk's same-origin page can claim a pending physical press.
+        if (request.headers.get('Origin') not in ('http://127.0.0.1:8090', 'http://localhost:8090')
+                or request.headers.get('X-Remote-Input') != '1'):
+            return web.json_response({'ok': False}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        result = await client.remote_mic.screen_reply(body.get('token'), body.get('mode'))
+        return web.json_response(result or {'ok': False}, status=200 if result else 409,
+                                 headers={'Cache-Control': 'no-store'})
+
+    async def remote_mic(request):
+        # Server-to-server only, in addition to the loopback/Host guard.
+        if request.headers.get('X-ThinkSmart-Admin') != 'remote-mic' or any(
+                k in request.headers for k in ('Origin', 'Referer', 'Sec-Fetch-Site')):
+            return web.json_response({'ok': False, 'error': '请从管理后台访问'}, status=403)
+        plugin = client.remote_mic
+        plugin.sync(_plugins.is_plugin_enabled('remote_mic'))
+        if request.method == 'POST':
+            body, err = await _json_dict(request)
+            if err is not None:
+                return err
+            try:
+                result = await plugin.control(body)
+            except (TypeError, ValueError, OSError) as exc:
+                msg = str(exc) if isinstance(exc, ValueError) else '无线麦设置未保存'
+                return web.json_response({'ok': False, 'error': msg}, status=400)
+        else:
+            result = plugin.view()
+        return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
     async def plugins_get(request):
         if request.query.get('lite') == '1':
             flags = _plugins.effective_flags()
@@ -1287,6 +1319,9 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_get('/api/airplay', airplay_get)
     app.router.add_post('/api/airplay', airplay_post)
     app.router.add_get('/api/plugins', plugins_get)
+    app.router.add_get('/api/remote-mic', remote_mic)
+    app.router.add_post('/api/remote-input', remote_input)
+    app.router.add_post('/api/remote-mic', remote_mic)
     app.router.add_post('/api/plugins', plugins_post)
     async def muse_status(request):
         data = await muse_api.build_status(client, force_probe=(request.query.get('fresh') == '1'))
