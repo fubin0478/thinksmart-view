@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import logging
+import time
 from urllib.parse import urlsplit
 
 import websockets
@@ -154,6 +155,18 @@ class WebSocketServer:
             max_size=1048576,
             compression=None,
         ):
+            # Bind first. Importing lazy chat resources on a small ARM CPU
+            # takes seconds on a cold process, and must not block the reader.
+            prepare = getattr(self._llm, "prepare_voice_sdk", None)
+            if callable(prepare):
+                started = time.monotonic()
+                try:
+                    await asyncio.to_thread(prepare)
+                except Exception as exc:
+                    self.logger.bind(tag=TAG).warning(f"Voice SDK preparation skipped ({type(exc).__name__})")
+                else:
+                    elapsed = round((time.monotonic() - started) * 1000)
+                    self.logger.bind(tag=TAG).info(f"Voice SDK ready ms={elapsed}")
             await asyncio.Future()
 
     async def _handle_connection(self, websocket: websockets.ServerConnection):

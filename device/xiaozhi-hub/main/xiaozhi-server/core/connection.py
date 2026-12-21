@@ -403,6 +403,19 @@ class ConnectionHandler:
         # 不需要绑定，继续处理消息
 
         if isinstance(message, (bytes, bytearray)):
+            # Manual remote PCM and its stop must stay on the same ordered
+            # WebSocket reader. The VAD worker may already own a queued tail
+            # when stop drains the queue. Keep this turn isolated from it.
+            pcm = getattr(self, "_remote_pcm", None)
+            if pcm is not None:
+                if (not self._client_listening or self.client_listen_mode != "manual"
+                        or not 0 < len(message) <= 1920 or len(message) % 2
+                        or len(pcm) + len(message) > 32000 * 30):
+                    self._remote_pcm_invalid = True
+                elif not self._remote_pcm_invalid:
+                    pcm.extend(message)
+                    self.last_activity_time = time.time() * 1000
+                return
             if self.vad is None or self.asr is None:
                 return
 
@@ -1238,6 +1251,8 @@ class ConnectionHandler:
             llm_messages = active_dlg.get_llm_dialogue_with_memory(
                 memory_str, {}, speaker_for_system, inject_current_time=True
             )
+            model_started = time.monotonic()
+            first_delta_ms = None
             if self.intent_type == "function_call" and functions:
                 # 使用支持functions的streaming接口
                 llm_responses = active_llm.response_with_functions(
@@ -1303,6 +1318,8 @@ class ConnectionHandler:
                 for response in llm_responses:
                     if self._superseded(current_sentence_id):
                         break
+                    if first_delta_ms is None:
+                        first_delta_ms = round((time.monotonic() - model_started) * 1000)
                     if self.intent_type == "function_call" and functions:
                         if isinstance(response, dict):
                             content = response.get("content")
@@ -1412,6 +1429,8 @@ class ConnectionHandler:
                                 )
                             )
             finally:
+                if first_delta_ms is not None and depth == 0:
+                    self.logger.bind(tag=TAG).info(f"Voice timing assistant=xiaozhi first_delta_ms={first_delta_ms}")
                 close_gen = getattr(llm_responses, "close", None)
                 if callable(close_gen):
                     try:
@@ -2041,6 +2060,9 @@ class ConnectionHandler:
         self.client_have_voice = False
         self.client_voice_stop = False
         self._client_listening = False
+        self._remote_pcm = None
+        self._remote_asr_ready = None
+        self._remote_pcm_invalid = False
         self.client_voice_window.clear()
         self.last_is_voice = False
         self.vad_last_voice_time = 0.0
@@ -2148,27 +2170,31 @@ class ConnectionHandler:
         args = tc.get("arguments") or ""
         if not args:
             return ""
-        if args.rstrip().endswith("}"):
-            return self._extract_direct_answer_response(args)
         pos = tc.get("_da_raw_pos", -1)
         acc = tc.get("_da_decoded", "")
+        if tc.get("_da_closed"):
+            return acc
         if pos < 0:
-            marker = '"response": "'
-            idx = args.find(marker)
-            if idx < 0:
-                marker = '"response":"'
-                idx = args.find(marker)
-            if idx < 0:
+            # Only stream the declared top-level field. Some OpenAI-compatible
+            # models split the key, separator and value across whitespace.
+            match = re.match(r'\s*\{\s*"response"\s*:\s*"', args)
+            if not match:
+                if args.rstrip().endswith("}"):
+                    return self._extract_direct_answer_response(args)
                 return ""
-            pos = idx + len(marker)
+            pos = match.end()
             tc["_da_raw_pos"] = pos
-            tc["_da_decoded"] = ""
-            acc = ""
         seg = args[pos:]
         if not seg:
             return acc
-        if seg.endswith('"') and (len(seg[:-1]) - len(seg[:-1].rstrip('\\'))) % 2 == 0:
-            seg = seg[:-1]
+        if '"' in seg:
+            # Skip escaped characters. Stop at the first real closing quote,
+            # even when another key or a closing brace shares this chunk.
+            for token in re.finditer(r'\\.|"', seg):
+                if token[0] == '"':
+                    tc["_da_closed"] = True
+                    seg = seg[:token.start()]
+                    break
         if '\\' in seg:
             m_inc = ConnectionHandler._DA_INC_ESC_RE.search(seg)
             if m_inc and len(m_inc.group(1)) % 2 == 1:
@@ -2178,9 +2204,6 @@ class ConnectionHandler:
                 seg = seg[:m_hs.start() + len(m_hs.group(1)) - 1]
         if not seg:
             return acc
-        if '"' in seg:
-            # 遇到提前闭合引号（例如存在后续字段）时回退完整提取
-            return self._extract_direct_answer_response(args)
         piece = ConnectionHandler._DA_UNESC_RE.sub(ConnectionHandler._decode_da_esc, seg) if '\\' in seg else seg
         tc["_da_raw_pos"] = pos + len(seg)
         acc += piece
