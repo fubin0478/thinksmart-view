@@ -2505,10 +2505,21 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-global-call i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; flex: none; }
 .ms-global-call[hidden] { display: none; }
 .ms-compose { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#museRemoteHint { font-size: 16px; line-height: 1.35; color: var(--t2); padding: 0 6px; }
+#museRemoteHint.busy { color: var(--muse); font-weight: 700; }
+.ms-inp:focus { caret-color: var(--muse); }
 .ms-input-form { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .ms-inp { flex: 1 1 auto; min-width: 0; height: 56px; padding: 0 16px; border-radius: 16px; border: 2px solid var(--ctl2); background: var(--bg); color: var(--t1); font-size: 20px; font-family: inherit; outline: none; }
 .ms-inp:focus { border-color: var(--muse); }
 .ms-inp::placeholder { color: var(--t3); }
+.ms-draft-wrap { flex: 1 1 auto; min-width: 0; position: relative; }
+.ms-draft-wrap .ms-inp { display: block; width: 100%; }
+.ms-draft-wrap.editing input { opacity: 0; }
+#museDraftView { position: absolute; inset: 0; display: none; align-items: center; pointer-events: none; border-color: var(--muse); }
+.ms-draft-wrap.editing #museDraftView { display: flex; }
+#museDraftLine { display: block; width: 100%; white-space: pre; overflow: hidden; line-height: 40px; }
+#museDraftCaret { display: inline-block; vertical-align: middle; width: 2px; height: 1.12em; margin-top: -2px; background: currentColor; animation: msCaretBlink 1s step-end infinite; }
+@keyframes msCaretBlink { 0%, 100% { opacity: 1; } 55% { opacity: 0; } }
 .ms-send { flex: none; min-width: 84px; height: 56px; padding: 0 18px; border-radius: 16px; background: var(--sv); color: var(--bg); font-size: 19px; font-weight: 700; white-space: nowrap; }
 .ms-send:disabled { background: var(--ctl); color: var(--t3); }
 .ms-ptt { flex: none; min-width: 172px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--muse); color: #140e24; font-size: 19px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; touch-action: none; }
@@ -2781,9 +2792,13 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
         <button class="ms-new-pill" id="museNewPill" type="button" hidden>有新消息 ↓</button>
       </div>
       <footer class="ms-foot">
+        <div id="museRemoteHint" role="status" hidden></div>
         <div class="ms-compose">
           <form class="ms-input-form" id="museInputForm">
-            <input class="ms-inp" id="museTextInp" type="text" maxlength="400" placeholder="打字给 Muse 发指令（中/英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
+            <div class="ms-draft-wrap" id="museDraftWrap">
+              <input class="ms-inp" id="museTextInp" type="text" maxlength="400" placeholder="打字给 Muse 发指令（中/英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
+              <div class="ms-inp" id="museDraftView" aria-hidden="true"><span id="museDraftLine"><span id="museDraftBefore"></span><i id="museDraftCaret"></i><span id="museDraftAfter"></span></span></div>
+            </div>
             <button class="ms-send" id="museSendBtn" type="submit" disabled>发送</button>
           </form>
           <button class="ms-ptt" id="musePttBtn" type="button" data-own-drag="1"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg><span id="musePttTxt">按住说话</span></button>
@@ -3141,7 +3156,7 @@ function syncSaverHold() {
   const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run';
   const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
   const museOpen = typeof mpMuseOpen === 'function' && mpMuseOpen();
-  const muse = museOpen && (museQrOpen || musePttActive || museSendBusy || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || !!($('museTextInp') && document.activeElement === $('museTextInp')));
+  const muse = museOpen && (museQrOpen || musePttActive || museSendBusy || museDictating || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || !!($('museTextInp') && document.activeElement === $('museTextInp')));
   // 单独打开电子相框期间全天候暂停屏保，关闭相框或切离主页后自动恢复
   const photo = typeof pfOpen === 'function' && pfOpen();
   const photoHeld = visible && !document.hidden && photo;
@@ -6169,11 +6184,19 @@ function renderSleepBits() {
     if (fresh && visible && !(tpOpen() && $('tpage').dataset.view === 'night')) openTimerPage('night');
   }
 }
-/* night view: black, dim clock; screen off 1 minute after opening and 10–12 s after any wake/tap; a tap shows the buttons */
-let ntOffT = 0, ntWatchT = 0, ntLastOffAt = -1e9, ntCtlOn = false;
-function ntDisarm() { clearTimeout(ntOffT); ntOffT = 0; clearInterval(ntWatchT); ntWatchT = 0; }
+/* night view: black, dim clock; screen off 1 minute after opening and 20 s after wake/tap (12 s when controls hidden); wake shows controls */
+let ntOffT = 0, ntWatchT = 0, ntLastOffAt = -1e9, ntCtlOn = false, ntWakeCtlUntil = 0;
+function ntDisarm() { clearTimeout(ntOffT); ntOffT = 0; clearInterval(ntWatchT); ntWatchT = 0; ntWakeCtlUntil = 0; }
 function ntArmOff(ms) { clearTimeout(ntOffT); ntOffT = setTimeout(ntScreenOff, ms); }
 function ntShowCtl(on) { ntCtlOn = !!on; toggleCls($('tpNight'), 'ctl', ntCtlOn); }
+function ntOnScreenWake() {
+  if (!tpOpen() || $('tpage').dataset.view !== 'night') return;
+  ntWakeCtlUntil = monoNow() + 1800;
+  ntShowCtl(true);
+  ntArmOff(20000);
+  renderNight();
+  syncNightWatch();
+}
 let ntDimSent = null, ntDimBusy = false, ntDimRetryT = 0;
 async function syncNightDim() {
   const want = parentVisible && tpOpen() && $('tpage').dataset.view === 'night';
@@ -6203,7 +6226,7 @@ function syncNightWatch() {
     if (!ntWatchT) ntWatchT = setInterval(() => {
       if (!visible || document.hidden || !tpOpen() || $('tpage').dataset.view !== 'night') { clearInterval(ntWatchT); ntWatchT = 0; return; }
       renderNight();
-      if (!ntOffT && monoNow() - ntLastOffAt > 15000) ntArmOff(12000);
+      if (!ntOffT && monoNow() - ntLastOffAt > 15000) ntArmOff(ntCtlOn ? 20000 : 12000);
       if (ntDimSent === null) syncNightDim();
     }, 4000);
   } else if (ntWatchT) { clearInterval(ntWatchT); ntWatchT = 0; }
@@ -6239,13 +6262,14 @@ function renderNight() {
   setDisp($('ntStop'), ss ? '' : 'none');
   setDisp($('ntDn'), ss ? '' : 'none'); setDisp($('ntUp'), ss ? '' : 'none');
 }
-$('tpNight').addEventListener('pointerdown', () => { if (tpOpen() && $('tpage').dataset.view === 'night') ntArmOff(12000); }, { passive: true });
+$('tpNight').addEventListener('pointerdown', () => { if (tpOpen() && $('tpage').dataset.view === 'night') ntArmOff(20000); }, { passive: true });
 $('tpNight').addEventListener('click', e => {
   if (e.target.closest('.nt-btn')) return;
+  if (ntCtlOn && monoNow() < ntWakeCtlUntil) { ntArmOff(20000); return; }
   ntShowCtl(!ntCtlOn);
-  ntArmOff(12000);
+  ntArmOff(ntCtlOn ? 20000 : 12000);
 });
-$('ntCtl').addEventListener('click', () => ntArmOff(12000));
+$('ntCtl').addEventListener('click', () => ntArmOff(20000));
 $('ntMore').onclick = async () => {
   if (sleepNow()) {
     invalidateStateEtag();
@@ -6271,7 +6295,7 @@ $('ntUp').onclick = () => ntVol(5);
   b.addEventListener('pointerdown', e => {
     if (e.button && e.button !== 0) return;
     stop(); held = false;
-    t1 = setTimeout(() => { held = true; ntArmOff(12000); ntVol(dv); t2 = setInterval(() => { ntArmOff(12000); ntVol(dv); }, 120); }, 400);
+    t1 = setTimeout(() => { held = true; ntArmOff(20000); ntVol(dv); t2 = setInterval(() => { ntArmOff(20000); ntVol(dv); }, 120); }, 400);
   });
   b.addEventListener('pointerup', stop);
   b.addEventListener('pointercancel', stop);
@@ -8914,6 +8938,7 @@ function setVisible(v, bySaver = false) {
   v = v && !document.hidden;
   if (v === visible) return;
   visible = v;
+  if (!v) endRemoteEdit();
   document.body.classList.toggle('paused', !v);
   if (!v) hiddenAt = monoNow();
   if (v) {
@@ -8963,9 +8988,11 @@ window.addEventListener('message', e => {
   if (!framed || e.source !== window.parent) return;
   const d = e.data;
   if (!d || d.ts !== 'home') return;
+  if (d.remoteInput && e.ports[0]) return remoteMuseInput(d.remoteInput, e.ports[0]);
   if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); if (!parentVisible && d.saver && !visible) syncSaverMeta({ timerAt: saverTimerAt() }); }
   if (d.saverTick) saverTick();
   if (d.clockTick) tickClock();
+  if (d.screenWake) ntOnScreenWake();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
   if (typeof d.notice === 'boolean') document.documentElement.classList.toggle('ts-notice-on', d.notice);   // 顶部提醒胶囊在不在（home_overlay.js 发来）
   if (d.srvBadge && typeof d.srvBadge === 'object') {
@@ -9918,6 +9945,7 @@ function openCdEditModal(item = null, prefillIso = '') {
 /* ===== Muse 云电脑大屏对话（实用精简版） ===== */
 let museData = null, musePollT = 0, museReqSeq = 0, museSendBusy = false, museLastListSig = '', museLastHistSig = '', museLastLiveSig = '';
 let musePttActive = false, musePttSeq = 0, musePttPtrId = null;
+let museDictating = false, museEditEpoch = 0;
 let museQrOpen = false, museLoadErr = '', museRefBusy = false, museReconnBusy = false, museReconnTimers = [];
 let musePttPressId = '', musePttDownAt = 0, musePttFollowT = 0, museLastCount = 0;
 let museLastTailId = '', museLastStuckStopAt = 0, museComposing = '';
@@ -10007,11 +10035,121 @@ function hideMuseKeyboard() {
   museComposing = '';
 }
 
+function remoteMuseHint() {
+  const hint = $('museRemoteHint');
+  hint.hidden = pluginFlags.remote_mic !== true && !museDictating;
+  hint.classList.toggle('busy', museDictating);
+  setText(hint, museDictating ? '正在录入 · 松开后转成文字，确认前不会发送' :
+    '遥控器语音键录入　← → 移光标　返回删字　确定发送');
+}
+function endRemoteEdit() {
+  museEditEpoch++;
+  hideRemoteCaret();
+  if (museDictating) {
+    museDictating = false;
+    updateMuseSendBtn();
+    syncSaverHold();
+  }
+}
+// The kiosk can hide the native caret when it has no keyboard focus. Render
+// the two text runs around the actual insertion offset, with no font estimates.
+function hideRemoteCaret() {
+  $('museDraftWrap').classList.remove('editing');
+  $('museDraftBefore').textContent = $('museDraftAfter').textContent = '';
+}
+function showRemoteCaret() {
+  const inp = $('museTextInp'), pos = inp.selectionStart ?? inp.value.length;
+  const line = $('museDraftLine'), caret = $('museDraftCaret');
+  $('museDraftBefore').textContent = inp.value.slice(0, pos);
+  $('museDraftAfter').textContent = inp.value.slice(pos);
+  $('museDraftWrap').classList.add('editing');
+  // Start on the visible frame each time the user moves or edits.
+  caret.style.animation = 'none';
+  const x = caret.getBoundingClientRect().left - line.getBoundingClientRect().left;
+  caret.style.removeProperty('animation');
+  const edge = Math.max(0, line.clientWidth - 24);
+  if (x < 18) line.scrollLeft += x - 18;
+  else if (x > edge) line.scrollLeft += x - edge;
+  inp.scrollLeft = line.scrollLeft;
+}
+window.addEventListener('resize', () => {
+  if ($('museDraftWrap').classList.contains('editing')) showRemoteCaret();
+});
+function editMuseDraft(key, text = '') {
+  const inp = $('museTextInp');
+  if (museComposing) window.ThinkSmartKeyboard?.commit();
+  const value = inp.value;
+  const start = inp.selectionStart ?? value.length, end = inp.selectionEnd ?? start;
+  if (document.activeElement === inp) hideMuseKeyboard();
+  if (key === 'voice') {
+    if (value.length - (end - start) + text.length > inp.maxLength) return toast('草稿最多 400 字，请分段录入');
+    inp.setRangeText(text, start, end, 'end');
+  } else {
+    // Selection offsets are UTF-16 units. Move by user-visible characters, including emoji.
+    const parts = typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter('zh', {granularity:'grapheme'}).segment(value), p => p.segment)
+      : Array.from(value);
+    let pos = 0, prev = 0, next = value.length;
+    for (const part of parts) {
+      if (pos < start) prev = pos;
+      pos += part.length;
+      if (pos > end) { next = pos; break; }
+    }
+    if (key === 'erase') inp.setRangeText('', start === end ? prev : start, end, 'end');
+    else {
+      const at = key === 'left' ? (start === end ? prev : start) : (start === end ? next : end);
+      inp.setSelectionRange(at, at);
+    }
+  }
+  if (inp.value !== value) inp.dispatchEvent(new Event('input', {bubbles:true}));
+  showRemoteCaret();
+  syncSaverHold();
+}
+function remoteMuseInput(key, port) {
+  const active = () => visible && !document.hidden && mpMuseOpen();
+  const busy = () => museQrOpen || $('mfPane')?.hidden === false || museSendBusy ||
+    musePttActive || isMuseCallActive() || !pluginOn('muse');
+  if (!active() || busy() || museDictating) {
+    port.postMessage(active() ? 'blocked' : 'direct');
+    port.close();
+    return;
+  }
+  const epoch = museEditEpoch, voice = key === 'voice';
+  if (voice) {
+    museDictating = true;
+    updateMuseSendBtn();
+    syncSaverHold();
+  }
+  const timeout = setTimeout(() => finish({}), voice ? 53000 : 2500);
+  function finish(result) {
+    clearTimeout(timeout);
+    port.close();
+    if (epoch !== museEditEpoch) return;
+    if (voice) {
+      museDictating = false;
+      updateMuseSendBtn();
+      syncSaverHold();
+    }
+    if (!active() || busy()) return;
+    if (!result.ok) return toast(result.error || '遥控器操作未完成，请重试');
+    if (key === 'confirm') {
+      if (!museData?.connected) return toast('Muse 尚未连接，草稿已保留');
+      if (!$('museSendBtn').disabled) $('museSendBtn').click();
+    } else if (voice && result.text) editMuseDraft(key, result.text);
+    else if (['left','right','erase'].includes(key)) editMuseDraft(key);
+  }
+  port.onmessage = e => finish(e.data);
+  port.postMessage('draft');
+}
+
 function updateMuseSendBtn() {
   const inp = $('museTextInp'), btn = $('museSendBtn');
   if (!btn) return;
+  if ($('museDraftWrap').classList.contains('editing') &&
+      $('museDraftBefore').textContent + $('museDraftAfter').textContent !== inp.value) hideRemoteCaret();
+  remoteMuseHint();
   const hasTxt = Boolean(((inp && inp.value) || '').trim() || museComposing.trim());
-  const ok = !!(museData && museData.connected) && !museSendBusy && !musePttActive && hasTxt;
+  const ok = !!(museData && museData.connected) && !museSendBusy && !musePttActive && !museDictating && hasTxt;
   btn.disabled = !ok;
   if (inp) inp.disabled = !!museSendBusy;
 }
@@ -10403,7 +10541,7 @@ function renderMuseStatus(forceScroll = false) {
     const micOff = d.mic_on === false;
     pttBtn.classList.toggle('rec', musePttActive);
     pttBtn.classList.toggle('off', !musePttActive && (!!vc.active || !d.plugin_enabled || micOff || !d.connected));
-    setText(pttTxt, musePttActive ? '松开发送' : (vc.active ? '通话中' : (micOff ? '麦克风关' : '按住说话')));
+    setText(pttTxt, musePttActive ? '松开发送' : (vc.active ? '通话中' : (micOff ? '麦克风关' : (pluginFlags.remote_mic ? '按住直发' : '按住说话'))));
   }
 
   const inbox = Array.isArray(d.inbox) ? d.inbox : [];
@@ -10629,9 +10767,10 @@ async function sendMuseQuick(text) {
   syncSaverHold();
   try {
     const j = await museApi('/api/home/muse/send', { text }, 26000);
+    if (!j.ok) throw new Error(j.error || '发送失败');
     if (museData && Array.isArray(j.inbox)) museData.inbox = j.inbox;
     toast(j.status === 'running' ? '已交给 Muse 云端后台执行' : '已发送给 Muse');
-    await loadMuseStatus(false, true);
+    void loadMuseStatus(false, true);
     return true;
   } catch (err) {
     if (!handleMuseDisabledErr(err)) toast(err.message || '发送失败');
@@ -10712,6 +10851,7 @@ function clearMuseReconnTimers() {
 }
 
 function closeMusePage() {
+  endRemoteEdit();
   if (window.closeMuseFamily) window.closeMuseFamily();
   hideMuseKeyboard();
   clearMuseReconnTimers();
@@ -10988,7 +11128,7 @@ $('museList').onclick = async e => {
   ptt.addEventListener('pointerdown', async e => {
     if (e.isPrimary === false) return;
     if (e.button != null && e.button > 0) return;
-    if (!mpMuseOpen() || !pluginOn('muse') || musePttActive || museSendBusy) return;
+    if (!mpMuseOpen() || !pluginOn('muse') || musePttActive || museSendBusy || museDictating) return;
     if (isMuseCallActive()) { toast('正在 Muse 语音通话中，直接说话即可'); return; }
     if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
     if (museData && !museData.connected) { toast('Muse 云电脑尚未连接，请先检查配对或网络状态'); return; }
@@ -11052,6 +11192,8 @@ $('museList').onclick = async e => {
   const inp = $('museTextInp'), form = $('museInputForm'), sbtn = $('museSendBtn');
   if (inp) {
     inp.addEventListener('input', updateMuseSendBtn);
+    inp.addEventListener('pointerdown', hideRemoteCaret);
+    inp.addEventListener('focus', hideRemoteCaret);
     inp.addEventListener('tskb-compose', e => {
       museComposing = String((e && e.detail && e.detail.text) || '');
       updateMuseSendBtn();
@@ -11080,16 +11222,29 @@ $('museList').onclick = async e => {
       if (window.ThinkSmartKeyboard && typeof window.ThinkSmartKeyboard.commit === 'function') {
         window.ThinkSmartKeyboard.commit();
       }
-      const txt = (inp.value || '').trim();
-      if (!txt || museSendBusy || musePttActive) return;
-      if (museData && !museData.connected) {
+      const draft = inp.value, txt = draft.trim();
+      if (!txt || museSendBusy || musePttActive || museDictating) return;
+      if (!museData?.connected) {
         toast('Muse 云电脑尚未连接，请先检查配对或网络状态');
         return;
       }
+      const remote = $('museDraftWrap').classList.contains('editing');
+      const start = inp.selectionStart, end = inp.selectionEnd, direction = inp.selectionDirection;
+      const placeholder = inp.placeholder;
       hideMuseKeyboard();
-      const ok = await sendMuseQuick(txt);
-      if (ok) {
-        inp.value = '';
+      hideRemoteCaret();
+      inp.value = '';
+      inp.placeholder = '正在发送…';
+      let sent = false;
+      try {
+        sent = await sendMuseQuick(txt);
+      } finally {
+        inp.placeholder = placeholder;
+        if (!sent && !inp.value) {
+          inp.value = draft;
+          inp.setSelectionRange(start, end, direction);
+          if (remote && visible && mpMuseOpen()) showRemoteCaret();
+        }
         updateMuseSendBtn();
       }
     });
