@@ -78,6 +78,12 @@ PLUGIN_GROUPS = (
         'desc': '按家里实际需要单独开启闹钟、吃药、倒数日、电子相框与可视对讲',
         'bulk_toggle': True,
     },
+    {
+        'id': 'accessories',
+        'name': '无线配件',
+        'desc': '按需启用蓝牙遥控器，配对与按键设置在管理后台完成',
+        'bulk_toggle': False,
+    },
 )
 
 GROUP_ALIASES: dict[str, tuple[str, ...]] = {
@@ -166,6 +172,22 @@ PLUGIN_SPECS = (
         'nav_pages': ('muse',),
         'home_tile': 'muse',
         'admin_view': '',
+        'port': 0,
+    },
+    {
+        'id': 'remote_mic',
+        'kind': 'feature',
+        'group': 'accessories',
+        'name': '无线麦',
+        'desc': '小米蓝牙遥控器 2 / 2 Pro · 按住说话，自定义按键',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': False,
+        'mcp_tools': (),
+        'nav_pages': (),
+        'home_tile': '',
+        'admin_view': 'remote-mic',
         'port': 0,
     },
     # Group 2: toolbox (5 features)

@@ -841,7 +841,9 @@ def build_cmd(h265: bool = False) -> list[str]:
             "queue max-size-buffers=6 max-size-bytes=0 max-size-time=0 ! "
             "videoflip name=autoflip ! "
             "videocrop name=autocrop ! "
-            "capssetter name=autopar join=true replace=false "
+            # Keep autocrop active, but rename off "autopar" so libuxplay_autorotate.so
+            # leaves pixel-aspect-ratio at 1/1 instead of squishing landscape into 16:10.
+            "capssetter name=fixpar join=true replace=false "
             "caps=video/x-raw,pixel-aspect-ratio=1/1"
         ),
         "-vs", "waylandsink fullscreen=true ts-offset=40000000 max-lateness=-1 qos=false enable-last-sample=false",
