@@ -99,6 +99,208 @@ def load_device_guide(path: Path = DEFAULT_GUIDE_PATH) -> str:
     return device_guide.default_guide()
 
 
+def voice_service(base):
+    """Use the SDK's wait/ack/turn logic with a subscription opened during ASR."""
+    import asyncio
+    from contextlib import aclosing
+    from contextvars import ContextVar
+    import inspect
+    import time
+
+    # The optional optimisation is specific to this SDK service interface.
+    # Unrecognised SDK versions keep their own path, including their locks.
+    try:
+        if (tuple(inspect.signature(base._send_and_wait).parameters) !=
+                ("self", "session", "send", "session_id", "wait_s")
+                or tuple(inspect.signature(base._local_request).parameters) != ("self", "line")
+                or not callable(getattr(base, "_routable", None))):
+            return base
+    except (AttributeError, ValueError, TypeError):
+        return base
+
+    ticket = ContextVar("voice_ticket", default=None)
+    local_writer = ContextVar("voice_writer", default=None)
+    preview = ContextVar("voice_preview", default=False)
+
+    class PreparedChat:
+        """Exactly one main-chat subscriber. Nothing is sent on this link."""
+        def __init__(self, session, key):
+            self.session, self.key = session, key
+            self.opened = asyncio.Event()
+            self.queue = None
+            self.reader = self.output = None
+            self.created = time.monotonic()
+            self.task = asyncio.create_task(self.pump())
+            self.expiry = asyncio.get_running_loop().call_later(6, self.close)
+
+        async def pump(self):
+            try:
+                async with aclosing(self.session.subscribe_chat(None, opened=self.opened)) as stream:
+                    async for event in stream:
+                        # Drop everything before the SDK begins following the
+                        # new message. Never cache another user's earlier rows.
+                        if self.queue is not None:
+                            await self.queue.put(event)
+            except Exception:
+                # A failed pre-open must not fail a subsequent ordinary send.
+                pass
+
+        def close(self):
+            self.expiry.cancel()
+            if not self.task.done():
+                self.task.cancel()
+
+        def start_preview(self, writer):
+            # Reuse the installed SDK's exact event ordering, ack binding
+            # and parentless delta handling. No additional cloud subscription.
+            from musegadget.service import _ReplyReader, MuseTurn
+            self.reader = _ReplyReader(MuseTurn(None))
+            self.output = writer
+
+        def bind_preview(self, result):
+            from musegadget.link_client import acknowledgement
+            self.reader.acknowledge(acknowledgement(result), fresh=False)
+            self.offer_prefix()
+
+        def preview_event(self, event):
+            payload = event.get("payload") or {}
+            if not (payload.get("session_id") or event.get("session_id")):
+                return
+            self.reader.take(event)
+            if event.get("event") == "delta.text_append":
+                self.offer_prefix()
+
+        def offer_prefix(self):
+            import re
+            turn = self.reader.turn
+            if not turn.acknowledged or not turn.session_id or not turn.replies:
+                return
+            if len(turn.replies) != 1:
+                self.output = None
+                return
+            reply = next(iter(turn.replies.values()))
+            if reply.done or not (reply.bound or self.reader.after_note):
+                self.output = None
+                return
+            prefix = reply.streamed.lstrip()[:40]
+            # One short Chinese clause only. Never forward arbitrary stream
+            # events, code, links, tool calls, numbers or previous chat rows.
+            clause = re.match(r"[一-鿿]{4,36}[，。！？]", prefix)
+            if not clause and re.fullmatch(r"[一-鿿]{0,36}", prefix):
+                return
+            writer, self.output = self.output, None
+            self.reader = None
+            if clause and writer is not None and not writer.is_closing():
+                writer.write(json.dumps({"thinksmart_prefix": clause[0]}).encode() + b"\n")
+
+        async def subscribe_chat(self, session_id=None, *, opened=None):
+            if session_id is not None or self.task.done() or not self.opened.is_set():
+                async with aclosing(self.session.subscribe_chat(session_id, opened=opened)) as stream:
+                    async for event in stream:
+                        yield event
+                return
+            self.queue = asyncio.Queue(maxsize=8)
+            opened.set()
+            log.info("Voice subscription reused after %dms", round((time.monotonic() - self.created) * 1000))
+            while not self.task.done() or not self.queue.empty():
+                take = asyncio.create_task(self.queue.get())
+                try:
+                    await asyncio.wait((self.task, take), return_when=asyncio.FIRST_COMPLETED)
+                    if take.done():
+                        event = take.result()
+                        if self.output is not None:
+                            try:
+                                self.preview_event(event)
+                            except Exception:
+                                self.output = None
+                        yield event
+                finally:
+                    if not take.done():
+                        take.cancel()
+
+    class VoiceService(base):
+        _voice_chat = None
+
+        async def _handle_local(self, reader, writer):
+            token = local_writer.set(writer)
+            try:
+                return await super()._handle_local(reader, writer)
+            finally:
+                local_writer.reset(token)
+
+        async def _local_request(self, line):
+            if not isinstance(line, bytes) or b'"thinksmart_voice"' not in line:
+                return await super()._local_request(line)
+            req = json.loads(line)
+            key = req.get("thinksmart_voice") if isinstance(req, dict) else None
+            if not (isinstance(key, str) and len(key) == 32 and all(c in '0123456789abcdef' for c in key)):
+                return await super()._local_request(line)
+            if req.get("op") == "prepare_voice" and set(req) == {"op", "thinksmart_voice"}:
+                if not isinstance(getattr(self, "_reply_waits", None), dict):
+                    return {"ok": False}
+                session = self._routable()
+                old = self._voice_chat
+                if (session is None or self._reply_waits.get("") or
+                        (old is not None and not old.task.done())):
+                    return {"ok": False}
+                chat = self._voice_chat = PreparedChat(session, key)
+
+                def release(_):
+                    chat.expiry.cancel()
+                    if self._voice_chat is chat:
+                        self._voice_chat = None
+
+                chat.task.add_done_callback(release)
+                return {"ok": True}
+            # Keep SDK validation, permissions and dispatch on the ordinary
+            # message path. The private ticket never goes to the cloud.
+            req.pop("thinksmart_voice")
+            token = ticket.set(key)
+            enable = preview.set(req.pop("thinksmart_preview", False) is True)
+            try:
+                return await super()._local_request(json.dumps(req, ensure_ascii=False).encode())
+            finally:
+                preview.reset(enable)
+                ticket.reset(token)
+
+        async def _send_and_wait(self, session, send, session_id, wait_s):
+            chat = self._voice_chat
+            if not chat or ticket.get() != chat.key or session_id is not None:
+                return await super()._send_and_wait(session, send, session_id, wait_s)
+            self._voice_chat = None
+            if (chat.session is not session or self._reply_waits.get("") or
+                    chat.task.done() or not chat.opened.is_set()):
+                chat.close()
+                return await super()._send_and_wait(session, send, session_id, wait_s)
+            chat.expiry.cancel()
+            try:
+                # The original send closure still checks the actual paired
+                # session. Never retry a send whose result might be unknown.
+                writer = local_writer.get() if preview.get() else None
+
+                if writer is not None:
+                    try:
+                        chat.start_preview(writer)
+                    except Exception:
+                        writer = None
+
+                async def deliver():
+                    result = await send()
+                    if chat.output is not None:
+                        try:
+                            chat.bind_preview(result)
+                        except Exception:
+                            chat.output = None
+                    return result
+
+                return await super()._send_and_wait(
+                    chat, deliver if writer is not None else send, session_id, wait_s)
+            finally:
+                chat.close()
+
+    return VoiceService
+
+
 def main(argv: list[str] | None = None) -> int:
     from musegadget import config, identity, tls
     from musegadget import commands
@@ -158,11 +360,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         drop_ins = commands.load(config.commands_dir())
         log.addHandler(ConnectionEvents())
+        service_class = voice_service(Service)
         run_service(
             identity.load_or_create(),
             Executor(account, drop_ins),
             sdk_token,
-            make_service=lambda *a, **kw: Service(*a, **kw, guide=guide_text),
+            make_service=lambda *a, **kw: service_class(*a, **kw, guide=guide_text),
         )
         return 0
     except tls.TrustStoreError as exc:
