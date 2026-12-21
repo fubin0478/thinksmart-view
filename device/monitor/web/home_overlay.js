@@ -407,6 +407,8 @@
   .ts-svp-layer.active{opacity:1;z-index:2}
   .ts-svp-layer.leaving{opacity:0;z-index:1}
   .ts-svp-bg{position:absolute;inset:0}
+  .ts-svp-bg canvas{display:block;width:100%;height:100%}
+  .ts-svp-bg.has-blur::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,rgba(0,0,0,.16) 0%,rgba(0,0,0,.5) 100%)}
   .ts-svp-single{position:relative;z-index:2;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
   .ts-svp-single img{max-width:100%;max-height:100%;object-fit:contain;display:block;border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
   .ts-svp-single.cover img{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0;box-shadow:none}
@@ -3278,7 +3280,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         try { im.src = ''; } catch (_) {}
         res({ ok: false, w: 0, h: 0 });
       } else {
-        res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
+        res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0, img: im });
       }
     };
     const abortFn = () => fin(false);
@@ -3295,6 +3297,46 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     el.className = 'ts-svp-layer';
   };
   const svpBgCss = bgc => `background:radial-gradient(ellipse at 50% 45%,${nEsc(bgc)} 0%,#0b0d14 78%,#06080d 100%)`;
+  let svpScratchA = null, svpScratchB = null;
+  // Same blurred-backdrop algorithm as the home frame's pfMakeBackdrop: ping-pong the
+  // centre crop down to 20x13 and back up to 80x50 on two shared scratch canvases, so the
+  // screensaver gets the same soft photo backdrop instead of only the dark matte gradient.
+  function svpMakeBackdrop(img, sw, sh) {
+    try {
+      const iw = img ? (img.naturalWidth || img.width) : 0, ih = img ? (img.naturalHeight || img.height) : 0;
+      if (!iw || !ih || !sw || !sh) return null;
+      const sa = sw / sh, ia = iw / ih;
+      let sx = 0, sy = 0, cw = iw, ch = ih;
+      if (ia > sa) { cw = Math.max(1, Math.round(ih * sa)); sx = Math.round((iw - cw) / 2); }
+      else { ch = Math.max(1, Math.round(iw / sa)); sy = Math.round((ih - ch) / 2); }
+      const land = [[320, 200], [160, 100], [80, 50], [40, 25], [20, 13], [40, 25]];
+      const steps = sa >= 1 ? land : land.map(([w, h]) => [h, w]);
+      const finalW = sa >= 1 ? 80 : 50, finalH = sa >= 1 ? 50 : 80;
+      if (!svpScratchA) svpScratchA = document.createElement('canvas');
+      if (!svpScratchB) svpScratchB = document.createElement('canvas');
+      let srcCanvas = null, useA = true;
+      for (const [w, h] of steps) {
+        const dst = useA ? svpScratchA : svpScratchB;
+        if (dst.width !== w || dst.height !== h) { dst.width = w; dst.height = h; }
+        const ctx = dst.getContext('2d');
+        if (!ctx) return null;
+        ctx.imageSmoothingEnabled = true;
+        if (srcCanvas) ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, w, h);
+        else ctx.drawImage(img, sx, sy, cw, ch, 0, 0, w, h);
+        srcCanvas = dst;
+        useA = !useA;
+      }
+      const out = document.createElement('canvas');
+      out.width = finalW; out.height = finalH;
+      const octx = out.getContext('2d');
+      if (!octx || !srcCanvas) return null;
+      octx.imageSmoothingEnabled = true;
+      octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, finalW, finalH);
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
   function svpOri(p) {
     if (!p) return 'unknown';
     const o = String(p.orientation || '').toLowerCase();
@@ -3501,6 +3543,12 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
           + `<div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
       }
+      if (kind === 'blur') {
+        const cv = svpMakeBackdrop(okPairs[0].res.img, sw, sh);
+        const bd = inEl.querySelector('.ts-svp-bg');
+        if (cv && bd) { bd.classList.add('has-blur'); bd.appendChild(cv); }
+      }
+      resList.forEach(r => { if (r && r.img) r.img = null; });
       const kbDur = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) + 3;
       inEl.className = 'ts-svp-layer';
       inEl.style.setProperty('--svp-kb-d', `${kbDur}s`);
