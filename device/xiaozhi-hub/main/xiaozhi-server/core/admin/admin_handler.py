@@ -449,7 +449,22 @@ class AdminHandler:
                 in_rate = rv
         max_in_bytes = min(1920000, int(KIOSK_ASR_MAX_BYTES * max(1.0, in_rate / 16000.0)))
         content = getattr(request, "content", None)
-        pcm = await content.read(max_in_bytes + 1) if (content is not None and hasattr(content, "read")) else await request.read()
+        # StreamReader.read(n) may return just the first TCP fragment. Accumulate
+        # bounded chunks to EOF, including for clients without Content-Length.
+        if (getattr(request, "content_length", None) or 0) > max_in_bytes:
+            return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
+        if hasattr(content, "iter_chunked"):
+            buf = bytearray()
+            try:
+                async for part in content.iter_chunked(65536):
+                    if len(buf) + len(part) > max_in_bytes:
+                        return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
+                    buf.extend(part)
+            except (ConnectionError, asyncio.IncompleteReadError):
+                return self._error("录音接收中断", 400)
+            pcm = bytes(buf)
+        else:
+            pcm = await content.read(max_in_bytes + 1) if hasattr(content, "read") else await request.read()
         if len(pcm) < 2 or len(pcm) > max_in_bytes:
             return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
         if len(pcm) % 2 == 1:
@@ -462,10 +477,14 @@ class AdminHandler:
                 return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
         started = time.monotonic()
 
+        remote_draft = getattr(request, "headers", {}).get("X-Remote-Draft") == "1"
+
         def _run_kiosk_asr(raw_pcm: bytes, rate_hz: int):
             p16 = _resample_kiosk_asr_pcm(raw_pcm, rate_hz) if rate_hz != 16000 else raw_pcm
             if len(p16) < 2 or len(p16) > KIOSK_ASR_MAX_BYTES:
                 return None
+            if remote_draft and callable(getattr(asr, "recognize_remote_pcm", None)):
+                return asr.recognize_remote_pcm(p16)
             return asr.recognize_pcm(p16)
 
         try:
@@ -475,6 +494,11 @@ class AdminHandler:
             return self._error("语音识别服务暂时不可用", 502)
         if text is None:
             return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
+        if text and remote_draft:
+            # Reuse the configured substitutions without recording private
+            # unsent drafts in the conversation recognition history.
+            from core.agent.asr_text import apply_corrections, corrections_of
+            text = apply_corrections(text, corrections_of(self.config))
         return self._json({"ok": True, "text": text, "ms": round((time.monotonic() - started) * 1000)})
 
     async def handle_kiosk_tts(self, request: web.Request):
