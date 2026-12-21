@@ -10,6 +10,7 @@ Most features work right after the installation. This page covers the accounts y
 - [Settings on the screen](#settings-on-the-screen)
 - [Switch the desktop theme](#switch-the-desktop-theme)
 - [Your own wake word](#your-own-wake-word)
+- [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote)
 - [Muse upgrades and reconnection](#muse-upgrades-and-reconnection)
 - [Connecting your music library](#connecting-your-music-library)
 - [Muse storage](#muse-storage)
@@ -132,6 +133,17 @@ Add it under **设置 → 小智**. It works right away, without a restart.
 - Characters with several readings are shown in blue; tap one to change the reading
 - Save up to 5, with 2 active at a time. 你好小智, 小爱同学 and 你好豆包 always stay available
 - Tap **试喊检测** (trial test) and say it within 18 seconds to see how well it works. The test never starts a real conversation
+
+## Wireless mic and Xiaomi remote
+
+The optional wireless mic works with the Xiaomi Bluetooth Remote 2 Pro (RC003-MS) and adds support for Remote 2 (RC001-MS) based on [the shared protocol](https://github.com/HD838A/remote-mic-app/blob/main/Bugs/2026-08-08-rc001-voice-remote-compatibility.md). The standard model still needs a physical test on a Lenovo display. No NAS is required.
+
+1. Open **无线麦** in the web admin and turn it on. Hold **Home + Menu** near the display and select **搜索遥控器**. The scan lasts 45 seconds. Choose your remote, confirm and wait for the connected status. Pairing may disconnect the remote from a TV or computer.
+2. Click a button in the illustration to find its action. Use **测试按键** to check the physical layout without triggering actions. Select **保存按键** to save. Each display stores one remote independently.
+3. Hold the voice key to talk to XiaoZhi and release to finish. After enabling and pairing Muse, choose it as the default or assign a regular key to **下一句用 Muse**. Press that shortcut once, then hold the voice key within 12 seconds.
+4. On the Muse page, speech for Muse becomes an editable draft. By default, Left and Right move the cursor, Back deletes one character and OK sends. Elsewhere, Left and Right seek by ten seconds on supported tracks and OK toggles playback.
+
+Recording is blocked during calls and when the hardware microphone is off. The plugin uses your configured speech service and does not save recordings. If disconnected, wake the remote with an arrow key and choose **重新连接**. Redact Bluetooth addresses, pairing data and settings from issue reports.
 
 ## Muse upgrades and reconnection
 
