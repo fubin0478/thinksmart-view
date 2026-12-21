@@ -1,5 +1,8 @@
 from __future__ import annotations
 import os
+import copy
+import re
+from typing import NamedTuple
 import time
 import queue
 import threading
@@ -52,7 +55,83 @@ def _sync_req_post(*args, **kwargs):
     return sess.post(*args, **kwargs)
 
 
+class _MusePrefix(NamedTuple):
+    sentence_id: str
+    clause: str
+    generation: int
+    created: float
+
+
 class TTSProvider(TTSProviderBase):
+    _REMOTE_WARM = object()
+    _preview_url = None
+    _preview = None
+
+    def prepare_muse_prefix(self, sid, clause, gen):
+        # The WebSocket thread never touches the audio queue or HTTP response.
+        if self.tts_text_queue.empty() and self._preview_url == self.api_url:
+            self.tts_text_queue.put_nowait(_MusePrefix(sid, clause, gen, time.monotonic()))
+
+    def _drop_preview(self):
+        old, self._preview = self._preview, None
+        if old is not None:
+            old[-1].close()
+
+    def _preview_valid(self, item):
+        from core.utils import turn_gen
+        return (not self.conn.client_abort and not self.conn.stop_event.is_set()
+                and not turn_gen.stale(self.conn, item.generation)
+                and time.monotonic() - item.created < 3.0)
+
+    async def _open_preview(self, item):
+        from core.utils import mac_failover
+        self._drop_preview()
+        if (self._preview_url != self.api_url or not self._preview_valid(item)
+                or mac_failover.use_backup("tts") or not self.tts_text_queue.empty()
+                or not re.fullmatch(r"[一-鿿]{4,36}[，。！？]", item.clause)):
+            return
+        # Run the same first-segment logic on an isolated buffer. Nothing is
+        # queued for playback and nothing touches the encoder or phrase cache.
+        view = copy.copy(self)
+        view.tts_text_buff = [item.clause]
+        view.processed_chars, view.is_first_sentence, view.tts_stop_request = 0, True, False
+        segment = view._get_segment_text()
+        if not segment:
+            return
+        text = self._speech_text(MarkdownCleaner.clean_markdown(segment))
+        if not re.fullmatch(r"[一-鿿]{4,36}[，。！？]?", text):
+            return
+        url, voice = self.api_url, self.voice
+        session = await self._thread_session()
+        resp = await session.post(url, json={"text": text, "character": voice, "mode": "muse_preview"},
+                                  allow_redirects=False, timeout=aiohttp.ClientTimeout(total=self.tts_timeout))
+        if resp.status != 200 or resp.content_type != "application/octet-stream":
+            resp.close()
+            return
+        self._preview = (item, text, url, voice, resp)
+        holder = globals().get("_local") or self
+        holder.aio_ts = time.monotonic()
+
+    def _take_preview(self, sid, payload):
+        if self._preview is None:
+            return None
+        item, text, url, voice, resp = self._preview
+        self._preview = None
+        if (item.sentence_id == sid and self._preview_valid(item)
+                and self.api_url == url and payload == {"text": text, "character": voice}
+                and not resp.content.exception() and not resp.content.at_eof()):
+            lead = round((time.monotonic() - item.created) * 1000)
+            logger.bind(tag=TAG).info(f"Muse verified TTS prefix lead_ms={lead}")
+            return resp
+        resp.close()
+        return None
+
+    def prepare_remote_reply(self):
+        # The TTS worker owns the aiohttp loop. Never borrow its session
+        # from the WebSocket thread or wait for the network on that thread.
+        if self.tts_text_queue.empty():
+            self.tts_text_queue.put_nowait(self._REMOTE_WARM)
+
     def __init__(self, config, delete_audio_file):
         cfg = config if isinstance(config, dict) else {}
         super().__init__(cfg, delete_audio_file)
@@ -85,6 +164,26 @@ class TTSProvider(TTSProviderBase):
                         message, deferred_msg = deferred_msg, None
                     else:
                         message = self.tts_text_queue.get(timeout=1)
+                    if isinstance(message, _MusePrefix):
+                        try:
+                            self._thread_loop().run_until_complete(
+                                asyncio.wait_for(self._open_preview(message), timeout=0.35))
+                        except Exception:
+                            self._drop_preview()
+                        continue
+                    if message is self._REMOTE_WARM:
+                        self._drop_preview()
+                        if self.tts_text_queue.empty():
+                            try:
+                                self._thread_loop().run_until_complete(
+                                    asyncio.wait_for(self._prewarm_session(remote=True), timeout=0.25))
+                            except Exception:
+                                pass  # A failed probe never fails the turn.
+                        continue
+                    if self._preview is not None and (
+                            message.sentence_id != self._preview[0].sentence_id
+                            or not self._preview_valid(self._preview[0])):
+                        self._drop_preview()
                     if self.conn.client_abort:
                         deferred_msg = None
                         logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
@@ -117,7 +216,8 @@ class TTSProvider(TTSProviderBase):
                                 except queue.Empty:
                                     break
                                 if (
-                                    nxt.sentence_id == message.sentence_id
+                                    nxt is not self._REMOTE_WARM and not isinstance(nxt, _MusePrefix)
+                                    and nxt.sentence_id == message.sentence_id
                                     and nxt.sentence_type == SentenceType.MIDDLE
                                     and nxt.content_type == ContentType.TEXT
                                 ):
@@ -149,6 +249,8 @@ class TTSProvider(TTSProviderBase):
                         self._process_remaining_text_stream(True)
 
                 except queue.Empty:
+                    if self._preview is not None and not self._preview_valid(self._preview[0]):
+                        self._drop_preview()
                     continue
                 except Exception as e:
                     tb_ln = e.__traceback__.tb_lineno if getattr(e, "__traceback__", None) is not None else 0
@@ -156,6 +258,7 @@ class TTSProvider(TTSProviderBase):
                         f"处理TTS文本失败, 类型: {type(e).__name__}, 行号: {tb_ln}"
                     )
         finally:
+            self._drop_preview()
             self._close_thread_loop()  # 连接结束：关掉这个线程的连接池和事件循环
 
     def _thread_loop(self):
@@ -188,7 +291,7 @@ class TTSProvider(TTSProviderBase):
             holder.aio_ts = 0.0
         return session
 
-    async def _prewarm_session(self):
+    async def _prewarm_session(self, remote=False):
         url = str(getattr(self, "api_url", "") or "").strip()
         if not url or "127.0.0.1" in url or "localhost" in url or ":11996" in url:
             return
@@ -200,15 +303,25 @@ class TTSProvider(TTSProviderBase):
             pass
         holder = globals().get("_local") or self
         last_aio = getattr(holder, "aio_ts", 0.0)
-        if last_aio > 0.0 and (time.monotonic() - last_aio) <= 2.8:
+        probe = remote and url.endswith("/tts")
+        if not probe and last_aio > 0.0 and (time.monotonic() - last_aio) <= 2.8:
             return
         session = await self._thread_session()
         if session is None:
             return
         try:
             t_pw = aiohttp.ClientTimeout(total=1.2, sock_connect=1.0)
-            async with session.head(url, timeout=t_pw) as r:
-                await r.read()
+            if probe:
+                # The Mac gateway accepts GET v1/models, not HEAD tts. Ask
+                # the same origin for explicit support before sending a prefix.
+                self._preview_url = None
+                async with session.get(url[:-4] + "/v1/models", timeout=t_pw, allow_redirects=False) as r:
+                    body = await r.content.read(16384)
+                    if r.status == 200 and len(body) < 16384 and r.headers.get("X-ThinkSmart-Muse-Preview") == "1":
+                        self._preview_url = url
+            else:
+                async with session.head(url, timeout=t_pw) as r:
+                    await r.read()
             holder.aio_ts = time.monotonic()
         except Exception:
             pass
@@ -256,13 +369,16 @@ class TTSProvider(TTSProviderBase):
         else:
             self._process_before_stop_play_files()
 
+    def _speech_text(self, clean_text):
+        if self._correct_words_pattern:
+            return self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], clean_text)
+        return clean_text
+
     def to_tts_single_stream(self, text, is_last=False):
         original_text = text
         try:
             clean_text = MarkdownCleaner.clean_markdown(text)
-            speak_text = clean_text
-            if self._correct_words_pattern:
-                speak_text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], clean_text)
+            speak_text = self._speech_text(clean_text)
             self._display_text = clean_text
             try:
                 success = self._thread_loop().run_until_complete(self.text_to_speak(speak_text, is_last))
@@ -374,7 +490,8 @@ class TTSProvider(TTSProviderBase):
                     connect=min(5.0, self.tts_timeout), sock_connect=min(2.0, self.tts_timeout),
                     sock_read=self.tts_timeout)  # TCP 握手正常约 0.1-0.2 秒；偶发连不上时 2 秒就重试，不再干等 5 秒
                 session = await self._thread_session()
-                async with session.post(self.api_url, json=payload, timeout=timeout) as resp:
+                pending = self._take_preview(sid, payload)
+                async with (pending if pending is not None else session.post(self.api_url, json=payload, timeout=timeout)) as resp:
                     if resp.status != 200:
                         retryable = resp.status == 429 or resp.status >= 500
                         raise RuntimeError(f"HTTP {resp.status}")
