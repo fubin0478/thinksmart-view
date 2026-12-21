@@ -8224,7 +8224,7 @@ class QQMusicEngine:
                 nt.pop('_retried', None)
                 self.queue[self.index] = nt
 
-    def seek(self, sec: float):
+    def seek(self, sec: float, *, relative=False):
         if isinstance(sec, bool):
             return {'ok': False}
         try:
@@ -8235,17 +8235,26 @@ class QQMusicEngine:
             return {'ok': False}
         with self._lock:
             can_seek = (0 <= self.index < len(self.queue) and not self.queue[self.index].get('is_live'))
-        if can_seek and getattr(self, '_preview', None) is not None:
+        if can_seek and not relative and getattr(self, '_preview', None) is not None:
             self._abort_preview(restore_vol=True, clear_timer=True)
         with self._lock:
             if not (0 <= self.index < len(self.queue)):
                 return {'ok': False}
+            # Resolve relative steps against the active track under the same lock as
+            # the seek. Never use a stale UI position or start a stopped queue.
+            if relative:
+                if (not self.playing or self.alarm_ringing or getattr(self, '_preview', None) is not None
+                        or self.ambient_preset or self.queue[self.index].get('is_live')):
+                    return {'ok': False, 'error': '当前无法调整播放进度'}
+                sec_f += self.elapsed_base
             if self.queue[self.index].get('is_live'):
                 return {'ok': True, 'live': True, 'elapsed': round(self.elapsed_base, 1)}
             target_sec = max(0.0, min(sec_f, 86400.0))
             dur = self._safe_dur(self.queue[self.index].get('duration'))
             if dur > 1 and target_sec >= dur - 1:
                 target_sec = float(dur - 1)
+            if relative and abs(target_sec - self.elapsed_base) < .05:
+                return {'ok': True, 'elapsed': target_sec}
             self._clear_duck_except_home_locked()
             was_amb = bool(getattr(self, 'ambient_preset', None))
             if was_amb:
@@ -8285,6 +8294,8 @@ class QQMusicEngine:
 
     def control(self, action: str, index: int = None, seconds: float = None, source: str = None):
         action = (action if isinstance(action, str) else '').lower().strip()
+        if action in ('rewind', 'forward'):
+            return self.seek(10 if action == 'forward' else -10, relative=True)
         mode_labels = {'loop': '列表循环', 'shuffle': '随机播放', 'single': '单曲循环'}
         if action in ('mode', 'toggle_mode', '切换模式', 'loop', '列表循环', '顺序播放', 'single', 'repeat_one', '单曲循环', 'shuffle', 'random', '随机', '随机播放'):
             with self._lock:
