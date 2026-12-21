@@ -56,6 +56,7 @@ MODULE_SPECS = {
         'files': [
             ('server.py', 0o644, 'voice'),
             ('speech_text.py', 0o644, 'voice'),
+            ('asr_speedups.py', 0o644, 'voice'),
             ('tts_speedups.py', 0o644, 'voice'),
             ('public_gateway.py', 0o644, 'gateway'),
             ('manage.sh', 0o755, 'none'),
