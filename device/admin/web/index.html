@@ -1208,6 +1208,50 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
   .pf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .pf-fit-grid, .pf-form-grid { grid-template-columns: 1fr; }
 }
+/* Wireless remote */
+.rm-head,.rm-row,.rm-tools,.rm-state,.rm-badges { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.rm-head,.rm-state { justify-content:space-between; }
+.rm-head h2,.rm-state h2 { font-size:18px; margin:0; }
+.rm-small { font-size:14px; color:var(--muted); line-height:1.65; }
+.rm-badges { margin-top:6px; gap:8px; font-size:14px; color:var(--muted); }
+.rm-badges i { display:block; width:9px; height:9px; border-radius:50%; background:var(--dim); }
+.rm-badges[data-on="true"] i { background:var(--ok); box-shadow:0 0 0 4px var(--ok-soft); }
+.rm-setup { margin-top:14px; padding-top:14px; border-top:1px solid var(--line); }
+.rm-setup .rm-row { margin-top:12px; }
+#rmAlert { color:var(--warn-ink); margin-top:8px; }
+#rmToggle { display:flex; align-items:center; gap:9px; border:0; color:var(--muted); background:transparent; min-height:44px; cursor:pointer; padding:0; font-size:14px; }
+#rmToggle i { width:46px; height:27px; border-radius:16px; padding:4px; background:var(--dim); box-sizing:border-box; }
+#rmToggle i:before { display:block; content:""; border-radius:50%; background:white; width:19px; height:19px; }
+#rmToggle[aria-checked=true] i { background:var(--accent); }
+#rmToggle[aria-checked=true] i:before { transform:translateX(19px); }
+.rm-main { display:grid; grid-template-columns:210px minmax(0,1fr); gap:26px; padding-top:18px; }
+/* The 725 × 2170 image has a 510 × 2048 body at (108, 60). Keep button
+   coordinates in that body's frame, including when the panel shrinks. */
+.rm-visual { display:grid; place-content:center; border-radius:18px; background:var(--surface-2); padding:20px 0; }
+.rm-body { position:relative; width:154px; aspect-ratio:510/2048; filter:drop-shadow(0 8px 9px #131d2a30); }
+.rm-body img { position:absolute; width:142.16%; height:105.96%; max-width:none; left:-21.18%; top:-2.93%; clip-path:inset(2.765% 14.76% 2.86% 14.9% round 7% / 1.7%); pointer-events:none; }
+.rm-body button { position:absolute; transform:translate(-50%,-50%); left:var(--x); top:var(--y); width:var(--size); aspect-ratio:1;
+  border:0; padding:0; border-radius:50%; background:transparent; cursor:pointer; touch-action:manipulation; }
+.rm-body button:hover,.rm-body button:focus-visible,.rm-body button.active { background:#39aaff55; box-shadow:inset 0 0 0 3px #59caff, 0 0 0 1px #103b68, 0 0 12px #209afa88; }
+.rm-body button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.rm-editor { min-width:0; }
+.rm-tools { border-top:1px solid var(--line); padding-top:14px; margin-top:16px; }
+#rmUnsaved { margin-right:auto; font-size:14px; color:var(--warn-ink); }
+#rmKeys { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,256px),1fr)); column-gap:20px; row-gap:10px; }
+#rmKeys label { display:grid; grid-template-columns:minmax(60px,auto) minmax(0,1fr); align-items:center; gap:8px; font-size:14px; }
+#rmKeys select { min-width:0; width:100%; font-size:14px; color:var(--text); background:var(--surface-2); border:1px solid var(--line); padding:0 8px; height:42px; border-radius:11px; }
+#rmKeys label.active select,#rmKeys select:focus-visible { outline:2px solid var(--accent); }
+#rmKeys label.active { color:var(--accent); }
+#rmFeedback { margin:0 0 14px; background:var(--acc-soft); border-radius:12px; color:var(--acc-ink); font-size:14px; padding:12px; }
+#rmLevel { width:90px; height:10px; accent-color:var(--ok); }
+@media(max-width:780px) {
+  .rm-main { grid-template-columns:minmax(0,1fr); padding-top:12px; }
+  .rm-body { width:166px; }
+  /* Keep every key reachable without scrolling past the empty handle. */
+  .rm-visual { padding:14px 0; max-height:435px; overflow:hidden; align-content:start; }
+  .rm-tools { gap:6px; }
+  .rm-head h2 { font-size:16px; }
+}
 </style>
 <style>
 /* 光谱 · 页面底色、前景层级与选中状态 */
@@ -1361,6 +1405,61 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
     </div>
     <main id="main">
       <!-- Muse 云电脑（独立顶层板块，置顶最左） -->
+      <section class="view" id="remoteMic" data-view="remote-mic" hidden>
+        <div class="card">
+          <div class="rm-head">
+            <div>
+              <h2>小米蓝牙遥控器 2 / 2 Pro</h2>
+              <div class="rm-badges" id="rmStatus"><i></i><span id="rmState" role="status">正在读取设备状态…</span><span id="rmBattery"></span><progress id="rmLevel" max="100" value="0" aria-label="麦克风音量" hidden></progress></div>
+            </div>
+            <button type="button" id="rmToggle" role="switch" aria-checked="false" aria-label="无线麦插件" disabled><span>无线麦</span><i></i></button>
+          </div>
+          <div class="rm-setup" id="rmSetup" hidden>
+            <div class="rm-small" id="rmHint"></div>
+            <div class="rm-row" id="rmActions"></div>
+            <div class="rm-row" id="rmResults" hidden></div>
+          </div>
+          <div id="rmAlert" class="rm-small" role="alert" hidden></div>
+        </div>
+        <div class="card" id="rmEditor" hidden>
+          <div class="rm-state">
+            <h2>自定义按键</h2>
+            <button class="btn sm" type="button" id="rmLearn">测试按键</button>
+          </div>
+          <div class="rm-main">
+            <div class="rm-visual">
+              <div class="rm-body" role="group" aria-label="点击遥控器按键定位设置">
+                <img src="remote-mi-2.png" alt="" width="725" height="2170" loading="lazy">
+                <button type="button" data-rkey="power" aria-label="电源" title="电源" style="--x:23.92%;--y:6.20%;--size:27.45%"></button>
+                <button type="button" data-rkey="voice" aria-label="语音" title="语音" style="--x:76.08%;--y:6.20%;--size:27.45%"></button>
+                <button type="button" data-rkey="up" aria-label="上" title="上" style="--x:50.00%;--y:13.67%;--size:20.39%"></button>
+                <button type="button" data-rkey="left" aria-label="左" title="左" style="--x:18.43%;--y:21.53%;--size:20.39%"></button>
+                <button type="button" data-rkey="ok" aria-label="确定" title="确定" style="--x:50.00%;--y:21.53%;--size:42.55%"></button>
+                <button type="button" data-rkey="right" aria-label="右" title="右" style="--x:81.57%;--y:21.53%;--size:20.39%"></button>
+                <button type="button" data-rkey="down" aria-label="下" title="下" style="--x:50.00%;--y:29.39%;--size:20.39%"></button>
+                <button type="button" data-rkey="back" aria-label="返回" title="返回" style="--x:29.22%;--y:36.87%;--size:32.55%"></button>
+                <button type="button" data-rkey="vol_up" aria-label="音量加" title="音量加" style="--x:70.78%;--y:36.87%;--size:32.55%"></button>
+                <button type="button" data-rkey="home" aria-label="主页" title="主页" style="--x:29.22%;--y:46.29%;--size:32.55%"></button>
+                <button type="button" data-rkey="vol_down" aria-label="音量减" title="音量减" style="--x:70.78%;--y:46.29%;--size:32.55%"></button>
+                <button type="button" data-rkey="menu" aria-label="菜单" title="菜单" style="--x:29.22%;--y:55.71%;--size:32.55%"></button>
+                <button type="button" data-rkey="tv" aria-label="电视" title="电视" style="--x:70.78%;--y:55.71%;--size:32.55%"></button>
+              </div>
+            </div>
+            <div class="rm-editor">
+              <div id="rmFeedback" role="status"></div>
+              <div id="rmKeys"></div>
+              <div class="rm-tools">
+                <span id="rmUnsaved"></span>
+                <button type="button" class="btn sm" id="rmReset">恢复默认</button>
+                <button type="button" class="btn sm solid" id="rmSave">保存按键</button>
+              </div>
+              <p id="rmUsage" class="rm-small"></p>
+              <p class="rm-small">机身麦克风关闭或正在通话时无法录音。无线麦插件不保存录音，识别沿用当前语音服务。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="muse" hidden>
         <!-- 2.5 Muse 云电脑（双唤醒直连 Meta Muse Secure VM · 二级分栏） -->
         <div class="cfg-pane" id="cfgPane-muse">
@@ -4501,10 +4600,12 @@ const VIEWS = [   // s = 手机导航上的短名字
   { id: 'cd', t: '倒数日', s: '倒数日', i: 'cal', src: '/?embed=cd' },
   { id: 'photos', t: '电子相框', s: '相框', i: 'frame' },
   { id: 'themes', t: '主题商店', s: '主题', i: 'grid' },
+  { id: 'remote-mic', t: '无线麦', s: '无线麦', i: 'mic' },
   { id: 'muse', t: 'Muse 云电脑', s: 'Muse', i: 'spark' },
   { id: 'cfg', t: '设置', s: '设置', i: 'gear' },
 ];
 const SUBS = {
+  'remote-mic': '蓝牙遥控器配对与按键设置',
   muse: '云端联动、密钥白名单、双向对话与场景',
   call: '看家里、监听、通话', msg: '闹钟提醒和家庭留言', cd: '生日、考试、纪念日',
   study: '坐姿和专注提醒', tutor: '拍题后大屏一步步讲', songs: '大屏和小智都能播',
@@ -4843,6 +4944,7 @@ function enterView(id) {
     if (cfgUi.museSub === 'storage') msRequest('status');
     loadMuse(!!_museData);
   }
+  if (id === 'remote-mic') remoteUI.refresh();
   if (id === 'songs') { loadSongs(); loadNowPlaying(); }
   if (id === 'themes') { loadThemes(false); }
   if (id === 'photos') { loadPhotos(false); pfImmichLoad(true); }
@@ -4850,6 +4952,7 @@ function enterView(id) {
   syncTimers();
 }
 function leaveView(id) {
+  if (id === 'remote-mic') remoteUI.leave();
   if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
   if (id === 'muse') {
     msClear();
@@ -10882,6 +10985,7 @@ function renderPlugins(data) {
     } else {
       badgeHtml = on ? `<span class="pill ok"><i></i>已显示</span>` : `<span class="pill">已隐藏</span>`;
     }
+    if (it.id === 'remote_mic') badgeHtml = on ? '<span class="pill ok"><i></i>已开启</span>' : '<span class="pill">已关闭</span>';
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
     const ctlHtml = (notInst && it.id === 'mihomo')
       ? `<button type="button" class="btn sm" data-plg-install="${esc(it.id)}">去安装中心 →</button>`
@@ -10891,6 +10995,7 @@ function renderPlugins(data) {
         <div class="plg-title"><span>${esc(it.name)}</span>${badgeHtml}</div>
         <div class="plg-desc">${esc(it.desc)}</div>${warnHtml}
       </div>
+      ${it.id === 'remote_mic' ? '<a class="btn sm" href="#remote-mic">设置</a>' : ''}
       ${ctlHtml}
     </div>`;
   };
@@ -11611,6 +11716,215 @@ async function loadPlugins() {
     toast('读取插件状态失败：' + (e.message || ''));
   }
 }
+// Wireless mic. Only refresh status while this view is in front. Preserve unsaved edits.
+const remoteUI = (() => {
+  let data = null, draft = null, dirty = false, busy = false, timer, rev = 0, selected = '', lastSeq = 0;
+  const root = $('remoteMic');
+  const active = () => cur === 'remote-mic' && loggedIn && !document.hidden;
+  function schedule(ms) {
+    clearTimeout(timer);
+    if (active()) timer = setTimeout(refresh, ms);
+  }
+  function notice(msg) {
+    $('rmAlert').hidden = !msg;
+    $('rmAlert').textContent = msg || '';
+  }
+  function name(key) {
+    return data.labels[key] || (key === 'play' ? '播放' : '键 ' + key.slice(4));
+  }
+  function choose(key, focus) {
+    selected = key;
+    root.querySelectorAll('[data-rkey],#rmKeys label').forEach(el => {
+      el.classList.toggle('active', (el.dataset.rkey || el.dataset.key) === key);
+    });
+    if (focus) $('rmKey-' + key)?.focus();
+  }
+  function usage() {
+    const voice = draft.voice;
+    if (voice !== 'muse' && voice !== 'xiaozhi') return '要使用无线麦，请先把语音键设为「按住说话」。';
+    const other = voice === 'muse' ? 'xiaozhi' : 'muse';
+    const labels = {muse:'Muse', xiaozhi:'小智'};
+    const shortcuts = Object.keys(draft).filter(key => draft[key] === other);
+    let tip = '按住语音键说话，松开发给 ' + labels[voice] + '。';
+    if (shortcuts.length) {
+      tip += '短按' + shortcuts.map(key => '「' + name(key) + '」').join('或') +
+        '后，12 秒内按住语音键，仅这一句交给 ' + labels[other] + '。';
+    } else if (data.muse) {
+      tip += '想临时切换助手，可以把其他按键设为「下一句用 ' + labels[other] + '」。';
+    }
+    if (voice === 'muse' || shortcuts.length) {
+      if (!data.muse) tip += '使用 Muse 前请先在插件中心启用它。';
+      else {
+        tip += '在 Muse 主页对 Muse 说话时，先转成可修改的草稿。';
+        const send = Object.keys(draft).find(k => draft[k] === 'confirm');
+        tip += send ? '按「' + name(send) + '」或点屏幕上的「发送」提交。' : '点屏幕上的「发送」提交。';
+      }
+    }
+    return tip;
+  }
+  function editable() {
+    $('rmSave').disabled = !dirty || busy || !!data.recording;
+    $('rmUsage').textContent = (dirty ? '保存后生效。' : '') + usage();
+    $('rmUnsaved').textContent = dirty ? '有未保存的修改' : '';
+    $('rmReset').disabled = busy;
+    $('rmToggle').disabled = busy;
+    $('rmLearn').disabled = busy || !data.enabled || !data.state.ready || data.recording;
+    root.querySelectorAll('#rmKeys select,#rmActions button,#rmResults button').forEach(el => el.disabled = busy);
+  }
+  function renderKeys() {
+    const box = $('rmKeys');
+    box.replaceChildren();
+    for (const [key, action] of Object.entries(draft)) {
+      const label = document.createElement('label');
+      label.dataset.key = key;
+      label.textContent = name(key);
+      const picker = document.createElement('select');
+      picker.id = 'rmKey-' + key;
+      picker.setAttribute('aria-label', name(key) + '键操作');
+      for (const [id, text] of Object.entries(data.actions)) {
+        const labelText = key !== 'voice' && (id === 'muse' || id === 'xiaozhi')
+          ? '下一句用 ' + (id === 'muse' ? 'Muse' : '小智') : text;
+        const option = new Option(labelText + (id === 'muse' && !data.muse ? '（未启用）' : ''), id);
+        option.disabled = id === 'muse' && !data.muse;
+        picker.add(option);
+      }
+      picker.value = action;
+      picker.onfocus = () => choose(key, false);
+      picker.onchange = () => {
+        draft[key] = picker.value;
+        dirty = JSON.stringify(data.keys) !== JSON.stringify(draft);
+        editable();
+      };
+      label.append(picker);
+      box.append(label);
+    }
+    choose(selected, false);
+  }
+  function buttons(node, rows) {
+    const sig = JSON.stringify(rows);
+    if (sig === node.dataset.sig) return;
+    node.dataset.sig = sig;
+    node.hidden = !rows.length;
+    node.replaceChildren();
+    for (const [action, text, style, id] of rows) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn sm ' + (style || '');
+      b.textContent = text;
+      b.onclick = async () => {
+        if (action === 'forget' && !await confirmSheet('解除遥控器绑定', '将从这台屏幕移除蓝牙配对。自定义按键会保留。', '解除绑定')) return;
+        if (action === 'pair' && !await confirmSheet('连接这只遥控器', '配对可能断开遥控器与 Mac 或电视的连接。请确认这是你手里的遥控器。', '确认配对')) return;
+        send({action, id});
+      };
+      node.append(b);
+    }
+  }
+  function render(d) {
+    const prev = data;
+    data = d;
+    const s = d.state, on = d.enabled, ready = on && s.ready;
+    $('rmToggle').setAttribute('aria-checked', String(on));
+    $('rmSetup').hidden = $('rmEditor').hidden = false;
+    $('rmState').textContent = !on ? '插件已关闭' : !d.available ? '蓝牙服务未就绪' :
+      !d.powered ? '系统蓝牙已关闭' : s.scanning ? '正在搜索附近的遥控器…' :
+      s.pairing ? '正在配对…' : d.recording ? '正在说话' : ready ? '已连接' :
+      s.connected ? '正在初始化语音…' : d.paired ? '等待遥控器连接' : '尚未配对';
+    $('rmStatus').dataset.on = String(!!ready);
+    $('rmBattery').textContent = ready && Number.isFinite(s.battery) ? '· 电量 ' + s.battery + '%' : '';
+    $('rmLevel').hidden = !d.recording;
+    $('rmLevel').value = d.level;
+    notice(d.error);
+    const acts = [];
+    let hint;
+    if (!on) hint = '开启后可手动配对。未绑定时不会自动搜索，也不会连接 Mac 正在使用的遥控器。';
+    else if (ready) hint = !d.mic_on ? '麦克风不可用，请检查机身开关和通话状态。' :
+      s.buttons ? '语音和按键已就绪。可用「测试按键」核对映射，测试期间不会执行操作。' :
+      '语音已连接，等待蓝牙按键设备就绪。若按键无响应，请尝试重新连接。';
+    else if (s.pairing) hint = '请让遥控器靠近屏幕，等待语音服务就绪。';
+    else if (d.paired) hint = '按一下遥控器上的方向键唤醒它，或尝试重新连接。';
+    else hint = '将遥控器靠近屏幕，同时长按「主页 + 菜单」进入配对模式。搜索持续 45 秒，选择自己的遥控器后才会配对。' +
+      (!d.powered ? '搜索会开启系统蓝牙。' : '');
+    if (on && !d.recording) {
+      if (s.scanning || s.pairing) acts.push(['cancel', s.scanning ? '停止搜索' : '取消配对']);
+      else if (d.paired) {
+        if (!ready || !s.buttons) acts.push(['connect', d.powered ? '重新连接' : '开启蓝牙并连接', 'solid']);
+        acts.push(['forget', '解除绑定', 'ghost']);
+      } else acts.push(['scan', d.powered ? '搜索遥控器' : '开启蓝牙并搜索', 'solid']);
+    }
+    $('rmHint').textContent = hint;
+    buttons($('rmActions'), acts);
+    buttons($('rmResults'), on && s.scanning ? (s.candidates || []).map(x => ['pair', '配对 ' + x.name, 'tint', x.id]) : []);
+    let build = !draft || prev?.muse !== d.muse;
+    if (!dirty && JSON.stringify(draft) !== JSON.stringify(d.keys)) {
+      draft = {...d.keys};
+      build = true;
+    }
+    if (d.sequence !== lastSeq && d.key) {
+      lastSeq = d.sequence;
+      selected = d.key;
+      if (!(d.key in draft)) {
+        draft[d.key] = 'none';
+        dirty = build = true;
+      }
+      choose(d.key, false);
+    }
+    if (build) renderKeys();
+    $('rmLearn').textContent = d.learning ? '结束测试 · ' + d.learning + ' 秒' : '测试按键';
+    const last = d.key ? '最近按下「' + name(d.key) + '」' : '';
+    $('rmFeedback').textContent = d.learning ? '测试中，按键操作已暂停。' + (last || '请按一下遥控器上的按键。') :
+      d.selected ? '下一句用 ' + (d.selected === 'muse' ? 'Muse' : '小智') + '，请在 ' + d.select_seconds + ' 秒内按住语音键。' :
+      last || (ready ? '使用「测试按键」查看每个按键对应的位置。' : '可以先设置按键，连接后自动生效。');
+    editable();
+  }
+  async function refresh() {
+    if (!active() || busy) return;
+    const run = ++rev;
+    try {
+      const d = await api('api/remote-mic', {noEtag:true, timeout:7000});
+      if (run === rev && active()) render(d);
+    } catch (e) {
+      if (run === rev && active()) notice(e.message);
+    } finally {
+      if (run === rev) schedule(data?.recording || data?.learning ? 350 : data?.selected ? 800 : data?.enabled ? 1300 : 5000);
+    }
+  }
+  async function send(body) {
+    if (busy || !data) return;
+    busy = true;
+    ++rev;
+    clearTimeout(timer);
+    editable();
+    try {
+      if (body.action === 'toggle') {
+        const flags = await api('api/plugins', {method:'POST', json:{plugins:{remote_mic:!data.enabled}}, timeout:40000});
+        if (flags.error) throw Error(flags.error);
+        if (flags.plugins) renderPlugins(flags);
+        render(await api('api/remote-mic', {noEtag:true}));
+      } else {
+        const d = await api('api/remote-mic', {method:'POST', json:body, timeout:8000});
+        if (body.action === 'save') {
+          dirty = false;
+          toast('按键设置已保存');
+        }
+        render(d);
+      }
+    } catch(e) { toast(e.message); }
+    finally { busy = false; editable(); schedule(320); }
+  }
+  $('rmToggle').onclick = () => send({action:'toggle'});
+  $('rmSave').onclick = () => send({action:'save', keys:draft});
+  $('rmLearn').onclick = () => send({action:data.learning ? 'cancel_learn' : 'learn'});
+  $('rmReset').onclick = () => {
+    draft = {...data.defaults};
+    dirty = JSON.stringify(data.keys) !== JSON.stringify(draft);
+    renderKeys();
+    editable();
+  };
+  root.querySelectorAll('[data-rkey]').forEach(b => b.onclick = () => choose(b.dataset.rkey, true));
+  document.addEventListener('visibilitychange', () => { if (active()) refresh(); else clearTimeout(timer); });
+  return {refresh, leave() { ++rev; clearTimeout(timer); if (dirty) toast('无线麦按键还没保存', '返回', () => go('remote-mic')); }};
+})();
+
 async function applyPluginAction(body, msgOk) {
   if (plgBusy) return;
   plgBusy = true;
