@@ -69,9 +69,73 @@ class ListenTextMessageHandler(TextMessageHandler):
                     pass
             conn.reset_audio_states()
             conn._client_listening = True
+            if (mode == "manual" and msg_json.get("input_format") == "remote_pcm_v1"
+                    and getattr(conn, "_remote_pcm_allowed", False)):
+                conn._remote_pcm = bytearray()
+
+                def prepare_input(provider):
+                    if getattr(provider, "interface_type", None) != InterfaceType.NON_STREAM:
+                        return
+                    prewarm = getattr(provider, "prepare_remote_input", None) or getattr(provider, "prewarm", None)
+                    if callable(prewarm):
+                        try:
+                            prewarm()
+                        except Exception:
+                            pass
+
+                # The hello template is shared. Only use this connection's
+                # actual provider, and never block the ordered PCM reader.
+                if conn.asr is not None:
+                    prepare_input(conn.asr)
+                else:
+                    ready = conn._remote_asr_ready = asyncio.get_running_loop().create_future()
+
+                    def when_ready(done):
+                        if (not done.cancelled() and conn._remote_asr_ready is done
+                                and conn._client_listening and not conn._remote_pcm_invalid
+                                and not getattr(conn, "_is_closing", lambda: False)()):
+                            prepare_input(done.result())
+
+                    ready.add_done_callback(when_ready)
         elif state == "stop":
             conn._client_listening = False
             conn.last_activity_time = time.time() * 1000
+            pcm = getattr(conn, "_remote_pcm", None)
+            if pcm is not None:
+                valid = not conn._remote_pcm_invalid and len(pcm) >= 3200
+                ready = getattr(conn, "_remote_asr_ready", None)
+                if valid and ready is not None and not ready.done():
+                    # Only a very short first press can beat ASR startup.
+                    # Give real speech a bounded chance, never wait for a tap.
+                    try:
+                        await asyncio.wait_for(ready, timeout=0.35)
+                    except asyncio.TimeoutError:
+                        valid = False
+                    if conn._remote_pcm is not pcm or getattr(conn, "_is_closing", lambda: False)():
+                        return
+                valid = valid and getattr(conn.asr, "interface_type", None) == InterfaceType.NON_STREAM
+                conn.reset_audio_states()
+                conn._last_utterance_voice_ms = 0
+                if valid:
+                    prepare = getattr(getattr(conn, "tts", None), "prepare_remote_reply", None)
+                    if callable(prepare):
+                        try:
+                            prepare()
+                        except Exception:
+                            pass
+                    from contextlib import nullcontext
+                    warm = nullcontext()
+                    if conn._wake_route == "muse":
+                        try:
+                            from core.agent import muse_bridge
+                            warm = muse_bridge.prepare_voice_turn(conn)
+                        except (ImportError, AttributeError):
+                            pass
+                    with warm:
+                        await conn.asr.handle_voice_stop(conn, [bytes(pcm)], remote_mic=True)
+                else:
+                    await send_vad_event(conn, "empty")
+                return
             # 收到stop但asr未初始化，跳过处理
             if conn.asr is None:
                 return
