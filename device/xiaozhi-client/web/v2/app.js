@@ -2456,6 +2456,32 @@ const handlers = {
     }
     if (brightEdit === null) renderBright();
   },
+  remote_input({key, token}) {
+    const home = document.querySelector('#tsHomeLayer iframe')?.contentWindow;
+    if (!home || document.hidden) return;
+    // A per-press reply port keeps unsent speech out of the shared event stream.
+    const {port1, port2} = new MessageChannel();
+    const timeout = setTimeout(() => port1.close(), 1250);
+    port1.onmessage = async ({data:mode}) => {
+      clearTimeout(timeout);
+      port1.onmessage = null;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), key === 'voice' ? 51000 : 1800);
+      let result = {ok:false, error:'录入中断，请重试'};
+      try {
+        const r = await fetch('/api/remote-input', {
+          method:'POST', headers:{'Content-Type':'application/json', 'X-Remote-Input':'1'},
+          body:JSON.stringify({token, mode}), signal:ctl.signal, cache:'no-store'
+        });
+        if (r.ok) result = await r.json();
+      } catch (_) {} finally {
+        clearTimeout(timer);
+        port1.postMessage(result);
+        port1.close();
+      }
+    };
+    home.postMessage({ts:'home', remoteInput:key}, 'http://127.0.0.1:8095', [port2]);
+  },
   navigate(n) {
     if (!n || !n.page || document.body.classList.contains('ringing')) return;
     if (typeof window.__tsNavigate === 'function') {
