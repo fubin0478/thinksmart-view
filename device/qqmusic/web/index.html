@@ -2423,7 +2423,10 @@ async function apiCached(cacheKey, path, timeoutMs = 8000, force = false) {
   try {
     const r = await fetch(path, { method: 'GET', headers: hdrs, cache: 'no-store', signal: ctrl.signal });
     if (r.status === 304 && prev) return { notModified: true, data: prev.data };
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) {
+      const j = (r.headers.get('content-type') || '').includes('application/json') ? await r.json().catch(() => null) : null;
+      throw new Error((j && typeof j.error === 'string' && j.error) || 'HTTP ' + r.status);
+    }
     const data = await r.json();
     const etag = r.headers.get('ETag') || '';
     if (etag) _qqEtagCache.set(cacheKey, { etag, data });
@@ -2454,6 +2457,14 @@ async function api(path, body = null, timeoutMs = 8000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// 2026-12-22 Claude r107：服务说得出原因（连不上 QQ 音乐…）就照写，超时、断网这类英文报错换成 dflt
+const errText = (e, dflt) => /[\u4e00-\u9fff]/.test((e && e.message) || '') ? e.message : dflt;
+const LIST_RETRY_MS = 10000;
+const listFailHtml = (e, dflt) => `<div class="list-empty">${esc(errText(e, dflt))}<br>稍后会自己再试</div>`;
+function retryList(still, again) {      // 没加载出来：每 10 秒再试一次，直到换了别的列表
+  setTimeout(() => { if (!still()) return; if (isPageActive()) again(); else retryList(still, again); }, LIST_RETRY_MS);
 }
 
 function fmtTime(sec) {
@@ -2617,10 +2628,10 @@ function watchListMore(box, more) {      // more(btn) puts the next part before 
   box._moreObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) listMore(e.target); }), { root: box, rootMargin: '0px 0px 600px 0px' });
   box._moreObs.observe(btn);
 }
-function renderSongRows(tracks, containerId, listVarName, highlightActive = false) {
+function renderSongRows(tracks, containerId, listVarName, highlightActive = false, emptyText = '这里还没有歌') {
   const box = document.getElementById(containerId);
   if (!tracks || tracks.length === 0) {
-    setListEmpty(box, '<div class="list-empty">这里还没有歌</div>');
+    setListEmpty(box, `<div class="list-empty">${esc(emptyText)}</div>`);
     return;
   }
   const rSig = (listVarName || '') + '\x1e' + tracks.map(t => `${t.mid||''}\t${t.url||''}\t${t.title||''}\t${t.artist||''}\t${t.duration||0}\t${t.vip?1:0}`).join('\x1f');
@@ -2680,6 +2691,7 @@ let lastQCount = null;
 let lastVolUi = null;
 let lastTrackSig = '';
 let lastProblem = '';
+let lastSkipId = 0;
 let lastTimeCur = '';
 let lastTimeTotal = '';
 let progTrackW = 0;
@@ -2807,6 +2819,7 @@ async function pollStatus(force = false, allowHidden = false) {
     if (pollBusyAt !== myBusyAt) return;
     if (stRes && stRes.notModified && state) {
       document.body.classList.remove('disconnected');
+      retryWhileIdle();
       return;
     }
     const st = stRes ? stRes.data : null;
@@ -2913,11 +2926,15 @@ async function pollStatus(force = false, allowHidden = false) {
     } else if (st.track) {
       // 2026-11-24 Claude：U 盘拔了（文件不在了）就直说，免得按播放没反应；专辑名和歌手一样（U 盘根目录）时不重复写
       const problem = String(st.track.problem || '');
-      const artistText = st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首'
-        : problem ? (problem.length > 22 ? `连不上「${st.track.source || 'NAS'}」，这首歌放不了` : problem)
+      const artistText = problem ? (problem.length > 22 && st.track.is_subsonic ? `连不上「${st.track.source || 'NAS'}」，这首歌放不了` : problem)
+        : st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首'
         : st.track.artist + (st.track.album && st.track.album !== st.track.artist ? ` · ${st.track.album}` : '');
       if (problem && problem !== lastProblem && lastTrackSig) favHud(problem, false, 6000);
       lastProblem = problem;
+      if (st.skipped && st.skipped.id !== lastSkipId) {
+        lastSkipId = st.skipped.id;
+        favHud(`《${st.skipped.title}》没放：${st.skipped.text.replace(/^这首歌/, '')}`, false, 5000);
+      }
       const qualText = st.track.quality || st.track.source || 'SQ 无损';
       const tSig = `${st.track.mid || ''}:${st.track.title || ''}:${artistText}:${qualText}`;
       if (tSig !== lastTrackSig) {
@@ -3104,6 +3121,13 @@ async function pollStatus(force = false, allowHidden = false) {
   })();
   pollPromise = run;
   await run;
+}
+
+// 2026-12-22 Claude r107：没在放歌时状态一直不变（304），没加载出来的歌单、二维码和红心也要到点再试
+function retryWhileIdle() {
+  const now = monoNow();
+  if ((mineRetryAfter && now >= mineRetryAfter) || (qrRetryAfter && now >= qrRetryAfter)) updateAccountUi(state.user_profile);
+  if (favRetryMid && now >= favRetryAfter) syncFav();
 }
 
 // 2026-11-06 Claude: one signature for both updateAccountUi and loadMine (round 19 stored a bare userId
@@ -3454,7 +3478,7 @@ function renderLyrics(lines, elapsed, mid) {
   }
   if (state && state.track && state.track.is_live) {
     const liveHead = `${state.playing ? '正在直播' : '直播已暂停'} · ${state.track.title || '网络电台'}`;
-    const liveSub = state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || '实时广播伴听 · 可喊“小智”随时换台';
+    const liveSub = state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || '实时广播伴听 · 可喊“你好小智”随时换台';
     const liveMid = `live:${state.track.radio_id || state.track.title || ''}:${state.playing ? 1 : 0}:${liveSub}`;
     if (renderedMid !== liveMid) {
       renderedLrcCount = 2;
@@ -3564,8 +3588,10 @@ function updateMineBackBtn() {
 let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0, libraryLoaded = false, loadingLibrary = false, libMetaReqSeq = 0, libLocalReqSeq = 0, libRetryAfter = 0, libLocalOnlyNext = false;
 const plTracksCache = new Map(), topTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
+let myUsbMax = 0, minePartial = false;
 function _applyLocalAndUsbPayload(data) {
   myUsbTracks = data.usb_tracks || [];
+  myUsbMax = Number(data.usb_max) || 0;
   myLocalTracks = myUsbTracks.filter(t => !isUsbTrack(t));
   myUsbOnlyTracks = myUsbTracks.filter(isUsbTrack);
   myUsbMounted = typeof data.usb_mounted === 'boolean'
@@ -3657,7 +3683,9 @@ async function loadLibrary(forceRefresh = false) {
 }
 async function loadMine(forceRefresh = false, cloudRefresh = false) {
   if (!forceRefresh && (loadingMine || mineLoadedForAcc)) return true;
-  if (forceRefresh) {
+  const again = minePartial;      // 上次只拿到一部分歌单：补一次，正在看的列表不动
+  minePartial = false;
+  if (forceRefresh && !again) {
     plTracksCache.delete('dir_201');
   }
   const reqSeq = ++mineReqSeq;
@@ -3672,20 +3700,25 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
     }
     const data = res && res.data ? res.data : res;
     if (!data || data.error) throw new Error((data && data.error) || 'playlists failed');
+    if (data.qq_error && !(data.playlists || []).length) throw new Error(data.qq_error);
     mineRetryAfter = 0;
     myPlaylists = data.playlists || [];
     _applyLocalAndUsbPayload(data);
     mineLoadedForAcc = accSigOf(state.user_profile);
+    if (data.qq_error) { minePartial = true; mineLoadedForAcc = ''; mineRetryAfter = monoNow() + 20000; }
 
     const box = document.getElementById('myPlaylistChips');
     const html = myPlaylists.map(playlistCardHtml).join('');
-    if (box._lastHtml !== html) {
+    const sameCards = box._lastHtml === html;
+    if (!sameCards) {
       box._lastHtml = html;
       box.innerHTML = html;
     }
 
     const cards = box.querySelectorAll('.pl-card');
-    if (myPlaylists.length > 0) {
+    if (again && sameCards && myPlaylistSongs.length) {
+      updateMineBackBtn();
+    } else if (myPlaylists.length > 0) {
       const target = (selectedPlId && myPlaylists.find(x => String(x.id) === String(selectedPlId))) || myPlaylists[0];
       const idx = myPlaylists.indexOf(target);
       await selectMyPlaylist(target.id, cleanName(target.name), cards[idx >= 0 ? idx : 0]);
@@ -3708,7 +3741,7 @@ async function loadMine(forceRefresh = false, cloudRefresh = false) {
       mineLoadedForAcc = '';
       mineRetryAfter = monoNow() + 10000;
       if (!myPlaylists.length) {
-        setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">歌单加载失败，正在重试…</div>');
+        setListEmpty(document.getElementById('myPlaylistSongsBox'), listFailHtml(e, '歌单加载失败'));
       }
       renderLibrarySourceCards();
     }
@@ -4287,9 +4320,8 @@ function renderLibFiles(kind) {
   document.getElementById('libTitle').textContent = isUsb
     ? (libFolder ? `U盘 · ${libFolder}` : 'U盘音乐')
     : (libFolder ? `本地 · ${libFolder}` : '本地音乐');
-  document.getElementById('libSub').textContent = isUsb
-    ? (myUsbMounted ? `${libTracks.length} 首` : '未插入')
-    : `${libTracks.length} 首`;
+  const count = `${libTracks.length} 首${myUsbMax && !libFolder && libTracks.length ? '，更多请搜索' : ''}`;      // myUsbMax: this disk and the stick together
+  document.getElementById('libSub').textContent = isUsb && !myUsbMounted ? '未插入' : count;
   setLibPlayBtnsVisible(libTracks.length > 0);
 
   const box = document.getElementById('libContentBox');
@@ -4411,7 +4443,7 @@ function openSubsonicAlbum(idx) {
   selectMyPlaylist(a.pl_id, subActiveAlbumName, albBtn);
 }
 
-async function selectMyPlaylist(plId, titleText, btnEl) {
+async function selectMyPlaylist(plId, titleText, btnEl, retry = false) {
   const key = String(plId);
   selectedPlId = key;
   updateMineBackBtn();
@@ -4426,29 +4458,32 @@ async function selectMyPlaylist(plId, titleText, btnEl) {
   document.getElementById('curPlTitle').textContent = plTitle;
   const subEl = document.getElementById('curPlSub');
   if (subEl) subEl.textContent = (p && p.count != null) ? `${p.count} 首` : '';
+  const countText = (n, max) => max && p && p.count > n ? `前 ${n} 首（共 ${p.count} 首）` : `${n} 首`;
   const cached = plTracksCache.get(key);
   if (cached) {
     myPlaylistSongs = cached.tracks;
-    if (subEl) subEl.textContent = `${cached.tracks.length} 首`;
+    if (subEl) subEl.textContent = countText(cached.tracks.length, cached.max);
     renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
     if (monoNow() - cached.at <= 180000) return;
   } else {
     myPlaylistSongs = [];
-    setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">正在加载…</div>');
+    if (!retry) setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">正在加载…</div>');
   }
   try {
     const res = await api('/api/music/playlist/tracks', { id: plId });
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
-    plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
+    plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow(), max: res.max || 0 });
     while (plTracksCache.size > 10) plTracksCache.delete(plTracksCache.keys().next().value);
     if (selectedPlId !== key || reqSeq !== plReqSeq) return;
     myPlaylistSongs = tracks;
-    if (subEl) subEl.textContent = `${tracks.length} 首`;
+    if (subEl) subEl.textContent = countText(tracks.length, res.max);
     if (!cached || nextSig !== cached.sig) renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
   } catch (e) {
-    if (!cached && selectedPlId === key && reqSeq === plReqSeq) {
-      setListEmpty(document.getElementById('myPlaylistSongsBox'), '<div class="list-empty">歌单加载失败，请稍后再试</div>');
+    const still = () => selectedPlId === key && reqSeq === plReqSeq;
+    if (!cached && still()) {
+      setListEmpty(document.getElementById('myPlaylistSongsBox'), listFailHtml(e, '歌单加载失败'));
+      retryList(still, () => selectMyPlaylist(plId, titleText, null, true));
     }
   }
 }
@@ -4473,7 +4508,7 @@ async function loadToplist(topId, btnEl, forceRefresh = false) {
     if (monoNow() - cached.at <= 180000) { topLoading = false; return; }
   } else {
     toplistTracks = [];
-    setListEmpty(document.getElementById('toplistSongs'), '<div class="list-empty">正在加载榜单…</div>');
+    if (forceRefresh !== 'retry') setListEmpty(document.getElementById('toplistSongs'), '<div class="list-empty">正在加载榜单…</div>');
   }
   try {
     const cachedRes = await apiCached('toplist:' + topId, `/api/music/toplist?id=${topId}`, 30000, forceRefresh);
@@ -4495,8 +4530,10 @@ async function loadToplist(topId, btnEl, forceRefresh = false) {
       `${meta && meta.desc ? meta.desc : 'QQ音乐官方实时榜单'} · ${toplistTracks.length} 首`;
     if (!cached || nextSig !== cached.sig) renderSongRows(toplistTracks, 'toplistSongs', 'toplistTracks', false);
   } catch (e) {
-    if (!cached && selectedTopId === topId && reqSeq === topReqSeq) {
-      setListEmpty(document.getElementById('toplistSongs'), '<div class="list-empty">榜单加载失败，请稍后再试</div>');
+    const still = () => selectedTopId === topId && reqSeq === topReqSeq;
+    if (!cached && still()) {
+      setListEmpty(document.getElementById('toplistSongs'), listFailHtml(e, '榜单加载失败'));
+      retryList(still, () => loadToplist(topId, null, 'retry'));
     }
   } finally {
     if (reqSeq === topReqSeq) topLoading = false;
@@ -4598,18 +4635,19 @@ async function loadMoreSearch() {
       }
     } else {
       const top = box.scrollTop;
-      renderSongRows(searchTracks, 'searchSongs', 'searchTracks', false);
+      renderSongRows(searchTracks, 'searchSongs', 'searchTracks', false, `没有找到「${q}」，换个歌名或歌手试试`);
       box.scrollTop = top;
     }
+    if ((res.away || []).length) favHud(`${res.away.join('、')}现在连不上，没搜到那边的歌`, false, 6000);
   } catch (e) {
     if (reqSeq === searchReqSeq) {
       searchFailed = true;
       searchRetryAfter = monoNow() + 3000;
       if (!searchTracks.length) {
         const message = NAS_SOURCE_ORDER.includes(searchSource)
-          ? `暂时无法搜索 ${esc((myNasSources[searchSource] && myNasSources[searchSource].name) || NAS_DEFAULT_NAMES[searchSource])}，请检查曲库连接后重试`
-          : '搜索失败，请稍后再试';
-        setListEmpty(document.getElementById('searchSongs'), `<div class="list-empty">${message}</div>`);
+          ? `暂时无法搜索 ${(myNasSources[searchSource] && myNasSources[searchSource].name) || NAS_DEFAULT_NAMES[searchSource]}，请检查曲库连接后重试`
+          : errText(e, '搜索没有完成，请稍后再试');
+        setListEmpty(document.getElementById('searchSongs'), `<div class="list-empty">${esc(message)}</div>`);
       }
     }
   } finally {
@@ -4825,9 +4863,10 @@ async function togglePlay() {
     stateMutSeq++;
     clearPendingSeek();
     try {
-      await api('/api/music/play', { query: '热歌榜' });
+      const r = await api('/api/music/play', { query: '热歌榜' }, 15000);
+      if (r && r.ok === false) favHud(r.error || '没有放出来，请再试一次', false, 4000);
       await pollStatus(true);
-    } catch (e) {} finally {
+    } catch (e) { favHud(errText(e, '没有放出来，请再试一次'), false, 4000); } finally {
       finishCtrlBusy();
     }
   }

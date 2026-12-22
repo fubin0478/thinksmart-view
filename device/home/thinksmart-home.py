@@ -4524,6 +4524,14 @@ def _sunrise_wake_active(now_wall: float | None = None) -> bool:
         return False
 
 
+def _music_problem(t: dict) -> str:
+    """Why this song does not play, short enough for the card (2026-12-22 Claude r107)."""
+    text = ' '.join(str(t.get('problem') or '').split())
+    if len(text) > 22 and t.get('is_subsonic'):
+        return f"连不上「{str(t.get('source') or 'NAS')[:12]}」，这首歌放不了"
+    return text[:60]
+
+
 def _music_public(st):
     if not st:
         return None
@@ -4555,6 +4563,7 @@ def _music_public(st):
                 'cover': str(t.get('cover') or '')[:1600],
                 'is_live': bool(t.get('is_live')),
                 'missing': t.get('missing') is True,
+                'problem': _music_problem(t),
             } if t else None)}
 
 

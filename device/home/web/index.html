@@ -4602,6 +4602,11 @@ function fitLyric(el) {   // 2026-11-30 Claude：歌词一行放不下就把字�
   el.style.fontSize = Math.max(18, Math.floor(base * el.clientWidth / el.scrollWidth)) + 'px';
 }
 addEventListener('resize', () => { const el = $('mLyric'); if (el) fitLyric(el); });
+// 2026-12-22 Claude r107：放不了的原因分成两行：怎么了 / 怎么办
+function problemLines(text) {
+  const s = String(text || ''), i = s.search(/[，·]/);
+  return i > 0 ? [s.slice(0, i).trim(), s.slice(i + 1).trim()] : [s, '点播放键再试一次'];
+}
 function paintHomeLyric(overrideSec = null) {
   const m = st && st.music;
   const t = m && m.track;
@@ -4625,11 +4630,20 @@ function paintHomeLyric(overrideSec = null) {
     lastLrcText = '';
     return;
   }
+  if (t.problem) {
+    const [why, todo] = problemLines(t.problem);
+    el.className = 'm-lyric hint';
+    el.style.fontSize = '';
+    setText(el, why);
+    setText(el2, m.playing ? '正在自己再试' : todo);
+    lastLrcText = '';
+    return;
+  }
   if (t.is_live) {
     el.classList.remove('hint', 'amb');
     el.style.fontSize = '';
     const l1 = m && m.playing ? '正在直播' : '直播已暂停';
-    const l2 = t.desc || (homeLyrics[1] && homeLyrics[1][1]) || '实时广播伴听 · 可喊“小智”随时换台';
+    const l2 = t.desc || (homeLyrics[1] && homeLyrics[1][1]) || '实时广播伴听 · 可喊“你好小智”随时换台';
     setText(el2, l2);
     if (el.textContent !== l1) {
       const had = !!lastLrcText && overrideSec === null && mBase && mBase.playing;
@@ -4779,7 +4793,7 @@ function renderMusic(m) {
   const key = homeTrackKey(m);
   const trackChanged = key !== lastTrackKey;
   setText($('mTitle'), title);
-  const artistInline = amb ? '声景' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude
+  const artistInline = amb ? '声景' : t && t.problem ? '放不了' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude；r107 原因写在歌词那两行
   setText($('mArtist'), artistInline);
   if (trackChanged) {
     if (lastTrackKey !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }

@@ -2604,7 +2604,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       const m = home.music || {}, t = m.track || {}, amb = m.ambient, playing = !!(amb || (m.playing && !m.paused));
       const title = amb ? (amb.primary_name || amb.name || '自然声景') : t.title;
       if (!title) return `<div class="rc">${head(RC_ICONS.music, 'mu', '音乐和电台', '', rBtn('open-music', '打开'))}</div>`;
-      const sub = amb ? (amb.layer_name ? `叠加 ${amb.layer_name}` : '自然声景') : t.missing ? 'U盘已拔出' : t.artist || '';
+      const sub = amb ? (amb.layer_name ? `叠加 ${amb.layer_name}` : '自然声景') : t.problem || (t.missing ? 'U盘已拔出' : t.artist || '');
       const pct = !amb && m.duration > 0 && !t.is_live ? Math.max(0, Math.min(1, (m.elapsed || 0) / m.duration)) : null;
       const skipPrev = amb ? '' : `<button type="button" class="rk" data-rc-act="music-prev" aria-label="上一首">${RC_ICONS.prev}</button>`;
       const skipNext = amb ? '' : `<button type="button" class="rk" data-rc-act="music-next" aria-label="下一首">${RC_ICONS.next}</button>`;

@@ -1825,7 +1825,9 @@ def _call_music_fav_or_status(act: str) -> str:
             return json.dumps({'ok': True, 'playing': False, 'message': '当前没有正在播放的歌曲'}, ensure_ascii=False)
         state_lbl = '正在播放' if st.get('playing') else ('已暂停' if st.get('paused') else '当前曲目')
         who = f'{singer}的《{title}》' if singer else f'《{title}》'
-        return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk, 'message': f'{state_lbl}：{who}'}, ensure_ascii=False)
+        why = str(trk.get('problem') or '').strip()[:60]
+        return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk,
+                           'message': f'{state_lbl}：{who}' + (f'。{why}' if why else '')}, ensure_ascii=False)
     if mid.startswith('smb:'):
         return json.dumps({'ok': False, 'error': '共享文件夹里的歌不能收藏'}, ensure_ascii=False)
     if not mid or not re.fullmatch(r'(?:[0-9A-Za-z]{6,24}|(?:sub|fn):[A-Za-z0-9_.:@-]{1,180})', mid):

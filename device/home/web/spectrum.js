@@ -629,7 +629,8 @@
     packet = null;
   // WebKit still owns the hit targets and accessibility tree. Only the pixels
   // change hands after the kiosk confirms both native surfaces are ready.
-  let readout = false,
+  let trouble = '',         // 2026-12-22 Claude r107：歌放不了时，歌词的位置写怎么办
+    readout = false,
     readoutBox = null,
     lastSecond = -1,
     lastDuration = 0,
@@ -672,8 +673,8 @@
     }
     const sec = liveMusicSec(),
       idx = lyricIdxAtSec(sec),
-      first = idx < 0 ? '正在播放' : String(homeLyrics[idx]?.[1] || ''),
-      next = idx < 0 ? '暂无同步歌词' : String(homeLyrics[idx + 1]?.[1] || '');
+      first = trouble || (idx < 0 ? '正在播放' : String(homeLyrics[idx]?.[1] || '')),
+      next = trouble ? '' : idx < 0 ? '暂无同步歌词' : String(homeLyrics[idx + 1]?.[1] || '');
     if (readout) {
       // The range reports whole elapsed seconds, the label rounds to nearest.
       const half = Math.floor(sec * 2);
@@ -1064,8 +1065,10 @@
         lyric(b, text, i === 2 ? (port ? 44 : 55) : 33, i === 2 ? 28 : 22);
       });
     } else {
-      lyric(one('.l-word span'), idx < 0 ? (playing ? '正在播放' : '已暂停') : line(idx), port ? 33 : 32, 21);
-      lyric(one('.l-word small'), idx < 0 ? '暂无同步歌词' : line(idx + 1), port ? 25 : 26, 18);
+      const now = idx < 0 ? (playing ? '正在播放' : '已暂停') : line(idx);
+      const next = idx < 0 ? '暂无同步歌词' : line(idx + 1);
+      lyric(one('.l-word span'), trouble || now, port ? 33 : 32, 21);
+      lyric(one('.l-word small'), trouble ? '' : next, port ? 25 : 26, 18);
     }
   }
   function sync() {
@@ -1293,7 +1296,8 @@
     }
     const src = labelSource(t, m),
       title = enabled ? (key ? $('mTitle').textContent : '选一首歌') : '音乐已关闭';
-    const artist = amb ? '自然声景' : t?.missing ? '存储设备已断开' : t?.artist || src;
+    const why = amb || !t ? [] : t.problem ? problemLines(t.problem) : t.missing ? ['U盘已拔出', '重新选择音乐'] : [];
+    const artist = amb ? '自然声景' : why[0] || t?.artist || src;
     const album = [t?.album, t?.quality].filter(Boolean).join('　');
     write('.sp-source', src);
     write('.artist span', artist);
@@ -1308,18 +1312,19 @@
     write('.sp-mini b', title);
     write('.sp-mini span', artist);
     playing = !!(amb || (t && !t.missing && m.playing));
+    trouble = !why.length ? '' : playing ? '正在自己再试' : why[1];
     seekable = !!(mBase && mBase.d > 0 && Number.isFinite(mBase.d) && t && !t.is_live && !t.missing && !amb);
     if (!seekable && drag) cancelDrag();
     hide(one('.trackline'), !seekable);
-    if (!mBase || !t || amb || t.is_live || t.missing) {
+    if (!mBase || !t || amb || t.is_live || trouble) {
       lyric(
         one('.l-word span'),
         !enabled
           ? '打开设备设置'
           : amb
             ? '正在播放环境声'
-            : t?.missing
-              ? '重新选择音乐'
+            : trouble
+              ? trouble
               : t?.is_live
                 ? '电台直播'
                 : '打开音乐库',
@@ -1328,7 +1333,7 @@
       );
       lyric(
         one('.l-word small'),
-        !enabled ? '管理音乐插件' : amb ? '轻点调整混音' : t?.is_live ? t.desc || '切换电台' : '',
+        !enabled ? '管理音乐插件' : amb ? '轻点调整混音' : t?.is_live && !trouble ? t.desc || '切换电台' : '',
         port ? 25 : 26,
         18
       );

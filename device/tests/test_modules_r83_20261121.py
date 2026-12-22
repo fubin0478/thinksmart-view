@@ -190,7 +190,8 @@ class TestQqMusicR83(unittest.TestCase):
         eng.play_query('播放三国演义评书第十二回')
         self.assertEqual(seen_radio[0][0], 'cnr_zgzs')
         self.assertEqual(seen_radio[1][0], 'ct_sanguo')
-        self.assertEqual(seen_radio[1][1]['track_index'], 11)
+        # 2026-12-22 Claude r107: 第十二回 is the number in the title, not the 12th place in the list
+        self.assertEqual(seen_radio[1][1]['episode'], 12)
         self.assertFalse(self.qq._is_allowed_local_audio('pipe:0.mp3'))
 
         # resolve_hires_fallback decodes HTML entities, penalizes karaoke, uses dash.duration

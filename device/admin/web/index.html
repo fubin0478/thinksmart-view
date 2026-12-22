@@ -5167,7 +5167,7 @@ async function loadNowPlaying() {
     $('npCard').hidden = !show;
     if (!show) return;
     $('npTitle').textContent = j.title;
-    $('npSub').textContent = (j.playing ? '家里大屏正在播放' : '家里大屏已暂停') + (j.artist ? ' · ' + j.artist : '');
+    $('npSub').textContent = (j.playing ? '家里大屏正在播放' : '家里大屏已暂停') + (j.problem || j.artist ? ' · ' + (j.problem || j.artist) : '');
     $('npToggle').innerHTML = ico(j.playing ? 'pause' : 'play');
     $('npToggle').setAttribute('aria-label', j.playing ? '暂停' : '继续播放');
     $('npPrev').disabled = $('npNext').disabled = !!j.live;

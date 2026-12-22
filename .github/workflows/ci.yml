@@ -66,6 +66,7 @@ jobs:
             device.tests.test_r104_muse_gaps_claude_20261222 \
             device.tests.test_r105_monitor_claude_20261222 \
             device.tests.test_r106_xiaozhi_claude_20261222 \
+            device.tests.test_r107_music_claude_20261222 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \

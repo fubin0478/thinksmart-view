@@ -655,7 +655,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
         cover = typeof ambCover === 'function' ? ambCover() : '';
       } else {
         title = t.title || '未知歌曲';
-        artist = t.artist || '';
+        artist = t.problem ? problemLines(t.problem)[0] : t.artist || '';       // r107：正在重试时说为什么没声音
         cover = (typeof safeCover === 'function' ? safeCover(t.cover) : '') || (typeof cover0 === 'function' ? cover0() : '');
       }
     } catch (_) {}

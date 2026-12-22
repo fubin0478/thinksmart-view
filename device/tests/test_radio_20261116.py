@@ -192,7 +192,7 @@ class TestRadioHttpResumeClearAndLoopGuardSilent(AioHTTPTestCase):
             self.assertTrue((await r_sk.json())['ok'])
 
             # Switch to live radio -> saves ct_sanguo progress (0600) and keeps 'loop' mode
-            self.test_engine.play_mode = 'single'
+            self.test_engine.set_play_mode('single')        # as the button does it: the choice is saved
             rp_live = await self.client.post('/api/music/radio/play', headers=H, json={'id': 'nm_hhht_jt'})
             self.assertTrue((await rp_live.json())['ok'])
             self.assertEqual(self.test_engine.play_mode, 'loop')
@@ -225,8 +225,9 @@ class TestRadioHttpResumeClearAndLoopGuardSilent(AioHTTPTestCase):
             self.assertIn('臻享增强', st_j2['track']['quality'])
 
             # Audit fixes:
-            # 1) Persisted loop mode across reload when force_loop applied
-            self.assertEqual(qm_mod.load_config().get('play_mode'), 'loop')
+            # 1) A station only borrows 列表循环. 2026-12-22 Claude r107: it used to be written into the settings here,
+            #    and the 随机/单曲 the user had chosen was gone for good.
+            self.assertEqual((self.test_engine.play_mode, qm_mod.load_config().get('play_mode')), ('loop', 'single'))
             # 2) Track-based sleep timer auto-converts to time mode on live radio
             r_slp = await self.client.post('/api/music/sleep', headers=H, json={'tracks': 2})
             j_slp = await r_slp.json()

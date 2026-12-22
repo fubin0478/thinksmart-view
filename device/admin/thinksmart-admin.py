@@ -1402,7 +1402,8 @@ _NAT_SPLIT_RE = re.compile(r'(\d+)')
 
 
 def _natural_key(s: str):
-    return [int(x) if x.isdigit() else x for x in _NAT_SPLIT_RE.split(s.lower())]
+    # every second piece is a number; '①'.isdigit() is true as well, but int('①') raises (2026-12-22 Claude r107)
+    return [int(x) if i % 2 else x for i, x in enumerate(_NAT_SPLIT_RE.split(s.lower()))]
 
 
 def _same_file_there(p: Path, size: int) -> bool:
@@ -4851,6 +4852,8 @@ class Admin:
             payload = dict(ok=True, playing=bool(j.get('playing')), paused=bool(j.get('paused')), title=t.get('title', ''),
                            artist=t.get('artist', ''), local=bool(t.get('file') or t.get('is_local')), live=bool(t.get('is_live')),
                            elapsed=j.get('elapsed') or 0, duration=j.get('duration') or 0, volume=j.get('volume'))
+            if t.get('problem'):
+                payload['problem'] = str(t['problem'])[:80]
         if isinstance(lh, dict):
             payload['login_health'] = lh
         if _request is None or not hasattr(_request, 'headers'):
