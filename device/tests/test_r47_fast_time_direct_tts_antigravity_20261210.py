@@ -319,11 +319,11 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             "周几",
             "几号",
             "时间",
-            # Foreign cities / timezones
-            "纽约现在几点了",
-            "美国时间几点了",
-            "现在伦敦几点",
-            "日本现在几点",
+            # Places whose name is not enough / not a time question (r108: 「纽约现在几点了」 itself is answered on the device)
+            "圣地亚哥现在几点",
+            "纽约几点开盘",
+            "飞纽约的航班几点到",
+            "纽约",
             # Non-today / relative dates
             "明天几号",
             "昨天星期几",
@@ -676,7 +676,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             self.assertEqual(asyncio.run(ft.resolve_reply("weather_sun", now=FIXED_UTC8)), "苏州今天7点46分日出，17点零5分日落")
             self.assertEqual(
                 asyncio.run(ft.resolve_reply("timer_left", now=FIXED_UTC8)),
-                "倒计时还剩3分5秒",
+                "倒计时还剩3分5秒，煮鸡蛋还剩2分30秒",   # 2026-12-23 r108：几个倒计时同时在走就一起报
             )
             self.assertEqual(asyncio.run(ft.resolve_reply("timer_elapsed", now=FIXED_UTC8)), "倒计时已经过了1分55秒")
             self.assertEqual(asyncio.run(ft.resolve_reply("focus_left", now=FIXED_UTC8)), "专注还剩15分钟")
@@ -864,7 +864,7 @@ class TestFastTimeDirectResponder(unittest.TestCase):
             "计时器一共定了多长时间", "这次专注了多久", "专注还有多久开始",
             "有没有人听过我的留言", "谁给我留过言", "先念一下未读留言",
             "昨晚太阳几点下山的", "今天几点下山", "明天太阳几点升起",
-            "今天苏州的空气质量怎么样", "现在巴黎的时间是几点", "今天是星期三吗",
+            "今天苏州的空气质量怎么样", "今天是星期三吗",
             "今天最高温和最低温分别多少", "今儿湿度多少适合晾衣服",
             "闹铃下次几点响帮我取消", "把明天的闹钟设到七点", "我今天闹钟响过几次",
             "现在是几点用英语怎么说", "存储空间还剩多少才需要清理", "机器开机要多久",

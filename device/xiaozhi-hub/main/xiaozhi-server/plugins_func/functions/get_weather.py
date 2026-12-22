@@ -9,11 +9,12 @@ import asyncio
 import json
 import math
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -45,7 +46,7 @@ GET_WEATHER_FUNCTION_DESC = {
     "type": "function",
     "function": {
         "name": "get_weather",
-        "description": "查天气：现在的天气、未来 7 天预报、接下来 12 小时会不会下雨下雪、空气质量。用户没说地点时不传 location，查本地。",
+        "description": "查天气：现在的天气、未来 7 天预报、接下来 12 小时会不会下雨下雪、空气质量、气象预警。用户没说地点时不传 location，查本地。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -265,7 +266,7 @@ def _day_label(day: date, today: date) -> str:
 
 def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
     """接下来 12 小时哪几个钟头可能下雨或下雪（概率 ≥ 50% 或降水 ≥ 0.3 毫米）。"""
-    wet = []
+    wet, known = [], False
     times = hourly.get("time") or []
     probs = hourly.get("precipitation_probability") or []
     mms = hourly.get("precipitation") or []
@@ -277,10 +278,11 @@ def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
         start = datetime.fromisoformat(t)
         if start + timedelta(hours=1) <= now or start > now + timedelta(hours=hours):
             continue
+        known = known or prob is not None or mm is not None
         if (prob or 0) >= 50 or (mm or 0) >= 0.3:
             wet.append((start, prob or 0, code))
-    if not wet:
-        return f"接下来 {hours} 小时：基本不会下雨"
+    if not wet:      # 2026-12-23 Claude r108：没有逐小时数据时不说「基本不会下雨」
+        return f"接下来 {hours} 小时：基本不会下雨" if known else ""
     what = "下雪" if any(code in SNOW_CODES for _, _, code in wet) else "下雨"
 
     def clock(t):
@@ -306,7 +308,9 @@ def format_report(place: Place, forecast: dict, air: dict = None) -> str:
     pm25 = ((air or {}).get("current") or {}).get("pm2_5")
     if pm25 is not None:
         lines.append(f"空气质量：{_pm25_level(pm25)}（PM2.5 {_num(pm25)}）")
-    lines.append(_rain_next_hours(forecast.get("hourly") or {}, now))
+    rain = _rain_next_hours(forecast.get("hourly") or {}, now)
+    if rain:
+        lines.append(rain)
     today = now.date()
 
     def column(name, i):
@@ -324,11 +328,16 @@ def format_report(place: Place, forecast: dict, air: dict = None) -> str:
     return "\n".join(lines)
 
 
+def _place_day(utc_off) -> date | None:
+    """那个地方现在是哪一天（utc_off 秒）；不知道时差就不判断。"""
+    return None if utc_off is None else (datetime.fromtimestamp(time.time(), timezone.utc) + timedelta(seconds=utc_off)).date()
+
+
 async def fetch_report(place: Place) -> str:
     key = f"{place.lat:.2f},{place.lon:.2f}"
     cached = _reports.get(key)
-    if cached and time.time() - cached[0] < REPORT_TTL:
-        return cached[1]
+    if cached and time.time() - cached[0] < REPORT_TTL and _place_day(cached[2]) == cached[3]:
+        return cached[1]      # 当地过了零点就重新查，不然「今天」还是昨天
     common = {"latitude": place.lat, "longitude": place.lon, "timezone": "auto"}
     try:
         async with _client() as client:
@@ -362,7 +371,9 @@ async def fetch_report(place: Place) -> str:
                 _reports.pop(k, None)
         while len(_reports) >= 256:
             _reports.pop(next(iter(_reports)), None)
-    _reports[key] = (time.time(), report)
+    off = forecast.get("utc_offset_seconds")
+    off = off if isinstance(off, (int, float)) and not isinstance(off, bool) and abs(off) <= 86400 else None
+    _reports[key] = (time.time(), report, off, _place_day(off))
     return report
 
 
@@ -402,6 +413,8 @@ def _format_home_weather_report(data: dict) -> str:
         now_dt = datetime.fromtimestamp(float(data["updated"]), tz=city_tz) if data.get("updated") else datetime.now(city_tz)
     except (TypeError, ValueError, OSError):
         now_dt = datetime.now(city_tz)
+    real_now = datetime.now(city_tz) if city_tz is not None else datetime.now()
+    age_min = max(0, int(time.time() - now_dt.timestamp()) // 60) if data.get("updated") else 0
 
     def _val_or_q(v) -> str:
         if v is None:
@@ -410,6 +423,16 @@ def _format_home_weather_report(data: dict) -> str:
         return s if s else "?"
 
     lines = [f"地点：{city}（主页同源实况）"]
+    # 2026-12-23 Claude r108：有气象预警先说预警（原来语音从来不提）
+    alerts = [a for a in (data.get("alerts") if isinstance(data.get("alerts"), list) else [])
+              if isinstance(a, dict) and not a.get("lifted") and "解除" not in str(a.get("title") or "")]
+    if alerts:
+        def _short(a) -> str:
+            return str(a.get("short") or a.get("title") or "气象预警").strip()[:30]
+        body = re.sub(r"\s+", "", str(alerts[0].get("text") or ""))
+        others = "、".join(dict.fromkeys(_short(a) for a in alerts[1:4]))
+        lines.append(f"气象预警（正在生效，要提醒用户）：{_short(alerts[0])}" + (f"，另有{others}" if others else "")
+                     + (f"。预警内容：{body[:120]}{'…' if len(body) > 120 else ''}" if body else ""))
     cond = str(now_w.get("text") or "未知").strip()
     temp = _val_or_q(now_w.get("temp"))
     feels = now_w.get("feels") if now_w.get("feels") not in (None, "") else now_w.get("feels_like")
@@ -425,7 +448,11 @@ def _format_home_weather_report(data: dict) -> str:
     else:
         wind_s = w_dir
 
-    cur_parts = [f"现在（{now_dt:%H:%M}）：{cond}，{temp}°C"]
+    if age_min >= 60:      # 天气服务连不上时主页拿上次的数据顶着：要说清楚是什么时候的
+        ago = f"{age_min // 60} 小时前" if age_min < 1440 else f"{age_min // 1440} 天前"
+        cur_parts = [f"最近一次实况（{ago}，{now_dt.month}月{now_dt.day}日 {now_dt:%H:%M}，之后一直没更新上）：{cond}，{temp}°C"]
+    else:
+        cur_parts = [f"现在（{now_dt:%H:%M}）：{cond}，{temp}°C"]
     if feels not in (None, ""):
         cur_parts.append(f"体感 {feels}°C")
     if hum not in (None, ""):
@@ -445,6 +472,10 @@ def _format_home_weather_report(data: dict) -> str:
         extra = "，".join(x for x in (f"AQI {aqi_v}" if aqi_v else "", f"PM2.5 {pm25_v}" if pm25_v else "") if x)
         lines.append(f"空气质量：{cat or '实时'}" + (f"（{extra}）" if extra else ""))
 
+    today = real_now.date()      # 「今天」按现在算，不按数据是哪天取的；已经过去的日子不报
+    ahead = [d for d in daily if isinstance(d, dict) and str(d.get("date") or "9") >= today.isoformat()]
+    if ahead:
+        daily = ahead
     if daily and isinstance(daily[0], dict) and daily[0].get("sunrise") and daily[0].get("sunset"):
         lines.append(f"日出 {daily[0]['sunrise']}，日落 {daily[0]['sunset']}")
 
@@ -459,10 +490,8 @@ def _format_home_weather_report(data: dict) -> str:
                 if hts <= now_ts - 3600:
                     continue
             fresh_h.append(h)
-        wet = []
-        for h in (fresh_h or hourly)[:12]:
-            if not isinstance(h, dict):
-                continue
+        wet, fresh_h = [], fresh_h[:12]
+        for h in fresh_h:
             try:
                 pf = float(h.get("pop") or 0)
                 pop = int(pf) if math.isfinite(pf) else 0
@@ -471,15 +500,16 @@ def _format_home_weather_report(data: dict) -> str:
             htxt = str(h.get("text") or "")
             if pop >= 45 or any(k in htxt for k in ("雨", "雪", "雹")):
                 wet.append((str(h.get("time") or ""), pop, htxt))
-        if not wet:
-            lines.append("接下来 12 小时：基本不会下雨")
+        if not fresh_h:
+            pass                 # 逐小时预报全是过去的钟点：不拿它说接下来
+        elif not wet:
+            lines.append(f"接下来 {len(fresh_h)} 小时：基本不会下雨")
         else:
             what = "下雪" if any("雪" in x[2] for x in wet) else "下雨"
             top_pop = max(x[1] for x in wet)
             span = wet[0][0] if len(wet) == 1 else f"{wet[0][0]}到{wet[-1][0]}"
-            lines.append(f"接下来 12 小时：{span}可能{what}" + (f"，降水概率最高 {top_pop}%" if top_pop > 0 else ""))
+            lines.append(f"接下来 {len(fresh_h)} 小时：{span}可能{what}" + (f"，降水概率最高 {top_pop}%" if top_pop > 0 else ""))
 
-    today = now_dt.date() if city_tz is not None else date.today()
     for d in daily[:FORECAST_DAYS]:
         if not isinstance(d, dict) or not d.get("date"):
             continue

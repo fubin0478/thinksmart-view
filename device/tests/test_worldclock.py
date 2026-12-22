@@ -121,8 +121,10 @@ class WorldClockStaticAndPluginTests(unittest.TestCase):
             ft = _load_mod('ts_fast_time_wc_test', FAST_TIME_PY)
             from datetime import datetime
             sample_now = datetime.now().astimezone()
-            for phrase in ('打开世界时钟', '查一下东京时间', '纽约现在几点', '打开全球时钟', '查时差'):
+            for phrase in ('打开世界时钟', '打开全球时钟', '查时差'):
                 self.assertIsNone(ft.classify(phrase, now=sample_now), phrase)
+            for phrase in ('查一下东京时间', '纽约现在几点'):   # r108: answered on the device, and never with the local time
+                self.assertTrue(str(ft.classify(phrase, now=sample_now)).startswith('world_time:'), phrase)
 
     def test_03_js_worldclock_logic(self):
         node_bin = shutil.which('node')
