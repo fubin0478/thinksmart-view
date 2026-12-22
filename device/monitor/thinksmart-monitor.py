@@ -2084,7 +2084,8 @@ class Monitor:
 
     def _record_alive_transitions(self, now_wall: float):
         dirty = False
-        seen = self._seen_wall or max((number(v.get('updated_at')) for v in self._traffic_ledger.values()), default=0.0)
+        # After a restart the ledger knows better: the events file is only written when something happens.
+        seen = max(self._seen_wall, *(number(v.get('updated_at')) for v in self._traffic_ledger.values()), 0.0)
         self._seen_wall = now_wall
         for s in self.servers:
             sid = s['id']

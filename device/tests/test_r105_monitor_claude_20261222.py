@@ -118,6 +118,16 @@ class Case(unittest.TestCase):
 
 
 class Outages(Case):
+    def test_at_most_is_only_said_when_nobody_was_looking(self):
+        now = time.time()
+        span = {'from': '2026-12-01T00:00:00+08:00', 'to': '2027-01-01T00:00:00+08:00'}
+        for last_look, approx in ((30, None), (3000, True)):   # the events file is only written when something happens
+            (self.dir / 'events.json').write_text(json.dumps({'alive_state': {'6': {'alive': False, 'since': now - 4000}}, 'events': [], 'seen': now - 3900}), 'utf-8')
+            (self.dir / 'traffic_ledger.json').write_text(json.dumps({'servers': {'3': {**span, 'updated_at': now - last_look}}}), 'utf-8')
+            m = self.monitor()
+            m.update(frame())
+            self.assertEqual([(e['type'], e.get('approx')) for e in m._events], [('recovered', approx)], last_look)
+
     def test_one_silent_server_turns_red_after_a_minute(self):
         m = self.monitor()
         m.update(frame())
