@@ -33,7 +33,7 @@ play_music_function_desc = {
                     "description": (
                         "要播放的歌名、歌手名、电台/故事/评书名称（如'中国之声'、'亚洲音乐台'、'米小圈上学记'、'三国演义评书'）、'我喜欢的音乐'、'每日推荐'或控制指令。"
                         "若用户明确提到 NAS、飞牛、Navidrome、SMB 或 U盘（如'播放NAS里的晴天'、'放飞牛音乐'），务必在 song_name 中原样保留'NAS'/'飞牛'/'SMB'/'U盘'前缀。"
-                        "控制指令可传：'pause'(暂停)、'resume'(继续)、'stop'(停止)、'next'(下一首/下一台)、'prev'(上一首/上一台)、'open_ui'(打开音乐界面)、'open_radio'(打开电台界面)。"
+                        "控制指令可传：'pause'(暂停)、'resume'(继续)、'stop'(停止)、'next'(下一首/下一台)、'prev'(上一首/上一台)、'restart'(正在放的从头放)、'forward'(快进)、'rewind'(快退)、'open_ui'(打开音乐界面)、'open_radio'(打开电台界面)。"
                         "若用户未指定具体歌曲（如'随便放首歌'），传 'random'。"
                         "用户说要睡觉了（没指定声音）传 'sleep'；说不睡了、关闭睡眠模式或关掉助眠传 'stop_sleep'；"
                         "只给正在放的声音加定时传 'timer'；延长定时传 'extend'；"
@@ -206,6 +206,8 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
             "关闭电台": "stop", "关掉电台": "stop", "停止电台": "stop", "关闭收音机": "stop", "关掉收音机": "stop", "关闭广播": "stop", "关掉广播": "stop",
             "next": "next", "下一首": "next", "换一首": "next", "切歌": "next", "下一台": "next", "换台": "next", "换个台": "next", "下一个台": "next", "下一集": "next",
             "prev": "prev", "上一首": "prev", "上一台": "prev", "上一个台": "prev", "上一集": "prev",
+            "restart": "restart", "从头播放": "restart", "从头放": "restart", "重新播放": "restart", "再放一遍": "restart",
+            "forward": "forward", "快进": "forward", "rewind": "rewind", "快退": "rewind",
             "open": "open_ui", "open_ui": "open_ui", "打开音乐": "open_ui", "打开音乐界面": "open_ui", "打开qq音乐": "open_ui",
             "open_radio": "open_radio", "打开电台界面": "open_radio", "打开收音机界面": "open_radio", "电台界面": "open_radio", "收音机界面": "open_radio",
             "mode": "toggle_mode", "toggle_mode": "toggle_mode", "切换模式": "toggle_mode", "切换播放模式": "toggle_mode",

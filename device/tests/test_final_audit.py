@@ -381,8 +381,10 @@ async def test_hub_r3():
         assert called_llm_a == [1], called_llm_a
         items = []
         while not q_tts.empty():
-            items.append(q_tts.get_nowait().sentence_type)
-        assert items == [SentenceType.FIRST, SentenceType.LAST], items
+            items.append(q_tts.get_nowait())
+        # 2026-12-23 Claude: since r106 (12-22) it also says that something went wrong; before, nobody in front of the screen heard anything
+        assert [x.sentence_type for x in items] == [SentenceType.FIRST, SentenceType.MIDDLE, SentenceType.LAST], items
+        assert str(items[1].content_detail or '').strip(), items
 
         # Case B: Truncated tool call JSON arguments -> normalized to '{}' instead of crashing before SentenceType.LAST
         bad_tc = types.SimpleNamespace(

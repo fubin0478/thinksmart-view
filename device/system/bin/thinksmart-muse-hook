@@ -504,7 +504,7 @@ def _cmd_device_music(params: dict) -> tuple[int, dict]:
     else:
         return 1, {"ok": False, "error": "action must be a string"}
     payload: dict[str, object] = {"action": act_s}
-    for k in ("query", "preset", "layer", "layer_gain", "minutes", "sleep_minutes", "tracks", "until", "sleep_until", "all_night", "extend", "stop_sleep", "cancel"):
+    for k in ("query", "preset", "layer", "layer_gain", "minutes", "sleep_minutes", "tracks", "until", "sleep_until", "all_night", "extend", "stop_sleep", "cancel", "seconds"):
         if k in params and params[k] is not None and params[k] != "":
             payload[k] = params[k]
     return _post_hook_endpoint("/api/muse/hook/device/music", payload, timeout=16.0)

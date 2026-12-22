@@ -15,7 +15,9 @@
 小智
 - 「我喜欢你」是一首歌，不是「我喜欢」歌单；自己的歌单说名字就能放；
 - 「三国演义评书第十二回」放标题写着第 12 回的那一集，节目单里没有就说最近的是哪一集；
-- 断网时说「随便放点歌」就放机器里存的歌。
+- 断网时说「随便放点歌」就放机器里存的歌；
+- 「从头播放」「快进一分钟」「放第三首」「继续讲故事」说的是正在放的东西，以前会拿这几个字去搜歌，换成别的歌；
+- 「继续听西游记」「三国演义第三回」去故事电台，光说「西游记」还是歌。
 
 全部用假数据：不连网、不出声、不碰在跑的服务。
 """
@@ -53,6 +55,9 @@ PATHS = {
     'gallery': ('/usr/local/share/thinksmart-home/gallery.js', 'home/web/gallery.js'),
     'overlay': ('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js'),
     'admin': ('/usr/local/bin/thinksmart-admin.py', 'admin/thinksmart-admin.py'),
+    'hub': ('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/plugins_func/functions/play_music.py', 'xiaozhi-hub/main/xiaozhi-server/plugins_func/functions/play_music.py'),
+    'muse': ('/etc/musegadget/commands.d/thinksmart.device.music.json', 'configs/etc/musegadget/commands.d/thinksmart.device.music.json'),
+    'muse_hook': ('/usr/local/bin/thinksmart-muse-hook', 'system/bin/thinksmart-muse-hook'),
 }
 for _p in (str(HERE), str(DEV / 'system' / 'bin') if IN_REPO else '/usr/local/bin', str(CLIENT)):
     if _p not in sys.path:
@@ -728,6 +733,128 @@ class SpokenRequests(Base):
         self.assertEqual({t['title'] for t in e.queue}, {'晴天', '雨天'})
         self.assertTrue(e.play_query('播放晴天')['ok'])
         self.assertEqual([t['title'] for t in e.queue], ['晴天'])
+
+
+class AboutWhatPlays(Base):
+    """Words about the song that is playing are not the name of a song."""
+
+    def test_what_is_meant(self):
+        for words, want in (
+            ('从头播放 从头放 从头开始放 把这首歌从头放一遍 重新播放这首歌 再放一遍 再来一遍 这个故事从头讲 重播 请帮我从头播放。', ('control', 'restart')),
+            ('继续 继续播放 接着放', ('control', 'resume')), ('下一首 换首歌 下一集', ('control', 'next')), ('上一首 上一集', ('control', 'prev')),
+            ('暂停', ('control', 'pause')), ('快进 快进一点', ('control', 'forward')), ('快退', ('control', 'rewind')),
+            ('第五集 放第5集 从第五集开始放', ('number', ('集', 5))), ('放第三首 播放第三首歌', ('number', ('首', 3))), ('第一百零八回', ('number', ('回', 108))),
+            ('继续讲故事 接着给孩子讲故事 继续放上次的故事', ('go_on', '故事')), ('继续听相声', ('go_on', '相声')), ('继续听书', ('go_on', '书')),
+        ):
+            for said in words.split():
+                self.assertEqual(qq._said_about_playback(said), want, said)
+        for song_name in ('从头再来', '重新开始', '从头开始', '下一首歌叫晴天', '继续播放晴天', '第七感', '第一次爱的人', '第一首情歌', '再来一首', '换一首周杰伦的歌', '快进人生', '这首歌', '晴天', ''):
+            self.assertIsNone(qq._said_about_playback(song_name), song_name)
+
+    def test_from_the_beginning(self):
+        e = self.engine([song(1), song(2)], index=1, elapsed_base=120.0)
+        r = e.play_query('从头播放')
+        self.assertEqual((r['ok'], r['message'], e.index, e.elapsed_base, e.playing), (True, '从头播放《歌2》', 1, 0.0, True))
+        self.assertNotIn('search', [a[0] for a in self.net.asked], '不许拿这几个字去搜歌')
+        e.paused, e.elapsed_base = True, 50.0
+        self.assertTrue(e.control('restart')['ok'])
+        self.assertEqual((e.paused, e.elapsed_base), (False, 0.0), '暂停着也从头放起来')
+        e = self.engine([song(1, is_live=True, radio_id='cnr_zgzs')])
+        self.assertEqual(e.control('restart'), {'ok': False, 'error': '直播电台不能从头放'})
+        self.assertEqual(self.engine(queue=[]).control('restart'), {'ok': False, 'error': '现在没有在放的歌'})
+
+    def test_forward_and_back(self):
+        e = self.engine([song(1, duration=400)], elapsed_base=100.0)
+        for action, seconds, want, words in (
+            ('forward', None, 110.0, '已跳到 1 分 50 秒'), ('rewind', None, 100.0, '已退回到 1 分 40 秒'), ('forward', 80, 180.0, '已跳到 3 分钟'),
+            ('rewind', '60', 120.0, '已退回到 2 分钟'), ('rewind', -20, 100.0, '已退回到 1 分 40 秒'), ('seek', 200, 200.0, '已跳到 3 分 20 秒'),
+            ('forward', True, 210.0, '已跳到 3 分 30 秒'), ('forward', float('nan'), 220.0, '已跳到 3 分 40 秒'), ('rewind', 999, 0.0, '已退回到开头'),
+            ('seek', 9999, 399.0, '已跳到 6 分 39 秒'), ('seek', 0, 0.0, '已跳到开头'),
+        ):
+            r = e.control(action, seconds=seconds)
+            self.assertEqual((r['ok'], e.elapsed_base, r['message']), (True, want, words), (action, seconds))
+        self.assertEqual(e.control('seek'), {'ok': False, 'error': '没说跳到第几秒'})
+        e.paused = True
+        self.assertEqual(e.control('forward')['message'], '已跳到 10 秒，现在是暂停的')
+        e.playing = e.paused = False
+        self.assertFalse(e.control('forward')['ok'], '没在放就不动')
+        self.assertIn('直播', self.engine([song(1, is_live=True)]).control('forward')['error'])
+
+    def test_which_one(self):
+        e = self.engine([song(1), song(2), song(3)])
+        r = e.play_query('放第三首')
+        self.assertEqual((e.index, r['message']), (2, '正在播放甲的《歌3》'))
+        self.assertEqual(e.play_query('放第九首'), {'ok': False, 'error': '现在的列表里只有 3 首'})
+        e = self.engine([song(i, title=f'西游记 第{i:02d}集') for i in (4, 5, 6)])
+        self.assertTrue(e.play_query('放第六集')['ok'])
+        self.assertEqual(e.index, 2, '一个文件夹里编了号的故事')
+        e = self.engine([dict(x, radio_id='ct_sanguo') for x in Episodes.EPS])
+        asked = []
+        e.play_radio = lambda sid, **k: asked.append((sid, k)) or {'ok': True}
+        e.play_query('放第十二集')
+        self.assertEqual(asked, [('ct_sanguo', {'episode': 12})])
+
+    def test_next_and_go_on(self):
+        e = self.engine([song(1), song(2)])
+        self.assertEqual((e.play_query('下一首')['message'], e.index), ('正在播放甲的《歌2》', 1))
+        self.assertEqual((e.play_query('暂停')['message'], e.paused), ('已暂停', True))
+        self.assertEqual((e.play_query('继续播放')['ok'], e.paused), (True, False))
+        self.assertEqual(self.engine(queue=[]).play_query('下一首'), {'ok': False, 'error': '播放列表为空'})
+        asked = []
+        e.play_radio = lambda sid, **k: asked.append(sid) or {'ok': True}
+        e._radio_prog = {k: {'mid': 'x', 'title': 'x', 'idx': 0, 'sec': 9.0, 'dur': 99, 'updated': at}
+                         for k, at in (('kids_xiyou', 5), ('kids_oxford', 9), ('kids_why', 3), ('ct_guodegang', 4), ('ct_sanguo', 8))}
+        for said in ('继续讲故事', '继续听英语', '接着听相声', '继续听评书', '继续听书'):
+            e.play_query(said)
+        self.assertEqual(asked, ['kids_xiyou', 'kids_oxford', 'ct_guodegang', 'ct_sanguo', 'kids_oxford'], '最近听过的那一个')
+        e._radio_prog = {}
+        e.play_query('继续讲故事')
+        self.assertEqual(asked[-1], 'kids_kaishu', '没听过就从常听的开始')
+
+    def test_a_typed_search_stays_a_search(self):
+        e = self.engine([song(1), song(2)])
+        e.play_query('下一首', source='qq')
+        e.play_query('播放《下一首》')
+        self.assertEqual([a[0] for a in self.net.asked if a[0] == 'search'], ['search', 'search'])
+
+    def test_a_book_by_its_bare_name(self):
+        e = self.engine()
+        asked = []
+        e.play_radio = lambda sid, **k: asked.append((sid, k['episode'], k['restart'])) or {'ok': True}
+        for said, want in (('继续听西游记', ('kids_xiyou', None, False)), ('三国演义第三回', ('ct_sanguo', 3, False)), ('从头播放三国演义', ('ct_sanguo', None, True)),
+                           ('从第五集开始播放西游记', ('kids_xiyou', 5, False)), ('水浒传从头开始放', ('ct_shuihu', None, True)), ('继续听三国', ('ct_sanguo', None, False)),
+                           ('继续讲西游记的故事', ('kids_xiyou', None, False)), ('接着听隋唐演义', ('ct_shantianfang', None, False))):
+            asked.clear()
+            e.play_query(said)
+            self.assertEqual(asked, [want], said)
+        for said, word in (('播放西游记', '西游记'), ('继续播放晴天', '晴天'), ('从头播放晴天', '晴天'), ('接着放孙燕姿的歌', '孙燕姿')):
+            asked.clear()
+            with mock.patch.object(qq, 'qq_search', return_value=[]) as looked:
+                e.play_query(said)
+            self.assertEqual(asked, [], said)
+            self.assertTrue(looked.call_args_list and looked.call_args_list[0].args[0].startswith(word), (said, looked.call_args_list))
+
+    def test_the_assistants_know_the_words(self):
+        new = {'restart', 'forward', 'rewind', 'seek'}
+        b, m = load_client('bridge'), load_client('muse_hook_handlers')
+        tool = next(t for t in b.MUSIC_TOOLS if t['name'] == 'self.music.control')
+        self.assertLessEqual(new, set(tool['inputSchema']['properties']['action']['enum']))
+        self.assertLessEqual(new, m._VALID_MUSIC_CONTROLS)
+        self.assertLessEqual(m._VALID_MUSIC_CONTROLS, set(tool['inputSchema']['properties']['action']['enum']), 'Muse 会的，工具都要认')
+        sent = []
+        with mock.patch.object(b, '_call_qqmusic_api', lambda path, body: sent.append((path, body)) or '{"ok": true}'):
+            for args in ({'action': 'forward', 'seconds': 60}, {'action': 'forward'}, {'action': 'next', 'seconds': 5}, {'action': 'seek', 'seconds': 0}):
+                asyncio.run(b.dispatch_ecosystem_tool('self.music.control', args))
+        self.assertEqual(sent, [('/api/music/control', x) for x in ({'action': 'forward', 'seconds': 60}, {'action': 'forward'}, {'action': 'next'}, {'action': 'seek', 'seconds': 0})])
+        spec = json.loads(text_of('muse'))
+        for a in m._VALID_MUSIC_ACTIONS:
+            self.assertIn(a, spec['description'])
+            self.assertIn(a, spec['required']['action']['description'])
+        self.assertIn('seconds', spec['optional'])
+        self.assertIn('"cancel", "seconds"):', text_of('muse_hook'))
+        hub = text_of('hub')
+        for w in ('"从头播放": "restart"', '"快进": "forward"', '"快退": "rewind"'):
+            self.assertIn(w, hub)
 
 
 # ------------------------------------------------------------------------------------------------ songs on the device

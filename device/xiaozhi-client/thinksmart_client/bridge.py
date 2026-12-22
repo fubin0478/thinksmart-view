@@ -559,11 +559,12 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.music.control',
-        'description': '控制播放：pause/resume/stop/next/prev/single/loop/shuffle/fav/unfav/status/open_ui/open_radio（回主页用 self.screen.navigate page="home"）。',
+        'description': '控制播放：pause/resume/stop/next/prev/single/loop/shuffle/fav/unfav/status/open_ui/open_radio；restart 正在放的从头放；forward 快进、rewind 快退、seek 跳到某处，都用 seconds（回主页用 self.screen.navigate page="home"）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop', 'next', 'prev', 'single', 'loop', 'shuffle', 'fav', 'unfav', 'status', 'open_ui', 'open_radio']},
+                'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop', 'next', 'prev', 'single', 'loop', 'shuffle', 'fav', 'unfav', 'status', 'open_ui', 'open_radio', 'restart', 'forward', 'rewind', 'seek']},
+                'seconds': {'type': 'integer', 'description': '快进、快退多少秒（没说就不填），或 seek 到第几秒'},
             },
             'required': ['action'],
         },
@@ -2004,7 +2005,10 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
         return await loop.run_in_executor(None, _call_music_fav_or_status, 'unfav')
     if act_arg in ('status', 'now_playing', 'current'):
         return await loop.run_in_executor(None, _call_music_fav_or_status, 'status')
-    return await loop.run_in_executor(None, _call_qqmusic_api, '/api/music/control', {'action': act_arg})
+    body = {'action': act_arg}
+    if act_arg in ('forward', 'rewind', 'seek') and args_.get('seconds') is not None:
+        body['seconds'] = args_['seconds']
+    return await loop.run_in_executor(None, _call_qqmusic_api, '/api/music/control', body)
 
 
 def _install_mcp_hook(mcp_mod) -> None:

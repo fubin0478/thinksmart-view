@@ -1,16 +1,20 @@
 {
-  "description": "Control music, radio, ambient soundscapes, and sleep timer on the ThinkSmart View smart display (status, play, pause, resume, stop, next, prev, single, loop, shuffle, fav, unfav, ambient, sleep_timer).",
+  "description": "Control music, radio, ambient soundscapes, and sleep timer on the ThinkSmart View smart display (status, play, pause, resume, stop, next, prev, restart, forward, rewind, seek, single, loop, shuffle, fav, unfav, ambient, sleep_timer).",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_music"],
   "required": {
     "action": {
       "type": "string",
-      "description": "One of status, play, pause, resume, stop, next, prev, single, loop, shuffle, fav, unfav, ambient, sleep_timer."
+      "description": "One of status, play, pause, resume, stop, next, prev, restart (current track from its beginning), forward, rewind, seek, single, loop, shuffle, fav, unfav, ambient, sleep_timer."
     }
   },
   "optional": {
     "query": {
       "type": "string",
       "description": "Song, singer, playlist, or radio station name when action=play (also supports query=sleep or query=stop_sleep with action=play)."
+    },
+    "seconds": {
+      "type": "integer",
+      "description": "How far for action=forward or rewind (default 10), or the position in the track for action=seek."
     },
     "preset": {
       "type": "string",

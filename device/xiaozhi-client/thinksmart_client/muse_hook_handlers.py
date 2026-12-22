@@ -96,6 +96,7 @@ DEFAULT_INTERCOM_URL = 'http://127.0.0.1:18091'
 _VALID_MUSIC_CONTROLS = frozenset({
     'pause', 'resume', 'stop', 'next', 'prev',
     'single', 'loop', 'shuffle', 'fav', 'unfav',
+    'restart', 'forward', 'rewind', 'seek',
 })
 _VALID_MUSIC_ACTIONS = _VALID_MUSIC_CONTROLS | frozenset({'status', 'play', 'ambient', 'sleep_timer'})
 _COUNTDOWN_READ_ACTIONS = frozenset({'list', 'query', 'check', 'get'})
@@ -2057,7 +2058,10 @@ def register_hook_routes(
                     return web.json_response({'ok': False, 'error': 'sleep_timer 需要至少一个有效的定时或取消参数'}, status=400)
                 raw_out = await _bridge.dispatch_ecosystem_tool('self.music.sleep_timer', st_args)
             else:
-                raw_out = await _bridge.dispatch_ecosystem_tool('self.music.control', {'action': action})
+                ctl_args: dict[str, object] = {'action': action}
+                if action in ('forward', 'rewind', 'seek') and body.get('seconds') is not None:
+                    ctl_args['seconds'] = _int_strict(body['seconds'], 0 if action == 'seek' else 1, 86400, 'seconds')
+                raw_out = await _bridge.dispatch_ecosystem_tool('self.music.control', ctl_args)
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=400)
         except Exception as exc:

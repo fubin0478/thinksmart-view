@@ -5,7 +5,7 @@
 Most features work right after the installation. This page covers the accounts you still need, where each setting is, and how to choose an LLM. The interface is in Chinese, so menu names are given in Chinese with a translation.
 
 - **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
-- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
+- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
 - **Muse integration**: [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
 - **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
@@ -178,6 +178,17 @@ Enter it in the web admin under **本地歌曲 → NAS、飞牛** (Local songs �
 You can rename each library. fnOS Music support is new; if it does not connect, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
 
 Songs on the device or a USB drive need no setup: file names like "artist - title" are recognized, and covers and `.lrc` lyrics in the same folder are shown as well.
+
+## What to say for music and stories
+
+Say 「你好小智」 first, then what you want (the assistant speaks Chinese):
+
+- **What to play**: 「放周杰伦的晴天」 (a song by a singer), 「放我喜欢的歌」 (your liked songs), or the name of one of your own QQ playlists, such as 「放跑步歌单」
+- **What is playing**: 「下一首」 (next), 「从头放」 (from the beginning), 「快进一分钟」 (one minute ahead), 「放第三首」 (the third song), 「单曲循环」 (repeat one), 「收藏这首」 (like it)
+- **Stories and storytelling**: 「继续讲故事」 goes on with the one you heard last; 「三国演义第三回」 plays that chapter, and if it is not in the list you hear which one comes closest
+- **Timers**: 「放雨声，半小时后关」 (rain, off in half an hour), 「听完这首就停」 (stop after this song)
+
+When a song cannot be played it says why, for example no internet, an expired QQ Music login, or a file that is gone.
 
 ## Using an Immich album as a screensaver
 

@@ -4742,6 +4742,14 @@ def _extract_ep_num(title: str):
     return None
 
 
+def _spoken_place(sec) -> str:
+    """Where in the track, for a voice answer: 「3 分 20 秒」."""
+    m, s = divmod(max(0, int(sec)), 60)
+    h, m = divmod(m, 60)
+    parts = [f'{n} {unit}' for n, unit in ((h, '小时'), (m, '分' if s else '分钟'), (s, '秒')) if n]
+    return ' ' + ' '.join(parts) if parts else '开头'
+
+
 def _episode_words(title: str, idx: int) -> str:
     """「第 343 集」 as the title counts; the place in the list when the title has no number of its own."""
     n = _extract_ep_num(str(title or ''))
@@ -5056,12 +5064,80 @@ def resolve_radio_channel_tracks(st: dict, shuffle: bool = False, force_refresh:
     return out
 
 
+# 2026-12-23 Claude r107: what people say about the thing that is playing. The language model often hands such words over
+# as if they were a song name, and 「从头播放」 looked up as one started somebody else's song. Whole phrases only: 《从头再来》
+# and 「下一首歌叫晴天」 stay what they are.
+_SAID_CONTROLS = {
+    **dict.fromkeys(('继续', '继续播放', '继续放', '继续播', '继续听', '接着放', '接着播', '接着播放', '接着听'), 'resume'),
+    **dict.fromkeys(('暂停', '先暂停', '暂停一下'), 'pause'),
+    **dict.fromkeys(('下一首', '下一首歌', '下一曲', '换一首', '换一首歌', '换首歌', '切歌', '下一台', '换台', '换个台', '下一个台', '下一集'), 'next'),
+    **dict.fromkeys(('上一首', '上一首歌', '上一曲', '上一台', '上一个台', '上一集'), 'prev'),
+    **dict.fromkeys(('快进', '快进一点', '快进一下', '往后跳一点'), 'forward'),
+    **dict.fromkeys(('快退', '快退一点', '快退一下', '倒退一点', '往前倒一点'), 'rewind'),
+}
+_CN_NUM = r'(?:\d{1,4}|[一二三四五六七八九十百零两]{1,5})'
+_THIS_ONE = r'(?:(?:这|当前)(?:一)?(?:首歌?|首曲子|集|段|个故事|个|歌曲|曲目)|它)?'
+_SAID_AGAIN_RE = re.compile(
+    r'(?:请|帮我|给我|把|将)*' + _THIS_ONE + r'(?:再)?(?:'
+    r'(?:从头(?:开始)?|从开头(?:开始)?|重头(?:开始)?|重新(?:开始)?)(?:再)?(?:播放|放|播|唱|听|讲)(?:一遍|一次|一下|起)?'
+    r'|从头(?:再)?来(?:一遍|一次)|(?:再|重新)(?:播放|放|播|唱|听|讲|来)(?:一遍|一次)|重(?:播|放)(?:一遍|一次)?'
+    r')' + _THIS_ONE + r'(?:吧)?')
+_SAID_NUMBER_RE = re.compile(
+    r'(?:请|帮我|给我|我想|我要)*(?:从)?(?:播放|播|放|听|讲|跳到|换到|切到)?第\s*(' + _CN_NUM + r')\s*([首集回章讲课篇期])(?:歌)?'
+    r'(?:开始)?(?:播放|播|放|听|讲)?(?:吧)?')
+_SAID_GO_ON_RE = re.compile(
+    r'(?:请|帮我|给我)*(?:继续|接着)(?:给我|给孩子|给宝宝)?(?:播放|播|放|听|讲|说)(?:上次|刚才|昨天)?(?:的|那个)?(故事|英语|相声|评书|听书|有声书|书)')
+_SERIAL_CUE_RE = re.compile(r'从头|接着|继续|上次|第\s*' + _CN_NUM + r'\s*[集回章讲课篇期]')
+_SERIAL_HEAD_RE = re.compile(r'(?:请|帮我|给我|给孩子|给宝宝|我想|我要|想|要|从头|从|开始|接着|继续|上次的?|播|放|讲|听|说|看|那个)*')
+_SERIAL_TAIL_RE = re.compile(r'(?:的|从头|从|开始|接着|继续|播|放|讲|听|故事|评书|有声书|吧)*$')
+_SHORT_BOOKS = {'三国': 'ct_sanguo', '水浒': 'ct_shuihu', '西游': 'kids_xiyou', '红楼': 'kids_honglou'}
+
+
+def _said_about_playback(text: str):
+    """('control', 'next') / ('number', ('集', 5)) / ('go_on', '故事'), or None: something to look for."""
+    s = str(text or '').lower().strip(' ，。！？,.!?')
+    if not s or len(s) > 24:
+        return None
+    if s in _SAID_CONTROLS:
+        return 'control', _SAID_CONTROLS[s]
+    if _SAID_AGAIN_RE.fullmatch(s):
+        return 'control', 'restart'
+    m = _SAID_NUMBER_RE.fullmatch(s)
+    if m:
+        n = _extract_ep_num(f'第{m.group(1)}集')
+        return ('number', (m.group(2), n)) if n else None
+    m = _SAID_GO_ON_RE.fullmatch(s)
+    return ('go_on', m.group(1)) if m else None
+
+
+def _story_kind(st: dict) -> str:
+    names = st['title'] + ''.join(st.get('aliases', ()))
+    return next((k for k in ('相声', '评书', '英语') if k in names), '故事')
+
+
+def _serial_station(text: str):
+    """The story channel somebody means by the bare name of a book, when the words show that it is about a serial: from the
+    beginning, go on, episode N. Without them 《西游记》 stays a song: there are songs of these names."""
+    s = re.sub(r'\s+', '', str(text or '').lower()).strip('，。！？,.!?《》"\'“”')
+    if len(s) > 40 or not _SERIAL_CUE_RE.search(s):
+        return None
+    s = re.sub(r'第' + _CN_NUM + r'[集回章讲课篇期]', '', s)
+    s = _SERIAL_TAIL_RE.sub('', s[_SERIAL_HEAD_RE.match(s).end():]).strip('，。！？,.!?《》"\'“”')
+    if s in _SHORT_BOOKS:
+        return _SHORT_BOOKS[s]
+    if len(s) < 3:
+        return None
+    return next((st['id'] for st in RADIO_STATIONS if st.get('kind') == 'channel'
+                 and any(a.lower().startswith(s) for a in (st['title'], *st.get('aliases', ())))), None)
+
+
 def match_radio_voice_query(raw_q: str, clean_q: str):
     """Match natural voice commands for FM radio, local/HK/MO radio, kids/English stories, crosstalk, and pingshu."""
     s_all = (raw_q or '').lower().strip()
     s_cln = (clean_q or '').lower().strip(' ，。！？,.!?《》"\'“”')
     for pre in (
-        '请帮我', '帮我', '继续播放', '继续听', '接着听', '接着放', '给孩子', '给宝宝', '给我们', '我想听', '想听',
+        '请帮我', '帮我', '从头开始', '从头', '继续播放', '继续听', '继续讲', '继续放', '接着播放', '接着听', '接着讲', '接着放',
+        '给孩子', '给宝宝', '给我们', '我想听', '想听',
         '来一段', '来段', '说一段', '说段', '讲一段', '讲个', '讲一首', '放一段', '放段', '听一段', '听段', '听一听',
         '播放', '打开', '开启', '放个', '来个', '放', '听',
     ):
@@ -5107,7 +5183,7 @@ def match_radio_voice_query(raw_q: str, clean_q: str):
         return 'ct_guodegang'
     if s_cln in ('评书', '听评书', '来段评书', '评书电台', '听书'):
         return 'ct_shantianfang'
-    return None
+    return _serial_station(raw_q)
 
 
 class _OutputSpectrum:
@@ -8153,6 +8229,43 @@ class QQMusicEngine:
             'count': len(tracks),
         }
 
+    def _do_said(self, kind: str, what=None):
+        """Carry out what _said_about_playback understood. None: there is nothing here that it could be about, so look it up."""
+        if kind == 'go_on':         # 「继续讲故事」: the one heard last
+            with self._lock:
+                self._snapshot_radio_progress_locked()
+                heard = [(int(v.get('updated') or 0), k) for k, v in self._radio_prog.items() if isinstance(v, dict)]
+            heard = [(at, k) for at, k in heard if (RADIO_BY_ID.get(k) or {}).get('kind') == 'channel'
+                     and (what in ('听书', '有声书', '书') or _story_kind(RADIO_BY_ID[k]) == what)]
+            return self.play_radio(max(heard)[1]) if heard else None
+        if kind == 'number':
+            unit, n = what
+            with self._lock:
+                titles = [str(x.get('title') or '') for x in self.queue]
+                cur = self.queue[self.index] if 0 <= self.index < len(titles) else {}
+                rid = '' if cur.get('is_live') else str(cur.get('radio_id') or '')
+            if not titles:
+                return None
+            if unit != '首':
+                if rid in RADIO_BY_ID:
+                    return self.play_radio(rid, episode=n)
+                nums = [_extract_ep_num(x) for x in titles]     # a folder of numbered files
+                if n not in nums or sum(1 for x in nums if x) < 2:
+                    return None
+                n = nums.index(n) + 1
+            if n > len(titles):
+                return {'ok': False, 'error': f'现在的列表里只有 {len(titles)} 首'}
+            res = self.control('jump', n - 1)
+        else:
+            res = self.control(what)
+        if not isinstance(res, dict) or not res.get('ok'):
+            return res
+        t = self.current_track() or {}
+        name = str(t.get('title') or '')
+        who = f"{t['artist']}的" if t.get('artist') else ''
+        return dict(res, mode_only=True, title=name, artist=t.get('artist', ''), source=t.get('source', 'QQ音乐'),
+                    message=res.get('message') or (f'正在播放{who}《{name}》' if name else '好的'))
+
     def play_query(self, query: str, source: str = 'auto', *, allow_open_ui: bool = True):
         if isinstance(query, (int, float)) and not isinstance(query, bool):
             query = str(query)
@@ -8215,6 +8328,11 @@ class QQMusicEngine:
                         dict(res, mode_only=True, title='自然环境音', source='自然环境音', message=res.get('message') or '已关闭环境音')
                         if isinstance(res, dict) and 'ambient' in res else res
                     )
+        if str(source or 'auto').strip().lower() == 'auto' and '《' not in raw_q:
+            said = _said_about_playback(raw_clean)
+            res = self._do_said(*said) if said else None
+            if res is not None:
+                return res
         matched_mode = None
         if '单曲循环' in raw_q:
             matched_mode = 'single'
@@ -8229,6 +8347,7 @@ class QQMusicEngine:
             q = q.replace(kw, '').strip()
         for p in (
             '请帮我', '帮我', '用qq音乐', '用QQ音乐', '在QQ音乐',
+            '从头开始播放', '从头开始放', '从头播放', '从头放', '重新播放', '重新放', '继续播放', '继续放', '继续听', '接着播放', '接着放', '接着听',
             '切换为', '切换成', '切成', '设为', '设置成', '设置', '改成', '改为',
             '开启', '打开', '播放', '放一首', '放首', '来一首', '来首',
             '放点', '来点', '播点', '放个', '来个', '听点', '我想听', '听一下', '听听',
@@ -8663,10 +8782,42 @@ class QQMusicEngine:
             self.save_session()
         return {'ok': True, 'elapsed': target_sec}
 
+    def _move_in_track(self, action: str, seconds=None) -> dict:
+        """restart: from the beginning, also a paused one. forward / rewind: 10 seconds, a press on the remote, or as many as
+        somebody said. seek: to that second."""
+        sec = None
+        if seconds is not None and not isinstance(seconds, bool):
+            with contextlib.suppress(TypeError, ValueError, OverflowError):
+                sec = abs(float(seconds))
+        if sec is not None and not math.isfinite(sec):
+            sec = None
+        with self._lock:
+            idx = self.index
+            cur = self.queue[idx] if 0 <= idx < len(self.queue) else None
+        if not isinstance(cur, dict):
+            return {'ok': False, 'error': '现在没有在放的歌'}
+        if cur.get('is_live'):
+            return {'ok': False, 'error': '直播电台不能从头放' if action == 'restart' else '直播电台不能快进快退'}
+        if action == 'restart':
+            res = self.control('jump', idx)
+            return dict(res, message=f"从头播放《{cur.get('title') or '这一首'}》") if res.get('ok') else res
+        if action == 'seek':
+            if sec is None:
+                return {'ok': False, 'error': '没说跳到第几秒'}
+            res = self.seek(sec)
+        else:
+            step = sec if sec and sec >= 1 else 10.0
+            res = self.seek(step if action == 'forward' else -step, relative=True)
+        if res.get('ok'):
+            with self._lock:
+                still = bool(self.paused)
+            res = dict(res, message=f"{'已退回到' if action == 'rewind' else '已跳到'}{_spoken_place(res['elapsed'])}" + ('，现在是暂停的' if still else ''))
+        return res
+
     def control(self, action: str, index: int = None, seconds: float = None, source: str = None):
         action = (action if isinstance(action, str) else '').lower().strip()
-        if action in ('rewind', 'forward'):
-            return self.seek(10 if action == 'forward' else -10, relative=True)
+        if action in ('rewind', 'forward', 'seek', 'restart'):
+            return self._move_in_track(action, seconds)
         mode_labels = {'loop': '列表循环', 'shuffle': '随机播放', 'single': '单曲循环'}
         if action in ('mode', 'toggle_mode', '切换模式', 'loop', '列表循环', '顺序播放', 'single', 'repeat_one', '单曲循环', 'shuffle', 'random', '随机', '随机播放'):
             with self._lock:
