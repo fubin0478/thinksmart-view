@@ -455,6 +455,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   function openChip(go) {
     if (go === 'alarms' || go === 'messages' || go === 'checkins') { if (has('openMessages')) openMessages(go); return; }
     if (go === 'cd') { if (has('openCountdownPage')) openCountdownPage(); return; }
+    if (go === 'weather') { if (has('openWxAlert')) openWxAlert(); return; }
     showUi(true);   // 节气、放假：点开看日历
   }
 

@@ -123,6 +123,8 @@ REMINDER_SECONDS = 180    # a reminder: chime + its words over and over for 3 mi
 REMINDER_PAUSE = 5        # seconds between those rounds
 SNOOZE_WINDOW = 900       # "再睡" finds an entry ringing or rung this recently
 SNOOZE_MINUTES = 10
+MED_PREFIX = '吃药提醒 · '   # the medicine reminders the home service keeps here
+MED_AGAIN = 600           # a medicine reminder nobody stopped rings once more after this long
 MAX_AHEAD = 366 * 86400   # nothing further ahead than a year
 TIME = re.compile(r'^([01]?\d|2[0-3]):([0-5]\d)$')
 WALL = re.compile(r'^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d)$')   # a one-off's date and clock time
@@ -385,7 +387,7 @@ def describe_in(at, now):
     parts = [f'{d} 天'] * bool(d) + [f'{h} 小时'] * bool(h) + [f'{m} 分钟'] * bool(m)
     if not parts or (not d and not h and m < 5 and s):
         parts.append(f'{s} 秒')
-    return ''.join(parts) + '后'
+    return ' '.join(parts) + '后'
 
 
 def due(item):
@@ -393,6 +395,11 @@ def due(item):
     if a is None:
         return s
     return a if s is None or a <= s else s
+
+
+def rings_again(item):
+    """A medicine reminder that rang for the first time and was not stopped (`again`: when that was)."""
+    return str(item.get('label') or '').startswith(MED_PREFIX) and not item.get('again')
 
 
 # ---- the entries ----
@@ -509,6 +516,7 @@ class Alarms:
             'rang': rang,
             'created': created,
             'clip': bool(i['clip']) if i.get('clip') is not None else None,
+            **({'again': float(i['again'])} if i.get('again') is not None and _valid_ts(i['again']) else {}),
         }
 
     def load(self):
@@ -660,6 +668,9 @@ class Alarms:
             repeat = normalize_repeat(repeat)
             at = plan(now, repeat=repeat, **when)
             req_time = f'{parse_time(when["time"])[0]:02d}:{parse_time(when["time"])[1]:02d}' if (repeat and when.get('time') is not None) else None
+            twin = self._same_entry(kind, label, say, repeat, at, req_time, when)
+            if twin is not None:
+                return {**twin, 'existing': True}
             item = {'id': self.next_id, 'kind': kind, 'label': str(label or '').strip()[:60],
                     'say': str(say or '').strip()[:200], 'repeat': repeat,
                     'time': (req_time or _local_dt(at).strftime('%H:%M')) if repeat else None,
@@ -672,6 +683,59 @@ class Alarms:
                      _local_dt(at), describe_repeat(repeat))
             return dict(item)
 
+    def update(self, item_id, label=None, say=None, **change):
+        """Change an entry in place, its id stays: another time, repeat rule (repeat=None: once), label
+        or words. What is not mentioned stays: the rule, the day of a one-off, the clock time when only
+        the rule changes."""
+        with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                raise ValueError('这一条已经没有了')
+            if item['label'].startswith(MED_PREFIX):
+                raise ValueError('吃药提醒要到吃药提醒里改')
+            now = self.clock()
+            when = {k: v for k, v in change.items() if k != 'repeat' and v is not None}
+            if when or 'repeat' in change:
+                rule = normalize_repeat(change['repeat']) if 'repeat' in change else item['repeat']
+                wall = str(item.get('wall') or '')
+                if not {'time', 'hours', 'minutes', 'seconds'} & when.keys():
+                    when['time'] = item['time'] or wall[11:] or _local_dt(due(item) or now).strftime('%H:%M')
+                at = None
+                if not rule and wall and 'time' in when and not {'date', 'days_from_today'} & when.keys():
+                    try:
+                        at = plan(now, date=wall[:10], **when)
+                    except ValueError:
+                        pass   # that day's time has gone by: the next time the clock shows it
+                at = plan(now, repeat=rule, **when) if at is None else at
+                hm = '%02d:%02d' % parse_time(when['time']) if 'time' in when else None
+                item.update(repeat=rule, time=hm if rule else None, wall=wall_of(at, hm) if (hm and not rule) else None,
+                            at=at, snooze=None, rang=None)
+                item.pop('again', None)
+            text = (item['label'], item['say'])
+            if label is not None:
+                item['label'] = str(label).strip()[:60]
+            if say is not None:
+                item['say'] = str(say).strip()[:200]
+            if (item['label'], item['say']) != text:
+                self._drop_clip(item)
+                item['clip'] = None
+            self.save()
+            log.info('alarm %d changed: %s %s', item['id'], _local_dt(due(item) or now), describe_repeat(item['repeat']))
+            return dict(item)
+
+    def _same_entry(self, kind, label, say, repeat, at, req_time, when):
+        """The very same alarm or reminder is set already (tapped or said twice): two of them would ring as
+        one, and deleting one would leave the other to ring. Countdowns are never the same, and the
+        medicine reminders are kept apart by the home service."""
+        label, say = str(label or '').strip()[:60], str(say or '').strip()[:200]
+        if kind == 'timer' or when.get('time') is None or label.startswith(MED_PREFIX):
+            return None
+        for i in self.items:
+            if (i['kind'], i['label'], i['say'], i['repeat']) == (kind, label, say, repeat) and due(i) is not None:
+                if (i['time'] == req_time) if repeat else (i.get('wall') and i['at'] == at):
+                    return dict(i)
+        return None
+
     def remove(self, item_id):
         with self._lock:
             item = self.get(item_id)
@@ -682,6 +746,38 @@ class Alarms:
             self.save()
             log.info('alarm %d deleted', item_id)
             return item
+
+    def skip(self, item_id, until=None, now=None):
+        """A medicine dose was ticked off: this entry does not ring again before `until` (epoch), its
+        snooze included; a repeating one goes on after that, a one-off is done. until None: the tick
+        was taken back, a repeating entry rings at its next clock time again. None: no such entry."""
+        with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return None
+            now = self.clock() if now is None else now
+            rule, before = item.get('repeat'), (item.get('at'), item.get('snooze'))
+            if until is None:
+                if rule:
+                    item['at'] = next_time(rule, item['time'], _local_dt(now)).timestamp()
+            else:
+                until = min(_finite_num(until, '时间'), now + 2 * 86400)
+                if item.get('snooze') is not None and item['snooze'] < until:
+                    item['snooze'] = None
+                if item.get('at') is not None and item['at'] < until:
+                    item['at'] = next_time(rule, item['time'], _local_dt(max(until, now))).timestamp() if rule else None
+            item.pop('again', None)
+            if until is not None:   # it was taken after all: no longer something that was missed
+                hm = item.get('time') or str(item.get('wall') or '')[11:]
+                left = [m for m in self.missed if not (m['label'] == item['label'] and m['at'] >= until - 86400
+                                                       and _local_dt(m['at']).strftime('%H:%M') == hm)]
+                if len(left) != len(self.missed):
+                    self.missed, before = left, None
+            if (item.get('at'), item.get('snooze')) != before:
+                self._purge(now)
+                self.save()
+                log.info('alarm %s %s', item_id, 'back at its next time' if until is None else 'skipped: already taken')
+            return dict(item)
 
     def _drop_clip(self, item):
         try:
@@ -738,6 +834,7 @@ class Alarms:
 
     def _advance(self, item, fired_before, now):
         """After ringing (or being missed): clear what fired; a repeating entry gets its next time."""
+        item.pop('again', None)
         if item.get('snooze') is not None and item['snooze'] <= fired_before:
             item['snooze'] = None
         if item.get('at') is not None and item['at'] <= fired_before:
@@ -757,10 +854,15 @@ class Alarms:
                 live = by_id.get(item.get('id')) if isinstance(item, dict) else None
                 if live is None:
                     continue   # deleted while it rang
-                if not answered:
-                    self._note_missed(live, due(live) or due(item) or started, 'unanswered', now)
+                # nobody stopped a medicine reminder: once more in ten minutes before it counts as missed
+                first, was = live.get('again'), due(live) or due(item) or started
+                again = not answered and rings_again(live)
+                if not answered and not again:
+                    self._note_missed(live, first or was, 'unanswered', now)
                 self._advance(live, max(started, fired.get(live['id'], started)), now)
                 live['rang'] = now
+                if again:
+                    live['again'], live['snooze'] = was, now + MED_AGAIN
                 if live is not item:
                     item['at'] = live.get('at')
                     item['snooze'] = live.get('snooze')
@@ -857,6 +959,7 @@ class Alarms:
             return {'id': item['id'], 'kind': item['kind'], 'type': KINDS[item['kind']], 'label': item['label'],
                     'at': t, 'when': describe_when(t, now) if t else '', 'in': describe_in(t, now) if t else '',
                     'repeat': describe_repeat(item['repeat']), 'snoozed': item.get('snooze') is not None,
+                    'time': item['time'] or str(item.get('wall') or '')[11:], 'rule': item['repeat'],
                     'spoken': item.get('clip')}
 
 

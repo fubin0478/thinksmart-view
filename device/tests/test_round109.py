@@ -10,6 +10,7 @@ import array
 import ast
 import asyncio
 import atexit
+import datetime
 import importlib.util
 import json
 import os
@@ -331,6 +332,12 @@ class StudyFocusTests(unittest.TestCase):
         return c
 
     def test_focus_cycle_and_summary(self):
+        # in a zone where it is about noon: a session across midnight is counted for both days
+        noon = datetime.timezone(datetime.timedelta(hours=12 - time.gmtime().tm_hour))
+        zone = mock.patch.object(self.s, 'LOCAL_TZ', noon)
+        zone.start()
+        self.addCleanup(zone.stop)
+
         async def go():
             c = self.companion()
             f = c.focus_start(25, 5, True)

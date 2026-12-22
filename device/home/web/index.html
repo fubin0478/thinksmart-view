@@ -92,6 +92,11 @@ body.no-photos .app[data-app="photos"] { display: none; }
 .w-upd { height: 44px; padding: 0 10px; margin-right: -10px; border-radius: 12px; font-size: 17px; color: var(--t3); }
 .w-upd:active { background: var(--ctl); }
 .wx.stale .w-upd { color: var(--warn); }
+/* 2026-12-23 Claude r108：有气象预警时写在天气卡片这一行左边（原来只有点进天气页才看得到） */
+.w-alert { flex: 0 1 auto; min-width: 0; margin-right: auto; height: 30px; line-height: 30px; padding: 0 12px; border-radius: 999px; background: var(--aq4-bg); color: var(--aq4-fg); font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.w-alert.warn { background: var(--aq3-bg); color: var(--aq3-fg); }
+.w-src > #wCity, .w-src > .w-upd { flex: none; }
+.w-alert + #wCity { margin-left: 8px; }
 .w-empty { margin-top: 40px; font-size: 20px; line-height: 1.6; color: var(--t3); }
 .w-body { flex-direction: column; align-items: flex-end; width: 100%; }
 .w-now { display: flex; align-items: center; justify-content: flex-end; gap: 12px; height: 102px; margin-top: 2px; }
@@ -766,7 +771,7 @@ body.enter .dock > * { animation-delay: .06s; }
 .wp-astro { height: 40px; padding: 0 14px; border-radius: 12px; background: var(--inset); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 16px; color: var(--t2); white-space: nowrap; }
 .wp-astro b { color: var(--t1); font-weight: 700; }
 .wp-idxs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.wp-idx { height: 56px; border-radius: 14px; background: var(--ctl); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; text-align: left; }
+.wp-idx { height: 56px; border-radius: 14px; background: var(--ctl); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; text-align: left; }
 .wp-idx span { font-size: 16px; color: var(--t2); white-space: nowrap; }
 .wp-idx b { font-size: 17px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wp-hcard { height: 244px; flex: none; padding: 15px 22px 12px; }
@@ -1285,6 +1290,7 @@ html[data-theme="light"] .cp-add, html[data-theme="light"] .s-cd-r.is-today em {
 .cal-cd-pill.has-top:not(.short) { font-size: 16px; line-height: 22px; padding: 0 10px; gap: 4px; }
 /* a marked day: the ring and the tint say it; the name fits the cell */
 .cd.has-cd small { font-size: 13px; line-height: 16px; letter-spacing: -.5px; max-width: 100%; }
+.cd.has-cd.cd-n4 small { letter-spacing: -1px; }   /* 四个字也不压到边框 */
 .cd .cd-dot:not(.multi) { display: none; }
 .cd .cd-dot.multi { top: 4px; left: 5px; }
 .s-cd-box { padding: 10px 12px 10px 16px; }
@@ -1459,7 +1465,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   #side .msg-single { -webkit-line-clamp: 5; max-height: 180px; margin-top: 10px; }
   #side .msg-single.long { -webkit-line-clamp: 6; max-height: 186px; }
   #side .s-meta { display: none; }
-  #side.st-unread .s-meta, #side.st-cd .s-meta { display: block; }
+  #side.st-unread .s-meta, #side.st-cd .s-meta, #side.st-pend .s-meta { display: block; }
   #side .s-head { flex-wrap: nowrap; }
   #side .s-cd-box { flex-direction: column; align-items: stretch; justify-content: center; gap: 14px; text-align: center; padding: 16px 14px; margin: 8px 0 12px; }
   #side .s-cd-l { align-items: center; }
@@ -1727,6 +1733,9 @@ html[data-theme="light"] .al-banner button.pri { color: #faf8f4; }
 .al-sub { font-size: 16px; line-height: 22px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-del { height: 48px; padding: 0 18px; border-radius: 14px; background: var(--ctl); color: var(--t2); font-size: 17px; font-weight: 700; flex: none; }
 .al-del.armed { background: var(--bad); color: #fff; }
+.al-ed { height: 48px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; flex: none; }
+.al-row.editing { box-shadow: inset 0 0 0 2px var(--ms); }
+.al-row.editing .al-ed { background: var(--ms-soft); color: var(--ms-ink); }
 .al-empty { margin: auto 0; display: flex; flex-direction: column; gap: 14px; }
 .al-empty-hd { text-align: center; color: var(--t2); font-size: 18px; line-height: 26px; }
 .al-empty-hd b { display: block; font-size: 24px; line-height: 32px; font-weight: 700; color: var(--t1); margin-bottom: 4px; }
@@ -1844,6 +1853,7 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
 .un-i.rest { background: var(--info-soft); color: var(--info); }
 .un-i.jq { background: var(--mu-soft); color: var(--mu-ink); }
 .un-i.off { background: var(--fest-soft); color: var(--fest-ink); }
+.un-i.wxa { background: var(--aq4-bg); color: var(--aq4-fg); }
 .un-t { min-width: 0; display: block; }
 .un-t b { display: block; font-size: 19px; line-height: 26px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .un-t small { display: block; font-size: 15px; line-height: 21px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1905,7 +1915,7 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
 .s-all.s-msg-top { position: relative; min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; }
 .s-all.s-msg-top::before { content: ""; position: absolute; inset: -6px -8px; }
 #trSub { min-height: 40px; padding: 0 16px; border-radius: 999px; background: var(--ctl); box-shadow: inset 0 0 0 1px var(--line); display: inline-flex; align-items: center; font-size: 19px; color: var(--t1); }
-.s-all:active, .tp-md:active, .mp-tab:active, .al-pm:active, .al-chip:active, .al-tone:active, .al-add-btn:active, .al-del:active, .al-tpl:active, .wp-ctab:active, .wp-ref:active, .wp-idx:active, .wp-drow:active, .sp-sc:active, .sp-try:active, .sp-pm:active, .sp-layer:active, .sp-lay2:active, .cde-clr:active, .cde-seg button:active, .cde-gbtn:active, .cde-gback:active, .cde-cat:active, .cde-subbtn:active, .ct-clr:active, .ct-close:active, .ct-ex:active, .cd:active, #trSub:active { transform: scale(.96); }
+.s-all:active, .tp-md:active, .mp-tab:active, .al-pm:active, .al-chip:active, .al-tone:active, .al-add-btn:active, .al-del:active, .al-ed:active, .al-tpl:active, .wp-ctab:active, .wp-ref:active, .wp-idx:active, .wp-drow:active, .sp-sc:active, .sp-try:active, .sp-pm:active, .sp-layer:active, .sp-lay2:active, .cde-clr:active, .cde-seg button:active, .cde-gbtn:active, .cde-gback:active, .cde-cat:active, .cde-subbtn:active, .ct-clr:active, .ct-close:active, .ct-ex:active, .cd:active, #trSub:active { transform: scale(.96); }
 @media (orientation: portrait) {
   .wp-head::after, .cp-head::after { margin-top: -10px; }
   .tr-home { left: 16px; top: 14px; }
@@ -2036,8 +2046,11 @@ html[data-theme="light"] .ck-punch.done.undo span { color: #faf8f4; }
 .ck-hm-q { height: 46px; padding: 0 13px; border-radius: 12px; background: var(--ctl); border: 2px solid transparent; color: var(--t1); font-size: 19px; font-weight: 700; }
 .ck-hm-q.on { background: var(--ms-soft); border-color: var(--ms); color: var(--ms-ink); }
 .ck-submit-row { margin-top: auto; display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+#mpAlarmPane .ck-submit-row { margin-top: 0; padding-top: 0; }
+#mpAlAddBtn { flex: 1; }
+#mpAlCancelBtn { height: 62px; }
 #mpCkAddBtn { flex: 1; height: 54px; font-size: 22px; padding: 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ck-cancel-btn { height: 54px; padding: 0 20px; border-radius: 18px; background: var(--ctl); color: var(--t1); font-size: 20px; font-weight: 700; flex: none; }
+.ck-cancel-btn { height: 54px; align-items: center; justify-content: center; padding: 0 20px; border-radius: 18px; background: var(--ctl); color: var(--t1); font-size: 20px; font-weight: 700; flex: none; }
 .ck-empty { margin: auto 0; text-align: center; color: var(--t2); font-size: 20px; line-height: 30px; padding: 0 12px; }
 .ck-empty b { display: block; font-size: 26px; line-height: 36px; font-weight: 700; color: var(--t1); margin-bottom: 6px; }
 .ck-punch:active, .ck-qchip:active, .ck-cmode:active, .ck-cpm:active, .ck-cq:active, .ck-ttab:active, .ck-pm:active, .ck-hm-q:active, .ck-sw-b:active, .ck-del:active, .ck-act-b:active, .ck-wf-b:active, .s-med-bar:active { transform: scale(.97); }
@@ -2166,6 +2179,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   body.dock-one .cd b { font-size: 24px; line-height: 26px; }
   body.dock-one .cd small { font-size: 16px; line-height: 18px; margin-top: 0; }
   body.dock-one .cd.has-cd small { font-size: 15px; line-height: 17px; letter-spacing: -1px; }
+  body.dock-one .cd.has-cd.cd-n4 small { font-size: 13px; }
   body.dock-one .cd i { top: 2px; right: 2px; }
   /* 竖版日历下方「接下来」（周末 / 冬至 / 元旦 / 提醒）：收窄至 68px，标题 20px、副标题 16px */
   body.dock-one #upNext { border-radius: 22px; }
@@ -2632,7 +2646,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
           <div class="h-lunar"><span class="lunar" id="lunar"></span><span class="tags" id="tags"></span></div>
         </div>
         <div class="wx" id="weather">
-          <div class="w-src"><span id="wCity">天气</span><button class="w-upd" id="wUpd" aria-label="刷新天气">刷新</button></div>
+          <div class="w-src"><span class="w-alert" id="wAlert" style="display:none"></span><span id="wCity">天气</span><button class="w-upd" id="wUpd" aria-label="刷新天气">刷新</button></div>
           <div class="w-empty" id="wEmpty">天气加载中…</div>
           <div class="w-body" id="wBody" style="display:none">
             <div class="w-now"><div class="w-ico" id="wIcon"></div><div class="w-temp num" id="wTemp">--°</div></div>
@@ -3208,7 +3222,7 @@ async function apiCached(path, isCurrent = null, cacheBody = true) {
   } finally { clearTimeout(t); }
 }
 let toastT = 0;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+function toast(msg, ms = 2400) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 
 /* ---------- clock ---------- */
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
@@ -3244,6 +3258,8 @@ function tickClock() {
     if (day !== lastDay) {
       lastDay = day;
       loadCalendar();
+      wxNewDay();
+      if (typeof window.__refreshOpenSchedPane === 'function') window.__refreshOpenSchedPane();   // 开着的课程表换到新的一天
       invalidateStateEtag();
       if (typeof cpOpen === 'function' && cpOpen()) loadCountdowns(true);
       if (st) renderSide();
@@ -3280,8 +3296,8 @@ function cellsHtml(j) {
   return j.month.days.map(c => {
     const cds = Array.isArray(c.cd) && c.cd.length ? c.cd : null;
     const m0 = cds ? cds[0] : null;
-    const cls = ['cd', c.inMonth ? '' : 'out', c.weekend ? 'we' : '', c.today ? 'today' : '', c.kind ? 'k-' + c.kind : '', c.hol ? 'h-' + c.hol : '', m0 ? `has-cd cd-${m0.category || 'life'}` : ''].filter(Boolean).join(' ');
     const sub = m0 ? (cds.length > 1 ? `${m0.title.slice(0, 3)}+` : m0.title.slice(0, 4)) : c.label;
+    const cls = ['cd', c.inMonth ? '' : 'out', c.weekend ? 'we' : '', c.today ? 'today' : '', c.kind ? 'k-' + c.kind : '', c.hol ? 'h-' + c.hol : '', m0 ? `has-cd cd-${m0.category || 'life'}${sub.length > 3 ? ' cd-n4' : ''}` : ''].filter(Boolean).join(' ');
     const dotHtml = m0 ? `<u class="cd-dot${cds.length > 1 ? ' multi' : ''}"></u>` : '';
     return `<div class="${cls}" data-date="${esc(c.date || '')}"${m0 ? ` data-cdid="${esc(m0.id)}"` : ''}>${dotHtml}${c.hol ? `<i>${c.hol === 'work' ? '班' : '休'}</i>` : ''}<b>${c.d}</b><small>${esc(sub)}</small></div>`;
   }).join('');
@@ -3325,7 +3341,8 @@ const UP_ICON = {
   cd: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/>',
   rest: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
   jq: '<path d="M5 19C5 11 10 6 19 5c0 9-5 14-13 13"/><path d="M5 19c3-5 6-7.5 9.5-9.5"/>',
-  off: '<path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7l5.6-.7z"/>'
+  off: '<path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7l5.6-.7z"/>',
+  wxa: '<path d="M12 4L3 19.5h18z"/><path d="M12 10v4.5M12 17v.4"/>'
 };
 const upDays = n => (n <= 0 ? '今天' : n === 1 ? '明天' : n === 2 ? '后天' : `${n} 天后`);
 function upWhen(at) {
@@ -3336,7 +3353,8 @@ function upWhen(at) {
 }
 function upItems() {
   const now = Date.now() / 1000, t0 = new Date(); t0.setHours(23, 59, 59, 0);
-  const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [];
+  const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [], wa = wxAlert();
+  if (wa) out.push({ k: 'wxa', go: 'weather', at: 0, title: `${wa.type || '气象'}预警`, sub: `${({ red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' })[wa.color] || '生效中'}${wa.n > 1 ? `等 ${wa.n} 条` : ' · 点开看'}` });
   for (const a of (pluginOn('alarms') && st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
   const chkU = (pluginOn('checkins') && st && st.checkins) || null;
   if (chkU && Number(chkU.pending) > 0) {
@@ -3376,6 +3394,7 @@ $('upNext').onclick = e => {
   const go = b.dataset.go;
   if (go === 'alarms' || go === 'messages' || go === 'checkins') return openMessages(go);
   if (go === 'cd') return openCountdownPage();
+  if (go === 'weather') return openWxAlert();
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
   if (p.length === 3 && diff) calGo(diff > 0 ? 1 : -1, { y: p[0], m: p[1] }, 260);
 };
@@ -3546,6 +3565,34 @@ const wIcon = code => `<svg viewBox="0 0 64 64">${WI[wKind(code)]}</svg>`;
 const AQ_LEVEL = { '优': 1, '良': 2, '轻度污染': 3, '中度污染': 4, '重度污染': 5, '严重污染': 6 };   // colours per theme in CSS (.w-air.aqN)
 const DAYN = ['今天', '明天', '后天'];
 const WEEK_S = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+// 2026-12-23 Claude r108：预报的「今天」按日期认（城市自己的时区）。原来第一格永远写「今天」，断网过了零点，昨天的预报还挂着今天的名字
+const wxTzFmt = new Map();
+function wxToday(tz) {
+  const d = new Date();
+  if (tz) {
+    try {
+      let f = wxTzFmt.get(tz);
+      if (!f) wxTzFmt.set(tz, f = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }));
+      const p = {};
+      for (const x of f.formatToParts(d)) p[x.type] = x.value;
+      if (p.year && p.month && p.day) return `${p.year}-${p.month}-${p.day}`;
+    } catch (_) {}
+  }
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function wxDays(w) {      // 今天起的几天；数据太旧、一天都不剩时原样给出
+  const all = w && Array.isArray(w.daily) ? w.daily.filter(Boolean) : [], t = wxToday(w && w.tz), rest = all.filter(d => !d.date || d.date >= t);
+  return rest.length ? rest : all;
+}
+function wxDayDiff(iso, tz) {
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')), b = wxToday(tz).split('-');
+  return a ? Math.round((Date.UTC(+a[1], a[2] - 1, +a[3]) - Date.UTC(+b[0], b[1] - 1, +b[2])) / 86400000) : null;
+}
+function wxAtTxt(sec) {   // 「00:41」；不是今天的写上日期「12/22 23:10」
+  const u = new Date(sec * 1000), n = new Date(), hm = `${pad(u.getHours())}:${pad(u.getMinutes())}`;
+  return u.toDateString() === n.toDateString() ? hm : `${u.getMonth() + 1}/${u.getDate()} ${hm}`;
+}
+const wxOld = sec => !sec || Date.now() - sec * 1000 > 1800000;
 const WP_EXTRA_CITIES = ['上海', '广州', '深圳'];
 let weatherBusy = false, weatherLoaded = false, weatherDomSig = '', lastWeatherBase = null;
 let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpDayIdx = 0;
@@ -3612,20 +3659,21 @@ async function loadWeather(force = false) {
       weatherCityMap.delete(hc);
       etagCache.delete('/api/home/weather/detail?city=' + encodeURIComponent(hc));
     }
+    paintWxAlert(w);
     setSunTimes(w);
     refreshHomeThemes();
     if (!loadWeather._warmed && hc && !weatherCityMap.has(hc)) {
       loadWeather._warmed = true;
       setTimeout(() => { if (!weatherCityMap.has(hc)) fetchCityDetail(hc, false).catch(() => {}); }, 1200);
     }
-    const stale = !w.updated || Date.now() - w.updated * 1000 > 1800000;
+    const stale = wxOld(w.updated);
     $('weather').classList.toggle('stale', stale);
     setDisp($('wEmpty'), 'none'); setDisp($('wBody'), 'flex');
-    const u = new Date((w.updated || 0) * 1000);
-    setText($('wUpd'), w.updated ? `${pad(u.getHours())}:${pad(u.getMinutes())} ${stale ? '待更新' : '更新'}` : '点此刷新');
+    setText($('wUpd'), w.updated ? `${wxAtTxt(w.updated)} ${stale ? '待更新' : '更新'}` : '点此刷新');
     if (stale) weatherAt = Date.now() - 555000;
     syncWpCities((Array.isArray(w.cities) && w.cities.length) ? w.cities : [w.city || '北京', ...WP_EXTRA_CITIES]);
     if (wpOpen()) { renderWpCityTabs(); if (!weatherCityMap.has(wpCurCity)) renderWeatherPage(); }
+    paintWxDays(w);
     if (res.unchanged && weatherDomSig) return;
     const sig = `${w.updated || 0}:${w.city || ''}:${(w.now && w.now.temp) ?? ''}:${(w.now && w.now.icon) || ''}`;
     if (sig === weatherDomSig) return;
@@ -3650,11 +3698,42 @@ async function loadWeather(force = false) {
     setDisp($('wAir'), air ? '' : 'none');
     $('wMeta').innerHTML = metas.map(([k, v]) => v ? `<span>${esc(k)}</span><b>${esc(v)}</b>` : `<span class="span2">${esc(k)}</span>`).join('');
     setDisp($('wSep'), metas.length && (n.text || air) ? '' : 'none');
-    $('wDays').innerHTML = (w.daily || []).slice(0, 3).map((d, i) => `<div class="w-day" data-day="${i}">${wIcon(d.icon)}<div class="w-dtx"><div class="w-dl1"><span class="wd">${esc(DAYN[i] || String(d.date || '').slice(5))}</span>${esc(d.text)}</div><div class="w-dl2 num">${esc(d.max)}° <i>/ ${esc(d.min)}°</i></div></div></div>`).join('');
   } catch (e) { weatherFailed(); }
   finally { weatherBusy = false; $('wUpd').disabled = false; syncWeatherTimer(); }
 }
 
+let wxDaysSig = '';
+function paintWxDays(w) {
+  let days = wxDays(w);
+  const det = days.length < 3 ? weatherCityMap.get(homeCityName()) : null;      // 刚过零点只剩两天：第三天先从天气页的 7 天里补
+  if (det && det.data && wxDays(det.data).length > days.length) days = wxDays(det.data);
+  days = days.slice(0, 3);
+  const sig = JSON.stringify([wxToday(w.tz), days]);
+  if (sig === wxDaysSig) return;
+  wxDaysSig = sig;
+  $('wDays').innerHTML = days.map((d, i) => `<div class="w-day" data-day="${i}">${wIcon(d.icon)}<div class="w-dtx"><div class="w-dl1"><span class="wd">${esc(fmtDayLabel(d.date, i, w.tz))}</span>${esc(d.text)}</div><div class="w-dl2 num">${esc(d.max)}° <i>/ ${esc(d.min)}°</i></div></div></div>`).join('');
+}
+// 主页卡片上的预警胶囊；竖版「接下来」、画报和小伙伴主题的小条也用同一条（upItems 里）
+const wxAlert = () => (pluginOn('weather') && lastWeatherBase && lastWeatherBase.alert && lastWeatherBase.alert.short) ? lastWeatherBase.alert : null;
+let wxAlertSig = '';
+function paintWxAlert(w) {
+  const a = (w && w.alert) || null, el = $('wAlert'), sig = a ? `${a.short}|${a.color}|${a.n}` : '';
+  setText(el, a ? `⚠ ${a.n > 1 ? `${a.short.replace(/预警$/, '')}等 ${a.n} 条` : a.short}` : '');
+  toggleCls(el, 'warn', !!a && (a.color === 'blue' || a.color === 'yellow'));
+  setDisp(el, a ? '' : 'none');
+  if (sig !== wxAlertSig) { wxAlertSig = sig; renderUpNext(); }
+}
+function openWxAlert() {      // 点预警：打开天气页，直接展开预警内容
+  openWeatherPage(0);
+  const hc = homeCityName(), show = () => { const b = $('wpAlertBtn'); if (wpOpen() && wpCurCity === hc && b.style.display !== 'none' && b.onclick) b.onclick(); };
+  if (weatherCityMap.has(hc)) show();
+  else fetchCityDetail(hc).then(() => { if (wpOpen() && wpCurCity === hc) { renderWeatherPage(); show(); } }).catch(() => {});
+}
+function wxNewDay() {      // 过了零点：今天、明天重新认一遍，不等下次刷新
+  if (!lastWeatherBase) return;
+  paintWxDays(lastWeatherBase); setSunTimes(lastWeatherBase);
+  if (wpOpen()) renderWeatherPage();
+}
 function wpOpen() { return $('wpage').classList.contains('show'); }
 function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sentence once
   if (!air) return '';
@@ -3790,16 +3869,15 @@ async function loadWeatherDetail(force = false, city = wpCurCity) {
 function updateWpRefLabel() {
   const src = curWpDetail();
   if (src && src.updated) {
-    const u = new Date(src.updated * 1000);
-    setText($('wpRefTxt'), `${pad(u.getHours())}:${pad(u.getMinutes())} 刷新`);
+    setText($('wpRefTxt'), `${wxAtTxt(src.updated)} ${wxOld(src.updated) ? '待更新' : '刷新'}`);
   } else {
     setText($('wpRefTxt'), '刷新');
   }
 }
-function fmtDayLabel(iso, i) {
-  if (i === 0) return '今天';
-  if (i === 1) return '明天';
-  if (i === 2) return '后天';
+function fmtDayLabel(iso, i, tz) {
+  const n = wxDayDiff(iso, tz);
+  if (n === null) { if (i < 3) return DAYN[i]; }
+  else if (n >= -1 && n < 3) return n < 0 ? '昨天' : DAYN[n];
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
   if (!m) return `第${i + 1}天`;
   const dt = new Date(+m[1], +m[2] - 1, +m[3]);
@@ -3820,12 +3898,12 @@ function renderWeatherPage() {
   updateWpRefLabel();
   if (!d || !d.ok) return;
   const n = d.now || {};
-  const daily = Array.isArray(d.daily) ? d.daily : [];
+  const daily = wxDays(d);
   const d0 = daily[0] || {};
   setText($('wpReg'), d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' : (d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' : ''));
 
-  const alLifted = a => /解除/.test((a && a.title) || '');   // 2026-11-18 Claude: 「解除」 notices are not warnings
-  const alertsRaw = Array.isArray(d.alerts) ? d.alerts : [];
+  const alLifted = a => !!(a && a.lifted) || /解除/.test((a && a.title) || '');   // 2026-11-18 Claude: 「解除」 notices are not warnings
+  const alertsRaw = (Array.isArray(d.alerts) ? d.alerts : []).filter(a => !(a && a.ends && a.ends * 1000 <= Date.now()));
   // 2026-12-06 Claude r26：同时有几条预警时最严重的排前面（红 > 橙 > 黄 > 蓝），顶上按钮显示它；按钮上去掉标题里的
   // 发布时间（「北京市气象台2026年12月6日09时00分发布暴雪蓝色预警信号」原来只露出到「…发布」），去掉后还太长就只写
   // 「暴雪蓝色预警」（已解除的写「解除道路结冰黄色预警」）。点开的弹窗里仍是完整标题。
@@ -3892,7 +3970,7 @@ function renderWeatherPage() {
   setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}），适宜日常起居与出行。` : (detLoaded ? '空气质量数据暂不可用，稍后自动重试' : '正在获取空气质量与污染物分项…')));
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length
-    ? air.pollutants.slice(0, 6).map(p => [p.name, p.value || '--', p.unit || 'μg/m³'])
+    ? air.pollutants.slice(0, 6).map(p => [p.name, p.value || '--', String(p.unit || 'μg/m³').replace('m3', 'm³')])
     : defPols;
   $('wpPols').innerHTML = pols.map(([nm, val, u]) => `<div class="wp-pol"><span>${esc(nm)}</span><b>${esc(val)}</b><small>${esc(u)}</small></div>`).join('');
 
@@ -3924,12 +4002,13 @@ function renderWeatherPage() {
   }
 
   renderWpHourly(Array.isArray(d.hourly) ? d.hourly : [], Array.isArray(d.hourly));
-  renderWpDays(daily, n.temp);
+  renderWpDays(daily, n.temp, d.tz);
   { const adv = $('wpAirAdv'), only = air && air.advice ? airAdviceText({ advice: air.advice }) : '';   // 2026-11-29：放不下就只写建议（放在全部 DOM 写完之后量一次，避免中途强制重排）
     if (only && adv.scrollHeight > adv.clientHeight + 1) setText(adv, only); }
 }
 
 function renderWpHourly(hourly, loaded) {
+  hourly = hourly.filter(x => x && (!x.ts || x.ts > Date.now() / 1000 - 3600));   // 2026-12-23 Claude r108：旧数据里已经过去的钟点不再当「接下来」
   const tr = $('wpHTrack');
   if (!hourly.length) {
     // 2026-12-03 Claude：详情到了但这次没带逐小时预报（服务端 5 分钟内会重取），不再一直显示「正在加载」
@@ -3942,7 +4021,7 @@ function renderWpHourly(hourly, loaded) {
   const temps = hourly.map(h => parseFloat(h.temp)).filter(v => !Number.isNaN(v));
   const tMin = temps.length ? Math.min(...temps) : 0, tMax = temps.length ? Math.max(...temps) : 10;
   const span = Math.max(1, tMax - tMin);
-  setText($('wpH24Sub'), `未来 24 小时 ${tMax}° ~ ${tMin}° · 左右滑动查看`);
+  setText($('wpH24Sub'), `未来 ${hourly.length > 20 ? 24 : hourly.length} 小时 ${tMax}° ~ ${tMin}° · 左右滑动查看`);
   const pts = hourly.map((h, i) => {
     const tv = parseFloat(h.temp);
     const v = Number.isNaN(tv) ? tMin : tv;
@@ -3966,7 +4045,7 @@ function renderWpHourly(hourly, loaded) {
   tr.innerHTML = svgHtml + colsHtml;
 }
 
-function renderWpDays(daily, nowTemp) {
+function renderWpDays(daily, nowTemp, tz) {
   const box = $('wpDays7');
   if (!daily.length) { box.innerHTML = ''; return; }
   if (wpDayIdx >= daily.length) wpDayIdx = 0;
@@ -3988,28 +4067,28 @@ function renderWpDays(daily, nowTemp) {
       dot = `<b class="wp-ddot" style="left:${dp.toFixed(1)}%"></b>`;
     }
     return `<button class="wp-drow${i === wpDayIdx ? ' on' : ''}" data-di="${i}">`
-      + `<span class="wp-dday"><b>${esc(fmtDayLabel(d.date, i))}</b><span class="num">${esc(fmtMd(d.date))}</span></span>`
+      + `<span class="wp-dday"><b>${esc(fmtDayLabel(d.date, i, tz))}</b><span class="num">${esc(fmtMd(d.date))}</span></span>`
       + `<span class="wp-dwx">${wIcon(d.icon)}<span>${esc(cond)}</span></span>`
       + `<span class="wp-dwind">${esc(wind)}</span>`
       + `<span class="wp-drange"><span class="wp-dmax num">${esc(d.max)}°</span><span class="wp-dbar"><i style="left:${left.toFixed(1)}%;width:${(right - left).toFixed(1)}%"></i>${dot}</span><span class="wp-dmin num">${esc(d.min)}°</span></span>`
       + `</button>`;
   }).join('');
-  updateWpDaySum(daily[wpDayIdx], wpDayIdx);
+  updateWpDaySum(daily[wpDayIdx], wpDayIdx, tz);
   box.onclick = e => {
     const row = e.target.closest('.wp-drow');
     if (!row) return;
     wpDayIdx = +row.dataset.di || 0;
     box.querySelectorAll('.wp-drow').forEach((el, k) => el.classList.toggle('on', k === wpDayIdx));
-    updateWpDaySum(daily[wpDayIdx], wpDayIdx);
+    updateWpDaySum(daily[wpDayIdx], wpDayIdx, tz);
   };
 }
-function updateWpDaySum(d, i) {
+function updateWpDaySum(d, i, tz) {
   if (!d) return;
   const parts = [];
   if (d.text || d.text_night) parts.push(d.text === d.text_night ? `全天${d.text}` : `白天${d.text || '--'} / 夜间${d.text_night || '--'}`);
   if (d.humidity) parts.push(`湿度 ${d.humidity}%`);
   if (d.sunrise && d.sunset) parts.push(`日出 ${d.sunrise} · 日落 ${d.sunset}`);
-  if (!parts.length) parts.push(`${fmtDayLabel(d.date, i)} ${fmtMd(d.date)}`);
+  if (!parts.length) parts.push(`${fmtDayLabel(d.date, i, tz)} ${fmtMd(d.date)}`);
   setText($('wpDaySum'), parts.join(' · '));
 }
 
@@ -4529,7 +4608,7 @@ const hmOf = v => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || '')); retur
 const hhmm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 const durTxt = n => n >= 60 ? `${Math.floor(n / 60)} 小时${n % 60 ? ` ${n % 60} 分` : ''}` : `${n} 分`;
 function setSunTimes(w) {
-  const d = w && Array.isArray(w.daily) ? w.daily : [];
+  const d = wxDays(w);
   const rise = hmOf(d[0] && d[0].sunrise), set = hmOf(d[0] && d[0].sunset), next = hmOf(d[1] && d[1].sunrise);
   sunTimes = rise !== null && set !== null && set > rise ? { rise, set, next } : null;
   if (sunTimes) post({ cmd: 'sun', rise, set });
@@ -5819,6 +5898,7 @@ async function startFocus() {
         st = st || {};
         if (st.study) st.study.focus = null;
         st.timer = j.timer; lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 200);
+        if (j.note) toast(j.note, 4200);
       } else toast('专注计时没有开始，请重试');
     } catch (e) { toast('专注计时启动失败，请重试'); }
     return;
@@ -5835,6 +5915,7 @@ async function startFocus() {
       st = st || {};
       st.timer = null;
       st.study = Object.assign(st.study || {}, { focus: j }); lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 300);
+      if (j.note) toast(j.note, 4200);
     }
     else toast('专注没有开始，请重试');
   } catch (e) { toast('学习陪伴服务暂时不可用'); }
@@ -5854,6 +5935,7 @@ async function startStopwatch() {
       st = st || {};
       if (st.study) st.study.focus = null;
       st.timer = j.timer; lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 200);
+      if (j.note) toast(j.note, 4200);
     }
     else toast('正向计时没有开始，请重试');
   } catch (e) { toast('正向计时启动失败，请重试'); }
@@ -6403,19 +6485,30 @@ function tsSciCalcCore() {
     return s.replace(/-/g, '−');
   }
   const valExpr = v => fmt(v).replace('×10^', 'E');
+  // 2026-12-23 Claude r108：接着上一个结果算，屏上写 12 位，算的时候用全部位数（以前 1÷3= 再 ×3= 得 0.999999999999）
+  function remember(st, full) {
+    const v = clean(full);
+    if (Number.isInteger(v)) return v;
+    if (!st.seen || Object.keys(st.seen).length > 60) st.seen = {};
+    st.seen[valExpr(Math.abs(full))] = Math.abs(full);
+    return full;
+  }
   // 千位分隔：小数部分、指数（^ 或 E 后面）不加
   const commas = str => String(str == null ? '' : str).replace(/(^|[^\d.E^])(\d{4,})(?=\D|$)/g, (_, pre, d) => pre + d.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
   // 显示用：运算符后面的负数加括号（5−−3 显示成 5−(−3)），算式本身不变，接着按数字还能续上
   const show = s => commas(String(s == null ? '' : s).replace(/([+−×÷^])−((?:\d+\.?\d*(?:E−?\d+)?|\.\d+|π|e|Ans))(?![\d.E²³!%^(])/g, '$1(−$2)'));
-  function rat(x, maxDen, tol) {
+  function rat(x, maxDen) {
     if (!Number.isFinite(x)) return null;
     const sign = x < 0 ? -1 : 1;
+    // 数越大，小数位剩得越少，分母也只能认小的：不然随便一个数都能凑出个分数（1628894.62678 配成 109135940/67）
+    const tol = Math.max(1e-9, 5e-12 * Math.abs(x));
+    maxDen = Math.min(maxDen, Math.sqrt(6e-3 / tol));
     let v = Math.abs(x), h1 = 1, h2 = 0, k1 = 0, k2 = 1, b = v;
     for (let i = 0; i < 28; i++) {
       const a = Math.floor(b + 1e-13), h = a * h1 + h2, k = a * k1 + k2;
       if (k > maxDen) break;
       h2 = h1; h1 = h; k2 = k1; k1 = k;
-      if (Math.abs(v - h1 / k1) <= tol * Math.max(1, v)) return { p: sign * h1, q: k1 };
+      if (Math.abs(v - h1 / k1) <= tol) return { p: sign * h1, q: k1 };
       const rem = b - a;
       if (rem < 1e-11) break;
       b = 1 / rem;
@@ -6426,19 +6519,19 @@ function tsSciCalcCore() {
   function exactSym(val) {
     if (!Number.isFinite(val) || val === 0 || Number.isInteger(clean(val))) return '';
     let out = '';
-    const r0 = rat(val, 2400, 1e-9);
+    const r0 = rat(val, 2400);
     if (r0 && r0.q > 1) {
       const ap = Math.abs(r0.p);
       out = `${r0.p}/${r0.q}`;
       if (ap > r0.q && r0.q <= 64) out += ` (${Math.trunc(r0.p / r0.q)}又${ap % r0.q}/${r0.q})`;
     } else {
-      const rp = rat(val / Math.PI, 24, 1e-9);
+      const rp = rat(val / Math.PI, 24);
       if (rp && rp.p !== 0) {
         const s = rp.p < 0 ? '-' : '', ap = Math.abs(rp.p), num = ap === 1 ? 'π' : `${ap}π`;
         out = rp.q === 1 ? `${s}${num}` : `${s}${num}/${rp.q}`;
       } else {
         for (const rad of [2, 3, 5, 6, 7, 10]) {
-          const rr = rat(val / Math.sqrt(rad), 24, 1e-9);
+          const rr = rat(val / Math.sqrt(rad), 24);
           if (rr && rr.p !== 0) {
             const s = rr.p < 0 ? '-' : '', ap = Math.abs(rr.p), num = ap === 1 ? `√${rad}` : `${ap}√${rad}`;
             out = rr.q === 1 ? `${s}${num}` : `${s}${num}/${rr.q}`;
@@ -6456,7 +6549,8 @@ function tsSciCalcCore() {
     return d === 0;
   }
   const closeParens = s => { const n = opens(s); return n > 0 ? s + ')'.repeat(n) : s; };
-  function evalExpr(raw, degMode, ansVal) {
+  const evalExpr = (raw, degMode, ansVal, seen) => clean(evalRaw(raw, degMode, ansVal, seen));
+  function evalRaw(raw, degMode, ansVal, seen) {
     let s = closeParens(String(raw || '').trim());
     if (!s) return 0;
     const toks = [];
@@ -6477,7 +6571,8 @@ function tsSciCalcCore() {
         }
         const ns = s.slice(i, j).replace(/,/g, '').replace('−', '-');
         if ((ns.match(/\./g) || []).length > 1) throw new Error('小数点多了');
-        const nv = Number(ns);
+        const was = seen && Object.prototype.hasOwnProperty.call(seen, s.slice(i, j)) ? seen[s.slice(i, j)] : null;
+        const nv = was === null ? Number(ns) : was;
         if (!Number.isFinite(nv)) throw new Error('数太大了');
         toks.push({ t: 'num', v: nv }); i = j; continue;
       }
@@ -6540,7 +6635,11 @@ function tsSciCalcCore() {
           const r = x * Math.PI / 180;
           return fn === 'sin' ? Math.sin(r) : fn === 'cos' ? Math.cos(r) : Math.tan(r);
         }
-        return fn === 'sin' ? Math.sin(x) : fn === 'cos' ? Math.cos(x) : Math.tan(x);
+        // 弧度：π 只有 16 位，差一点点的按 0 算；tan 在 π/2 没有意义（以前显示 1.6×10^16）
+        const sn = Math.sin(x), cs = Math.cos(x), eps = 4e-16 * Math.max(1, Math.abs(x));
+        if (fn === 'cos') return Math.abs(cs) < eps ? 0 : cs;
+        if (fn === 'tan' && Math.abs(cs) < eps) throw new Error('tan(π÷2) 没有意义');
+        return Math.abs(sn) < eps ? 0 : fn === 'sin' ? sn : Math.tan(x);
       }
       if (fn === 'asin' || fn === 'acos') {
         if (x < -1 - 1e-12 || x > 1 + 1e-12) throw new Error('要在 −1 到 1 之间');
@@ -6578,7 +6677,7 @@ function tsSciCalcCore() {
       const b = pPost();
       if (peek() && peek().t === 'op' && peek().v === '^') {
         next();
-        const v = Math.pow(b, pUnary());
+        const ex = pUnary(), v = Math.pow(b, b < 0 ? clean(ex) : ex);
         if (Number.isNaN(v)) throw new Error('这个乘方没有实数结果');
         return v;
       }
@@ -6625,7 +6724,7 @@ function tsSciCalcCore() {
     const out = pExpr();
     if (pos < norm.length) throw new Error('算式有误');
     if (!Number.isFinite(out)) throw new Error('结果太大了');
-    return clean(out);
+    return out;
   }
   // 算式最后一个运算对象：一个数、π / e / Ans，或带函数名的一对括号，连同后面的 ² ³ ! %
   function lastOperand(s) {
@@ -6726,9 +6825,9 @@ function tsSciCalcCore() {
       if (!run) return '';
       run = closeParens(run);
       try {
-        const v = evalExpr(run, st.deg, st.ans);
+        const full = evalRaw(run, st.deg, st.ans, st.seen), v = clean(full);
         if (!again) st.repeatTail = repeatTail(run);
-        st.lastExpr = run; st.numVal = v; st.ans = v; st.res = fmt(v); st.sd = false; st.justEval = true;
+        st.lastExpr = run; st.numVal = v; st.ans = remember(st, full); st.res = fmt(v); st.sd = false; st.justEval = true;
         st.tape.unshift({ e: run + (!st.deg && /(sin|cos|tan)/.test(run) ? '（弧度）' : ''), r: st.res, sym: exactSym(v), v });
         const max = o.tapeMax || 30;
         if (st.tape.length > max) st.tape.length = max;
@@ -6806,7 +6905,7 @@ function tsSciCalcCore() {
     const t = trimTail(st.expr);
     if (!t || t === '−') { st.numVal = 0; st.res = '0'; return ''; }
     try {
-      const v = evalExpr(t, st.deg, st.ans);
+      const v = evalExpr(t, st.deg, st.ans, st.seen);
       st.numVal = v; st.res = fmt(v);
       return /^−?(?:\d+\.?\d*|\.\d+)(?:E−?\d+)?$/.test(t) ? '' : '= ' + commas(st.res);
     } catch (e) {
@@ -7247,7 +7346,7 @@ function drawSideSleep() {
   setAttr($('sideRingArc'), 'stroke-dashoffset', (SIDE_RING_C * (1 - m.frac)).toFixed(1));
 }
 // the card's 2px border says what it is showing: focus orange, break green, timer blue, sleep celadon, rung / unread amber
-const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 'st-unread', 'st-cd'];
+const SIDE_STATES = ['st-focus', 'st-break', 'st-tmr', 'st-sleep', 'st-done', 'st-pend', 'st-unread', 'st-cd'];
 function sideState(cls) { const s = $('side'); SIDE_STATES.forEach(c => toggleCls(s, c, c === cls)); s.classList.remove('has-med'); }
 const sideRing = (stroke, frac, txt, lbl) => `<div class="ring" id="sideRingBox"><svg viewBox="0 0 144 144"><circle cx="72" cy="72" r="62" stroke="#1a2438" stroke-width="12" fill="none"/><circle id="sideRingArc" cx="72" cy="72" r="62" stroke="${stroke}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${SIDE_RING_C.toFixed(1)}" stroke-dashoffset="${(SIDE_RING_C * (1 - frac)).toFixed(1)}"/></svg><div class="rt"><b class="num${sideRingCls(txt)}" id="sideRingTime">${txt}</b><small>${lbl}</small></div></div>`;
 function sideMsgHeader(lbl, unr) {
@@ -7335,7 +7434,8 @@ function renderSide() {
   const ms = (st.messages && st.messages.recent) || [];
   const tf = st.study && st.study.today_focus;
   const isUnrMsg = m => !!(m && !m.read_at && (m.due ? !!m.fired : m.source !== 'screen'));
-  const latest = ms.find(isUnrMsg) || ms.find(m => !(m.due && !m.fired)) || ms[0] || null;
+  const latest = ms.find(isUnrMsg) || ms.find(m => !(m.due && !m.fired)) || ms.slice().sort((x, y) => x.due - y.due)[0] || null;
+  const latestPend = !!(latest && latest.due && !latest.fired);   // 只剩还没到点的提醒：说几点提醒，不是几点设的
   const latestFromPhoneUnread = isUnrMsg(latest);
   const ss = !latestFromPhoneUnread ? sleepNow() : null;
   if (ss) {
@@ -7458,9 +7558,9 @@ function renderSide() {
     }
     return;
   }
-  sideState(latestFromPhoneUnread || (pluginOn('checkins') && chkDue > 0) ? 'st-unread' : '');
-  const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : (latest.source === 'screen' ? `${latest.due && !latest.fired ? '待提醒' : '已回复'}${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
-  const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : '';
+  sideState(latestFromPhoneUnread || (pluginOn('checkins') && chkDue > 0) ? 'st-unread' : latestPend ? 'st-pend' : '');
+  const metaTxt = latest ? (latestFromPhoneUnread ? `${unreadN > 1 ? unreadN + ' 条新留言' : (latest.due ? '提醒' : '新留言')}${latest.who ? ' · ' + latest.who : ''} · ${relTime(latest.due && latest.fired ? latest.due : latest.at)}` : latestPend ? `待提醒 · ${upWhen(latest.due)}` : (latest.source === 'screen' ? `已回复${latest.who ? ' · ' + latest.who : ''} · ` + relTime(latest.at) : `${latest.who ? latest.who + ' · ' : ''}` + relTime(latest.at))) : '';
+  const metaShort = latest && latestFromPhoneUnread ? (unreadN > 1 ? `${unreadN} 条新留言` : `${latest.due ? '提醒' : '新留言'} ${relTime(latest.due && latest.fired ? latest.due : latest.at).split(' ')[0]}`) : latestPend ? upWhen(latest.due) : '';
   const vSec = isLatestVoice ? Math.max(1, Math.round(Number(latest.duration) || 3)) : 0;
   const dispText = latest ? (isLatestVoice ? (latest.transcript ? `${latest.who || (latest.source === 'screen' ? '家里' : '')}${latest.who || latest.source === 'screen' ? '：' : ''}“${latest.transcript}”` : (latest.source === 'screen' ? `${latest.who || '屏幕'}回复了一段语音（${vSec}″）` : `${latest.who || ''}${latest.who ? '发来' : '收到'}一段语音留言（${vSec}″）`)) : (latest.due ? `提醒${latest.who || ''}：${latest.text}` : (latest.source === 'screen' ? `${latest.who ? latest.who + '：' : '已回：'}${latest.text}` : `${latest.who ? latest.who + '：' : ''}${latest.text}`))) : '';
   const vDefLbl = isLatestVoice ? `播放 ${vSec}″` : '';
@@ -7601,9 +7701,13 @@ function startScrPlayUi(id, durationSec) {
 }
 const msgSig = ms => (ms || []).map(m => `${m.id}:${m.read_at ? 1 : 0}:${m.source || ''}:${m.kind || ''}:${m.text}:${m.who || ''}:${m.transcript || ''}:${m.due || ''}:${m.fired ? 1 : 0}:${m.no_speech ? 1 : 0}:${m.repeat || ''}:${(m.days || []).join('')}`).join('\x1f');
 const MSG_RECALL_SEC = 120;
-const msgRepeatLbl = m => m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : ''));
+const msgRepeatLbl = m => m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : (m.repeat === 'monthly' && m.days ? `每月${m.days[0]}号` : '')));
 function renderMessagesHtml(ms) {
   if (!ms.length) return '<div class="s-empty"><b>还没有留言</b>家人在手机上发来的话会显示在这里</div>';
+  // 一天之内的留言和没看过的在前，接着是还没到点的提醒（按时间），再往下是以前的留言
+  const dayAgo = Date.now() / 1000 - 86400, isPend = m => m.due && !m.fired, isNew = m => (!m.read_at && (m.due || m.source !== 'screen')) || (Number(m.at) || 0) > dayAgo;
+  const said = ms.filter(m => !isPend(m));
+  ms = [...said.filter(isNew), ...ms.filter(isPend).sort((a, b) => a.due - b.due), ...said.filter(m => !isNew(m))];
   return ms.map(m => {
     const fromScr = m.source === 'screen';
     const pending = !!m.due && !m.fired;
@@ -7827,6 +7931,8 @@ function openArrivedWho() {
     sendArrivedHome(w);
   });
 }
+// 主页的状态里只有最先响的 4 条，总数另给
+function alCount() { return Math.max(Number(st && st.alarms_total) || 0, Array.isArray(st && st.alarms) ? st.alarms.length : 0); }
 function syncAlarmMsgBadge() {
   const unr = pluginOn('messages') ? (Number(st && st.messages && st.messages.unread) || 0) : 0;
   const actAlarms = (pluginOn('alarms') && Array.isArray(st && st.alarms)) ? st.alarms : [];
@@ -7851,8 +7957,9 @@ function syncAlarmMsgBadge() {
     setText($('mpMsgBadge'), String(unr));
   }
   if ($('mpAlBadge')) {
-    setDisp($('mpAlBadge'), actAlarms.length > 0 ? 'inline-block' : 'none');
-    setText($('mpAlBadge'), String(actAlarms.length));
+    const n = pluginOn('alarms') ? alCount() : 0;
+    setDisp($('mpAlBadge'), n > 0 ? 'inline-block' : 'none');
+    setText($('mpAlBadge'), String(n));
   }
   if ($('mpChkBadge') && chkSum) {
     const tot = Number(chkSum.total) || 0, pend = Number(chkSum.pending) || 0;
@@ -7872,6 +7979,7 @@ const AL_REPEATS = [
 const AL_LABELS = ['起床', '上学', '午休', '出门'];
 const AL_TONE_DEF = { coffee: '咖啡时光', morning: '晨曦', bright: '元气早晨', hop: '阳光小跳跃', marimba: '清晨木琴' };
 let alPick = { h: 7, m: 0, rep: 'workdays', lbl: '起床' };
+let alEditId = 0, alPickPrev = null;   // 正在改的那一条；改完把选好的时间放回原样
 let alState = null, alDelArmed = null, alVolTimer = 0, alStepRepT = 0, alStepRepI = 0, alStepFired = false;
 
 function stopAlStepRep() { clearTimeout(alStepRepT); clearInterval(alStepRepI); alStepRepT = 0; alStepRepI = 0; }
@@ -7882,6 +7990,27 @@ function fmtAlRowHm(a) {
   }
   return '--:--';
 }
+// 「还有多久」在页面上自己走，不用等下一次刷新；倒计时精确到秒
+function alInTxt(at, kind) {
+  const left = Math.round(at - Date.now() / 1000);
+  if (left <= 0) return '到点了';
+  const d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+  const out = [];
+  if (d) out.push(`${d} 天`);
+  if (h) out.push(`${h} 小时`);
+  if (m) out.push(`${m} 分钟`);
+  if (!out.length || (!d && !h && s && (kind === 'timer' || m < 5))) out.push(`${s} 秒`);
+  return out.join(' ') + '后';
+}
+// 「错过 昨天 07:00 起床 等 2 条」：说清楚是哪一条，和首页胶囊一样
+function alMissedTxt(list) {
+  const m = list[0], d = new Date(m.at * 1000), n = new Date();
+  const days = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  const day = days <= 0 ? '' : (days === 1 ? '昨天 ' : `${d.getMonth() + 1}月${d.getDate()}日 `);
+  const what = m.label || { timer: '倒计时', reminder: '提醒' }[m.kind] || '闹钟';
+  return `错过 ${day}${pad(d.getHours())}:${pad(d.getMinutes())} ${what}${list.length > 1 ? ` 等 ${list.length} 条` : (m.why === 'off' ? '（当时没开机）' : '')}`;
+}
+const alVolTxt = v => v > 0 ? `${v}%` : '没声音';
 function renderAlarmListHtml(data) {
   const items = Array.isArray(data && data.items) ? data.items : [];
   if (!items.length) {
@@ -7900,12 +8029,14 @@ function renderAlarmListHtml(data) {
     const armed = !!(alDelArmed && alDelArmed.id === a.id && nowMs < alDelArmed.until);
     const subParts = [];
     if (a.repeat) subParts.push(String(a.repeat).replace(/（.*?）/g, ''));
-    else if (a.when) subParts.push(a.when);
-    if (a.in) subParts.push(a.in);
+    else if (a.when && a.kind !== 'timer') subParts.push(String(a.when).replace(/（.*?）/g, '').replace(/\s*\d{1,2}:\d{2}$/, ''));
     if (a.snoozed) subParts.push('稍后再响');
-    return `<div class="al-row"><div class="al-time num">${esc(fmtAlRowHm(a))}</div>`
+    const isEd = alEditId === a.id;
+    const sub = (subParts.length ? esc(subParts.join(' · ')) + ' · ' : '') + `<span data-alat="${+a.at || 0}" data-alk="${esc(a.kind || '')}">${esc(alInTxt(+a.at || 0, a.kind))}</span>`;
+    return `<div class="al-row${isEd ? ' editing' : ''}"><div class="al-time num">${esc(fmtAlRowHm(a))}</div>`
       + `<div class="al-meta"><div class="al-meta-top"><span class="al-tag">${esc(a.type || '闹钟')}</span><span class="al-lbl">${esc(a.label || (a.kind === 'alarm' ? '闹钟' : a.type || '提醒'))}</span></div>`
-      + `<span class="al-sub">${esc(subParts.join(' · '))}</span></div>`
+      + `<span class="al-sub num">${sub}</span></div>`
+      + (a.kind === 'timer' ? '' : `<button class="al-ed" type="button" data-aled="${a.id}">${isEd ? '编辑中' : '编辑'}</button>`)
       + `<button class="al-del${armed ? ' armed' : ''}" type="button" data-aid="${a.id}">${armed ? '确认删除' : '删除'}</button></div>`;
   }).join('');
 }
@@ -8094,6 +8225,7 @@ async function openMessages(initTab) {
   const reqTab = (initTab === 'messages' || initTab === 'alarms' || initTab === 'checkins') ? initTab : 'alarms';
   const startTab = mAvail.includes(reqTab) ? reqTab : mAvail[0];
   ckOrder = null;  // 2026-12-04 Claude：吃药提醒列表每次打开按「到点待吃」重新排
+  if (alEditId) { alEditId = 0; if (alPickPrev) { alPick = alPickPrev; alPickPrev = null; } }
   const seed = msgCache || (st && st.messages && Array.isArray(st.messages.recent) ? st.messages.recent : null);
   const quicks = msgQuickList.slice(0, 8);
   const curWho = scrWhoNow();
@@ -8110,7 +8242,7 @@ async function openMessages(initTab) {
   openModal(`<div class="mp-head">
       <button class="tp-home" onclick="closeModal()" aria-label="回到主页">${svg('house')}主页</button>
       <div class="mp-tabs" id="mpTabs" role="tablist" aria-label="闹钟留言与吃药提醒切换">
-        <button class="mp-tab${startTab === 'alarms' ? ' on' : ''}" id="mpTabAlarm" type="button" role="tab" aria-selected="${startTab === 'alarms'}">${svg('alarm')}<span>闹钟</span><em class="num" id="mpAlBadge" style="display:${alSeedItems.length ? 'inline-block' : 'none'}">${alSeedItems.length}</em></button>
+        <button class="mp-tab${startTab === 'alarms' ? ' on' : ''}" id="mpTabAlarm" type="button" role="tab" aria-selected="${startTab === 'alarms'}">${svg('alarm')}<span>闹钟</span><em class="num" id="mpAlBadge" style="display:${alCount() ? 'inline-block' : 'none'}">${alCount()}</em></button>
         <button class="mp-tab${startTab === 'messages' ? ' on' : ''}" id="mpTabMsg" type="button" role="tab" aria-selected="${startTab === 'messages'}">${svg('message')}<span>留言板</span><em class="num unr" id="mpMsgBadge" style="display:${unrInit ? 'inline-block' : 'none'}">${unrInit}</em></button>
         <button class="mp-tab${startTab === 'checkins' ? ' on' : ''}" id="mpTabCheckin" type="button" role="tab" aria-selected="${startTab === 'checkins'}">${svg('checkin')}<span>吃药提醒</span><em class="num${chkTot0 > 0 && chkPend0 === 0 ? ' done' : ''}" id="mpChkBadge" style="display:${chkTot0 > 0 ? 'inline-block' : 'none'}">${chkPend0 > 0 ? chkPend0 : '✓'}</em></button>
       </div>
@@ -8135,9 +8267,12 @@ async function openMessages(initTab) {
           </div>
           <div class="al-chip-row" id="alRepBar">${AL_REPEATS.map(r => `<button class="al-chip${alPick.rep === r.id ? ' on' : ''}" type="button" data-rep="${r.id}">${r.lbl}</button>`).join('')}</div>
           <div class="al-chip-row" id="alLblBar">${AL_LABELS.map(l => `<button class="al-chip${alPick.lbl === l ? ' on' : ''}" type="button" data-lbl="${l}">${l}</button>`).join('')}</div>
-          <button class="al-add-btn num" type="button" id="mpAlAddBtn">+ 添加 ${pad(alPick.h)}:${pad(alPick.m)} 闹钟</button>
+          <div class="ck-submit-row">
+            <button type="button" class="ck-cancel-btn" id="mpAlCancelBtn" style="display:none">取消</button>
+            <button class="al-add-btn num" type="button" id="mpAlAddBtn">+ 添加 ${pad(alPick.h)}:${pad(alPick.m)} 闹钟</button>
+          </div>
           <div class="al-sound">
-            <div class="al-vol-row"><span>闹钟音量</span><input type="range" class="vol-range" id="mpAlVol" min="0" max="100" value="${initAlData.volume ?? 70}" aria-label="闹钟音量"><b class="num" id="mpAlVolVal">${initAlData.volume ?? 70}%</b></div>
+            <div class="al-vol-row"><span>闹钟音量</span><input type="range" class="vol-range" id="mpAlVol" min="0" max="100" value="${initAlData.volume ?? 70}" aria-label="闹钟音量"><b class="num" id="mpAlVolVal">${alVolTxt(initAlData.volume ?? 70)}</b></div>
             <div class="al-tones" id="mpAlTones"></div>
           </div>
         </div>
@@ -8221,16 +8356,17 @@ async function openMessages(initTab) {
     const paintAlarmModal = d => {
       if (ep !== modalEpoch || !$('mpAlarmPane')) return;
       alState = d;
-      if (st && Array.isArray(d.items)) { st.alarms = d.items.slice(0, 4); syncAlarmMsgBadge(); }
+      if (st && Array.isArray(d.items)) { st.alarms = d.items.slice(0, 4); st.alarms_total = d.items.length; syncAlarmMsgBadge(); }
       setDisp($('mpRingBar'), d.ringing ? 'flex' : 'none');
       const missedArr = Array.isArray(d.missed) ? d.missed : [];
       setDisp($('mpMissedBar'), (!d.ringing && missedArr.length) ? 'flex' : 'none');
-      if (missedArr.length) setText($('mpMissedTxt'), `错过了 ${missedArr.length} 条闹钟或提醒`);
+      if (missedArr.length) setText($('mpMissedTxt'), alMissedTxt(missedArr));
+      if (alEditId && !(d.items || []).some(x => x.id === alEditId)) endAlEdit();   // 正在改的那条已经响完或者被删了
       if ($('mpAlarmList')) $('mpAlarmList').innerHTML = renderAlarmListHtml(d);
       if (typeof d.volume === 'number' && $('mpAlVol')) {
         $('mpAlVol').value = String(d.volume);
         syncRangeFill($('mpAlVol'), d.volume);
-        setText($('mpAlVolVal'), `${d.volume}%`);
+        setText($('mpAlVolVal'), alVolTxt(d.volume));
       }
       const tonesMap = (d.tones && Object.keys(d.tones).length) ? d.tones : AL_TONE_DEF;
       if ($('mpAlTones')) {
@@ -8239,6 +8375,19 @@ async function openMessages(initTab) {
         ).join('');
       }
     };
+    const endAlEdit = () => {
+      if (!alEditId) return;
+      alEditId = 0;
+      if (alPickPrev) { alPick = alPickPrev; alPickPrev = null; }
+      syncAlPickerUi();
+    };
+    let alDay = new Date().getDate();
+    const alTick = setInterval(() => {
+      if (ep !== modalEpoch || !$('mpAlarmPane')) { clearInterval(alTick); return; }
+      if (!visible || $('mpAlarmPane').style.display === 'none') return;
+      for (const e of $('mpAlarmList').querySelectorAll('[data-alat]')) setText(e, alInTxt(+e.dataset.alat, e.dataset.alk));
+      if (new Date().getDate() !== alDay) { alDay = new Date().getDate(); loadAlarmsFresh(true); }   // 过了零点，「明天」变「今天」
+    }, 1000);
     paintAlarmModal(initAlData);
 
     const loadAlarmsFresh = async (force = false) => {
@@ -8255,7 +8404,8 @@ async function openMessages(initTab) {
     const syncAlPickerUi = () => {
       setText($('alHVal'), pad(alPick.h));
       setText($('alMVal'), pad(alPick.m));
-      setText($('mpAlAddBtn'), `+ 添加 ${pad(alPick.h)}:${pad(alPick.m)} 闹钟`);
+      setText($('mpAlAddBtn'), alEditId ? `✓ 改成 ${pad(alPick.h)}:${pad(alPick.m)}` : `+ 添加 ${pad(alPick.h)}:${pad(alPick.m)} 闹钟`);
+      setDisp($('mpAlCancelBtn'), alEditId ? 'inline-flex' : 'none');
       if ($('alQMins')) $('alQMins').querySelectorAll('.al-chip').forEach(b => b.classList.toggle('on', +b.dataset.qm === alPick.m));
       if ($('alRepBar')) $('alRepBar').querySelectorAll('.al-chip').forEach(b => b.classList.toggle('on', b.dataset.rep === alPick.rep));
       if ($('alLblBar')) $('alLblBar').querySelectorAll('.al-chip').forEach(b => b.classList.toggle('on', b.dataset.lbl === alPick.lbl));
@@ -8286,16 +8436,36 @@ async function openMessages(initTab) {
         const j = await api('/api/home/alarms', Object.assign({ action: 'create' }, payload));
         if (!j || !j.ok) throw new Error((j && j.error) || '添加失败');
         const it = j.item || {};
-        toast(`已设好闹钟：${it.when || ''}${it.repeat ? '，' + it.repeat : ''}`);
+        if (it.existing) toast(`已经有这个闹钟了：${it.when || ''}`);
+        else toast(`已设好闹钟：${it.when || ''}${it.repeat ? '，' + it.repeat : ''}`);
         invalidateStateEtag();
         await loadAlarmsFresh(true);
         setTimeout(poll, 150);
       } catch (err) { toast(err.message || '闹钟设置失败'); }
     };
+    $('mpAlCancelBtn').onclick = () => { endAlEdit(); if (alState) paintAlarmModal(alState); };
     $('mpAlAddBtn').onclick = async () => {
       const btn = $('mpAlAddBtn');
       if (btn.disabled) return;
       btn.disabled = true;
+      if (alEditId) {   // 改已有的一条：没动过的（自己起的名字、每周几响）照原样留着
+        const upd = { action: 'update', id: alEditId, time: `${pad(alPick.h)}:${pad(alPick.m)}` };
+        if (alPick.rep === 'weekend') { upd.repeat = 'weekly'; upd.weekdays = [6, 7]; }
+        else if (alPick.rep !== 'keep') upd.repeat = alPick.rep;
+        if (alPick.lbl !== 'keep') upd.label = alPick.lbl;
+        try {
+          const j = await api('/api/home/alarms', upd);
+          if (!j || !j.ok) throw new Error((j && j.error) || '没有改成');
+          const it = j.item || {};
+          toast(`改好了：${it.when || ''}${it.repeat ? '，' + it.repeat : ''}`);
+          endAlEdit();
+          invalidateStateEtag();
+          await loadAlarmsFresh(true);
+          setTimeout(poll, 150);
+        } catch (err) { toast(err.message || '没有改成，请再试一次'); }
+        finally { if (btn.isConnected) btn.disabled = false; }
+        return;
+      }
       const body = { kind: 'alarm', time: `${pad(alPick.h)}:${pad(alPick.m)}`, label: alPick.lbl };
       if (alPick.rep === 'weekend') { body.repeat = 'weekly'; body.weekdays = [6, 7]; }
       else if (alPick.rep) body.repeat = alPick.rep;
@@ -8309,6 +8479,24 @@ async function openMessages(initTab) {
         else if (k === 'w640') await createHomeAlarm({ kind: 'alarm', time: '06:40', repeat: 'workdays', label: '上学' });
         else if (k === 'd730') await createHomeAlarm({ kind: 'alarm', time: '07:30', repeat: 'daily', label: '早起' });
         else if (k === 'nap20') await createHomeAlarm({ kind: 'alarm', minutes: 20, label: '午休小憩' });
+        return;
+      }
+      const ed = e.target.closest('[data-aled]');
+      if (ed && alState) {
+        const a = (alState.items || []).find(x => x.id === +ed.dataset.aled);
+        if (!a) return;
+        if (alEditId === a.id) { $('mpAlCancelBtn').click(); return; }
+        const [h, m] = String(a.time || fmtAlRowHm(a)).split(':').map(Number), r = a.rule;
+        if (!alEditId) alPickPrev = alPick;
+        alEditId = a.id;
+        alPick = {
+          h: h || 0, m: m || 0,
+          rep: !r ? '' : (r.type === 'weekly' ? (String(r.days) === '6,7' ? 'weekend' : 'keep') : (r.type === 'monthly' ? 'keep' : r.type)),
+          lbl: !a.label ? '' : (AL_LABELS.includes(a.label) ? a.label : 'keep'),
+        };
+        syncAlPickerUi();
+        paintAlarmModal(alState);
+        toast(`正在改「${a.label || a.type || '闹钟'}」，调好时间后点「改成」`);
         return;
       }
       const del = e.target.closest('.al-del');
@@ -8342,7 +8530,7 @@ async function openMessages(initTab) {
     $('mpAlVol').oninput = e => {
       const v = Math.max(0, Math.min(100, Math.round(+e.target.value || 0)));
       syncRangeFill($('mpAlVol'), v);
-      setText($('mpAlVolVal'), `${v}%`);
+      setText($('mpAlVolVal'), alVolTxt(v));
       if (alState) alState.volume = v;
       etagCache.delete('/api/home/alarms');
       clearTimeout(alVolTimer);
@@ -8642,6 +8830,7 @@ async function openMessages(initTab) {
       const btn = $('mpCkAddBtn');
       const title = (($('ckTitleInp') && $('ckTitleInp').value) || ckPick.title || '').trim();
       if (!title) { toast('请先输入药名或点选下方常用药'); return; }
+      if (new Set(ckPick.times).size < ckPick.times.length) { toast('有两次选了同一个时间，改开再保存'); return; }
       if (btn.disabled) return;
       btn.disabled = true;
       const uniqTimes = Array.from(new Set(ckPick.times));
@@ -8695,7 +8884,7 @@ async function openMessages(initTab) {
         const tms = Array.isArray(it.times) && it.times.length ? it.times.slice(0, 4) : ['08:00', '19:00'];
         ckPick.times = tms;
         ckPick.cnt = tms.length;
-        ckPick.meal = CK_MEALS.includes(it.meal) ? it.meal : (it.meal === '空腹' ? '饭前' : '饭后');
+        ckPick.meal = CK_MEALS.includes(it.meal) || it.meal === '空腹' ? it.meal : '饭后';   // 「空腹」是说话设的，没有按钮，照原样留着
         ckPick.cyc = it.cyc || 'daily';
         ckPick.days = Number(it.days) || 0;
         ckPick.custOpen = (ckPick.cyc === 'every') || (ckPick.cyc === 'course' && ![2, 3, 4, 5].includes(ckPick.days));
@@ -8717,11 +8906,11 @@ async function openMessages(initTab) {
           if (j && j.ok) {
             ckUndoArmed = null;
             paintCheckinModal(j);
-            toast(`✓ 已确认 ${slot} 吃药`);
+            toast((j.due_map || {})[`${cid}|${slot}`] ? `✓ 已打勾：${slot} 这一次` : `✓ 已打勾：${slot} 这一次，到点不再响`);
             etagCache.delete('/api/home/checkins');
             invalidateStateEtag();
           }
-        } catch (err) { toast('确认保存失败'); pBtn.disabled = false; }
+        } catch (err) { toast('没有记上，再点一次'); pBtn.disabled = false; loadCheckinsFresh(true); }
         return;
       }
       const uBtn = e.target.closest('[data-ckundo]');
@@ -8739,7 +8928,7 @@ async function openMessages(initTab) {
         try {
           const j = await api('/api/home/checkins', { action: 'unpunch', id: cid, slot });
           if (j && j.ok) { paintCheckinModal(j); toast(`已撤销 ${slot} 记录`); etagCache.delete('/api/home/checkins'); invalidateStateEtag(); }
-        } catch (err) { toast('撤销失败'); uBtn.disabled = false; }
+        } catch (err) { toast('没有撤销成，再点一次'); uBtn.disabled = false; loadCheckinsFresh(true); }
         return;
       }
       const dBtn = e.target.closest('[data-ckdel]');
@@ -9064,7 +9253,7 @@ function syncWeatherTimer() {
   weatherTimer = setTimeout(() => { weatherTimer = 0; if (visible) refreshWeather(false); }, due);
 }
 $('wUpd').onclick = e => { e.stopPropagation(); etagCache.delete('/api/home/weather'); refreshWeather(true); };
-$('weather').onclick = e => { if (e.target.closest('#wUpd')) return; openWeatherPage(0); };
+$('weather').onclick = e => { if (e.target.closest('#wUpd')) return; if (e.target.closest('#wAlert')) return openWxAlert(); openWeatherPage(0); };
 (() => {
   const hl = document.querySelector('#clockCard .h-left');
   if (hl) {
@@ -9511,6 +9700,9 @@ function openCdEditModal(item = null, prefillIso = '') {
     }
   }
 
+  // 模板里的农历生日：从今天的农历日期开始选（原来把公历的月日当成了农历）
+  const fromToday = !!(item && item._preset && cal === 'lunar');
+  if (fromToday) cal = 'solar';
   const whoChips = getCdWhoChips();
   let conv = null, convKey = '', convSeq = 0, saving = false, holdDelayT = 0, holdRepT = 0;
   function stopHold() { clearTimeout(holdDelayT); clearInterval(holdRepT); holdDelayT = 0; holdRepT = 0; }
@@ -9935,7 +10127,7 @@ function openCdEditModal(item = null, prefillIso = '') {
       if (j && j.ok) {
         cdSelId = j.item ? j.item.id : cdSelId;
         closeModal();
-        toast(isRealEdit ? '倒数日已更新' : `已添加「${tVal}」`);
+        toast(isRealEdit ? '倒数日已更新' : (j.item && j.item.existing ? `已经有「${tVal}」了，日期也一样` : `已添加「${tVal}」`));
         invalidateStateEtag();
         calCache.clear(); calPanels().forEach(p => { p.dataset.k = ''; p.dataset.ok = ''; }); calFillAll();
         await loadCountdowns(true);
@@ -9949,7 +10141,7 @@ function openCdEditModal(item = null, prefillIso = '') {
     }
   };
 
-  refreshEditorUi();
+  if (fromToday) switchCalendar('lunar'); else refreshEditorUi();
 }
 
 /* ===== Muse 云电脑大屏对话（实用精简版） ===== */
@@ -10911,7 +11103,7 @@ if ($('museCallBtn')) {
     if (!pluginOn('muse')) { toast('Muse 云电脑插件已关闭'); return; }
     const vc = museCallState();
     if (!vc.active) {
-      if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
+      if (museData && museData.mic_on === false) { toast('麦克风已关，拨回机身上的麦克风开关再说'); return; }
       if (museData && !museData.connected) { toast(museLink(museData).tip); return; }
     }
     const btn = $('museCallBtn');
@@ -11160,7 +11352,7 @@ $('museList').onclick = async e => {
     if (e.button != null && e.button > 0) return;
     if (!mpMuseOpen() || !pluginOn('muse') || musePttActive || museSendBusy || museDictating) return;
     if (isMuseCallActive()) { toast('正在 Muse 语音通话中，直接说话即可'); return; }
-    if (museData && museData.mic_on === false) { toast('麦克风已关，请拨开机身侧面开关'); return; }
+    if (museData && museData.mic_on === false) { toast('麦克风已关，拨回机身上的麦克风开关再说'); return; }
     if (museData && !museData.connected) { toast(museLink(museData).tip); return; }
     hideMuseKeyboard();
     e.preventDefault();

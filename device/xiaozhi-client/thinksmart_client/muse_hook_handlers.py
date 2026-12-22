@@ -560,9 +560,25 @@ def _alarm_matches(it: dict, kw: str, time_vars: set[str]) -> bool:
     return _alarm_time_matches(it, kw_vars)
 
 
+def _due_text(m: dict) -> str:
+    """「明天 07:10」「工作日 07:10」「每月15号 09:00」: when a message-board reminder comes up."""
+    try:
+        d = datetime.fromtimestamp(float(m['due']), _local_now_dt().tzinfo)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return ''
+    rp, days = m.get('repeat'), [x for x in (m.get('days') or []) if isinstance(x, int)]
+    if rp and not m.get('fired'):
+        day = {'daily': '每天', 'workdays': '工作日', 'monthly': f'每月{days[0]}号' if days else '每月',
+               'weekly': '每周' + ''.join('一二三四五六日'[x - 1] for x in days if 1 <= x <= 7)}.get(str(rp), '')
+    else:
+        n = (d.date() - _local_now_dt().date()).days
+        day = {-1: '昨天', 0: '今天', 1: '明天', 2: '后天'}.get(n) or f'{d.month}月{d.day}日'
+    return f'{day} {d:%H:%M}'.strip()
+
+
 def _msg_brief(m: dict) -> dict[str, object]:
     out: dict[str, object] = {}
-    for k in ('id', 'text', 'who', 'source', 'kind', 'at', 'due', 'repeat', 'transcript'):
+    for k in ('id', 'text', 'who', 'source', 'kind', 'at', 'due', 'repeat', 'days', 'transcript'):
         v = m.get(k)
         if v not in (None, ''):
             out[k] = v
@@ -570,6 +586,8 @@ def _msg_brief(m: dict) -> dict[str, object]:
         out['read'] = m.get('read_at') is not None
     if m.get('fired') is True:
         out['fired'] = True
+    if m.get('due'):
+        out['when'] = _due_text(m)
     return out
 
 
@@ -623,7 +641,16 @@ def _resolve_kid(kids: list[dict], raw_kid: object) -> tuple[int | None, dict | 
     return None, None, f'没有找到「{raw_kid}」，目前有：{names}'
 
 
+def _school_off(day) -> bool:
+    """[Claude r108] 工作日放假（国务院放假安排，仅中国时区）。课表只写了周几，不查这个，元旦当天也会报课。"""
+    from .alarms import _is_china_tz
+    from .workdays import is_workday
+    return day.isoweekday() <= 5 and _is_china_tz(None) and not is_workday(day)
+
+
 def _sched_filled_cells(kid: dict) -> int:
+    if kid.get('sample') == 'all':   # 出厂示例，换掉它不用再问一遍
+        return 0
     grid = kid.get('grid') if isinstance(kid.get('grid'), dict) else {}
     return sum(1 for col in grid.values() if isinstance(col, list) for cell in col if str(cell or '').strip())
 
@@ -645,6 +672,8 @@ def _compact_kid_schedule(kid: dict) -> dict[str, object]:
         'am_periods': int(kid.get('am_periods') or 4),
         'has_sat': bool(kid.get('has_sat')),
         'grid': grid_out,
+        # 2026-12-23 Claude r108：'all' = 还是出厂示例（没填过），'most' = 多数格子还是示例
+        **({'sample': str(kid['sample'])} if kid.get('sample') else {}),
     }
 
 
@@ -1045,9 +1074,9 @@ async def run_device_scene(
                     st_s, s_json = await do_http(_home_base(), '/api/home/schedules', timeout_s=2.0)
                     if st_s == 200 and isinstance(s_json, dict):
                         wd = str(_local_now_dt().isoweekday())
-                        if wd != '7':
+                        if wd != '7' and not _school_off(_local_now_dt().date()):
                             for kd in (s_json.get('kids') or [])[:2]:
-                                if isinstance(kd, dict):
+                                if isinstance(kd, dict) and kd.get('sample') != 'all':
                                     per_cap = int(kd.get('periods') or 9)
                                     sat_ok = True if 'has_sat' not in kd else bool(kd.get('has_sat'))
                                     if wd == '6' and not sat_ok:
@@ -2124,7 +2153,7 @@ def register_hook_routes(
                 return web.json_response({'ok': False, 'error': f'读取家庭留言失败 (HTTP {st_c})'}, status=502)
             items = [_msg_brief(m) for m in (h_json.get('messages') or []) if isinstance(m, dict)]
             summary = '；'.join(
-                f"#{it.get('id', '')} {it.get('who') or it.get('source', '')}：{it.get('text', '')}".strip('： ')
+                f"#{it.get('id', '')} {(it['when'] + ('已提醒' if it.get('fired') else ' 提醒')) if it.get('when') else ''}{it.get('who') or ('' if it.get('when') else it.get('source', ''))}：{it.get('transcript') or it.get('text', '')}".strip('： ')
                 for it in items
             ) or '留言板目前没有留言'
             fam_l = [str(f) for f in (h_json.get('family') or []) if isinstance(f, str) and f.strip()]
@@ -2216,7 +2245,8 @@ def register_hook_routes(
                 if c_st < 200 or c_st >= 300 or not isinstance(c_json, dict) or not c_json.get('ok'):
                     return web.json_response({'ok': False, 'error': f'取消留言提醒失败 (HTTP {c_st})'}, status=502)
                 c_brief = _msg_brief(hits[0]) if hits else {'id': target_id}
-                return web.json_response({'ok': True, 'action': 'cancel', 'cancelled': c_brief, 'message': f"已取消留言提醒「{c_brief.get('text', target_id)}」"})
+                c_when = f"（{c_brief['when']}）" if c_brief.get('when') else ''
+                return web.json_response({'ok': True, 'action': 'cancel', 'cancelled': c_brief, 'message': f"已取消留言提醒「{c_brief.get('text', target_id)}」{c_when}"})
 
             brief_msgs = [_msg_brief(m) for m in msgs]
             if msg_id:
@@ -2477,8 +2507,12 @@ def register_hook_routes(
                     'aqi': aw.get('aqi'),
                     'daily': (wj.get('daily') or [])[:3],
                 }
+                al = wj.get('alert') if isinstance(wj.get('alert'), dict) else None
+                if al and al.get('short'):
+                    w_entry['alert'] = {k: al.get(k) for k in ('short', 'color', 'n')}
                 brief['weather'] = w_entry
-                summary_lines.append(f"天气：{w_entry['city']} {w_entry['text']} {w_entry['temp']}°C" + (f" AQI {w_entry['aqi']}" if w_entry.get('aqi') is not None else ''))
+                summary_lines.append(f"天气：{w_entry['city']} {w_entry['text']} {w_entry['temp']}°C" + (f" AQI {w_entry['aqi']}" if w_entry.get('aqi') is not None else '')
+                                     + (f"，{al['short']}生效中" if w_entry.get('alert') else ''))
 
         if 'alarms' in want:
             st_j = fetched.get('state') if isinstance(fetched.get('state'), dict) else {}
@@ -2511,14 +2545,19 @@ def register_hook_routes(
                 today_wd = str(now_dt.isoweekday())
                 tmr_wd = str((now_dt + timedelta(days=1)).isoweekday())
                 kids_out = []
+                off_td, off_tm = _school_off(now_dt.date()), _school_off((now_dt + timedelta(days=1)).date())
+                sample_n = 0
                 for kd in (fetched['schedules'].get('kids') or [])[:4]:
                     if not isinstance(kd, dict):
+                        continue
+                    if kd.get('sample') == 'all':   # 没填过的是出厂示例，不进简报
+                        sample_n += 1
                         continue
                     grid = kd.get('grid') if isinstance(kd.get('grid'), dict) else {}
                     per_cap = int(kd.get('periods') or 9)
                     sat_ok = True if 'has_sat' not in kd else bool(kd.get('has_sat'))
-                    td_raw = grid.get(today_wd) if (today_wd != '6' or sat_ok) else []
-                    tm_raw = grid.get(tmr_wd) if (tmr_wd != '6' or sat_ok) else []
+                    td_raw = grid.get(today_wd) if (today_wd != '6' or sat_ok) and not off_td else []
+                    tm_raw = grid.get(tmr_wd) if (tmr_wd != '6' or sat_ok) and not off_tm else []
                     td_list = [str(s).strip() for s in (td_raw or [])[:per_cap] if str(s).strip()]
                     tm_list = [str(s).strip() for s in (tm_raw or [])[:per_cap] if str(s).strip()]
                     kids_out.append({
@@ -2529,8 +2568,12 @@ def register_hook_routes(
                         'tomorrow_subjects': tm_list,
                     })
                 brief['schedules'] = {'kids': kids_out}
+                if off_td or off_tm:
+                    brief['schedules']['holiday'] = [x for x, on in (('today', off_td), ('tomorrow', off_tm)) if on]
+                if sample_n:
+                    brief['schedules']['not_filled'] = sample_n
                 if kids_out:
-                    summary_lines.append('课表：' + '；'.join(f"{k['name']}今日{'/'.join(k['today_subjects']) or '无课'}" for k in kids_out))
+                    summary_lines.append('课表：' + ('今天放假' if off_td else '；'.join(f"{k['name']}今日{'/'.join(k['today_subjects']) or '无课'}" for k in kids_out)))
 
         if 'checkins' in want:
             if not _plg_on('checkins'):
@@ -2636,7 +2679,7 @@ def register_hook_routes(
                 for dk in sorted(g):
                     row = [s or '空' for s in g[dk]]
                     days_s.append(f"{_WEEKDAY_CN.get(dk, dk)}：{'/'.join(row)}")
-                parts.append(f"{ck['name']}（{'；'.join(days_s)}）")
+                parts.append(f"{ck['name']}（{'；'.join(days_s)}）" + {'all': '【没填过，这是出厂示例，不是真的课】', 'most': '【多数格子还是出厂示例】'}.get(ck.get('sample') or '', ''))
             return web.json_response({'ok': True, 'action': 'list', 'kids': compact, 'summary': '\n'.join(parts)})
 
         _, kd, kerr = _resolve_kid(kids, body.get('kid'))
@@ -2688,6 +2731,9 @@ def register_hook_routes(
             if extra_upd:
                 await _local_http(_home_base(), '/api/home/schedules', method='POST', payload={'action': 'update_kid', 'kid': kid_id, **extra_upd}, timeout_s=4.0)
             desc = f'已把{kid_name}{_WEEKDAY_CN[d_key]}第{per}节' + (f'改为「{subj}」' if subj else '清空')
+            now_kid = next((k for k in (p_json.get('kids') or []) if isinstance(k, dict) and k.get('id') == kid_id), {})
+            if now_kid.get('sample'):
+                desc += f'。提醒：{kid_name}的课表其余格子还是出厂示例，建议把整张课表发来一次导入'
             return web.json_response({'ok': True, 'action': 'set_cell', 'kid': kid_id, 'kid_name': kid_name, 'day': d_key, 'period': per, 'subject': subj, 'message': desc})
 
         if act == 'swap':
@@ -3360,7 +3406,6 @@ def register_hook_routes(
         if act == 'tide' and not _plg_on('tide'):
             return web.json_response({'ok': False, 'disabled': True, 'error': '潮汐插件未开启'}, status=409)
 
-        from datetime import date, timedelta
         from urllib.parse import quote
 
         out: dict[str, object] = {'ok': True, 'action': act}
@@ -3395,18 +3440,23 @@ def register_hook_routes(
             tasks.append(_local_http(_home_base(), '/api/home/weather/detail' + q, timeout_s=8.0))
             keys.append('weather')
         if want_tide and not tide_station_err:
-            today = _local_now_dt().date()
             for di in range(tide_days):
                 t_qs = []
                 if tide_sid:
                     t_qs.append('station=' + quote(tide_sid))
                 if di > 0:
-                    t_qs.append('date=' + (today + timedelta(days=di)).isoformat())
+                    t_qs.append(f'day={di}')   # 从站点当地的今天数：大屏切到别的时区时，自己算的日期会重一天或漏一天
                 t_url = '/api/home/tide/data' + (('?' + '&'.join(t_qs)) if t_qs else '')
                 tasks.append(_local_http(_home_base(), t_url, timeout_s=8.0))
                 keys.append(f'tide:{di}')
         elif tide_station_err:
             out['tide_error'] = tide_station_err
+
+        def _live_alerts(rj: dict) -> list[dict[str, object]]:
+            """正在生效的气象预警，最严重的在前（主页服务排好的）；解除的不带。"""
+            return [{'short': str(a.get('short') or a.get('title') or '')[:30], 'color': a.get('color') or '', 'title': str(a.get('title') or '')[:60],
+                     'text': str(a.get('text') or '')[:300]}
+                    for a in (rj.get('alerts') or []) if isinstance(a, dict) and not a.get('lifted') and '解除' not in str(a.get('title') or '')][:4]
 
         def _fmt_tide_day(rj: dict) -> dict[str, object]:
             return {
@@ -3442,6 +3492,8 @@ def register_hook_routes(
                         'air': rj.get('air') or {},
                         'hourly': (rj.get('hourly') or [])[:12],
                         'daily': (rj.get('daily') or [])[:7],
+                        'alerts': _live_alerts(rj),
+                        'updated': rj.get('updated'),
                         'cities': rj.get('cities') or [],
                     }
                 else:

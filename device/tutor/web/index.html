@@ -15030,19 +15030,30 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
       return s.replace(/-/g, '−');
     }
     const valExpr = v => fmt(v).replace('×10^', 'E');
+    // 2026-12-23 Claude r108：接着上一个结果算，屏上写 12 位，算的时候用全部位数（以前 1÷3= 再 ×3= 得 0.999999999999）
+    function remember(st, full) {
+      const v = clean(full);
+      if (Number.isInteger(v)) return v;
+      if (!st.seen || Object.keys(st.seen).length > 60) st.seen = {};
+      st.seen[valExpr(Math.abs(full))] = Math.abs(full);
+      return full;
+    }
     // 千位分隔：小数部分、指数（^ 或 E 后面）不加
     const commas = str => String(str == null ? '' : str).replace(/(^|[^\d.E^])(\d{4,})(?=\D|$)/g, (_, pre, d) => pre + d.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
     // 显示用：运算符后面的负数加括号（5−−3 显示成 5−(−3)），算式本身不变，接着按数字还能续上
     const show = s => commas(String(s == null ? '' : s).replace(/([+−×÷^])−((?:\d+\.?\d*(?:E−?\d+)?|\.\d+|π|e|Ans))(?![\d.E²³!%^(])/g, '$1(−$2)'));
-    function rat(x, maxDen, tol) {
+    function rat(x, maxDen) {
       if (!Number.isFinite(x)) return null;
       const sign = x < 0 ? -1 : 1;
+      // 数越大，小数位剩得越少，分母也只能认小的：不然随便一个数都能凑出个分数（1628894.62678 配成 109135940/67）
+      const tol = Math.max(1e-9, 5e-12 * Math.abs(x));
+      maxDen = Math.min(maxDen, Math.sqrt(6e-3 / tol));
       let v = Math.abs(x), h1 = 1, h2 = 0, k1 = 0, k2 = 1, b = v;
       for (let i = 0; i < 28; i++) {
         const a = Math.floor(b + 1e-13), h = a * h1 + h2, k = a * k1 + k2;
         if (k > maxDen) break;
         h2 = h1; h1 = h; k2 = k1; k1 = k;
-        if (Math.abs(v - h1 / k1) <= tol * Math.max(1, v)) return { p: sign * h1, q: k1 };
+        if (Math.abs(v - h1 / k1) <= tol) return { p: sign * h1, q: k1 };
         const rem = b - a;
         if (rem < 1e-11) break;
         b = 1 / rem;
@@ -15053,19 +15064,19 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
     function exactSym(val) {
       if (!Number.isFinite(val) || val === 0 || Number.isInteger(clean(val))) return '';
       let out = '';
-      const r0 = rat(val, 2400, 1e-9);
+      const r0 = rat(val, 2400);
       if (r0 && r0.q > 1) {
         const ap = Math.abs(r0.p);
         out = `${r0.p}/${r0.q}`;
         if (ap > r0.q && r0.q <= 64) out += ` (${Math.trunc(r0.p / r0.q)}又${ap % r0.q}/${r0.q})`;
       } else {
-        const rp = rat(val / Math.PI, 24, 1e-9);
+        const rp = rat(val / Math.PI, 24);
         if (rp && rp.p !== 0) {
           const s = rp.p < 0 ? '-' : '', ap = Math.abs(rp.p), num = ap === 1 ? 'π' : `${ap}π`;
           out = rp.q === 1 ? `${s}${num}` : `${s}${num}/${rp.q}`;
         } else {
           for (const rad of [2, 3, 5, 6, 7, 10]) {
-            const rr = rat(val / Math.sqrt(rad), 24, 1e-9);
+            const rr = rat(val / Math.sqrt(rad), 24);
             if (rr && rr.p !== 0) {
               const s = rr.p < 0 ? '-' : '', ap = Math.abs(rr.p), num = ap === 1 ? `√${rad}` : `${ap}√${rad}`;
               out = rr.q === 1 ? `${s}${num}` : `${s}${num}/${rr.q}`;
@@ -15083,7 +15094,8 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
       return d === 0;
     }
     const closeParens = s => { const n = opens(s); return n > 0 ? s + ')'.repeat(n) : s; };
-    function evalExpr(raw, degMode, ansVal) {
+    const evalExpr = (raw, degMode, ansVal, seen) => clean(evalRaw(raw, degMode, ansVal, seen));
+    function evalRaw(raw, degMode, ansVal, seen) {
       let s = closeParens(String(raw || '').trim());
       if (!s) return 0;
       const toks = [];
@@ -15104,7 +15116,8 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
           }
           const ns = s.slice(i, j).replace(/,/g, '').replace('−', '-');
           if ((ns.match(/\./g) || []).length > 1) throw new Error('小数点多了');
-          const nv = Number(ns);
+          const was = seen && Object.prototype.hasOwnProperty.call(seen, s.slice(i, j)) ? seen[s.slice(i, j)] : null;
+          const nv = was === null ? Number(ns) : was;
           if (!Number.isFinite(nv)) throw new Error('数太大了');
           toks.push({ t: 'num', v: nv }); i = j; continue;
         }
@@ -15167,7 +15180,11 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
             const r = x * Math.PI / 180;
             return fn === 'sin' ? Math.sin(r) : fn === 'cos' ? Math.cos(r) : Math.tan(r);
           }
-          return fn === 'sin' ? Math.sin(x) : fn === 'cos' ? Math.cos(x) : Math.tan(x);
+          // 弧度：π 只有 16 位，差一点点的按 0 算；tan 在 π/2 没有意义（以前显示 1.6×10^16）
+          const sn = Math.sin(x), cs = Math.cos(x), eps = 4e-16 * Math.max(1, Math.abs(x));
+          if (fn === 'cos') return Math.abs(cs) < eps ? 0 : cs;
+          if (fn === 'tan' && Math.abs(cs) < eps) throw new Error('tan(π÷2) 没有意义');
+          return Math.abs(sn) < eps ? 0 : fn === 'sin' ? sn : Math.tan(x);
         }
         if (fn === 'asin' || fn === 'acos') {
           if (x < -1 - 1e-12 || x > 1 + 1e-12) throw new Error('要在 −1 到 1 之间');
@@ -15205,7 +15222,7 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
         const b = pPost();
         if (peek() && peek().t === 'op' && peek().v === '^') {
           next();
-          const v = Math.pow(b, pUnary());
+          const ex = pUnary(), v = Math.pow(b, b < 0 ? clean(ex) : ex);
           if (Number.isNaN(v)) throw new Error('这个乘方没有实数结果');
           return v;
         }
@@ -15252,7 +15269,7 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
       const out = pExpr();
       if (pos < norm.length) throw new Error('算式有误');
       if (!Number.isFinite(out)) throw new Error('结果太大了');
-      return clean(out);
+      return out;
     }
     // 算式最后一个运算对象：一个数、π / e / Ans，或带函数名的一对括号，连同后面的 ² ³ ! %
     function lastOperand(s) {
@@ -15353,9 +15370,9 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
         if (!run) return '';
         run = closeParens(run);
         try {
-          const v = evalExpr(run, st.deg, st.ans);
+          const full = evalRaw(run, st.deg, st.ans, st.seen), v = clean(full);
           if (!again) st.repeatTail = repeatTail(run);
-          st.lastExpr = run; st.numVal = v; st.ans = v; st.res = fmt(v); st.sd = false; st.justEval = true;
+          st.lastExpr = run; st.numVal = v; st.ans = remember(st, full); st.res = fmt(v); st.sd = false; st.justEval = true;
           st.tape.unshift({ e: run + (!st.deg && /(sin|cos|tan)/.test(run) ? '（弧度）' : ''), r: st.res, sym: exactSym(v), v });
           const max = o.tapeMax || 30;
           if (st.tape.length > max) st.tape.length = max;
@@ -15433,7 +15450,7 @@ html[data-spectrum] body :is(.sheet,.modal,.dialog,.popup,.ph-done-box,.board-st
       const t = trimTail(st.expr);
       if (!t || t === '−') { st.numVal = 0; st.res = '0'; return ''; }
       try {
-        const v = evalExpr(t, st.deg, st.ans);
+        const v = evalExpr(t, st.deg, st.ans, st.seen);
         st.numVal = v; st.res = fmt(v);
         return /^−?(?:\d+\.?\d*|\.\d+)(?:E−?\d+)?$/.test(t) ? '' : '= ' + commas(st.res);
       } catch (e) {

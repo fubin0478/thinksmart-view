@@ -1229,7 +1229,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
   // 主页的「小麦」磁贴：叫醒它，在当前画面上弹出胶囊
   function wakeXiaomai() {
     const u = window.__tsUi, say = t => { if (typeof window.toast === 'function') window.toast(t, 'error'); };
-    if (u && u.status && u.status.mic === false) { say('麦克风已关，拨开机身侧面的开关再说'); return; }
+    if (u && u.status && u.status.mic === false) { say('麦克风已关，拨回机身上的麦克风开关再说'); return; }
     fetch('/api/wake', { method: 'POST' }).then(r => { if (!r.ok) throw new Error('wake'); }).catch(() => say('小智没有响应，过几秒再试'));
   }
   const sheetOpen = () => !!(getSettings()?.classList.contains('on') || getWifi()?.classList.contains('on') || $('sheet')?.classList.contains('on'));
@@ -2623,12 +2623,16 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     }
     if (k === 'timer') {
       const f = home.study && home.study.focus, t = home.timer, focus = !!(f && f.phase), on = focus ? f : t && t.phase ? t : null;
+      // 圆环之外还在走的倒计时（交给闹钟的那些）也列出来
+      const more = (dev.alarms || []).filter(x => x && x.kind === 'timer' && Number(x.at) > Date.now() / 1000).sort((x, y) => x.at - y.at).slice(0, 3);
+      if (!on && more.length) return buildRichHtml({ ...spec, kind: 'schedule' }, { ...ctx, device: { ...dev, alarms: more } }, q, a);
       if (!on) return `<div class="rc tmr">${head(RC_ICONS.timer, 'fo', '计时和专注', '现在没有在计时', rBtn('open-timer', '打开'))}</div>`;
       const run = focus || on.phase === 'running', up = !focus && on.mode === 'stopwatch', now = Date.now() / 1000, sec = Math.max(0, Number(up ? on.elapsed : on.remaining) || 0);
       const big = on.phase === 'done' ? '' : up ? `<span class="big"${run ? ` data-rc-up="${Math.round(now - sec)}"` : ''}>${secTxt(sec)}</span>` : `<span class="big"${run ? ` data-rc-left="${Math.round(now + sec)}"` : ''}>${secTxt(sec)}</span>`;
       const label = focus ? (on.phase === 'break' ? '休息一下' : '专注中') : on.label || (up ? '正向计时' : '倒计时');
       const sub = on.phase === 'done' ? '时间到' : on.phase === 'paused' ? '已暂停' : focus ? (on.phase === 'break' ? '休息完继续' : '到点提醒休息') : up ? '正在计时' : `${atTxt(now + sec)} 响`;
-      return `<div class="rc tmr"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div></div>`;
+      return `<div class="rc tmr"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div>`
+        + (more.length ? `<div class="lst">${more.map(x => `<div><b><span data-rc-left="${x.at}">${leftTxt(x.at)}</span></b><span>${escHtml(x.label || '倒计时')}</span><em>${atTxt(x.at)} 响</em></div>`).join('')}</div>` : '') + '</div>';
     }
     if (k === 'countdown') {
       const list = ((ctx && ctx.countdowns) || []).slice(0, 4);
@@ -2641,9 +2645,18 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     }
     if (k === 'message') {
       const rec = (home.messages && home.messages.recent) || [], rem = !!(spec.tool && (spec.tool.name === 'self.home.reminder' || spec.tool.name === 'self_home_reminder'));
-      const r = rem ? (rec.find(x => x && x.due && !x.fired) || rec.find(x => x && x.due) || rec[0]) : rec[0];
-      const title = r ? (r.kind === 'voice' && r.transcript ? r.transcript : r.text) : rem ? '提醒' : '留言板';
       const rawRes = String((spec.tool && spec.tool.result) || '').trim();
+      if (rem) {   // 提醒：刚说的那一条在前，其余按时间排；取消的那一条已经不在了，只说结果
+        const pend = rec.filter(x => x && x.due && !x.fired).sort((x, y) => x.due - y.due);
+        const gone = /^已取消/.test(rawRes), f = gone ? null : pend.find(x => x.text && rawRes.includes(x.text)) || pend[0];
+        const rep = x => x.repeat === 'daily' ? '每天' : x.repeat === 'workdays' ? '工作日' : x.repeat === 'weekly' ? '每周' + (x.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : x.repeat === 'monthly' ? `每月${(x.days || [])[0]}号` : '';
+        const more = pend.filter(x => x !== f).slice(0, 3);
+        return `<div class="rc sch">${f ? `<div class="rh"><span class="ri ms">${RC_ICONS.msg}</span><span class="big">${atTxt(f.due)}</span><div class="rt"><b>${escHtml(f.text)}</b><span>${escHtml([rep(f) || dayTxt(f.due), f.who ? '提醒' + f.who : '提醒'].join(' · '))}</span></div><div class="ra">${rBtn('open-messages', '全部')}</div></div>`
+          : head(RC_ICONS.msg, 'ms', gone ? '已取消' : '没有待提醒的事', gone ? rawRes.replace(/^已取消提醒[：:]?/, '').slice(0, 60) : '', rBtn('open-messages', '留言板'))}`
+          + (more.length ? `<div class="lst">${more.map(x => `<div><b>${atTxt(x.due)}</b><span>${escHtml(x.text)}</span><em>${escHtml(rep(x) || dayTxt(x.due))}</em></div>`).join('')}</div>` : '') + '</div>';
+      }
+      const r = rec.find(x => x && !(x.due && !x.fired)) || rec[0];
+      const title = r ? (r.kind === 'voice' && r.transcript ? r.transcript : r.text) : '留言板';
       const cleanRes = (rawRes.startsWith('{') || rawRes.startsWith('[')) ? '' : rawRes.slice(0, 60);
       const sub = r ? [r.who || r.from || '', r.due ? dayTxt(r.due) + ' ' + atTxt(r.due) + ' 提醒' : r.at ? atTxt(r.at) : ''].filter(Boolean).join(' · ') : cleanRes;
       return `<div class="rc msgc">${head(RC_ICONS.msg, 'ms', title, sub, rBtn('open-messages', '留言板'))}</div>`;

@@ -355,7 +355,7 @@ print('HUB_R13_PROBE_OK')
         home_src = PATHS['home_py'].read_text(encoding='utf-8')
         self.assertIn('_CN_VOICE_CITIES', home_src)
         self.assertIn("'三亚'", home_src)
-        self.assertIn('raw_city not in _CN_VOICE_CITIES', home_src)
+        self.assertRegex(home_src, r'elif raw_city in _CN_VOICE_CITIES:\n +pass\n')
 
         # 3. Client web.py rich_context & bridge.py parallel study summary
         web_src = PATHS['client_web_py'].read_text(encoding='utf-8')

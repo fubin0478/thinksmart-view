@@ -208,7 +208,7 @@ FAMILY = ('爸爸', '妈妈', '萌萌', '朵朵')
 QUICK_DEFAULT = ('👌 收到啦', '📚 正在学习', '🍚 马上来', '📞 有空打给我', '🍽️ 吃过饭了', '✍️ 作业写完了', '😴 准备睡觉了')
 MAX_QUICK, MAX_QUICK_CHARS = 8, 14
 MAX_TRANSCRIPT = 400
-REMIND_AHEAD_MAX = 8 * 86400
+REMIND_AHEAD_MAX = 366 * 86400   # 2026-12-23: was 8 days; 「下个月 3 号提醒我」 was refused
 CALL_FLAG = Path('/run/user/1000/intercom-call-active')
 MIRROR_FLAG = Path('/run/user/1000/uxplay-mirroring-active')
 AUDIO_MIRROR_FLAG = Path('/run/user/1000/uxplay-audio-active')
@@ -352,6 +352,35 @@ def _state_file_lock(path: Path):
             finally:
                 os.close(fd)
     return _cm()
+
+
+def _set_aside_bad(path):
+    """读不懂的数据文件改名成 .bad 留着：不然下一次保存就把家里的留言、提醒、课程表换成空的了。"""
+    path = Path(path)
+    with contextlib.suppress(OSError):
+        if path.is_file() and not path.is_symlink():
+            os.replace(path, path.with_name(path.name + '.bad'))
+            LOG.error('%s is unreadable, starting empty (kept as %s.bad)', path.name, path.name)
+
+
+def _stored_json(path, max_bytes, kind):
+    """One of our own data files, its JSON being a `kind` (dict or list); None when there is none (yet),
+    or when it is damaged: then it is kept as .bad. A read error is tried again first."""
+    for attempt in range(3):
+        try:
+            raw = json.loads(_read_regular_bytes(path, max_bytes, private=True).decode('utf-8'))
+            if isinstance(raw, kind):
+                return raw
+            break
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt < 2:
+                time.sleep(0.05)
+        except (ValueError, RecursionError):
+            break
+    _set_aside_bad(path)
+    return None
 
 
 def _write_private_json(path, obj):
@@ -605,6 +634,11 @@ def _wav_pieces(wav16k: bytes, max_sec=20.0):
     return pieces
 
 
+def _series(m):
+    """What makes two reminders the same one: words, who for, and how it repeats."""
+    return (m.get('text'), m.get('who') or '', m.get('repeat') or '', tuple(m.get('days') or ()))
+
+
 def _trim_items(items):
     """The latest MAX_MSGS messages, plus the reminders still to come (up to MAX_PENDING), in their order."""
     pend = [m for m in items if m.get('due') and not m.get('fired')]
@@ -638,8 +672,19 @@ def parse_days(v):
     return sorted(out)
 
 
+def _month_day(v):
+    """[15] from 15 / [15] / '15' / '15号' / '每月15号': the day of a monthly reminder ([] if there is none)."""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if len(v) == 1 else None
+    if isinstance(v, str):
+        m = re.fullmatch(r'(?:每个?月)?\s*(\d{1,2}|[一二三四五六七八九十廿卅初]{1,3})\s*[号日]?', v.strip())
+        v = _parse_cn_num(m.group(1)) if m else None
+    return [v] if type(v) is int and 1 <= v <= 31 else []
+
+
 def parse_repeat(repeat, days=None):
-    """('daily' | 'workdays' | 'weekly', [weekdays]) or (None, None) for a one-off reminder."""
+    """('daily' | 'workdays' | 'weekly', [weekdays] | 'monthly', [day of the month]) or (None, None) for a
+    one-off reminder."""
     r = str(repeat or '').strip().lower().replace('至', '到')
     norm = r[2:].strip() if r.startswith('每个') else (r[1:].strip() if r.startswith('每') else r)
     if r in ('daily', 'everyday', 'every_day', '每天', '天天', '每日'):
@@ -648,6 +693,8 @@ def parse_repeat(repeat, days=None):
         return 'workdays', None
     if r in ('weekly', 'every_week', '每周', '每星期', '每礼拜'):
         return 'weekly', parse_days(days)
+    if r in ('monthly', 'every_month', '每月', '每个月'):
+        return 'monthly', _month_day(days)
     return None, None
 
 
@@ -672,6 +719,8 @@ def _is_workday(d):
 
 def _repeat_hits(d, repeat, days):
     wd = d.isoweekday()
+    if repeat == 'monthly':   # a month without that day (the 31st, 29 February): its last day
+        return bool(days) and d.day == min(days[0], _pycal.monthrange(d.year, d.month)[1])
     return repeat == 'daily' or (repeat == 'workdays' and _is_workday(d)) or (repeat == 'weekly' and wd in (days or ()))
 
 
@@ -731,15 +780,18 @@ def reminder_due_after_switch(m, now, tz):
 
 def due_from_clock(day, clock, repeating, now=None):
     """The phone's 「今天/明天/后天 + 几点」 on the device's clock (the phone may be in another time zone):
-    epoch seconds, or None. A repeating one whose time has passed today starts tomorrow (as the page did)."""
+    epoch seconds, or None. A repeating one whose time has passed today starts tomorrow (as the page did);
+    a monthly one starts on the picked date, or a month later if that has passed."""
     m = re.fullmatch(r'([01]?\d|2[0-3]):([0-5]\d)', clock) if isinstance(clock, str) else None
-    if not m or type(day) is not int or not 0 <= day <= 7:
+    if not m or type(day) is not int or not 0 <= day <= 366:
         return None
     now = time.time() if now is None else now
     tz = _local_tz()
-    base = dt.datetime.fromtimestamp(now, tz).date() + dt.timedelta(days=0 if repeating else day)
+    base = dt.datetime.fromtimestamp(now, tz).date() + dt.timedelta(days=0 if repeating and repeating != 'monthly' else day)
     t = _make_local_dt(base, int(m.group(1)), int(m.group(2)), tz).timestamp()
     if repeating and t < now + 60:
+        if repeating == 'monthly':
+            return remind_next(t, 'monthly', [base.day])
         t = _make_local_dt(base + dt.timedelta(days=1), int(m.group(1)), int(m.group(2)), tz).timestamp()
     return t
 
@@ -752,6 +804,8 @@ def repeat_label(m):
         return '工作日'
     if r == 'weekly':
         return '每周' + ''.join(WEEKDAY_CN[d - 1] for d in (m.get('days') or []) if type(d) is int and 1 <= d <= 7)
+    if r == 'monthly' and m.get('days'):
+        return f"每月{m['days'][0]}号"
     return ''
 
 
@@ -790,8 +844,8 @@ def remind_due(at=None, day=None, time_s=None, in_minutes=None, now=None, repeat
             target = _make_local_dt(tdate + dt.timedelta(days=1), h, mi, tz)
     elif d in ('tomorrow', '明天', '明早', '明晚'):
         target = _make_local_dt(base.date() + dt.timedelta(days=1), h, mi, tz)
-    elif d in ('后天',):
-        target = _make_local_dt(base.date() + dt.timedelta(days=2), h, mi, tz)
+    elif d in ('后天', '大后天'):
+        target = _make_local_dt(base.date() + dt.timedelta(days=2 if d == '后天' else 3), h, mi, tz)
     else:
         try:
             y, mo, dd = (int(x) for x in d.split('-'))
@@ -1042,6 +1096,89 @@ def _carry_hourly(old, now_ts):
     return (rest, src_ts) if len(rest) >= 12 else ([], 0)
 
 
+# 2026-12-23 Claude r108：气象预警。原来预警接口只要有一次没通，屏幕上的预警就消失 15 分钟；走免 Key 兜底时一直没有。
+_ALERT_RANK = {'red': 4, 'orange': 3, 'yellow': 2, 'blue': 1}
+_ALERT_CN = {'red': '红色', 'orange': '橙色', 'yellow': '黄色', 'blue': '蓝色'}
+ALERT_KEEP = 6 * 3600          # 预警接口连不上时，上次取到的最多沿用这么久（到期的马上去掉）
+ALERT_MAX = 6
+
+
+def _clean_alerts(raw) -> list[dict]:
+    """和风的预警列表 → 页面、语音、Muse 都用的这一份：解除的标出来放最后，最严重的排前面，再截断
+    （原来先截前 4 条再排，预警多的时候红色的可能正好被截掉）。short 是「暴雪红色预警」这种短写法。"""
+    s = lambda v, lim: str(v).strip()[:lim] if v is not None else ''
+    out = []
+    for al in raw if isinstance(raw, list) else []:
+        if not isinstance(al, dict):
+            continue
+        ev, col, mt = al.get('eventType'), al.get('color'), al.get('messageType')
+        name = s(ev.get('name') if isinstance(ev, dict) else ev, 20)
+        code = s(col.get('code') if isinstance(col, dict) else al.get('severity'), 12).lower()
+        title = s(al.get('headline') or al.get('title') or name, 60)
+        if not title:
+            continue
+        lifted = s(mt.get('code') if isinstance(mt, dict) else mt, 12).lower() == 'cancel' or '解除' in title
+        ends = 0
+        with contextlib.suppress(ValueError, TypeError, OverflowError, OSError):
+            ends = int(dt.datetime.fromisoformat(s(al.get('expireTime'), 40)).timestamp())
+        out.append({
+            'title': title, 'type': name, 'color': code, 'text': s(al.get('description') or al.get('text'), 500),
+            'short': f'{name}{_ALERT_CN[code]}预警' if name and code in _ALERT_CN else (f'{name}预警' if name else title[:16]),
+            'lifted': lifted, 'ends': ends,
+        })
+    out.sort(key=lambda a: (a['lifted'], -_ALERT_RANK.get(a['color'], 0)))
+    return out[:ALERT_MAX]
+
+
+def _live_alerts(det, now_ts) -> list[dict]:
+    """这份详情里现在还算数的预警：没解除、没过期、取到不超过 6 小时。"""
+    if not isinstance(det, dict) or not det.get('ok'):
+        return []
+    try:
+        age = int(now_ts) - int(det.get('alerts_at') or 0)
+    except (TypeError, ValueError):
+        return []
+    if not 0 <= age <= ALERT_KEEP:
+        return []
+    return [a for a in det.get('alerts') or [] if isinstance(a, dict) and not a.get('lifted') and not (a.get('ends') and a['ends'] <= now_ts)]
+
+
+def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
+    """发出去的那一份：昨天的那一格去掉（按城市自己的时区认今天），过期的预警去掉。页面、语音、小智卡片、Muse 都从这里拿。
+    一天都不剩（断网一周）时原样给出。返回 (变化标记, 要换掉的字段)。"""
+    zone = None
+    with contextlib.suppress(Exception):
+        zone = ZoneInfo(str(w['tz'])) if w.get('tz') else None
+    try:
+        today = dt.datetime.fromtimestamp(now_ts, zone or _local_tz()).date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return ('',), {}
+    daily = w.get('daily') if isinstance(w.get('daily'), list) else []
+    rest = [d for d in daily if not isinstance(d, dict) or not d.get('date') or str(d['date']) >= today]
+    out = {'daily': rest} if rest and len(rest) != len(daily) else {}
+    al = w.get('alerts') if isinstance(w.get('alerts'), list) else []
+    good = [a for a in al if not (isinstance(a, dict) and a.get('ends') and a['ends'] <= now_ts)]
+    if len(good) != len(al):
+        out['alerts'] = good
+    return (len(out.get('daily', daily)), len(good)), out
+
+
+def _city_ready(slot, now_m, hour) -> bool:
+    """常用城市白天约 40 分钟备一次、夜里不备（点开那一页会当场刷新）；原来和本地一样 20 分钟一次，
+    一块屏每天多出八百来次和风请求（2026-12-23 Claude r108）。一次都没取到过、换过账号的照取。"""
+    s = slot or {}
+    return bool(s.get('data')) and s.get('fetched') is not None and (now_m - s['fetched'] < 1800 or hour < 6)
+
+
+def _alert_brief(det, now_ts):
+    """主页卡片和「接下来」用的一条：最严重的那个，和一共几条。"""
+    live = _live_alerts(det, now_ts)
+    if not live:
+        return None
+    a = live[0]
+    return {'type': a.get('type') or '', 'color': a.get('color') or '', 'short': a.get('short') or a.get('title') or '气象预警', 'n': len(live)}
+
+
 _POLLUTANT_LABELS = {
     'pm2p5': 'PM2.5', 'pm25': 'PM2.5', 'pm10': 'PM10',
     'no2': 'NO₂', 'o3': 'O₃', 'so2': 'SO₂', 'co': 'CO',
@@ -1283,6 +1420,21 @@ _OM_SKIP_FEATURE_CODES = frozenset({'AIRP', 'AIRF', 'AIRH', 'RSTN', 'HTL', 'MALL
 _OM_SETTLEMENT_RANK = {'PPLC': 4, 'PPLA': 3, 'PPLA2': 2, 'PPLA3': 1, 'PPL': 1, 'PPLG': 3}
 
 
+def _sun_hm(lat: float, lon: float, day: dt.date, off_min: int) -> tuple[str, str]:
+    """日出、日落的当地时刻（NOAA 近似公式，误差一两分钟）；极昼极夜返回空字符串。"""
+    g = 2.0 * math.pi / 365.0 * (day.timetuple().tm_yday - 1)
+    eq = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g) - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+    dec = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+           - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    la = math.radians(lat)
+    c = math.cos(math.radians(90.833)) / (math.cos(la) * math.cos(dec)) - math.tan(la) * math.tan(dec)
+    if not -1.0 < c < 1.0:
+        return '', ''
+    half, noon = 4.0 * math.degrees(math.acos(c)), 720.0 - 4.0 * lon - eq + off_min
+    hm = lambda v: '%02d:%02d' % divmod(int(round(v)) % 1440, 60)
+    return hm(noon - half), hm(noon + half)
+
+
 def _finite_float(val) -> float | None:
     if val is None or isinstance(val, bool):
         return None
@@ -1432,7 +1584,7 @@ def _om_iaqi(val: float, bps) -> int:
         return 0
     for c_lo, c_hi, i_lo, i_hi in bps:
         if val <= c_hi:
-            return int(round(((i_hi - i_lo) / (c_hi - c_lo)) * (val - c_lo) + i_lo))
+            return math.ceil(((i_hi - i_lo) / (c_hi - c_lo)) * (val - c_lo) + i_lo - 1e-9)   # HJ 633：分指数一律进位取整
     return 500
 
 
@@ -2207,11 +2359,20 @@ class Weather:
                 if h24_missing:
                     # 2026-12-03 Claude：逐小时预报这次没取到：先沿用上次的，5 分钟后再取（原来空着缓存 15 分钟）
                     det['hourly'], det['hourly_at'] = _carry_hourly(slot['data'], det.get('updated') or time.time())
+                missed = det.pop('_missed', None) or ()
+                if missed:
+                    # 2026-12-23 Claude r108：预警、生活指数这次没取到：先沿用上次的（预警要还没过期），5 分钟后再取
+                    old_det, ts_now = slot['data'] or {}, time.time()
+                    if 'alerts' in missed:
+                        det['alerts'] = _live_alerts(old_det, ts_now)
+                        det['alerts_at'] = int(old_det.get('alerts_at') or 0) if det['alerts'] else 0
+                    if 'indices' in missed and [d.get('date') for d in (old_det.get('daily') or [])[:1]] == [d.get('date') for d in (det.get('daily') or [])[:1]]:
+                        det['indices'] = old_det.get('indices') or []
                 t_mono = time.monotonic()
                 slot['data'] = det
                 slot['fetched'] = t_mono if self.cred_sig == sig_before else None
                 slot['ttl'] = min(
-                    WEATHER_H24_RETRY if h24_missing else WEATHER_TTL,
+                    WEATHER_H24_RETRY if h24_missing or missed else WEATHER_TTL,
                     WEATHER_FALLBACK_TTL if det.get('source') == 'open_meteo_fallback' else WEATHER_TTL,
                 )
                 slot['failed'] = None
@@ -2535,8 +2696,11 @@ class Weather:
             'daily': daily7,
             'air': air_detail,
             'indices': indices,
-            'alerts': [],
+            'alerts': [],          # Open-Meteo 没有官方预警
+            'alerts_at': 0,
         }
+        if fallback:
+            det['_missed'] = ['alerts']
         return base, det
 
     async def _fetch(self, session, city=None):
@@ -2654,6 +2818,7 @@ class Weather:
         idx_r = res[3] if not isinstance(res[3], Exception) and isinstance(res[3], dict) else {}
         aq_r = res[4] if has_coord and not isinstance(res[4], Exception) and isinstance(res[4], dict) else None
         al_r = res[5] if has_coord and not isinstance(res[5], Exception) and isinstance(res[5], dict) else {}
+        missed = [k for k, r in (('indices', res[3]), ('alerts', res[5] if has_coord else {})) if not isinstance(r, dict)]
 
         n = now_r.get('now') or {}
         daily7 = []
@@ -2768,22 +2933,7 @@ class Weather:
                 'text': s(x.get('text'), 180),
             })
 
-        alerts = []
-        for al in (al_r.get('alerts') or [])[:4]:
-            if not isinstance(al, dict):
-                continue
-            ev = al.get('eventType')
-            ev_name = s(ev.get('name') if isinstance(ev, dict) else ev, 20)
-            col = al.get('color')
-            col_code = s(col.get('code') if isinstance(col, dict) else al.get('severity'), 12).lower()
-            title = s(al.get('headline') or al.get('title') or ev_name, 60)
-            if title:
-                alerts.append({
-                    'title': title,
-                    'type': ev_name,
-                    'color': col_code,
-                    'text': s(al.get('description') or al.get('text'), 500),
-                })
+        alerts = _clean_alerts(al_r.get('alerts'))
 
         ts = int(time.time())
         obs_m = re.search(r'T(\d{2}:\d{2})', s(n.get('obsTime'), 28))
@@ -2846,7 +2996,10 @@ class Weather:
             'air': air_detail,
             'indices': indices,
             'alerts': alerts,
+            'alerts_at': 0 if 'alerts' in missed else ts,
         }
+        if missed:
+            det['_missed'] = missed
         return base, det
 
 
@@ -3167,7 +3320,7 @@ def _transcode_to_voice_mp3(raw_bytes: bytes, is_raw_pcm16: bool = False) -> tup
             samples.byteswap()
         peak = max((abs(x) for x in samples), default=0)
         if peak < 35:
-            raise ValueError('没有录到声音，请检查机身顶部麦克风开关是否已打开')
+            raise ValueError('没有录到声音，请检查机身上的麦克风开关是否已打开')
         dur = min(MAX_VOICE_SEC, round(len(pcm_even) / 32000.0, 1))
         cmd = [
             'ffmpeg', '-nostdin', '-v', 'error', '-threads', '1', '-filter_threads', '1',
@@ -3315,10 +3468,7 @@ class Inbox:
 
     def _load(self):
         _harden_private_dir(self.path.parent)
-        try:
-            raw = json.loads(_read_regular_bytes(self.path, 512 * 1024, private=True).decode('utf-8'))
-        except (OSError, ValueError, UnicodeDecodeError):
-            return []
+        raw = _stored_json(self.path, 512 * 1024, list)
         out = []
         for m in raw if isinstance(raw, list) else []:
             if (isinstance(m, dict) and isinstance(m.get('id'), str) and re.fullmatch(r'[0-9a-f]{12}', m['id'])
@@ -3338,9 +3488,9 @@ class Inbox:
                         'tag': 'remind' if due else ('home' if tag == 'home' else ''), 'due': due,
                         'fired': bool(m.get('fired')) if due else False}
                 rp, days = parse_repeat(m.get('repeat'), m.get('days')) if due else (None, None)
-                if rp and (rp != 'weekly' or days):
+                if rp and (rp not in ('weekly', 'monthly') or days):
                     item['repeat'] = rp
-                    if rp == 'weekly':
+                    if days:
                         item['days'] = days
                 if due and _zone_named(m.get('tz')) is not None:   # set by clock time, in this zone
                     item['tz'] = m['tz']
@@ -3355,6 +3505,9 @@ class Inbox:
     def _prune_voices_locked(self, keep_items):
         if not self.voice_dir.exists() or self.voice_dir.is_symlink():
             return
+        with contextlib.suppress(OSError):   # the list was damaged lately and set aside: keep the recordings it names
+            if time.time() - self.path.with_name(self.path.name + '.bad').stat().st_ctime < 30 * 86400:
+                return
         keep_ids = {m['id'] for m in keep_items if m.get('kind') == 'voice'}
         with contextlib.suppress(OSError):
             for entry in os.scandir(self.voice_dir):
@@ -3390,13 +3543,16 @@ class Inbox:
         zone_key = None
         if due is not None:
             if isinstance(due, bool) or type(due) not in (int, float) or not (now + 20 <= due <= now + REMIND_AHEAD_MAX):
-                raise ValueError('提醒时间要在 8 天以内的将来')
+                raise ValueError('提醒时间要在一年以内的将来')
+            if rp == 'monthly' and days and not rdays:
+                raise ValueError('每月几号没听清')
             tag = 'remind'
             tz_in = _local_tz()
             if wall or (wall is None and rp):
                 zone_key = _tz_key(tz_in)
-            if rp == 'weekly' and not rdays:
-                rdays = [dt.datetime.fromtimestamp(due, tz_in).isoweekday()]
+            if rp in ('weekly', 'monthly') and not rdays:
+                due_d = dt.datetime.fromtimestamp(due, tz_in)
+                rdays = [due_d.isoweekday() if rp == 'weekly' else due_d.day]
             if rp and not _repeat_hits(dt.datetime.fromtimestamp(due, tz_in), rp, rdays):
                 due = remind_next(due, rp, rdays)   # the first day that fits the rule, same time
                 if due is None:
@@ -3406,6 +3562,14 @@ class Inbox:
         mono = time.monotonic()
         with self.lock:
             self._sync_disk_locked()
+            if due is not None:
+                coming = [m for m in self.items if m.get('due') and not m.get('fired')]
+                want = _series({'text': text, 'who': who if who in FAMILY else '', 'repeat': rp, 'days': rdays})
+                twin = next((m for m in coming if abs(m['due'] - due) < 60 and _series(m) == want), None)
+                if twin is not None:   # said twice, or sent again after a timeout: one is enough
+                    return dict(twin, existing=True)
+                if len(coming) >= MAX_PENDING:   # the oldest one used to be dropped without a word
+                    raise ValueError(f'还没到点的提醒最多 {MAX_PENDING} 条，先取消几条再加')
             self._check_rate_locked(mono)
             item = {'id': secrets.token_hex(6), 'text': text, 'at': now, 'read_at': None,
                     'source': source, 'kind': 'text', 'duration': 0.0,
@@ -3413,7 +3577,7 @@ class Inbox:
                     'due': float(due) if due is not None else None, 'fired': False}
             if rp:
                 item['repeat'] = rp
-                if rp == 'weekly':
+                if rdays:
                     item['days'] = rdays
             if zone_key:
                 item['tz'] = zone_key
@@ -3592,6 +3756,10 @@ class Inbox:
                             later.append(nxt_m)
                 else:
                     next_items.append(m)
+            # a repeating reminder leaves one line on the board, not one a day: those pushed real messages
+            # (and their recordings) out of the latest 20 within a week
+            again = {_series(m) for m in just_fired if m.get('repeat')}
+            next_items = [m for m in next_items if not (m.get('fired') and _series(m) in again)]
             next_items = _trim_items(next_items + later + just_fired)
             _write_private_json(self.path, next_items)
             self._path_sig = _reg_file_sig(self.path)
@@ -4025,6 +4193,17 @@ class ScreenVoiceRecorder:
         return await asyncio.get_running_loop().run_in_executor(_IO_POOL, _transcode_to_voice_mp3, raw, True)
 
 
+def _left_txt(sec) -> str:
+    """说给人听的时长：45 秒、3 分钟、3 分 5 秒、1 小时 5 分钟。"""
+    s = max(0, int(round(float(sec or 0))))
+    if s < 60:
+        return f'{s} 秒'
+    h, m, s = s // 3600, s % 3600 // 60, s % 60
+    if h:
+        return f'{h} 小时' + (f' {m} 分钟' if m else '')
+    return f'{m} 分 {s} 秒' if s else f'{m} 分钟'
+
+
 class DeskTimer:
     """Lightweight event-loop timer supporting both countdown (chimes on completion) and stopwatch (count-up + laps)."""
 
@@ -4413,6 +4592,7 @@ class DeskTimer:
 # ---- HTTP ---------------------------------------------------------------------------------
 DESK_TIMER = web.AppKey('desk_timer', DeskTimer)
 FIRE_REMINDERS = web.AppKey('fire_reminders', object)   # 2026-11-12: the reminder step, for the tests
+RETRY_TRANSCRIPTS = web.AppKey('retry_transcripts', object)
 
 
 async def _read_bounded(stream, max_bytes: int) -> bytes:
@@ -4820,7 +5000,19 @@ def convert_calendar_preview(cal: str, y: int, m: int, d: int, is_leap: bool = F
     }
 
 
-_CD_MILESTONES = (7, 21, 30, 50, 100, 200, 365, 500, 1000)
+_CD_MILESTONES = (7, 21, 30, 50, 100, 200, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000)
+
+
+def _cd_marks(orig: dt.date, days: int) -> tuple:
+    """(last mark, next mark) of a day count, each (days, name): round numbers of days and whole years by their date."""
+    y = (orig + dt.timedelta(days=max(0, days))).year - orig.year
+    marks = [(m, f'{m} 天') for m in _CD_MILESTONES]
+    for n in range(max(1, y - 1), y + 3):
+        if orig.year + n <= 9998:
+            marks.append(((_solar_in_year(orig.year + n, orig.month, orig.day) - orig).days, f'满 {n} 年'))
+    marks.sort()
+    last = max((m for m in marks if m[0] <= days), default=(0, ''))
+    return last, min((m for m in marks if m[0] > days), default=(days + 365, f'{days + 365} 天'))
 
 
 def _cd_span_and_progress(kind: str, days: int, today: dt.date, target_iso: str, created_at: float) -> tuple:
@@ -4829,26 +5021,13 @@ def _cd_span_and_progress(kind: str, days: int, today: dt.date, target_iso: str,
         if days < 0:
             ad = abs(days)
             return (f'{ad} 天后开始', 0, f'将于 {target_iso} 开始累计')
-        nxt = next((m for m in _CD_MILESTONES if m > days), ((days // 365) + 1) * 365)
-        prev = 0
-        for m in _CD_MILESTONES:
-            if m <= days:
-                prev = m
-            else:
-                break
-        if days >= 1000 and prev == 1000:
-            prev = (days // 365) * 365
-        span_len = max(1, nxt - prev)
-        pct = max(4, min(100, round((days - prev) * 100 / span_len)))
+        (prev, prev_name), (nxt, nxt_name) = _cd_marks(dt.date.fromisoformat(target_iso), days)
         rem = nxt - days
-        if days in _CD_MILESTONES or (days >= 365 and days % 365 == 0):
-            hint = f'已达成 {days} 天里程碑'
-            plbl = f'里程碑达成 · 下一目标 {nxt} 天'
-            pct = 100
-        else:
-            hint = f'距 {nxt} 天还差 {rem} 天'
-            plbl = f'下一里程碑 {nxt} 天 · 还差 {rem} 天'
-        return (hint, pct, plbl)
+        if days and days == prev:
+            hint = f'今天{prev_name}' if prev_name.startswith('满') else f'已达成 {days} 天里程碑'
+            return (hint, 100, f'里程碑达成 · 下一目标 {nxt_name}')
+        pct = max(4, min(100, round((days - prev) * 100 / max(1, nxt - prev))))
+        return (f'距{"" if nxt_name.startswith("满") else " "}{nxt_name}还差 {rem} 天', pct, f'下一里程碑 {nxt_name} · 还差 {rem} 天')
 
     if days == 0:
         return ('就是今天', 100, '今天到期 · 重要日子')
@@ -4933,8 +5112,8 @@ def _enrich_cd(item: dict, today: dt.date) -> dict:
         target_iso = orig.isoformat()
         rule_lbl = f'起始日 {target_iso}'
         lunar_s = _solar_lunar_str(orig)
-        if days >= 365:
-            yrs = days // 365
+        yrs = today.year - orig.year - (today < _solar_in_year(today.year, orig.month, orig.day))   # by its date, not by 365 days
+        if yrs >= 1:
             anniv_num = yrs
             anniv_label = f'满{yrs}年'
         wk = '星期' + WEEK_CN[orig.weekday()]
@@ -4972,6 +5151,29 @@ def _enrich_cd(item: dict, today: dt.date) -> dict:
         'progress_pct': prog_pct,
         'progress_label': prog_lbl,
     }
+
+
+def _cd_day_text(iso: str, weekday: str = '') -> str:
+    """「2027年6月20日 星期日」 (this year's without the year): read out and shown, never an ISO date."""
+    try:
+        d = dt.date.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return str(iso or '')
+    y = '' if d.year == dt.datetime.now(_local_tz()).year else f'{d.year}年'
+    return f'{y}{d.month}月{d.day}日{" " + weekday if weekday else ""}'
+
+
+def _cd_find(items: list, kw: str) -> list:
+    """Countdowns meant by 「妈妈的生日」 (stored as 「妈妈生日」): the same name, else names holding it, else names it holds."""
+    def bare(s):
+        return re.sub(r"[\s的之那个「」“”'\"·,，。]|倒数日|倒计时|纪念日$", '', str(s or '')) or str(s or '')
+    kw = ' '.join(str(kw or '').split())
+    if not kw:
+        return []
+    k = bare(kw)
+    return ([e for e in items if e['title'] == kw] or [e for e in items if bare(e['title']) == k]
+            or [e for e in items if kw in e['title']] or [e for e in items if k in bare(e['title'])]
+            or [e for e in items if len(bare(e['title'])) >= 2 and bare(e['title']) in k])
 
 
 def _cd_sort_key(e: dict):
@@ -5062,7 +5264,7 @@ class CountdownStore:
 
     def _load(self):
         with contextlib.suppress(OSError, ValueError, UnicodeDecodeError):
-            raw = json.loads(_read_regular_bytes(self.path, 256 * 1024, private=True).decode('utf-8'))
+            raw = _stored_json(self.path, 256 * 1024, list)
             if isinstance(raw, list):
                 seen = set()
                 loaded = []
@@ -5184,6 +5386,10 @@ class CountdownStore:
             existing_idx = next((i for i, x in enumerate(self.items) if x['id'] == rec['id']), None)
             if is_edit and existing_idx is None:
                 raise LookupError('要修改的倒数日不存在')
+            same = ('title', 'kind', 'date', 'month', 'day', 'lunar_month', 'lunar_day', 'lunar_leap')
+            twin = None if is_edit else next((x for x in self.items if all(x.get(k) == rec[k] for k in same)), None)
+            if twin is not None:   # added again (a second tap, or sent again after a timeout)
+                return dict(_enrich_cd(twin, today), existing=True)
             if existing_idx is None and len(self.items) >= MAX_COUNTDOWNS:
                 raise OverflowError(f'倒数日最多保存 {MAX_COUNTDOWNS} 条，请先删除旧条目')
             if 'pinned' in payload and payload['pinned'] is not None:
@@ -5383,6 +5589,19 @@ def make_app(inbox=None, countdowns=None):
     music_etag_box = {'etag': '', 'data': None}
     study_etag_box = {'etag': '', 'data': None}
     study_idle_memo = {'at': -1e9, 'dsig': None, 'data': None}
+    study_good = {'at': -1e9, 'data': None}
+
+    def _study_held(study):
+        """学习服务偶尔慢一拍（1.5 秒没答上）：专注还在走，就按上一次的接着算 20 秒，不让屏幕以为专注没了（那会把专注页关掉）。"""
+        now_m = time.monotonic()
+        if isinstance(study, dict):
+            study_good.update(at=now_m, data=study)
+            return study
+        old, gap = study_good['data'], now_m - study_good['at']
+        foc = old.get('focus') if isinstance(old, dict) else None
+        if isinstance(foc, dict) and foc.get('phase') and gap < 20.0 and type(foc.get('remaining')) in (int, float) and foc['remaining'] > gap:
+            return {**old, 'focus': {**foc, 'remaining': int(foc['remaining'] - gap)}}
+        return study
     lyrics_etag_box = {'etag': '', 'data': None}
     state_lock = asyncio.Lock()
     state_gen = 0
@@ -5860,7 +6079,16 @@ def make_app(inbox=None, countdowns=None):
     study_pub_memo = {'source': None, 'val': None}
     alarms_etag_box = {'etag': None, 'data': None}
     alarms_full_etag_box = {'etag': None, 'data': None}
-    alarms_memo = {'at': -1e9, 'items': []}
+    alarms_memo = {'at': -1e9, 'items': [], 'total': 0}
+
+    def _take_alarms(al_raw):
+        """小麦给的闹钟表：主页只要最先响的 4 条和总数（吃药提醒另有一栏）。没拿到就留着上次的。"""
+        if not (isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list)):
+            return
+        rows = [x for x in al_raw['items'] if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)]
+        items = [{k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat') if x.get(k) not in (None, '')} for x in rows[:4]]
+        alarms_memo.update(items=items, total=len(rows),
+                           sig=(len(rows), *((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in items)))
     MED_ALARM_PREFIX = '吃药提醒 · '
 
     def _tutor_wake_token() -> str:
@@ -5963,15 +6191,7 @@ def make_app(inbox=None, countdowns=None):
                     al_raw = await _get_json(session, f'{CLIENT_API}/api/alarms', 1.0, etag_box=local_al_box)
                     alarms_memo['at'] = time.monotonic()
                     alarms_etag_box.update(local_al_box)
-                    if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
-                        al_built = [
-                            {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
-                             if isinstance(x, dict) and x.get(k) not in (None, '')}
-                            for x in al_raw['items']
-                            if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
-                        ][:4]
-                        alarms_memo['items'] = al_built
-                        alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
+                    _take_alarms(al_raw)
             else:
                 g = state_gen
                 local_study_box = dict(study_etag_box)
@@ -6009,7 +6229,7 @@ def make_app(inbox=None, countdowns=None):
                 elif study_cached:
                     study = prev_st
                 else:
-                    study = res_list[idx]; idx += 1
+                    study = _study_held(res_list[idx]) if state_gen == g else res_list[idx]; idx += 1
                     if state_gen == g and use_idle_cache:
                         if isinstance(study, dict):
                             study_idle_memo.update(at=time.monotonic(), dsig=cur_dsig, data=study)
@@ -6019,15 +6239,7 @@ def make_app(inbox=None, countdowns=None):
                     al_raw = res_list[idx]
                     alarms_memo['at'] = time.monotonic()
                     alarms_etag_box.update(local_al_box)
-                    if isinstance(al_raw, dict) and isinstance(al_raw.get('items'), list):
-                        al_built = [
-                            {k: x[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat')
-                             if isinstance(x, dict) and x.get(k) not in (None, '')}
-                            for x in al_raw['items']
-                            if isinstance(x, dict) and not str(x.get('label') or '').startswith(MED_ALARM_PREFIX)
-                        ][:4]
-                        alarms_memo['items'] = al_built
-                        alarms_memo['sig'] = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_built)
+                    _take_alarms(al_raw)
                 sr_now = _sunrise_wake_active()
                 if music is not None and music_pub_memo['source'] is music and music_pub_memo['sr'] == sr_now:
                     m_val = music_pub_memo['val']
@@ -6098,8 +6310,6 @@ def make_app(inbox=None, countdowns=None):
         tw = await _tutor_wake_token_async()
         al_items = alarms_memo['items'] if want_client_alarms else []
         al_sig = alarms_memo.get('sig') if want_client_alarms else ()
-        if al_sig is None:
-            al_sig = tuple((x.get('id'), x.get('at'), x.get('label'), x.get('repeat')) for x in al_items)
         w_cfg_s = load_config()
         w_city = w_cfg_s['city']
         w_extras = tuple(w_cfg_s.get('extra_cities') or ())
@@ -6132,7 +6342,7 @@ def make_app(inbox=None, countdowns=None):
         else:
             sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
                                     'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
-                                    'tutor_wake': tw, 'alarms': al_items, 'weather_city': w_city, 'weather_sig': w_sig, 'checkins': chk_sum,
+                                    'tutor_wake': tw, 'alarms': al_items, 'alarms_total': alarms_memo['total'] if want_client_alarms else 0, 'weather_city': w_city, 'weather_sig': w_sig, 'checkins': chk_sum,
                                     'schedules_ver': sched_ver, 'plugins': pflags, 'home_theme': h_theme, 'photos': ph_out},
                                    ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)
@@ -6292,11 +6502,15 @@ def make_app(inbox=None, countdowns=None):
             _HOME_CFG_MEMO['checked_mono'] = 0.0
         w, w_key = await weather.get_with_seq(request.app[SESSION], force=force)
         cities_tup = tuple(weather_cities())
+        slot = weather.detail_map.get(get_config_city())
+        now_ts = time.time()
+        alert = _alert_brief(slot.get('data') if isinstance(slot, dict) else None, now_ts)   # 2026-12-23 Claude r108
+        vsig, view = _weather_now_view(w, now_ts) if isinstance(w, dict) and w.get('ok') else ((), {})
         return _memo_resp(
             request,
             weather_memo,
-            (w_key, cities_tup),
-            lambda: {**w, 'cities': list(cities_tup)} if (isinstance(w, dict) and w.get('ok')) else w,
+            (w_key, cities_tup, tuple(alert.values()) if alert else None, vsig),
+            lambda: {**w, 'cities': list(cities_tup), 'alert': alert, **view} if (isinstance(w, dict) and w.get('ok')) else w,
             4,
         )
 
@@ -6367,11 +6581,12 @@ def make_app(inbox=None, countdowns=None):
         target = raw_city or allowed[0]
         cities_tup = tuple(allowed)
         w, w_seq = await weather.get_detail_with_seq(request.app[SESSION], force=force, city=target)
+        vsig, view = _weather_now_view(w, time.time()) if isinstance(w, dict) and w.get('ok') else ((), {})
         return _memo_resp(
             request,
             weather_detail_memo,
-            (target, w_seq, cities_tup),
-            lambda: {**w, 'cities': list(cities_tup)} if (isinstance(w, dict) and w.get('ok')) else w,
+            (target, w_seq, cities_tup, vsig),
+            lambda: {**w, 'cities': list(cities_tup), **view} if (isinstance(w, dict) and w.get('ok')) else w,
             12,
         )
 
@@ -6653,14 +6868,67 @@ def make_app(inbox=None, countdowns=None):
             extra['layer_gain'] = round(max(0.10, min(1.00, lg_val)), 2)
         return extra
 
+    # 2026-12-23 Claude（r108）：主页只有一个计时圆环。以前再开一个计时、或者开始专注，正在走的倒计时就悄悄没了——
+    # 灶上的锅没人提醒。现在交给小麦的闹钟接着走，到点照样响；交不过去就在回话里说明白，不再一声不吭。
+    def _client_timers_on() -> bool:
+        live = (inbox.path == Path('/var/lib/thinksmart-home/messages.json')) or bool(os.environ.get('HOME_CLIENT_URL'))
+        return live and _plg_on('alarms')
+
+    def _forget_client_alarms():
+        alarms_memo['at'] = -1e9
+        alarms_etag_box.update(etag=None, data=None)
+        alarms_full_etag_box.update(etag=None, data=None)
+
+    async def _client_timer_add(session, sec, label) -> dict | None:
+        if not _client_timers_on():
+            return None
+        st_c, d = await _post_json(session, f'{CLIENT_API}/api/alarms/create',
+                                   {'kind': 'timer', 'seconds': round(float(sec), 1), 'label': str(label or '').strip()[:20]}, 3.0)
+        _forget_client_alarms()
+        return (d.get('item') or {}) if st_c == 200 and isinstance(d, dict) and d.get('ok') else None
+
+    async def _client_timers(session) -> list[dict]:
+        """还在走的那些（闹钟仓库里的倒计时），快到的在前。"""
+        if not _client_timers_on():
+            return []
+        d = await _get_json(session, f'{CLIENT_API}/api/alarms', 1.5)
+        now = time.time()
+        rows = [x for x in ((d or {}).get('items') or []) if isinstance(x, dict) and x.get('kind') == 'timer'
+                and type(x.get('at')) in (int, float) and x['at'] > now]
+        return sorted(rows, key=lambda x: x['at'])
+
+    def _client_timer_txt(x) -> str:
+        lbl = str(x.get('label') or '').strip()
+        name = f'「{lbl}」' if lbl and lbl != '倒计时' else '一个倒计时'
+        return f'{name}还有 {_left_txt(float(x["at"]) - time.time())}'
+
+    async def _keep_countdown(session, new_label=None) -> str:
+        """圆环要让给新的计时：正在走的倒计时交给闹钟。返回补在回话后面的一句（没有要说的是空串）。"""
+        t = desk_timer.public()
+        if not t or t['phase'] == 'done':
+            return ''
+        old = str(t.get('label') or '')
+        if t['mode'] == 'stopwatch':
+            return f'原来的秒表停在 {_left_txt(t["elapsed"])}' if t['elapsed'] >= 1 else ''
+        if new_label is not None and old and old == str(new_label or '').strip()[:20]:
+            return ''   # 同一个计时重新开始
+        name, left = (f'「{old}」' if old else '倒计时'), float(t['remaining'])
+        if t['phase'] == 'running' and left > 5 and await _client_timer_add(session, left, old) is not None:
+            return f'原来的{name}还剩 {_left_txt(left)}，到点照样响'
+        return f'原来的{name}已经停了'
+
     async def post_focus(request):
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
         amb = str(body.get('ambient') or '').strip().lower()
         fwd = {k: body[k] for k in ('action', 'minutes', 'break_minutes', 'with_study') if k in body}
         status, data = await _post_json(request.app[SESSION], f'{STUDY}/api/study/focus', fwd)
+        study_good['data'] = None
         ok = status == 200 and bool(data and data.get('ok'))
         if ok and act == 'start':
+            note = await _keep_countdown(request.app[SESSION])
+            if note:
+                data = {**data, 'note': note, 'message': f"{data.get('message') or '专注开始了'}，{note}"}
             alarm_cancel_ev.set()
             with desk_timer.defer_io():
                 desk_timer.stop()
@@ -6719,20 +6987,36 @@ def make_app(inbox=None, countdowns=None):
                 sec = int(round(float(raw_s)))
                 if not (5 <= sec <= 10800):
                     raise web.HTTPBadRequest()
+            session = request.app[SESSION]
+            cached_foc = ((state_cache.get('value') or {}).get('study') or {}).get('focus', {}).get('phase')
+            study_on = (_ts_plugins is None) or _ts_plugins.is_plugin_enabled('study')
+            foc_note = ''
+            if study_on and _client_timers_on() and ('focus' in (focus_phase[0], cached_foc) or state_cache.get('value') is None):
+                foc_now = await _get_json(session, f'{STUDY}/api/study', 1.2)   # 记着的可能是旧的：黑屏时没人刷新
+                if ((foc_now or {}).get('focus') or {}).get('phase') == 'focus':
+                    if not is_sw and amb not in VALID_AMBIENTS:
+                        item = await _client_timer_add(session, sec, lbl)
+                        if item is not None:
+                            _forget_state()
+                            return web.json_response({'ok': True, 'timer': desk_timer.public(), 'alarm': item,
+                                                      'message': f'专注还在继续，另外开了 {_left_txt(sec)}的倒计时，到点会响'})
+                    foc_note = '刚才的专注已经结束'
+            note = '，'.join(x for x in (foc_note, await _keep_countdown(session, lbl)) if x)
             alarm_cancel_ev.set()
             with desk_timer.defer_io():
                 res = desk_timer.start_stopwatch(lbl) if is_sw else desk_timer.start(sec, lbl)
+            if note:
+                res = {**res, 'note': note, 'message': f"{res['message']}，{note}"}
             await _io(desk_timer.flush_pending_io)
             _poke_home_display()
             await _cancel_timer_voice_say()
-            cached_foc = ((state_cache.get('value') or {}).get('study') or {}).get('focus', {}).get('phase')
-            study_on = (_ts_plugins is None) or _ts_plugins.is_plugin_enabled('study')
             need_stop_foc = bool(focus_phase[0] or cached_foc)
             if not need_stop_foc and study_on and state_cache.get('value') is None and (STUDY != 'http://127.0.0.1:8093' or inbox.path == Path('/var/lib/thinksmart-home/messages.json')):
                 cold_st = await _get_json(request.app[SESSION], f'{STUDY}/api/study', 1.2)
                 need_stop_foc = bool(((cold_st or {}).get('focus') or {}).get('phase'))
             if need_stop_foc and study_on:
                 focus_phase[0] = None
+                study_good['data'] = None
                 await _post_json(request.app[SESSION], f'{STUDY}/api/study/focus', {'action': 'stop'}, 2.0)
             if amb in VALID_AMBIENTS:
                 manual_amb_guard[0] = False
@@ -6799,11 +7083,28 @@ def make_app(inbox=None, countdowns=None):
                 await _cancel_timer_voice_say()
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act in ('stop', 'cancel', 'ack'):
+            others = await _client_timers(request.app[SESSION]) if act != 'ack' else []
+            if others and desk_timer.phase is None:
+                if len(others) > 1:
+                    return web.json_response({'ok': False, 'items': [{'id': x.get('id'), 'label': x.get('label') or '倒计时'} for x in others[:6]],
+                                              'error': f'有 {len(others)} 个倒计时在走：' + '，'.join(_client_timer_txt(x) for x in others[:4]) + '。要取消哪一个？'})
+                st_c, d = await _post_json(request.app[SESSION], f'{CLIENT_API}/api/alarms/delete', {'id': others[0].get('id')}, 4.0)
+                _forget_client_alarms()
+                _forget_state()
+                if st_c == 200 and isinstance(d, dict) and d.get('ok'):
+                    lbl_o = str(others[0].get('label') or '').strip()
+                    return web.json_response({'ok': True, 'timer': None, 'message': f'「{lbl_o}」已取消' if lbl_o and lbl_o != '倒计时' else '倒计时已取消'})
+                return web.json_response({'ok': False, 'error': '倒计时没有取消成功，请再试一次'})
+            idle = desk_timer.phase is None
             alarm_cancel_ev.set()
             play_op_gen[0] += 1
             clip_player.stop()
             with desk_timer.defer_io():
                 res = desk_timer.stop()
+            if idle:
+                res = {**res, 'message': '现在没有在走的计时'}
+            if others:
+                res = {**res, 'message': f"{res['message']}，{_client_timer_txt(others[0])}，到点照样响"}
             await _io(desk_timer.flush_pending_io)
             await _cancel_timer_voice_say()
             await _stop_owned_ambient('timer')
@@ -6833,6 +7134,10 @@ def make_app(inbox=None, countdowns=None):
                                      'repeat', 'weekdays', 'month_day', 'label', 'say')
                 if k in body and body[k] is not None
             }),
+            'update': ('/api/alarms/update', {
+                k: body[k] for k in ('id', 'time', 'days_from_today', 'date', 'repeat', 'weekdays', 'month_day', 'label')
+                if k in body and body[k] is not None
+            }),
             'delete': ('/api/alarms/delete', {'id': body.get('id')}),
             'snooze': ('/api/alarms/snooze', {}),
             'stop': ('/api/alarms/stop', {}),
@@ -6846,7 +7151,7 @@ def make_app(inbox=None, countdowns=None):
         if spec is None:
             raise web.HTTPBadRequest()
         path_u, fwd = spec
-        if act == 'create' and isinstance(fwd.get('label'), str):
+        if act in ('create', 'update') and isinstance(fwd.get('label'), str):
             lbl_s = fwd['label'].lstrip()
             while lbl_s.startswith(MED_ALARM_PREFIX):
                 lbl_s = lbl_s[len(MED_ALARM_PREFIX):].lstrip()
@@ -7320,7 +7625,7 @@ def make_app(inbox=None, countdowns=None):
             # clock (the phone may be in another time zone, and the device may have moved)
             if not isinstance(clock, str) or len(clock) > 5:
                 raise web.HTTPBadRequest()
-            due = due_from_clock(body.get('day', 0), clock, bool(rp and parse_repeat(rp, days)[0]))
+            due = due_from_clock(body.get('day', 0), clock, parse_repeat(rp, days)[0] if rp else None)
             if due is None:
                 return web.json_response({'ok': False, 'error': '提醒时间没选好'}, status=400)
             wall = True
@@ -7591,6 +7896,27 @@ def make_app(inbox=None, countdowns=None):
                 if attempt == 0:
                     await asyncio.sleep(20)
 
+    transcript_later = {}   # 识别服务（家里的电脑）当时不在：过一阵再转，一条最多 6 次
+
+    def _retry_transcripts():
+        """两天内还没转出文字的语音留言，每半小时补转一次。"""
+        if any(not t.done() for t in transcribe_tasks) or not asr_endpoint():
+            return
+        now_m, now_w = time.monotonic(), time.time()
+        with inbox.lock:
+            todo = [m['id'] for m in inbox.items if m.get('kind') == 'voice' and not m.get('transcript') and not m.get('no_speech')
+                    and 120 < now_w - m['at'] < 2 * 86400]
+        for k in [k for k in transcript_later if k not in todo]:
+            transcript_later.pop(k)
+        for msg_id in todo:
+            n, at = transcript_later.get(msg_id, (0, -1e9))
+            if n < 6 and now_m - at >= 1800:
+                transcript_later[msg_id] = (n + 1, now_m)
+                _start_transcript(msg_id)
+                return   # one at a time
+
+    app[RETRY_TRANSCRIPTS] = _retry_transcripts
+
     def _start_transcript(msg_id):
         t = asyncio.create_task(_transcribe(msg_id))
         transcribe_tasks.add(t)
@@ -7695,8 +8021,25 @@ def make_app(inbox=None, countdowns=None):
         d, now = dt.datetime.fromtimestamp(t, tz), dt.datetime.now(tz)
         if m is not None and repeat_label(m):
             return f'{repeat_label(m)} {d.hour}:{d.minute:02d}'
-        day = '今天' if d.date() == now.date() else ('明天' if d.date() == (now + dt.timedelta(days=1)).date() else f'{d.month}月{d.day}日')
+        day = {0: '今天', 1: '明天', -1: '昨天'}.get((d.date() - now.date()).days) or f'{d.month}月{d.day}日'
         return f'{day} {d.hour}:{d.minute:02d}'
+
+    def _pend_txt(m):
+        return _when_txt(m['due'], m) + (f'提醒{m["who"]}' if m.get('who') else '') + f'：{m["text"]}'
+
+    def _pend_hits(pend, kw):
+        """「取消吃药的 / 给妈妈的 / 八点那个」: by its words, else by who it is for or its time."""
+        hits = [m for m in pend if kw in m['text']]
+        if hits:
+            return hits
+        hits = [m for m in pend if (m.get('who') and m['who'] in kw) or m['text'] in kw]
+        clock = re.search(r'(\d{1,2})(?:[:：点](\d{2})?)', kw)
+        if hits or not clock:
+            return hits
+        tz, h, mi = _local_tz(), int(clock.group(1)), clock.group(2)
+        at = [(m, dt.datetime.fromtimestamp(m['due'], tz)) for m in pend]
+        at = [(m, d.hour) for m, d in at if mi is None or d.minute == int(mi)]
+        return [m for m, x in at if x == h] or [m for m, x in at if h < 12 and x == h + 12]   # 「9点」：先当上午，没有再当晚上
 
     async def post_message_tool(request):
         """小麦 (voice bridge): send a message to the phones, read unread ones (no extra read-out), reminders."""
@@ -7710,8 +8053,12 @@ def make_app(inbox=None, countdowns=None):
                 return web.json_response({'ok': True, 'text': '好的，已经留言到手机上了'})
             if act == 'read':
                 unread = inbox.unread()
-                if not unread:
-                    return web.json_response({'ok': True, 'text': '没有新留言'})
+                if not unread:   # 「刚才那条说的什么」: it was marked as read on the screen
+                    last = next((m for m in inbox.recent(MAX_MSGS) if m.get('source') == 'phone' and not m.get('due')
+                                 and time.time() - m['at'] < 3 * 86400), None)
+                    said = (last.get('transcript') if last.get('kind') == 'voice' else last['text']) if last else ''
+                    return web.json_response({'ok': True, 'text': '没有新留言' + (
+                        f'。最近一条是{last.get("who") or "手机"}发的（{_when_txt(last["at"])}，已经看过）：{said}' if said else '')})
                 parts = []
                 for m in unread[:5]:
                     who = m.get('who') or ('提醒' if m.get('due') else '手机')
@@ -7732,29 +8079,35 @@ def make_app(inbox=None, countdowns=None):
                     repeat=bool(parse_repeat(body.get('repeat'), body.get('weekdays'))[0]),
                 )
                 if due is None:
-                    return web.json_response({'ok': False, 'text': '提醒时间没听清，要说清楚几点（8 天以内）'})
+                    return web.json_response({'ok': False, 'text': '这个时间不行：要说清楚几点，要是将来的、一年以内的'})
                 rp = None if body.get('in_minutes') is not None else body.get('repeat')
                 item = await _io(inbox.add, str(body.get('text') or ''), 'screen', _who_of(body.get('who')), '', due,
                                  rp if isinstance(rp, str) else None, body.get('weekdays'),
                                  body.get('in_minutes') is None)   # by clock time, not 「N 分钟后」
                 _forget_state()
                 who = item.get('who')
-                return web.json_response({'ok': True, 'text': f'好的，{_when_txt(item["due"], item)}' + (f'提醒{who}' if who else '提醒') + f'：{item["text"]}'})
+                return web.json_response({'ok': True, 'text': ('这个提醒本来就有：' if item.get('existing') else '好的，')
+                                          + _when_txt(item['due'], item) + (f'提醒{who}' if who else '提醒') + f'：{item["text"]}'})
             if act == 'reminders':
                 pend = inbox.pending()
                 if not pend:
                     return web.json_response({'ok': True, 'text': '现在没有待提醒的事'})
-                return web.json_response({'ok': True, 'text': '；'.join(
-                    f'{_when_txt(m["due"], m)}' + (f'提醒{m["who"]}' if m.get('who') else '') + f'：{m["text"]}' for m in pend[:6])})
+                return web.json_response({'ok': True, 'text': '；'.join(_pend_txt(m) for m in pend[:8]) + (f'；一共 {len(pend)} 条' if len(pend) > 8 else '')})
             if act == 'cancel':
                 kw = ' '.join(str(body.get('keyword') or '').split())
                 pend = inbox.pending()
-                hits = [m for m in pend if kw and kw in m['text']] if kw else pend[:1] if len(pend) == 1 else []
-                if len(hits) != 1:
-                    return web.json_response({'ok': False, 'text': '要取消哪一个提醒？' + ('；'.join(m['text'] for m in pend[:6]) if pend else '现在没有提醒')})
-                await _io(inbox.cancel_reminder, hits[0]['id'])
+                if not pend:
+                    return web.json_response({'ok': False, 'text': '现在没有待提醒的事'})
+                every = kw in ('全部', '所有', '都', '全部提醒', '所有提醒')
+                hits = _pend_hits(pend, kw) if kw and not every else pend if (every or len(pend) == 1) else []
+                if not hits or (len(hits) > 1 and not every):
+                    ask = f'没有找到「{kw}」。现在有：' if kw and not hits else '要取消哪一个？'
+                    return web.json_response({'ok': False, 'text': ask + '；'.join(_pend_txt(m) for m in (hits or pend)[:8])})
+                for m in hits:
+                    await _io(inbox.cancel_reminder, m['id'])
                 _forget_state()
-                return web.json_response({'ok': True, 'text': f'已取消提醒：{hits[0]["text"]}'})
+                return web.json_response({'ok': True, 'text': f'已取消全部 {len(hits)} 条提醒' if every and len(hits) > 1
+                                          else f'已取消提醒：{_pend_txt(hits[0])}'})
         except OverflowError as exc:
             return web.json_response({'ok': False, 'text': str(exc)})
         except ValueError as exc:
@@ -7770,14 +8123,15 @@ def make_app(inbox=None, countdowns=None):
     def _cd_spoken_desc(e: dict) -> str:
         t = f'「{e["title"]}」'
         extra = f'（{e["anniv_label"]}）' if e.get('anniv_label') else ''
+        day_s = _cd_day_text(e['target_date'], '' if e['kind'] == 'countup' else e['weekday'])
         if e['kind'] == 'countup':
-            return f'{t}（{e["rule_label"]}）已累计 {e["days"]} 天' if e['days'] >= 0 else f'{t}（{e["target_date"]} 开始）还有 {-e["days"]} 天开始'
-        when_s = f'{e["rule_label"]}，下一次 {e["target_date"]}' if e['kind'].startswith('yearly_') else f'{e["target_date"]} {e["weekday"]}'
+            return f'{t}（{day_s}开始）已累计 {e["days"]} 天' if e['days'] >= 0 else f'{t}（{day_s}开始）还有 {-e["days"]} 天开始'
+        when_s = f'{e["rule_label"]}，下一次 {day_s}' if e['kind'].startswith('yearly_') else day_s
         if e['days'] == 0:
-            return f'{t}{extra}就是今天（{e["target_date"]}）'
+            return f'{t}{extra}就是今天（{day_s}）'
         if e['days'] > 0:
             return f'{t}{extra}（{when_s}）还有 {e["days"]} 天'
-        return f'{t}（{e["target_date"]}）已过去 {-e["days"]} 天'
+        return f'{t}（{day_s}）已过去 {-e["days"]} 天'
 
     def _parse_voice_solar(raw_date, today: dt.date, prefer_past: bool = False):
         s = str(raw_date or '').strip().replace(' ', '')
@@ -7803,6 +8157,17 @@ def make_app(inbox=None, countdowns=None):
             if m_wk.group(1).startswith('下'):
                 base += dt.timedelta(days=7)
             return base + dt.timedelta(days=wk_idx)
+        m_mon = re.fullmatch(r'(下下个?月|下个?月|这个?月|本月)?(\d{1,2}|[一二三四五六七八九十廿卅]{1,3})[日号]', s)
+        if m_mon:   # 「下个月 3 号」「28 号」（过了就是下个月）
+            dd, w = _parse_cn_num(m_mon.group(2)), m_mon.group(1) or ''
+            k = 2 if w.startswith('下下') else 1 if w.startswith('下') else 0
+            for add in ((k,) if w else (0, 1, 2) if not prefer_past else (0, -1, -2)):
+                y_m, m_m = divmod(today.year * 12 + today.month - 1 + add, 12)
+                if dd and dd <= _pycal.monthrange(y_m, m_m + 1)[1]:
+                    cand = dt.date(y_m, m_m + 1, dd)
+                    if w or (cand <= today if prefer_past else cand >= today):
+                        return cand
+            return None
         m_full = re.search(r'(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})', s)
         if m_full:
             try:
@@ -7963,6 +8328,12 @@ def make_app(inbox=None, countdowns=None):
                 tail = f'最近一条是{_cd_spoken_desc(top)}。' if top else '目前还没有添加倒数日，可以在屏幕上点击新建。'
                 return web.json_response({'ok': True, 'open_ui': True, 'text': f'好的，已在屏幕上打开倒数日页面。{tail}'})
 
+            def _cd_which(ask, kw, hits, items):
+                pool = hits or items
+                names = '、'.join(f'「{e["title"]}」' + (f'（{_cd_day_text(e["target_date"])}）' if hits else '') for e in pool[:6])
+                miss = f'没有找到「{kw}」。' if kw and not hits else ''
+                return f'{miss}{ask}？{"相近的有" if hits else "目前有"}：{names}'
+
             def _cd_brief(e: dict) -> dict:
                 return {
                     k: e.get(k)
@@ -7981,7 +8352,7 @@ def make_app(inbox=None, countdowns=None):
                 if kw:
                     cat_alias = {'生日': 'birthday', '考试': 'exam', '纪念日': 'anniv', '正数日': 'countup'}
                     hits = [e for e in items if kw in e['title'] or (e['who'] and kw in e['who'])
-                            or (cat_alias.get(kw) and (e['category'] == cat_alias[kw] or e['kind'] == cat_alias[kw]))]
+                            or (cat_alias.get(kw) and (e['category'] == cat_alias[kw] or e['kind'] == cat_alias[kw]))] or _cd_find(items, kw)
                     if hits:
                         return web.json_response({'ok': True, 'items': [_cd_brief(e) for e in hits[:12]], 'text': '；'.join(_cd_spoken_desc(e) for e in hits[:5])})
                     names = '、'.join(f'「{e["title"]}」' for e in items[:5])
@@ -8008,7 +8379,7 @@ def make_app(inbox=None, countdowns=None):
                     matched_existing = next((e for e in existing_items if e['title'] == title), None)
                 if matched_existing is None and act in ('update', 'edit', 'modify'):
                     probe_kw = kw_match or title
-                    sub_hits = [e for e in existing_items if probe_kw and (probe_kw in e['title'] or e['title'] in probe_kw)]
+                    sub_hits = _cd_find(existing_items, probe_kw)
                     if len(sub_hits) == 1:
                         matched_existing = sub_hits[0]
                         if not title_raw or title_raw == probe_kw:
@@ -8163,16 +8534,14 @@ def make_app(inbox=None, countdowns=None):
                             'text': f'未找到 ID 为 {cid} 的倒数日',
                         })
                 elif kw:
-                    exact = [e for e in items if e['title'] == kw]
-                    hits = exact if len(exact) == 1 else [e for e in items if kw in e['title']]
+                    hits = _cd_find(items, kw)
                 else:
                     hits = items if len(items) == 1 else []
                 if len(hits) != 1:
-                    names = '、'.join(f'「{e["title"]}」' for e in items[:6])
                     return web.json_response({
                         'ok': False,
-                        'items': [_cd_brief(e) for e in items[:12]],
-                        'text': f'要删除哪一条倒数日？目前有：{names}',
+                        'items': [_cd_brief(e) for e in (hits or items)[:12]],
+                        'text': _cd_which('要删除哪一条倒数日', kw, hits, items),
                     })
                 removed = await _io(countdowns.remove, hits[0]['id'])
                 _forget_state()
@@ -8197,12 +8566,16 @@ def make_app(inbox=None, countdowns=None):
                             'text': f'未找到 ID 为 {cid} 的倒数日',
                         })
                 else:
-                    exact = [e for e in items if kw and e['title'] == kw]
-                    hits = exact if len(exact) == 1 else ([e for e in items if kw in e['title']] if kw else (items if len(items) == 1 else []))
+                    if act == 'unpin' and not kw:
+                        hits = [e for e in items if e['pinned']]   # there is only ever one
+                        if not hits:
+                            return web.json_response({'ok': True, 'text': '现在没有置顶的倒数日'})
+                    else:
+                        hits = _cd_find(items, kw) if kw else (items if len(items) == 1 else [])
                 if len(hits) != 1:
-                    names = '、'.join(f'「{e["title"]}」' for e in items[:6])
                     prompt = '要取消哪一条的主页置顶' if act == 'unpin' else '要把哪一条置顶到主页'
-                    return web.json_response({'ok': False, 'items': [_cd_brief(e) for e in items[:12]], 'text': f'{prompt}？目前有：{names}'})
+                    return web.json_response({'ok': False, 'items': [_cd_brief(e) for e in (hits or items)[:12]],
+                                              'text': _cd_which(prompt, kw, hits, items)})
                 want_pin = (act == 'pin') and (body.get('pinned') is not False)
                 updated = await _io(countdowns.set_pin, hits[0]['id'], want_pin)
                 if want_open:
@@ -8275,8 +8648,12 @@ def make_app(inbox=None, countdowns=None):
                             cfg_w = load_config()
                             await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
                             for ec in (cfg_w.get('extra_cities') or [])[:2]:
+                                if _city_ready(weather.detail_map.get(ec), time.monotonic(), dt.datetime.now(_local_tz()).hour):
+                                    continue
                                 await asyncio.sleep(1.5)
                                 await weather.get_detail_with_seq(app_[SESSION], city=ec)
+                    with contextlib.suppress(Exception):
+                        _retry_transcripts()
                     with contextlib.suppress(Exception):
                         for _reap_fn in toolbox_reapers:
                             _reap_fn()
@@ -8474,6 +8851,7 @@ def make_app(inbox=None, countdowns=None):
     toolbox_dirty = [False]
     tts_sem = asyncio.Semaphore(1)
     vocab_path = eff_state / 'vocab_book.json'
+    VOCAB_MAX = 300
     vocab_lock = asyncio.Lock()
     vocab_memo = {'items': None, 'etag': None, 'body': None}
     vocab_memo_lock = threading.Lock()
@@ -8494,8 +8872,8 @@ def make_app(inbox=None, countdowns=None):
             if vocab_memo['items'] is not None:
                 return vocab_memo['items']
             try:
-                raw = json.loads(_read_regular_bytes(vocab_path, 262144, private=True).decode('utf-8'))
-                items = [x for x in raw if isinstance(x, dict) and x.get('w')][:300] if isinstance(raw, list) else []
+                raw = _stored_json(vocab_path, 262144, list)
+                items = [x for x in raw if isinstance(x, dict) and x.get('w')][:VOCAB_MAX] if isinstance(raw, list) else []
             except Exception:
                 items = []
             vocab_memo['items'] = items
@@ -8504,7 +8882,7 @@ def make_app(inbox=None, countdowns=None):
             return items
 
     async def _save_vocab_items(items: list[dict]):
-        bounded = items[:300]
+        bounded = items[:VOCAB_MAX]
         await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, vocab_path, bounded)
         with vocab_memo_lock:
             vocab_memo['items'] = bounded
@@ -8717,7 +9095,8 @@ def make_app(inbox=None, countdowns=None):
             det_err = isinstance(det_res, Exception)
             suggest = [] if sug_err else sug_res
             entry, typos = (None, []) if det_err else det_res
-            offline = (sug_err and det_err) or (det_err and entry is None and not suggest and not typos)
+            # [Claude r108] 释义没取到就是没连上（哪怕联想词取到了）：以前会说「未查到该词」，还把它记 3 分钟
+            offline = det_err
             res = {'ok': True, 'q': q, 'entry': entry, 'suggest': suggest, 'typos': typos, 'offline': offline}
             body_b = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(body_b)
@@ -9044,31 +9423,33 @@ def make_app(inbox=None, countdowns=None):
 
         return rates, ' + '.join(sources), quote_time
 
+    def _fx_memo_ok(max_age: float) -> bool:
+        d = fx_memo['data']
+        if not d or not fx_memo['body']:
+            return False
+        now_m = time.monotonic()
+        return now_m < fx_memo['fail_until'] if d.get('offline') else now_m - fx_memo['ts'] < max_age
+
     async def get_fx_rates(request):
         if not _plg_on('fx'):
             return _plg_off_resp('实时汇率换算插件已关闭')
         force = str(request.query.get('refresh') or '').strip().lower() in ('1', 'true', 'yes')
-        now_m = time.monotonic()
-        now_ts = int(time.time())
-        if not force and fx_memo['data'] and fx_memo['body'] and (
-            (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
-            or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
-        ):
+        max_age = FX_TTL     # 小智问汇率时带 max_age：半小时以内的才算数
+        with contextlib.suppress(TypeError, ValueError):
+            max_age = max(60, min(FX_TTL, int(request.query.get('max_age') or FX_TTL)))
+        if not force and _fx_memo_ok(max_age):
             return _fx_http_resp(request, allow_304=True)
 
         async with fx_lock:
             now_m = time.monotonic()
             now_ts = int(time.time())
-            if not force and fx_memo['data'] and fx_memo['body'] and (
-                (not fx_memo['data'].get('offline') and (now_m - fx_memo['ts'] < FX_TTL))
-                or (fx_memo['data'].get('offline') and now_m < fx_memo['fail_until'])
-            ):
+            if not force and _fx_memo_ok(max_age):
                 return _fx_http_resp(request, allow_304=True)
 
             disk = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_fx_cache)
             if not force and disk and not disk.get('offline'):
                 age = now_ts - int(disk.get('updated_at') or 0)
-                if 0 <= age < FX_TTL:
+                if 0 <= age < max_age:
                     _set_fx_memo(disk, ts_val=now_m - age, fail_until=0.0)
                     return _fx_http_resp(request, allow_304=True)
 
@@ -9102,15 +9483,17 @@ def make_app(inbox=None, countdowns=None):
             for c in FX_CODES:
                 if c == 'CNY':
                     continue
-                fallback_rates[c] = round(float(disk_rates.get(c) or FX_SEED_RATES[c]), 8)
+                fallback_rates[c] = round(float(live_rates.get(c) or disk_rates.get(c) or FX_SEED_RATES[c]), 8)
+            # 2026-12-23 Claude r108：从来没联上过网时用的是程序里写死的参考价，不能写成「刚刚更新」
             payload = {
                 'ok': True,
                 'base': 'CNY',
                 'rates': fallback_rates,
-                'source': (disk.get('source') + '（离线缓存）') if disk else '内置参考汇率（离线）',
+                'source': f"{disk.get('source') or '上次汇率'}（离线缓存）" if disk else '内置参考汇率（离线）',
                 'quote_time': (disk.get('quote_time') if disk else '') or '离线参考',
-                'updated_at': (disk.get('updated_at') if disk else now_ts) or now_ts,
+                'updated_at': int(disk.get('updated_at') or 0) if disk else 0,
                 'offline': True,
+                'builtin': not disk,
             }
             _set_fx_memo(payload, ts_val=None, fail_until=now_m + 20.0)
             return _fx_http_resp(request, allow_304=not force)
@@ -9153,8 +9536,9 @@ def make_app(inbox=None, countdowns=None):
                     'at': int(time.time()),
                 })
                 saved = True
+            dropped = str(items[VOCAB_MAX].get('w') or '') if len(items) > VOCAB_MAX else ''   # 满了，最早收的那个让位
             await _save_vocab_items(items)
-            return web.json_response({'ok': True, 'saved': saved, 'items': items})
+            return web.json_response({'ok': True, 'saved': saved, 'items': items[:VOCAB_MAX], **({'dropped': dropped} if dropped else {})})
 
     # ---------- 学习工具箱：48 国际音标本地真人录音（转 48kHz WAV 内存缓存，零联网零卡顿） ----------
     ipa_wav_memo: dict[int, tuple[str, bytes, str]] = {}
@@ -9309,7 +9693,9 @@ def make_app(inbox=None, countdowns=None):
             if sched_memo['data'] is not None:
                 return sched_memo['data']
             try:
-                raw = json.loads(_read_regular_bytes(sched_path, 131072, private=True).decode('utf-8'))
+                raw = _stored_json(sched_path, 131072, dict)
+                if raw is None:
+                    raise ValueError('no timetable yet')
                 raw_kids = raw.get('kids') if isinstance(raw, dict) and isinstance(raw.get('kids'), list) else []
                 data = {
                     'version': 2,
@@ -9336,6 +9722,44 @@ def make_app(inbox=None, countdowns=None):
             sched_ver_box['ver'] += 1
         _forget_state()
 
+    def _sched_sample(kid: dict, idx: int) -> str:
+        """[Claude r108] 没填过的课表显示的是出厂示例，页面、小智和缪斯都得知道，别当成真课表去报。
+        'all'：一格没动过；'most'：改过几格，七成以上还是示例；''：自己的课表。"""
+        demo = _default_schedules()['kids'][idx]['grid']
+        cells = [(d, i, v) for d, col in demo.items() for i, v in enumerate(col) if v]
+        same = sum(1 for d, i, v in cells if kid['grid'][d][i] == v)
+        filled = sum(1 for col in kid['grid'].values() for v in col if v)
+        if same == len(cells) == filled:
+            return 'all'
+        return 'most' if same * 10 >= len(cells) * 7 else ''
+
+    def _sched_day_key():
+        extra = _holidays_extra()
+        return dt.datetime.now(_local_tz()).date(), _is_china_tz(), tuple(sorted(extra.items()))
+
+    def _sched_public(data: dict) -> dict:
+        """[Claude r108] 给页面的样子：课表 + 每张是不是示例 + 接下来一个月哪几个工作日放假、哪几个周末调休上班。
+        课表只写了周几，不带这个，放假前一天还会说「明日共 7 节课」。"""
+        today, _, extra_items = _sched_day_key()
+        extra, off, work = dict(extra_items), {}, []
+        for i in range(32):
+            d = today + dt.timedelta(days=i)
+            rest = _rest_day(d, extra)
+            if rest == (d.weekday() >= 5):
+                continue
+            if rest:
+                h = HolidayUtil.getHoliday(d.year, d.month, d.day) if (HolidayUtil is not None and _is_china_tz()) else None
+                nm = h.getName() if h is not None and not h.isWork() else ''
+                off[d.isoformat()] = HOL_SHORT.get(nm, nm)
+            else:
+                work.append(d.isoformat())
+        return {
+            'version': 2,
+            'kids': [{**k, 'sample': _sched_sample(k, i)} for i, k in enumerate(data['kids'])],
+            'off': off,
+            'work': work,
+        }
+
     def _clone_schedules(src: dict) -> dict:
         return {
             'version': 2,
@@ -9351,8 +9775,10 @@ def make_app(inbox=None, countdowns=None):
     async def schedules_api(request):
         if request.method == 'GET':
             d = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
-            if sched_memo['body'] is None:
-                raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            dkey = _sched_day_key()
+            if sched_memo['body'] is None or sched_memo.get('day') != dkey:
+                raw_b = json.dumps({'ok': True, **_sched_public(d)}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                sched_memo['day'] = dkey
                 sched_memo['body'] = raw_b
                 sched_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
             et = sched_memo['etag']
@@ -9409,7 +9835,7 @@ def make_app(inbox=None, countdowns=None):
             else:
                 raise web.HTTPBadRequest()
             await _save_schedules(data)
-            return web.json_response({'ok': True, **data})
+            return web.json_response({'ok': True, **_sched_public(data)})
 
     # ---------- 学习工具箱：世界时钟（多城市时区列表 + 12/24小时制持久化） ----------
     wc_path = eff_state / 'worldclock.json'
@@ -9437,6 +9863,8 @@ def make_app(inbox=None, countdowns=None):
         s = v.strip()
         if not s or len(s) > 64 or not _RE_IANA_TZ.match(s):
             return ''
+        if s not in _VALID_IANA_TZS and _tz_mod is not None:
+            s = _tz_mod.canonical_timezone(s)      # 浏览器给的旧名（Asia/Calcutta、Europe/Kiev）系统里没有，换成正式名
         if _VALID_IANA_TZS:
             return s if s in _VALID_IANA_TZS else ''
         try:
@@ -9474,7 +9902,7 @@ def make_app(inbox=None, countdowns=None):
             if wc_memo['data'] is not None and wc_memo['sig'] == cur_sig:
                 return wc_memo['data']
             try:
-                raw = json.loads(_read_regular_bytes(wc_path, 32768, private=True).decode('utf-8'))
+                raw = _stored_json(wc_path, 32768, dict)
                 data = _norm_wc_data(raw)
             except Exception:
                 data = _norm_wc_data(None)
@@ -9914,7 +10342,60 @@ def make_app(inbox=None, countdowns=None):
             fire_dt = _make_local_dt(cand_day + day_off, h, mi, tz)
         return fire_dt.date()
 
-    def _item_schedule_state(it: dict, today_s: str, now_dt: dt.datetime) -> tuple[bool, bool, str, str]:
+    # 2026-12-23 Claude（r108）：打了勾就真的不再响。以前提前吃了、打了勾，到点照样播「该吃药啦」，换个人听见就可能再给一次。
+    def _med_day_end(today_s: str) -> dt.datetime:
+        """这个吃药日到什么时候结束：第二天 04:00。"""
+        return _make_local_dt(dt.date.fromisoformat(today_s) + dt.timedelta(days=1), 4, 0, _local_tz())
+
+    def _every_next_day(it: dict, hm: str, now_dt: dt.datetime, logs: dict) -> dt.date:
+        """几天 1 次的下一次响铃日；今天这一次已经打了勾，就往后算。"""
+        today_s = _checkin_day_str(now_dt)
+        if (logs.get(today_s) or {}).get(f"{it.get('id')}|{hm}"):
+            now_dt = max(now_dt, _med_day_end(today_s))
+        return _next_every_occurrence(it.get('start_day') or today_s, int(it.get('days') or 0), hm, now_dt)
+
+    def _med_next_date(it: dict, hm: str, today_s: str, now_dt: dt.datetime, logs: dict) -> dt.date | None:
+        """今天这一次吃过了，或者设的时候就已经过点：下一次是日历上的哪天。疗程到头了是 None。"""
+        cyc, days = it.get('cyc') or 'daily', int(it.get('days') or 0)
+        if cyc == 'every' and days >= 2:
+            return _every_next_day(it, hm, now_dt, logs)
+        day = dt.date.fromisoformat(today_s) + dt.timedelta(days=1)
+        if cyc == 'course' and days >= 2:
+            try:
+                sd = dt.date.fromisoformat(str(it.get('start_day') or today_s))
+            except ValueError:
+                sd = day
+            day = max(day, sd)
+            if (day - sd).days >= days:
+                return None
+        return day + dt.timedelta(days=1 if _hm_eff_min(hm) >= 1440 else 0)
+
+    def _med_times_moved(old: list[str], new: list[str]) -> dict:
+        """改了时间：原来的哪一次对应现在的哪一次（记录跟着走，不丢已经打的勾）。"""
+        gone, added = [t for t in old if t not in new], [t for t in new if t not in old]
+        if len(gone) == len(added):
+            return dict(zip(gone, added))
+        out = {}
+        for t in gone:
+            near = min((x for x in added if x not in out.values()), key=lambda x: abs(_hm_eff_min(x) - _hm_eff_min(t)), default=None)
+            if near is not None and abs(_hm_eff_min(near) - _hm_eff_min(t)) <= 180:
+                out[t] = near
+        return out
+
+    def _med_resume(it: dict, today_s: str, now_dt: dt.datetime, logs: dict):
+        """停过的疗程重新打开：停了几天就顺延几天，接着数（停的那天已经吃全了，那天照样算数）；吃满了的从头再来一轮。
+        几天 1 次的保持原来的日子。"""
+        paused = str(it.pop('paused_day', '') or '')
+        if it.get('cyc') == 'course':
+            if it.get('course_done') or not paused:
+                it['start_day'] = _pick_course_start_day('course', today_s, _now_eff_min(now_dt), it['times'])
+            else:
+                had_all = all((logs.get(paused) or {}).get(f"{it['id']}|{hm}") for hm in it['times'])
+                gap = max(0, (dt.date.fromisoformat(today_s) - dt.date.fromisoformat(paused)).days - (1 if had_all else 0))
+                it['start_day'] = (dt.date.fromisoformat(it.get('start_day') or today_s) + dt.timedelta(days=gap)).isoformat()
+        it['course_done'] = False
+
+    def _item_schedule_state(it: dict, today_s: str, now_dt: dt.datetime, logs: dict | None = None) -> tuple[bool, bool, str, str]:
         cyc = it.get('cyc') or 'daily'
         days = int(it.get('days') or 0)
         td = dt.date.fromisoformat(today_s)
@@ -9937,7 +10418,7 @@ def make_app(inbox=None, countdowns=None):
         if cyc == 'every' and days >= 2:
             diff = (td - sd).days
             is_today = diff >= 0 and (diff % days == 0)
-            nd = min(_next_every_occurrence(sd.isoformat(), days, hm, now_dt) for hm in times)
+            nd = min(_every_next_day({**it, 'start_day': sd.isoformat()}, hm, now_dt, logs or {}) for hm in times)
             d_left = (nd - cal_today).days
             nd_mmdd = nd.isoformat()[5:]
             if is_today:
@@ -9998,6 +10479,9 @@ def make_app(inbox=None, countdowns=None):
             'times': times, 'slots': times,
             'enabled': enabled, 'alarm_ids': alarm_ids,
         }
+        for k in ('paused_day', 'prev_start'):
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(it.get(k) or '')):
+                out[k] = it[k]
         if isinstance(it.get('alarm_say'), str):
             out['alarm_say'] = it['alarm_say'][:180]
         if isinstance(it.get('created_day'), str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', it['created_day']):
@@ -10016,9 +10500,11 @@ def make_app(inbox=None, countdowns=None):
             if checkin_memo['data'] is not None:
                 return checkin_memo['data']
             try:
-                raw = json.loads(_read_regular_bytes(checkin_path, 262144, private=True).decode('utf-8'))
-                if not isinstance(raw, dict) or not isinstance(raw.get('items'), list):
-                    raise ValueError('bad checkins')
+                raw = _stored_json(checkin_path, 262144, dict)
+                if raw is None or not isinstance(raw.get('items'), list):
+                    if raw is not None:
+                        _set_aside_bad(checkin_path)
+                    raise ValueError('no medicine list')
                 items = []
                 for idx, it in enumerate(raw['items'][:16]):
                     ni = _norm_med_item(it, idx)
@@ -10100,6 +10586,24 @@ def make_app(inbox=None, countdowns=None):
         today_s = _checkin_day_str(now_dt)
         if _expire_courses_in_data(data, today_s, now_dt):
             changed = True
+        day_end, now_ts = _med_day_end(today_s).timestamp(), now_dt.timestamp()
+        logs = data.get('logs') or {}
+        tlog = logs.get(today_s) or {}
+
+        def was_missed(label, hm):
+            """屏幕上还挂着「错过 08:00 …」这一条（后来补吃、打了勾，就该拿掉）"""
+            return any(isinstance(m, dict) and m.get('label') == label and type(m.get('at')) in (int, float) and day_end - 86400 <= m['at'] < day_end
+                       and dt.datetime.fromtimestamp(m['at'], _local_tz()).strftime('%H:%M') == hm for m in al_raw.get('missed') or [])
+
+        async def settle(it, hm, aid, at):
+            """每天响的那种：今天打了勾就别响了；没打勾而今天这次还没到，就得照常响。"""
+            nonlocal incomplete
+            taken, ahead = bool(tlog.get(f"{it['id']}|{hm}")), _hm_eff_min(hm) > _now_eff_min(now_dt)
+            if type(at) not in (int, float) or not (at < day_end or was_missed(_med_alarm_texts(it)[0], hm) if taken else (ahead and at >= day_end)):
+                return
+            st_s, d_s = await _post_json(session, f'{CLIENT_API}/api/alarms/skip', {'id': aid, **({'until': day_end} if taken else {})}, 3.0)
+            if st_s != 200 or not isinstance(d_s, dict):
+                incomplete = True
         for it in data.get('items', []):
             old_map = dict(it.get('alarm_ids') or {})
             new_map = {}
@@ -10109,15 +10613,22 @@ def make_app(inbox=None, countdowns=None):
                 cyc = it.get('cyc') or 'daily'
                 days = int(it.get('days') or 0)
                 if cyc == 'every' and days >= 2:
-                    sd_s = it.get('start_day') or today_s
+                    for old_key, old_aid in old_map.items():   # 这会儿正在响的、说了「再睡 10 分钟」的：等它过去再换下一次
+                        ex = existing_by_id.get(old_aid)
+                        if (ex is not None and ex.get('label') == want_label and not tlog.get(f"{it['id']}|{old_key.split('|')[-1]}")
+                                and (ex.get('snoozed') or (type(ex.get('at')) in (int, float) and ex['at'] <= now_ts))):
+                            new_map[old_key] = old_aid
+                            keep_ids.add(old_aid)
                     for hm in it.get('times', []):
-                        nd = _next_every_occurrence(sd_s, days, hm, now_dt)
+                        nd = _every_next_day(it, hm, now_dt, logs)
                         mkey = f'{nd.isoformat()}|{hm}'
                         aid = old_map.get(mkey)
                         ex = existing_by_id.get(aid) if aid is not None else None
                         if ex is not None and ex.get('label') == want_label and same_say:
                             new_map[mkey] = aid
                             keep_ids.add(aid)
+                            if tlog.get(f"{it['id']}|{hm}") and was_missed(want_label, hm):
+                                await settle(it, hm, aid, ex.get('at'))
                         else:
                             st_c, res_c = await _post_json(session, f'{CLIENT_API}/api/alarms/create', {
                                 'kind': 'reminder',
@@ -10140,6 +10651,7 @@ def make_app(inbox=None, countdowns=None):
                         if ex is not None and ex.get('label') == want_label and same_say:
                             new_map[hm] = aid
                             keep_ids.add(aid)
+                            await settle(it, hm, aid, ex.get('at'))
                         else:
                             st_c, res_c = await _post_json(session, f'{CLIENT_API}/api/alarms/create', {
                                 'kind': 'reminder',
@@ -10153,6 +10665,7 @@ def make_app(inbox=None, countdowns=None):
                                 new_map[hm] = created_id
                                 keep_ids.add(created_id)
                                 changed = True
+                                await settle(it, hm, created_id, (res_c.get('item') or {}).get('at'))
                             else:
                                 incomplete = True
                 if it.get('alarm_say') != want_say:
@@ -10200,6 +10713,14 @@ def make_app(inbox=None, countdowns=None):
         upcoming_candidates = []
         future_day_candidates = []
         due_slots_map = {}
+        off_today = []   # 今天才设、设的时候已经过点的：今天不响，也不算今天的
+
+        def add_next(it, hm):
+            nd = _med_next_date(it, hm, today_s, now_dt, data['logs'])
+            if nd is not None:
+                left = (nd - now_dt.date()).days
+                future_day_candidates.append((nd.isoformat(), hm, _fmt_med_slot_label(it, hm, '今日' if left <= 0 else ('明日' if left == 1 else f'{nd.month}月{nd.day}日'))))
+
         pub_items = []
         for it in data['items']:
             en = bool(it.get('enabled', True))
@@ -10208,7 +10729,7 @@ def make_app(inbox=None, countdowns=None):
             times = it.get('times') or ['08:00']
             cyc = it.get('cyc') or 'daily'
             days = int(it.get('days') or 0)
-            active_today, expired, day_badge, next_short = _item_schedule_state(it, today_s, now_dt)
+            active_today, expired, day_badge, next_short = _item_schedule_state(it, today_s, now_dt, data['logs'])
             if expired:
                 en = False
             pub_items.append({
@@ -10228,33 +10749,22 @@ def make_app(inbox=None, countdowns=None):
                     if today_log.get(k):
                         total_slots += 1
                         done_slots += 1
-                if cyc == 'every' and days >= 2:
-                    nd = _next_every_occurrence(it.get('start_day') or today_s, days, times[0], now_dt)
-                    future_day_candidates.append((nd.isoformat(), times[0], _fmt_med_slot_label(it, times[0], nd.isoformat()[5:])))
-                elif cyc == 'course':
-                    sd_s = it.get('start_day') or today_s
-                    try:
-                        sd_d = dt.date.fromisoformat(sd_s)
-                        diff_cal = (sd_d - now_dt.date()).days
-                        c_day_lbl = '今日' if diff_cal <= 0 else ('明日' if diff_cal == 1 else sd_s[5:])
-                    except ValueError:
-                        c_day_lbl = '明日'
-                    future_day_candidates.append((sd_s, times[0], _fmt_med_slot_label(it, times[0], c_day_lbl)))
+                    add_next(it, hm)
                 continue
             for hm in times:
                 k = f"{it['id']}|{hm}"
                 slot_min = _hm_eff_min(hm)
                 if c_day == today_s and slot_min < c_min - 20 and not today_log.get(k):
                     due_slots_map[k] = False
-                    if cyc == 'every' and days >= 2:
-                        nd = _next_every_occurrence(it.get('start_day') or today_s, days, hm, now_dt)
-                        future_day_candidates.append((nd.isoformat(), hm, _fmt_med_slot_label(it, hm, nd.isoformat()[5:])))
+                    off_today.append(k)
+                    add_next(it, hm)
                     continue
                 total_slots += 1
                 is_due = now_min >= slot_min
                 due_slots_map[k] = is_due
                 if today_log.get(k):
                     done_slots += 1
+                    add_next(it, hm)
                 else:
                     lbl = _fmt_med_slot_label(it, hm)
                     if is_due:
@@ -10267,11 +10777,13 @@ def make_app(inbox=None, countdowns=None):
         future_day_candidates.sort(key=lambda x: (x[0], x[1]))
         due_label = due_candidates[0][1] if due_candidates else ''
         next_label = due_label or (upcoming_candidates[0][1] if upcoming_candidates else (future_day_candidates[0][2] if future_day_candidates else ''))
-        next_slot_min = upcoming_candidates[0][0] if upcoming_candidates else 9999
+        # 摘要什么时候要重算：下一次到点，或者过了零点（「明日」变「今日」）
+        next_slot_min = min(upcoming_candidates[0][0] if upcoming_candidates else 9999, 1440 if now_min < 1440 else 9999)
         recent7 = []
         if include_recent7:
             base_date = dt.date.fromisoformat(today_s)
             hist_items = [it for it in pub_items if it.get('enabled', True) or it.get('course_done')]
+            born = {it['id']: (it.get('created_day') or '', int(it.get('created_min') or 0)) for it in data['items']}
             for delta in range(6, -1, -1):
                 ds = (base_date - dt.timedelta(days=delta)).isoformat()
                 dlog = data['logs'].get(ds) or {}
@@ -10282,8 +10794,9 @@ def make_app(inbox=None, countdowns=None):
                         act_d, exp_d = False, True
                     else:
                         act_d, exp_d, _, _ = _item_schedule_state(it, ds, now_dt)
-                    if act_d and not exp_d:
-                        day_tot += len(it.get('times') or ())
+                    b_day, b_min = born.get(it['id'], ('', 0))
+                    if act_d and not exp_d and ds >= b_day:   # 设这个药以前的日子不算漏吃
+                        day_tot += sum(1 for hm in (it.get('times') or ()) if ds > b_day or _hm_eff_min(hm) >= b_min - 20 or dlog.get(f"{it['id']}|{hm}"))
                     for hm in (it.get('times') or ()):
                         if dlog.get(f"{it['id']}|{hm}"):
                             day_cnt += 1
@@ -10298,6 +10811,7 @@ def make_app(inbox=None, countdowns=None):
             'due_label': due_label,
             'next_label': next_label,
             'due_map': due_slots_map,
+            'off_today': off_today,
             'items': pub_items,
             'today_log': today_log,
             'recent7': recent7,
@@ -10377,6 +10891,7 @@ def make_app(inbox=None, countdowns=None):
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         need_alarm_sync = False
+        punched = []
         async with checkin_lock:
             cur = _load_checkins() if checkin_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_checkins)
             data = _clone_checkins(cur)
@@ -10399,10 +10914,22 @@ def make_app(inbox=None, countdowns=None):
                     if it.get('cyc') == 'every' and int(it.get('days') or 0) >= 2:
                         act_td, _, _, _ = _item_schedule_state(it, today_s, now_dt)
                         if not act_td:
+                            it['prev_start'] = it.get('start_day') or today_s
                             it['start_day'] = today_s
-                            need_alarm_sync = True
                 else:
                     tlog.pop(key, None)
+                    if it.get('prev_start') and it.get('start_day') == today_s and not any(tlog.get(f'{cid}|{t}') for t in it.get('times') or ()):
+                        it['start_day'] = it.pop('prev_start')   # 提前打的勾撤销了，周期也回到原来的
+                need_alarm_sync = True
+            elif act == 'punch_alarms':   # 响铃画面上点了「已吃」：小麦说是哪几条在响
+                want_ids = {x for x in (body.get('alarm_ids') if isinstance(body.get('alarm_ids'), list) else [])[:32] if type(x) is int}
+                for it in data['items']:
+                    for k_a, aid in (it.get('alarm_ids') or {}).items():
+                        hm_a = k_a.split('|')[-1]
+                        if aid in want_ids and hm_a in (it.get('times') or ()):
+                            tlog.setdefault(f"{it['id']}|{hm_a}", now_dt.strftime('%H:%M'))
+                            punched.append(f"{it.get('who') or ''} {it['title']}".strip())
+                need_alarm_sync = bool(punched)
             elif act == 'create':
                 title = str(body.get('title') or '').strip()[:20]
                 if not title:
@@ -10415,6 +10942,11 @@ def make_app(inbox=None, countdowns=None):
                 meal = _norm_meal(body.get('meal'), str(body.get('note') or '').strip())
                 cyc, days = _norm_cyc_and_days(body.get('cyc'), body.get('days'))
                 now_m = _now_eff_min(now_dt)
+                twin = next((x for x in data['items'] if x.get('enabled', True) and x['title'] == title and x['who'] == who
+                             and set(x['times']) & set(times)), None)
+                if twin:
+                    same = '、'.join(t for t in twin['times'] if t in times)
+                    return web.json_response({'ok': False, 'error': f'{who}的「{title}」{same} 已经有提醒了，改原来那一条就行'}, status=409)
                 start_day = _pick_course_start_day(cyc, today_s, now_m, times)
                 cid = 'c' + secrets.token_hex(3)
                 data['items'].append({
@@ -10444,23 +10976,38 @@ def make_app(inbox=None, countdowns=None):
                 it['cat'] = _infer_med_cat(title, str(cat_in or ''))
                 if 'times' in body or 'slots' in body:
                     new_times = _norm_med_times(body.get('times'), body.get('slots'))
+                    moved = _med_times_moved(list(it.get('times') or ()), new_times)
                     it['times'] = new_times
                     it['slots'] = new_times
                     for d_map in data['logs'].values():
-                        for k in [k for k in d_map if k.startswith(f'{cid}|') and k.split('|', 1)[1] not in new_times]:
-                            d_map.pop(k, None)
+                        was = {k.split('|', 1)[1]: d_map.pop(k) for k in [k for k in d_map if k.startswith(f'{cid}|')]}
+                        for hm_o, at_o in was.items():
+                            hm_n = hm_o if hm_o in new_times else moved.get(hm_o)
+                            if hm_n:
+                                d_map.setdefault(f'{cid}|{hm_n}', at_o)
                 if 'meal' in body or 'note' in body:
                     it['meal'] = _norm_meal(body.get('meal', it.get('meal')), str(body.get('note') or '').strip())
                 if 'cyc' in body or 'days' in body:
                     cyc, days = _norm_cyc_and_days(body.get('cyc', it.get('cyc')), body.get('days', it.get('days')))
+                    # 页面保存时总是带着周期一起送来。只改了时间、名字或者加了几天：接着原来的数，不从第 1 天重来
+                    if cyc != (it.get('cyc') or 'daily') or it.get('course_done') or str(it.get('start_day') or '') > today_s:
+                        it['start_day'] = _pick_course_start_day(cyc, today_s, _now_eff_min(now_dt), it['times'])
+                        it.pop('prev_start', None)
+                        it.pop('paused_day', None)
+                        it['course_done'] = False
                     it['cyc'] = cyc
                     it['days'] = days
-                    it['start_day'] = _pick_course_start_day(cyc, today_s, _now_eff_min(now_dt), it['times'])
-                    it['course_done'] = False
                     if 'enabled' not in body:
+                        if not it.get('enabled', True) and it.get('paused_day'):
+                            _med_resume(it, today_s, now_dt, data['logs'])
                         it['enabled'] = True
                 if 'enabled' in body:
-                    it['enabled'] = bool(body.get('enabled'))
+                    new_en = bool(body.get('enabled'))
+                    if new_en and it.get('paused_day'):
+                        _med_resume(it, today_s, now_dt, data['logs'])
+                    elif not new_en and it.get('enabled', True):
+                        it['paused_day'] = today_s
+                    it['enabled'] = new_en
                 need_alarm_sync = True
             elif act == 'toggle':
                 cid = str(body.get('id') or '').strip()[:16]
@@ -10468,11 +11015,11 @@ def make_app(inbox=None, countdowns=None):
                 if not it:
                     raise web.HTTPBadRequest()
                 new_en = bool(body['enabled']) if 'enabled' in body else (not bool(it.get('enabled', True)))
+                if new_en and not it.get('enabled', True):
+                    _med_resume(it, today_s, now_dt, data['logs'])
+                elif not new_en and it.get('enabled', True):
+                    it['paused_day'] = today_s
                 it['enabled'] = new_en
-                if new_en:
-                    it['course_done'] = False
-                    if (it.get('cyc') or 'daily') in ('course', 'every'):
-                        it['start_day'] = _pick_course_start_day(it['cyc'], today_s, _now_eff_min(now_dt), it['times'])
                 need_alarm_sync = True
             elif act == 'delete':
                 cid = str(body.get('id') or '').strip()[:16]
@@ -10483,6 +11030,7 @@ def make_app(inbox=None, countdowns=None):
                 need_alarm_sync = True
             elif act == 'reset_today':
                 data['logs'][today_s] = {}
+                need_alarm_sync = True
             else:
                 raise web.HTTPBadRequest()
             if need_alarm_sync:
@@ -10490,7 +11038,8 @@ def make_app(inbox=None, countdowns=None):
                     await _sync_med_client_alarms(request.app[SESSION], data)
             await _save_checkins(data)
             _forget_state()
-            return web.json_response(_checkins_public())
+            pub_c = _checkins_public()
+            return web.json_response({**pub_c, 'punched': punched} if act == 'punch_alarms' else pub_c)
 
     med_reconcile_task = {'t': None}
 
@@ -10516,7 +11065,10 @@ def make_app(inbox=None, countdowns=None):
                 if first:
                     _trim_idle_heap()
                 tick += 1
-                if not checkin_path.is_file():
+                if checkin_memo['data'] is None:
+                    with contextlib.suppress(Exception):
+                        await _io(_load_checkins)
+                if not checkin_path.is_file():   # 还没设过；或者记录坏了、挪成了 .bad：已经设好的铃别动，照常响
                     med_alarm_retry.clear()
                     first = False
                     continue
@@ -10536,10 +11088,9 @@ def make_app(inbox=None, countdowns=None):
                                     need_run = True
                                     break
                             elif x.get('cyc') == 'every' and int(x.get('days') or 0) >= 2:
-                                sd_s = x.get('start_day') or today_s
                                 amap = x.get('alarm_ids') or {}
                                 for hm in x.get('times', []):
-                                    nd = _next_every_occurrence(sd_s, int(x['days']), hm, now_dt)
+                                    nd = _every_next_day(x, hm, now_dt, cur_mem.get('logs') or {})
                                     if f'{nd.isoformat()}|{hm}' not in amap:
                                         need_run = True
                                         break
@@ -10602,6 +11153,7 @@ def make_app(inbox=None, countdowns=None):
     _TIDE_LIVE_TTL = 21600.0        # 6 hours: daily tide tables rarely change, saves QWeather quota
     _TIDE_OFFLINE_ERR_TTL = 60.0    # 60s when QWeather is configured but transiently failed
     _TIDE_OFFLINE_NOCRED_TTL = 600.0
+    _TIDE_KEEP_TTL = 600.0
     _TIDE_WX_TTL = 900.0            # 15 min coastal weather cache
     _TIDE_STATION_TTL = 600.0       # 10 min station search cache
     # 18 live-verified official QWeather TSTA station IDs (verified against /geo/v2/poi/lookup & /v7/ocean/tide)
@@ -10649,6 +11201,15 @@ def make_app(inbox=None, countdowns=None):
         'active': 'P2951',
         'stations': [dict(_BUILTIN_TIDE_STATIONS[0]), dict(_BUILTIN_TIDE_STATIONS[1]), dict(_BUILTIN_TIDE_STATIONS[2])],
     }
+
+    def _tide_off_min(st: dict) -> int:
+        """站点当地比 UTC 早多少分钟。潮汐表按站点当地写：国内沿海都是北京时间，大屏切到别的时区（比如多伦多）后，
+        「今天」「现在」仍要按站点算（2026-12-23 Claude r108：原来按大屏的日期去查，差一天就查不到，变成离线估算）。"""
+        lat, lon = _finite_float(st.get('lat')), _finite_float(st.get('lon'))
+        if lat is None or lon is None or (3.0 <= lat <= 54.0 and 73.0 <= lon <= 136.0):
+            return 480
+        off = dt.datetime.now(_local_tz()).utcoffset()
+        return int(off.total_seconds() // 60) if off is not None else 480
 
     def _norm_tide_coord(raw, lo: float, hi: float) -> str:
         s = str(raw or '').strip()[:16]
@@ -10709,7 +11270,7 @@ def make_app(inbox=None, countdowns=None):
             if tide_memo['data'] is not None:
                 return tide_memo['data']
             try:
-                raw = json.loads(_read_regular_bytes(tide_path, 32768, private=True).decode('utf-8'))
+                raw = _stored_json(tide_path, 32768, dict)
                 data = _norm_tide_cfg(raw)
             except Exception:
                 data = _norm_tide_cfg(None)
@@ -10788,11 +11349,15 @@ def make_app(inbox=None, countdowns=None):
                 table.append({'time': f'{hh:02d}:{mm:02d}', 'height': round(max(0.1, base - amp), 2), 'type': 'L'})
         table.sort(key=lambda x: x['time'])
         pname, illum, phase_val = _tide_astro_moon_fallback(ld)
+        rise = sset = ''       # 日出日落按站点坐标算得出来，不再写死 06:30 / 17:30
+        lat, lon = _finite_float(st.get('lat')), _finite_float(st.get('lon'))
+        if lat is not None and lon is not None:
+            rise, sset = _sun_hm(lat, lon, day_obj, _tide_off_min(st))
         return {
             'hourly': hourly,
             'table': table,
-            'sunrise': '06:30',
-            'sunset': '17:30',
+            'sunrise': rise,
+            'sunset': sset,
             'moonrise': '',
             'moonset': '',
             'moon_phase': pname,
@@ -11051,7 +11616,9 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         st = next((s for s in cfg['stations'] if s['id'] == sid), None) or _BUILTIN_TIDE_BY_ID.get(sid) or {'id': sid, 'name': sid, 'adm': '', 'lat': '', 'lon': ''}
         date_s = str(request.query.get('date') or '').strip()
-        now_dt = dt.datetime.now(_local_tz())
+        day_n = str(request.query.get('day') or '').strip()   # 0–9：从站点当地的今天数第几天（不用问的人自己算日期）
+        off_min = _tide_off_min(st)
+        now_dt = dt.datetime.now(dt.timezone(dt.timedelta(minutes=off_min)))
         today = now_dt.date()
         if date_s and _RE_TIDE_DATE.match(date_s):
             try:
@@ -11059,7 +11626,7 @@ def make_app(inbox=None, countdowns=None):
             except ValueError:
                 day_obj = today
         else:
-            day_obj = today
+            day_obj = today + dt.timedelta(days=int(day_n)) if re.fullmatch(r'[0-9]', day_n) else today
         date_iso = day_obj.isoformat()
         date_ymd = day_obj.strftime('%Y%m%d')
         lu_info = _tide_lunar_info(day_obj)
@@ -11171,6 +11738,14 @@ def make_app(inbox=None, countdowns=None):
                 except Exception:
                     payload = None
 
+            old = tide_data_cache.get(ckey) if payload is None else None
+            if old and not old[2].get('offline'):
+                # 2026-12-23 Claude r108：潮汐表是提前算好的，几小时前取到的同一天照样准。这次没刷新成功就接着用，10 分钟后再试
+                # （原来满 6 小时那次没连上，准的表就被离线估算顶掉）
+                kept = dict(old[2])
+                kept['weather'] = (await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m)) if day_obj == today and loc_ll else None
+                tide_data_cache[ckey] = (time.monotonic(), _TIDE_KEEP_TTL, kept)
+                return kept
             if payload is None:
                 payload = _offline_tide_payload(st, day_obj, lu_info)
                 if day_obj == today and loc_ll:
@@ -11178,6 +11753,7 @@ def make_app(inbox=None, countdowns=None):
             _enrich_tide_metrics(payload, lu_info['lunar_day'])
             body_out = {
                 'station': st,
+                'utc_off': off_min,
                 'date': date_iso,
                 'weekday': ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][day_obj.weekday()],
                 'lunar': lu_info['lunar_str'],

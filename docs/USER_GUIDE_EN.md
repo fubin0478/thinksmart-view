@@ -5,7 +5,7 @@
 Most features work right after the installation. This page covers the accounts you still need, where each setting is, and how to choose an LLM. The interface is in Chinese, so menu names are given in Chinese with a translation.
 
 - **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
-- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
+- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Alarms, reminders and small tools](#alarms-reminders-and-small-tools) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
 - **Muse integration**: [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
 - **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
@@ -86,7 +86,7 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 
 - **显示** (Display): brightness, light or dark mode, orientation, screensaver and automatic screen-off
 - **声音** (Sound): volume, Bluetooth speaker and AirPlay
-- **网络** (Network): join Wi-Fi, change DNS or set a proxy. Test before saving; a wrong setting is undone automatically
+- **网络** (Network): join Wi-Fi, change DNS or set a proxy. Test before saving; a wrong setting is undone automatically. The address and QR code of the web admin are at the bottom
 - **小智, 对话** (Voice assistant, Conversation): LLM, wake words, sensitivity, voices and follow-up questions
 - **天气** (Weather): search cities in Pinyin or Chinese, with up to 8 favorites
 - **音乐** (Music): quality, play order and your own libraries
@@ -189,6 +189,17 @@ Say 「你好小智」 first, then what you want (the assistant speaks Chinese):
 - **Timers**: 「放雨声，半小时后关」 (rain, off in half an hour), 「听完这首就停」 (stop after this song)
 
 When a song cannot be played it says why, for example no internet, an expired QQ Music login, or a file that is gone.
+
+## Alarms, reminders and small tools
+
+Tap them on the screen, or say 「你好小智」 and then what you want:
+
+- **Alarms**: tap 「编辑」 (edit) to change the time, repeat rule or name, or say 「把 7 点的闹钟改到 6 点 50」 (move the 7:00 alarm to 6:50). 「工作日」 (workdays) follows Chinese public holidays and make-up workdays
+- **Timers**: several can run at once, such as noodles for 8 minutes and soup for 40. 「还剩多久」 (how long is left) tells you each of them
+- **Reminders**: up to a year ahead, or every month: 「每月 15 号提醒我交物业费」 (remind me on the 15th of every month). On the phone page you can pick a date
+- **Medicine**: when it rings, tap 「吃过了，打勾」 or say 「药吃过了」 (taken). If nobody answers it rings once more after 10 minutes. Tick a dose you took early and it does not ring; pause a medicine for a few days and the course is extended
+- **Time and exchange rates**: 「纽约现在几点」 (the time in New York), 「东京和我们差几个小时」 (the difference to Tokyo) and 「100 美元是多少人民币」 (100 dollars in yuan) are answered without a web search
+- **Timetable**: it shows an example until you fill it in; tap 「编辑排课」 to enter your own lessons. Holidays are skipped; for a make-up school day, follow the school's notice
 
 ## Using an Immich album as a screensaver
 

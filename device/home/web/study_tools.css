@@ -556,6 +556,8 @@ html[data-theme="light"] .uc-k { background: #fbf9f5; }
 }
 .fx-lcd span { font-size: 16px; font-weight: 700; color: var(--ms-ink); flex: none; }
 .fx-lcd b { font-size: 40px; line-height: 46px; font-weight: 700; color: var(--t1); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-lcd b.m { font-size: 28px; }
+.fx-lcd b.s { font-size: 20px; }
 .fx-k.tl-press { background: var(--ms); color: #0a101c; }
 html[data-theme="light"] .fx-k.tl-press, html[data-theme="light"] .fx-it-hd em { color: #faf8f4; }
 .fx-tip { padding: 11px 16px; border-radius: 14px; background: var(--ms-soft); color: var(--ms-ink); font-size: 16px; font-weight: 700; line-height: 24px; flex: none; }
@@ -1055,6 +1057,8 @@ html.tskb-open #tdPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
   .sc-row { grid-template-columns: 76px repeat(var(--sc-cols, 5), minmax(0, 1fr)); gap: 8px; flex: 0 1 58px; height: 58px; min-height: 46px; }
   .sc-row.hd { flex: 0 0 56px; height: 56px; min-height: 56px; }
   .sc-pno { font-size: 16px; flex-direction: column; gap: 0; }
+  /* r108：竖版一行放不下「哪天 + 提醒 + 课名」，课名单独占一行，写全 */
+  .sc-sum-txt { flex: 1 0 100%; order: 3; white-space: normal; line-height: 28px; }
   .sc-dh { font-size: 20px; flex-direction: column; gap: 2px; padding: 4px; }
   .sc-cell { font-size: 24px; }
   .sc-cell.s-self { font-size: 20px; }

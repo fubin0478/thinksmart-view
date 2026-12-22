@@ -646,7 +646,7 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.home.reminder',
-        'description': '主页日常定时提醒（弹出并朗读）：add 新增、list 查询、cancel 按 keyword 取消。时间传 day+time 或 in_minutes；重复传 repeat（daily/workdays按法定调休/weekly+weekdays）；起床大响铃用闹钟。',
+        'description': '主页日常定时提醒（弹出并朗读，一年内都能设）：add 新增、list 查询、cancel 按 keyword 取消。时间传 day+time 或 in_minutes；重复传 repeat（daily/workdays按法定调休/weekly+weekdays/monthly+month_day）；起床大响铃用闹钟。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -656,9 +656,10 @@ MUSIC_TOOLS = [
                 'day': {'type': 'string', 'description': 'today/tomorrow/后天 或 YYYY-MM-DD'},
                 'time': {'type': 'string', 'description': '24小时制 HH:MM'},
                 'in_minutes': {'type': 'integer', 'description': '几分钟后'},
-                'keyword': {'type': 'string', 'description': '取消关键词'},
-                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly'], 'description': 'once/daily/workdays(按调休)/weekly'},
+                'keyword': {'type': 'string', 'description': '取消哪个：内容、对象或时间（如 8点）；全部取消填 全部'},
+                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly', 'monthly'], 'description': 'once/daily/workdays(按调休)/weekly/monthly'},
                 'weekdays': {'type': 'string', 'description': 'weekly 时填星期几如 一三五'},
+                'month_day': {'type': 'integer', 'description': 'monthly 时填几号'},
             },
             'required': ['action'],
         },
@@ -832,7 +833,7 @@ MUSIC_TOOLS = [
     # 2026-12-22 (Claude r106)：课程表和吃药提醒以前只能“打开页面”，问“明天有什么课”“药吃了没有”答不上来
     {
         'name': 'self.home.schedule',
-        'description': '查孩子的课程表：某天有什么课、第几节是什么、哪天有某门课。只能查，改课表在屏幕或后台的课程表里改。',
+        'description': '查孩子的课程表：某天有什么课、第几节是什么、哪天有某门课。只能查，改课表在屏幕的课程表页面点「编辑排课」。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -843,11 +844,11 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.home.checkin',
-        'description': '吃药提醒：status 查今天谁的药吃了、谁的没吃、下一次几点；done 用户说药吃过了时打勾；undo 撤销打错的勾。没有真的打勾不要说记下了。新增、改时间在屏幕的吃药提醒里弄。',
+        'description': '吃药提醒：status 查今天谁的药吃了、谁的没吃、下一次几点；done 用户说药吃过了时打勾；undo 撤销打错的勾；pause 某种药先不提醒了，resume 接着提醒。没有真的打勾不要说记下了。新增、改时间在屏幕的吃药提醒里弄。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'action': {'type': 'string', 'enum': ['status', 'done', 'undo']},
+                'action': {'type': 'string', 'enum': ['status', 'done', 'undo', 'pause', 'resume']},
                 'keyword': {'type': 'string', 'description': '药名，如 钙片'},
                 'who': {'type': 'string', 'description': '谁的药'},
                 'time': {'type': 'string', 'description': '哪一次，如 08:00、早上、睡前'},
@@ -1119,9 +1120,16 @@ def _call_home_reminder(args_: dict) -> str:
             body[k] = args_[k].strip()[:20]
     if args_.get('in_minutes') is not None and not isinstance(args_.get('in_minutes'), bool):
         body['in_minutes'] = args_['in_minutes']
-    if args_.get('repeat') in ('daily', 'workdays', 'weekly'):
+    if args_.get('repeat') in ('daily', 'workdays', 'weekly', 'monthly'):
         body['repeat'] = args_['repeat']
-        if isinstance(args_.get('weekdays'), str) and args_['weekdays'].strip():
+        if body['repeat'] == 'monthly':
+            try:
+                md = int(args_.get('month_day'))
+            except (TypeError, ValueError, OverflowError):
+                md = 0
+            if 1 <= md <= 31 and args_.get('month_day') is not True:
+                body['weekdays'] = [md]
+        elif isinstance(args_.get('weekdays'), str) and args_['weekdays'].strip():
             body['weekdays'] = args_['weekdays'].strip()[:20]
     if not body['text']:
         raise ValueError('要提醒什么事没听清')
@@ -1222,9 +1230,19 @@ def _call_home_schedule(args_: dict) -> str:
         if kid is None:
             return err or f'没有找到{who}的课程表'
         kids = [kid]
+    how = '在屏幕的课程表页面点「编辑排课」就能填'
+    # [r108] 一格都没改过的是出厂示例，不能当真课表报给家里人；清空了没填的也说「还没填」，不说「没有课」
     kids = [mh._compact_kid_schedule(k) for k in kids]
-    if not any(any(row) for k in kids for row in k['grid'].values()):
-        return '课程表还没有填，可以在屏幕的课程表页面或者后台填上'
+    blank = [k for k in kids if k.get('sample') == 'all' or not any(any(row) for row in k['grid'].values())]
+    kids = [k for k in kids if k not in blank]
+    whose = '、'.join(k['name'] for k in blank)
+    if not kids:
+        demo = any(k.get('sample') == 'all' for k in blank)
+        return f"{whose or '孩子'}的课程表还没有填，{'屏幕上现在显示的是示例，不是真的课。' if demo else ''}{how}"
+    tail = f'\n{whose}的课程表还没有填。' if blank else ''
+    most = [k['name'] for k in kids if k.get('sample') == 'most']
+    if most:
+        tail += f"\n（{'、'.join(most)}的课表多数格子还是出厂示例，可能不准，{how}。）"
 
     def line(row):
         got = [f'第{i}节{s}' for i, s in enumerate(row, 1) if s]
@@ -1234,7 +1252,7 @@ def _call_home_schedule(args_: dict) -> str:
     if raw in ('all', 'week', '整周', '一周', '全部', '这周', '本周'):
         return '\n'.join(
             f"{k['name']}：" + '；'.join(f'{mh._WEEKDAY_CN[d]} {line(k["grid"][d])}' for d in sorted(k['grid']))
-            for k in kids)
+            for k in kids) + tail
     date, said = None, ''
     offset = {'today': 0, '今天': 0, '今日': 0, 'tomorrow': 1, '明天': 1, '明日': 1, '后天': 2, 'day after tomorrow': 2}.get(raw)
     if offset is not None:
@@ -1261,8 +1279,8 @@ def _call_home_schedule(args_: dict) -> str:
             note = f'{head}是调休上班的日子，学校上哪天的课以通知为准。'
     rows = [f"{k['name']}{line(k['grid'].get(num) or [])}" for k in kids]
     if note.endswith('。') or not note:
-        return f"{note}{head}，{'；'.join(rows)}"
-    return note + '；'.join(rows)
+        return f"{note}{head}，{'；'.join(rows)}{tail}"
+    return note + '；'.join(rows) + tail
 
 
 def _call_home_checkin(args_: dict) -> str:
@@ -1270,27 +1288,54 @@ def _call_home_checkin(args_: dict) -> str:
     from . import muse_hook_handlers as mh
     act = str(args_.get('action') or 'status').strip().lower()
     act = {'punch': 'done', 'unpunch': 'undo', 'list': 'status', 'query': 'status', '查': 'status',
-           '吃了': 'done', '打勾': 'done', '打卡': 'done', '撤销': 'undo'}.get(act, act)
-    if act not in ('status', 'done', 'undo'):
+           '吃了': 'done', '打勾': 'done', '打卡': 'done', '撤销': 'undo', '暂停': 'pause', '停': 'pause', '恢复': 'resume', '继续': 'resume'}.get(act, act)
+    if act not in ('status', 'done', 'undo', 'pause', 'resume'):
         raise ValueError(f'不支持的操作: {act}')
     data = _home_json('/api/home/checkins')
     kw, who = str(args_.get('keyword') or '').strip().lower()[:20], str(args_.get('who') or '').strip()[:12]
     log = data.get('today_log') if isinstance(data.get('today_log'), dict) else {}
     due = data.get('due_map') if isinstance(data.get('due_map'), dict) else {}
     today = [it for it in (data.get('items') or []) if isinstance(it, dict) and it.get('enabled', True) and it.get('active_today', True)]
-    if not today:
-        return '今天没有要吃的药' if data.get('items') else '还没有设吃药提醒，可以在屏幕的吃药提醒页面里添加'
 
     def name(it):
         return f"{it.get('who') or ''}的{it.get('title') or '药'}"
 
-    picked = [it for it in today
-              if (not kw or kw in str(it.get('title') or '').lower() or mh._is_for(it, kw)) and (not who or mh._is_for(it, who))]
+    def matches(it):
+        return (not kw or kw in str(it.get('title') or '').lower() or mh._is_for(it, kw)) and (not who or mh._is_for(it, who))
+
+    if act in ('pause', 'resume'):
+        pool = [it for it in (data.get('items') or []) if isinstance(it, dict) and bool(it.get('enabled', True)) == (act == 'pause') and matches(it)]
+        if not pool:
+            same = [it for it in (data.get('items') or []) if isinstance(it, dict) and matches(it)] if (kw or who) else []
+            if same:
+                return f"{'、'.join(name(it) for it in same[:4])}本来就{'没在提醒' if act == 'pause' else '在提醒'}"
+            return '没有找到正在提醒的这一项' if act == 'pause' else '没有找到停着的这一项'
+        if len(pool) > 1:
+            return f"有 {len(pool)} 项：{'、'.join(name(it) for it in pool)}。问一下是哪一项"
+        it = pool[0]
+        _home_json('/api/home/checkins', {'action': 'toggle', 'id': it.get('id'), 'enabled': act == 'resume'})
+        if act == 'pause':
+            return f'{name(it)}先不提醒了，说「接着提醒」就恢复'
+        return f"{name(it)}接着提醒，时间是 {'、'.join(str(t) for t in it.get('times') or ())}"
+
+    picked = [it for it in today if matches(it)]
+    if not picked and kw:   # 几天吃一次的药，今天没轮到：说清楚下一次；提前吃了也能打勾，周期从今天重新算
+        others = [it for it in (data.get('items') or [])
+                  if isinstance(it, dict) and it.get('enabled', True) and not it.get('active_today', True) and matches(it)]
+        if len(others) == 1:
+            it = others[0]
+            if act == 'done' and it.get('cyc') == 'every' and len(it.get('times') or ()) == 1:
+                _home_json('/api/home/checkins', {'action': 'punch', 'id': it.get('id'), 'slot': it['times'][0]})
+                return f"已经提前打勾：{name(it)}。从今天重新算，{it.get('days')} 天以后再提醒"
+            nxt = re.sub(r'^(\d\d)-(\d\d).*$', lambda m: f'{int(m[1])}月{int(m[2])}日', str(it.get('next_short') or '')).replace('日响铃', '天')
+            return f"{name(it)}今天不用吃，下一次是{nxt or '以后'} {'、'.join(str(t) for t in it.get('times') or ())}".strip()
+    if not today:
+        return '今天没有要吃的药' if data.get('items') else '还没有设吃药提醒，可以在屏幕的吃药提醒页面里添加'
     if not picked:
         return f"今天没有找到这一项，今天要吃的有：{'、'.join(name(it) for it in today)}"
     # (时间, 这一项, 今天的记录)
     slots = sorted(((str(hm), it, log.get(f"{it.get('id')}|{hm}")) for it in picked for hm in (it.get('times') or ())),
-                   key=lambda s: s[0])
+                   key=lambda s: (s[0] < '04', s[0]))   # 半夜那一顿算前一天的，排在最后
 
     def says(found):
         return '、'.join(f'{name(it)}（{hm}）' for hm, it, _ in found)
@@ -1312,9 +1357,12 @@ def _call_home_checkin(args_: dict) -> str:
             parts.append('已经吃了：' + '、'.join(f'{name(it)}（{hm} 那次，{at} 打的勾）' for hm, it, at in taken))
         if late:
             parts.append('到点了还没打勾：' + says(late))
-        ahead = [s for s in waiting if s not in late]
+        off = data.get('off_today') or ()   # 今天刚设、设的时候已经过点的，今天不响
+        ahead = [s for s in waiting if s not in late and f"{s[1].get('id')}|{s[0]}" not in off]
         if ahead:
             parts.append('还没到时间：' + says(ahead))
+        elif not late and data.get('next_label') and not (kw or who or want):
+            parts.append(f"{'今天的都吃完了，' if taken else ''}下一次是 {data['next_label']}")
         return '；'.join(parts) or '今天没有要吃的药'
 
     pool = waiting if act == 'done' else [s for s in slots if s[2]]

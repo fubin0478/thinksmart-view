@@ -122,7 +122,8 @@ class TimeTests(unittest.TestCase):
         self.assertAlmostEqual(f(in_minutes=30), now + 1800)
         self.assertIsNone(f(day='today', time_s='19:00'))              # an explicit today that has passed
         self.assertIsNone(f(time_s='25:00'))
-        self.assertIsNone(f(at='2026-12-30 08:00'))                    # more than 8 days ahead
+        self.assertEqual(dt.datetime.fromtimestamp(f(at='2026-12-30 08:00')).strftime('%m-%d %H:%M'), '12-30 08:00')   # r108: up to a year ahead
+        self.assertIsNone(f(at='2027-12-30 08:00'))                    # more than a year ahead
         self.assertIsNone(f(in_minutes=0))
 
     def test_asr_endpoint(self):

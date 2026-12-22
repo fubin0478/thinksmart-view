@@ -835,7 +835,7 @@ class Client:
         if self.keys.mic_on:
             return False
         self.play('miss')
-        self.events.publish('toast', {'kind': 'info', 'text': '麦克风已关，拨开机身侧面的开关就能说话'})
+        self.events.publish('toast', {'kind': 'info', 'text': '麦克风已关，拨回机身上的麦克风开关就能说话'})
         return True
 
     def _on_mic(self, on):
@@ -3593,7 +3593,19 @@ class Client:
             item = await asyncio.to_thread(self.alarms.create, kind, label, say, repeat, **when)
         else:
             item = self.alarms.create(kind, label, say, repeat, **when)
+        if item.get('existing'):   # the very same one is set already
+            return {**self.alarms.view(item), 'existing': True}
         if kind == 'reminder':
+            asyncio.create_task(self._make_clip(item))
+        self.publish_alarms()
+        return self.alarms.view(item)
+
+    async def update_alarm(self, item_id, **change):
+        """改时间、重复或名字（主页「编辑」和小麦都走这里）。没提到的照旧。Raises ValueError with a sentence."""
+        if not alarms.clock_synced():
+            raise ValueError('设备时间还没和网络对上（刚开机或没联网），现在改不准，请过一会儿再试')
+        item = await asyncio.to_thread(self.alarms.update, item_id, **change)
+        if item['kind'] == 'reminder' and item.get('clip') is None:
             asyncio.create_task(self._make_clip(item))
         self.publish_alarms()
         return self.alarms.view(item)
@@ -3611,6 +3623,20 @@ class Client:
             item = self.alarms.remove(item_id)
         self.publish_alarms()
         return item and self.alarms.view(item)
+
+    async def skip_alarm(self, item_id, until=None):
+        """吃药打了勾：正在响的停下，`until` 之前不再响（提前打的勾、稍后再响的都算）；None 是撤销打勾，到点照常响。"""
+        if until is not None and self.ring and any(i['id'] == item_id for i in self.ring['items']):
+            if len(self.ring['items']) == 1:
+                await self.stop_alarm()
+            else:
+                self.ring['items'] = [i for i in self.ring['items'] if i['id'] != item_id]
+        if isinstance(self.alarms, alarms.Alarms):
+            item = await asyncio.to_thread(self.alarms.skip, item_id, until)
+        else:
+            item = self.alarms.skip(item_id, until)
+        self.publish_alarms()
+        return item
 
     async def snooze_alarm(self, minutes=alarms.SNOOZE_MINUTES):
         """再睡: the entry ringing now, or rung in the last 15 minutes, rings again in `minutes`
@@ -3905,8 +3931,8 @@ class Client:
                     pass
             if not answered:
                 log.info('nobody stopped the ring in %.0f s: noted as missed', time.monotonic() - start)
-                if getattr(self, '_muse_proactive', None) is not None:
-                    missed_items = [dict(x) for x in ring['items']]
+                missed_items = [dict(x) for x in ring['items'] if not alarms.rings_again(x)]   # 吃药提醒十分钟后还会再响一次
+                if missed_items and getattr(self, '_muse_proactive', None) is not None:
                     ring_started = float(ring['started'])
                     ptask = asyncio.create_task(self._muse_proactive.notify_missed_alarm(missed_items, ring_started))
                     ptasks = getattr(self, '_proactive_tasks', None)

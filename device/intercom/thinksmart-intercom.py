@@ -813,6 +813,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-time.on { background: rgba(255,181,71,.18); border-color: rgba(255,181,71,.5); color: #ffd28a; }
   .msg-when { display: none; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: #ffd28a; flex-wrap: wrap; }
   .msg-when.on { display: flex; }
+  .msg-when input[hidden] { display: none; }
   .msg-when small { flex-basis: 100%; font-size: 13px; opacity: .85; }
   .msg-when select, .msg-when input { height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; padding: 0 8px; }
   .msg-item .who { font-weight: 700; margin-right: 6px; color: #b9cbff; }
@@ -1105,6 +1106,9 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .al-bar-acts button { height: 38px; padding: 0 12px; border-radius: 11px; border: none; font-size: 13px; font-weight: 700; cursor: pointer; background: var(--surface); color: var(--text); }
   .al-bar-acts button.stop { background: var(--danger); color: var(--on-fill); }
   .al-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--edge); }
+  .al-item.on { border-color: var(--acc-ink); }
+  .al-item .cd-ibtn { flex: none; padding: 0 16px; }
+  .al-med { font-size: 14px; line-height: 1.5; color: var(--muted); padding: 8px 4px 2px; }
   .al-item-l { flex: 1; min-width: 0; }
   .al-item-t { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .al-time { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
@@ -1299,7 +1303,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     <button type="button" class="msg-time" id="msgTimeBtn" onclick="toggleMsgWhen()" aria-label="定时提醒" title="定时提醒"><svg class="i"><use href="#i-alarm"/></svg></button>
     <button class="msg-send" id="msgSend" onclick="sendMsg()">发送</button>
   </div>
-  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option></select><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option></select><small id="msgTzHint" hidden></small></div>
+  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay" onchange="syncMsgRepeat()" aria-label="哪一天"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option><option value="pick">选日期</option></select><input type="date" id="msgDate" aria-label="日期" hidden><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option><option value="monthly">每月这一天</option></select><small id="msgTzHint" hidden></small></div>
   <div class="vrec-bar" id="vrecBar">
     <span class="vrec-dot"></span>
     <span id="vrecTime">正在录音 0:00 / 1:00</span>
@@ -2354,10 +2358,28 @@ function toggleMsgWhen() {
 function msgRepeatPick() {
   const v = $('msgRepeat').value || '';
   if (!v) return null;
-  return v[0] === 'w' ? { repeat: 'weekly', days: [Number(v.slice(1))] } : { repeat: v };
+  if (v === 'monthly') {
+    const n = devParts(Date.now()), off = msgDayOff();
+    return Number.isFinite(off) ? { repeat: v, days: [new Date(Date.UTC(n.y, n.mo, n.d + off)).getUTCDate()] } : { repeat: v };
+  }
+  return v[0] === 'w' && v.length === 2 ? { repeat: 'weekly', days: [Number(v.slice(1))] } : { repeat: v };
+}
+function msgDayOff() {   // days from today on the device's calendar, for 今天/明天/后天 or a picked date
+  const v = $('msgDay').value;
+  if (v !== 'pick') return Number(v || 0);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec($('msgDate').value || ''), n = devParts(Date.now());
+  return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(n.y, n.mo, n.d)) / 86400000) : NaN;
 }
 function syncMsgRepeat() {
-  $('msgDay').style.display = msgRepeatPick() ? 'none' : '';   // a repeating one starts on the next day that fits
+  const v = $('msgRepeat').value || '', byDay = !v || v === 'monthly';   // the others start on the next day that fits
+  $('msgDay').style.display = byDay ? '' : 'none';
+  const pick = byDay && $('msgDay').value === 'pick', inp = $('msgDate');
+  if (pick) {
+    const n = devParts(Date.now()), iso = k => new Date(Date.UTC(n.y, n.mo, n.d + k)).toISOString().slice(0, 10);
+    inp.min = iso(0); inp.max = iso(365);
+    if (!inp.value || inp.value < inp.min) inp.value = iso(3);
+  }
+  inp.hidden = !pick;
 }
 // 2026-12-12 Claude: reminder times are the device's clock (its time zone comes with the messages), not
 // Beijing time and not the phone's own clock: the phone may be elsewhere, and the device may have moved.
@@ -2408,9 +2430,10 @@ function msgDue() {
   if (!Number.isFinite(hh) || !Number.isFinite(mm)) return NaN;
   const rp = msgRepeatPick();
   const n = devParts(Date.now());
-  const dayOff = rp ? 0 : Number($('msgDay').value || 0);
+  const monthly = !!rp && rp.repeat === 'monthly', dayOff = rp && !monthly ? 0 : msgDayOff();
+  if (!Number.isFinite(dayOff)) return NaN;
   let targetMs = devWallMs(n.y, n.mo, n.d + dayOff, hh, mm);
-  if (rp && targetMs < Date.now() + 60000) targetMs = devWallMs(n.y, n.mo, n.d + 1, hh, mm);
+  if (rp && targetMs < Date.now() + 60000) targetMs = monthly ? devWallMs(n.y, n.mo + 1, n.d, hh, mm) : devWallMs(n.y, n.mo, n.d + 1, hh, mm);
   return Math.floor(targetMs / 1000);
 }
 const MSG_RECALL_SEC = 120;
@@ -2422,7 +2445,7 @@ function toggleMsgManage() {
   renderMsgs(msgListCache, true);
 }
 function msgRepeatLbl(m) {
-  return m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : ''));
+  return m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : (m.repeat === 'monthly' && m.days ? `每月${m.days[0]}号` : '')));
 }
 async function msgPostSmall(path, body) {
   const r = await fetch(path, { method: 'POST', cache: 'no-store',
@@ -2510,11 +2533,15 @@ function msgTime(ts) {
   return sameDay ? '今天 ' + hm : (d.mo + 1) + '/' + d.d + ' ' + hm;
 }
 function msgEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+// 先是最近 6 条留言，再是还没到点的提醒（按时间）：提醒多了也不会把屏幕发来的话挤掉
+function msgShown() {
+  const isPend = m => m.due && !m.fired, said = msgListCache.filter(m => !isPend(m)), pend = msgListCache.filter(isPend).sort((a, b) => a.due - b.due);
+  return msgManage ? said.concat(pend) : said.slice(0, 6).concat(pend.slice(0, 6));
+}
 function maybeAckVisibleReplies() {
   const _emAck = document.documentElement.dataset.embed || '';
   if (!document.hidden && (!_emAck || _emAck === 'msg') && $('msgBox').offsetParent !== null && window.innerWidth > 0) {
-    const shown = msgManage ? msgListCache : msgListCache.slice(0, 6);
-    shown.forEach(m => {
+    msgShown().forEach(m => {
       if (m.source === 'screen' && m.kind !== 'voice' && !m.read_at) ackPhoneMsg(m.id);
     });
   }
@@ -2537,7 +2564,7 @@ function renderMsgs(list, force = false) {
     return;
   }
   msgSig = sig;
-  const shown = msgManage ? msgListCache : msgListCache.slice(0, 6);
+  const shown = msgShown(), pendMore = msgManage ? 0 : msgListCache.filter(m => m.due && !m.fired).length - 6;
   $('msgList').innerHTML = shown.map(m => {
     const fromScr = m.source === 'screen';
     const isVoice = m.kind === 'voice';
@@ -2557,7 +2584,7 @@ function renderMsgs(list, force = false) {
       : (pending ? `<button type="button" class="rcancel" data-rid="${msgEsc(m.id)}">${rpl ? '不再提醒' : '取消'}</button>` : (m.read_at ? ('已读 · ' + msgTime(m.read_at).replace('今天 ', '')) : (fromScr ? '新回复' : (isRem ? '在屏幕上' : '未读'))))
       + (!msgManage && canRecall ? `<button type="button" class="rrecall" data-xid="${msgEsc(m.id)}">撤回</button>` : '');
     return `<div class="msg-item${m.read_at ? ' read' : ''}${fromScr ? ' from-screen' : ''}${isRem ? ' remind' : ''}"><div class="mt">${bodyHtml}<span class="mtime">${timeLbl}</span></div><div class="ms">${stLbl}</div></div>`;
-  }).join('');
+  }).join('') + (pendMore > 0 ? `<div class="al-med">还有 ${pendMore} 条更晚的提醒，点「管理」看全部</div>` : '');
   $('msgList').querySelectorAll('.v-pill').forEach(b => {
     b.onclick = () => playPhoneVoice(b.dataset.vid, b.dataset.unr === '1');
   });
@@ -2809,7 +2836,7 @@ async function sendMsg() {
   if (due !== null) payload.due = due;
   const rp = due !== null ? msgRepeatPick() : null;
   if (rp) Object.assign(payload, rp);
-  if (due !== null) { payload.clock = ($('msgClock').value || '').slice(0, 5); payload.day = rp ? 0 : Number($('msgDay').value || 0); }
+  if (due !== null) { payload.clock = ($('msgClock').value || '').slice(0, 5); payload.day = rp && rp.repeat !== 'monthly' ? 0 : msgDayOff(); }
   msgInFlight++; syncMsgBtns();
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
@@ -2817,7 +2844,7 @@ async function sendMsg() {
       headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(payload) });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      inp.value = ''; inp.blur(); toast(due !== null ? (rp ? `${msgRepeatLbl(rp)} ${$('msgClock').value} 的提醒已设好` : '定时提醒已设好') : '已发送到家里的屏幕');
+      inp.value = ''; inp.blur(); toast(j.message && j.message.existing ? '这个提醒本来就有，没有重复添加' : due !== null ? (rp ? `${msgRepeatLbl(rp)} ${$('msgClock').value} 的提醒已设好` : '定时提醒已设好') : '已发送到家里的屏幕');
       if (due !== null) toggleMsgWhen();
       ++msgReqSeq;
       msgEtag = '';
@@ -2839,6 +2866,7 @@ function syncMsgPollTimer() {
 renderWho(false);
 $('quickEdit').addEventListener('input', () => { $('quickEdit').dataset.dirty = '1'; });
 /* ---- 2026-11-25: 闹钟与提醒管理（与留言板同在 闹钟留言 页，闹钟在前） ---- */
+let alEditId = '', alEditRep = '';
 let alData = null, alEtag = '', alSeq = 0, alBusy = false, alDelId = '', alDelT = 0, alPollTimer = 0;
 function toggleAlarmForm(forceOpen) {
   const f = $('alarmForm'), btn = $('alarmAddBtn');
@@ -2847,6 +2875,28 @@ function toggleAlarmForm(forceOpen) {
   f.classList.toggle('open', open);
   btn.classList.toggle('open', open);
   btn.textContent = open ? '收起' : '＋ 新建';
+  if (!open && alEditId) {   // 改完或取消：表单回到新建的样子
+    alEditId = '';
+    $('alarmRepeatSel').querySelector('option[value="keep"]')?.remove();
+    $('alarmRepeatSel').value = ''; $('alarmLabelInp').value = ''; $('alarmSaveBtn').textContent = '保存闹钟';
+    renderAlarms();
+  }
+}
+function editPhoneAlarm(id) {
+  const it = ((alData && alData.items) || []).find(x => String(x.id) === id), sel = $('alarmRepeatSel');
+  if (!it || !it.time) return;
+  sel.querySelector('option[value="keep"]')?.remove();
+  const r = it.rule, days = (r && r.days) || [];
+  let v = !r ? '' : r.type === 'weekly' && days.length === 1 ? 'w' + days[0] : r.type === 'weekly' && String(days) === '6,7' ? 'weekends' : r.type;
+  if (![...sel.options].some(o => o.value === v)) {   // 每周一三五、每月几号：表单里没有，照旧保留
+    const o = new Option(`不变：${it.repeat || '现在的重复'}`, 'keep');
+    sel.insertBefore(o, sel.firstChild); v = 'keep';
+  }
+  alEditId = id; alEditRep = v; alDelId = '';
+  $('alarmClockInp').value = it.time; sel.value = v; $('alarmLabelInp').value = it.label || '';
+  $('alarmSaveBtn').textContent = '保存修改';
+  toggleAlarmForm(true); renderAlarms();
+  try { $('alarmBox').scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
 }
 function pickAlarmPreset(tm, lbl) {
   if ($('alarmClockInp')) $('alarmClockInp').value = tm;
@@ -2891,9 +2941,12 @@ function renderAlarms() {
     }
     if (alData.tone && tones[alData.tone] && toneSel.value !== alData.tone) toneSel.value = alData.tone;
   }
-  const items = Array.isArray(alData.items) ? alData.items : [];
+  // 吃药提醒的铃由大屏上的「吃药提醒」管（在这里删掉，它一会儿又会补上），收成一行
+  const every = Array.isArray(alData.items) ? alData.items : [];
+  const items = every.filter(it => !isMedAl(it)), med = every.filter(isMedAl).sort((x, y) => x.at - y.at);
+  const medHtml = med.length ? `<div class="al-med">吃药提醒 ${med.length} 个铃，最近 ${escHtml(med[0].when || msgTime(med[0].at))}。在大屏的「吃药提醒」里改</div>` : '';
   if (!items.length) {
-    box.innerHTML = '';
+    box.innerHTML = medHtml;
     emp.textContent = '还没有设置闹钟。点右上角「＋ 新建」设置，大屏到点自动响铃。';
     emp.style.display = 'block';
     if (hint) hint.textContent = '到点响铃唤醒屏幕';
@@ -2910,9 +2963,10 @@ function renderAlarms() {
     const rTxt = rptLbl[it.repeat] || it.repeat || '';
     const inStr = it.in ? (String(it.in).endsWith('后') ? '约 ' + it.in : '约 ' + it.in + ' 后') : '';
     const subParts = [it.label || kTxt, inStr, it.snoozed ? '贪睡中' : ''].filter(Boolean);
-    return `<div class="al-item"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div><button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm(${jsAttr(idStr)})">${sure ? '确定删除' : '删除'}</button></div>`;
-  }).join('');
+    return `<div class="al-item${alEditId === idStr ? ' on' : ''}"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div>${it.kind !== 'timer' && it.time ? `<button type="button" class="cd-ibtn" onclick="editPhoneAlarm(${jsAttr(idStr)})">编辑</button>` : ''}<button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm(${jsAttr(idStr)})">${sure ? '确定删除' : '删除'}</button></div>`;
+  }).join('') + medHtml;
 }
+const isMedAl = it => String((it && it.label) || '').startsWith('吃药提醒 · ');
 function alarmLoadFailed() {
   if (alData) return;
   if ($('alarmEmpty')) {
@@ -2975,6 +3029,10 @@ async function savePhoneAlarm() {
   } else if (rVal) {
     payload.repeat = rVal;
   }
+  if (alEditId) {   // 只交改动：重复没动就不带，单次的日期也就不变
+    payload.action = 'update'; payload.id = Number(alEditId); delete payload.kind;
+    if (rVal === alEditRep) { delete payload.repeat; delete payload.weekdays; } else if (!rVal) payload.repeat = '';
+  }
   alBusy = true;
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
@@ -2985,7 +3043,7 @@ async function savePhoneAlarm() {
     });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      toast('闹钟已同步到大屏');
+      toast(alEditId ? '改好了' : j.item && j.item.existing ? '本来就有这个闹钟，没有重复添加' : '闹钟已同步到大屏');
       if ($('alarmLabelInp')) $('alarmLabelInp').value = '';
       toggleAlarmForm(false);
       alEtag = '';
@@ -3004,6 +3062,7 @@ async function deletePhoneAlarm(id) {
   }
   alDelId = '';
   clearTimeout(alDelT);
+  if (alEditId === id) toggleAlarmForm(false);
   await alarmAct('delete', { id: Number(id) });
 }
 function syncAlarmPollTimer() {
@@ -3343,7 +3402,7 @@ async function savePhoneCd() {
     });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      toast(phCdEditId ? '倒数日已更新' : '已同步到家里的屏幕');
+      toast(phCdEditId ? '倒数日已更新' : (j.item && j.item.existing ? '这一条本来就有，没有重复添加' : '已同步到家里的屏幕'));
       toggleCdForm(false);
       phCdEtag = '';
       await loadCds(true);
@@ -5468,10 +5527,13 @@ def _pub_msg(m):
     if isinstance(m.get("due"), (int, float)) and not isinstance(m.get("due"), bool) and math.isfinite(m["due"]) and m["due"]:
         d["due"] = m["due"]
         d["fired"] = bool(m.get("fired"))
-        if m.get("repeat") in ("daily", "workdays", "weekly"):
+        if m.get("repeat") in ("daily", "workdays", "weekly", "monthly"):
             d["repeat"] = m["repeat"]
             if isinstance(m.get("days"), list):
-                d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= 7][:7]
+                top = 31 if m["repeat"] == "monthly" else 7
+                d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= top][:7]
+        if m.get("existing") is True:
+            d["existing"] = True
     if m.get("no_speech") is True:
         d["no_speech"] = True
     return d
@@ -5511,7 +5573,9 @@ async def handle_messages(request):
             # 2026-12-12: the picked day and clock time; the home service works the time out on the device's clock
             if isinstance(data.get("clock"), str) and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", data["clock"]):
                 body["clock"] = data["clock"]
-                body["day"] = data["day"] if (type(data.get("day")) is int and 0 <= data["day"] <= 7) else 0
+                if data.get("day") is not None and not (type(data["day"]) is int and 0 <= data["day"] <= 366):
+                    raise web.HTTPBadRequest()
+                body["day"] = data.get("day") or 0
     sess = _app_item(request, STUDY_SESSION_KEY, "study_session")
     if sess is None:
         raise web.HTTPServiceUnavailable()
@@ -5792,6 +5856,10 @@ async def handle_alarms_post(request):
             for k in ("kind", "label", "say", "repeat", "weekdays", "month_day", "time", "date", "days_from_today", "hours", "minutes", "seconds")
             if k in data and data[k] is not None
         }
+    elif act == "update":
+        up_path = "/api/alarms/update"
+        up_body = {k: data[k] for k in ("id", "label", "repeat", "weekdays", "month_day", "time", "date", "days_from_today")
+                   if k in data and data[k] is not None}
     elif act == "delete":
         up_path = "/api/alarms/delete"
         up_body = {"id": data.get("id")}

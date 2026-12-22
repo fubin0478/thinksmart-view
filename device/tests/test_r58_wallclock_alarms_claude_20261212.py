@@ -205,7 +205,8 @@ with mock.patch.object(hm, '_local_tz', side_effect=lambda: zone[0]), \
     zone[0] = TOR
     assert wall(hm.due_from_clock(1, '07:00', False), TOR) == ('2026-12-12', 7, 0)
     assert wall(hm.due_from_clock(0, '19:00', True), TOR) == ('2026-12-12', 19, 0)
-    for bad in ((0, '24:00'), (9, '07:00'), (True, '07:00'), (0, 700), (0, '7点')):
+    assert wall(hm.due_from_clock(40, '07:00', False), TOR) == ('2027-01-20', 7, 0)   # r108: any day within a year
+    for bad in ((0, '24:00'), (367, '07:00'), (True, '07:00'), (0, 700), (0, '7点')):
         assert hm.due_from_clock(bad[0], bad[1], False) is None, bad
     zone[0] = SH
 
@@ -274,7 +275,7 @@ async def go():
             assert m['tz'] == 'America/Toronto' and wall(m['due'], TOR) == (want, 7, 0), m
             r = await client.post('/api/home/messages', json={'text': 'x', 'due': wrong, 'clock': '7点', 'day': 1}, headers=HI)
             assert r.status == 400
-            r = await client.post('/api/home/messages', json={'text': 'x', 'due': wrong, 'clock': '07:00', 'day': 12}, headers=HI)
+            r = await client.post('/api/home/messages', json={'text': 'x', 'due': wrong, 'clock': '07:00', 'day': 400}, headers=HI)
             assert r.status == 400
             # an older page sends only its own number: whole minutes are a picked clock time
             whole = float((int(time.time()) // 60 + 90) * 60)
@@ -315,7 +316,7 @@ print('R58_HOME_OK')
         src = IC_PY.read_text('utf-8')
         page = next(n.value for n in ast.walk(ast.parse(src))
                     if isinstance(n, ast.Constant) and isinstance(n.value, str) and 'function msgDue' in n.value)
-        funcs = '\n'.join(_js_func(page, f) for f in ('msgPad', 'devFmt', 'devParts', 'devWallMs', 'msgRepeatPick',
+        funcs = '\n'.join(_js_func(page, f) for f in ('msgPad', 'devFmt', 'devParts', 'devWallMs', 'msgDayOff', 'msgRepeatPick',
                                                        'msgDue', 'msgTime', 'syncMsgTzHint'))
         harness = r"""
 var devTz = { name: 'America/Toronto', offset: -300 }, devFmtName = null, devFmtObj = null;
