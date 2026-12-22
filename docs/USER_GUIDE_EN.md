@@ -26,7 +26,7 @@ Most features work right after the installation. This page covers the accounts y
 - **Wireless mic**: a Xiaomi Bluetooth Remote 2 Pro; the standard Remote 2 and the Chromecast Voice Remote have experimental support
 - **Your own music library**: address and account for OpenSubsonic / Navidrome, fnOS Music or an SMB shared folder
 - **QQ Music**: scan the QR code on the music page with QQ or WeChat; a VIP account plays lossless music
-- **Server dashboard**: the address of your Nezha v1 dashboard
+- **Server dashboard** — a Nezha v1 dashboard, a Uptime Kuma status page or metrics endpoint, or both services
 - **Web search**: a DeepSeek or Claude API key is enough for live information; add a Metaso (秘塔) key for better Chinese results and an Amap (高德) Web Service key for routes and places nearby
 - **Study companion**: a model that understands images, or an Apple silicon Mac
 - **Document camera or USB drive**: a USB hub with its own power supply
@@ -109,6 +109,18 @@ The screensaver has five styles:
 - **纯黑** (pure black): switches the backlight off completely
 
 For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+
+## Server monitoring
+
+Go to **Settings → Server monitoring** in the web admin. Existing installations keep Nezha and send no requests to Kuma. Choosing Kuma alone pauses Nezha without deleting its settings. With both enabled, tap 服务 or swipe horizontally to switch from the Nezha view.
+
+- For a **public status page**, enter the full URL, such as `https://kuma.example.org/status/home`. Include the status slug even for a custom domain. Only monitors published on that page are shown.
+- For **metrics**, enter the HTTPS site URL and a Kuma API key. The display reads `/metrics` directly. Creating the first key disables username and password authentication for that endpoint. Check existing collectors first. [Kuma key documentation](https://github.com/louislam/uptime-kuma/wiki/Prometheus-API-Keys)
+- Test the connection, check the count and save. Kuma connects directly and does not use the Nezha proxy. Enter a new key when the endpoint changes. To delete stored Kuma settings, switch back to Nezha and check the removal option. Sanitized backups exclude Kuma settings. Protect full backups because they include the key.
+
+The display supports up to 128 monitors, eight per page. Pages rotate every 15 seconds. Tap the page number to pause or resume. The last 36 checks run from left to right. Green means up, red down, amber pending and blue maintenance. Outages and recoveries appear on screen. A failed connection to Kuma dims the last readings and marks them stale.
+
+The display normally samples once per minute. It uses upstream 24-hour and 7-day availability if provided. Otherwise, it shows the local sample duration next to the window and counts only up and down samples. History is saved about every 15 minutes, so a restart can lose recent samples. A dash means latency or certificate data is unavailable.
 
 ## Switch the desktop theme
 

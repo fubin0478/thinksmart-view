@@ -617,6 +617,73 @@ html[data-spectrum] body :is(.w-tab.on,.tab.on,.tag){background:var(--sp-tint);c
 html[data-spectrum] body :is(.home,.monitor-brightness,.w-tab,.m-nav button){border-radius:40px}
 html[data-spectrum] body .d-bar i {background:var(--sp-strip)}
 </style>
+<style>
+/* Service availability. All rules scoped away from the original Nezha board. */
+#kmSwitch[hidden],#kmSummary[hidden],#kmPanel[hidden],#kmPages[hidden],
+body.km-dual #hdrClock,body.km-active :is(#servers,.totals,#carrierBtn,#connection){display:none!important}
+#kmSwitch{order:9;flex:none;height:44px;border-radius:14px;padding:0 14px;background:var(--ctl);color:var(--blue);font-weight:700;font-size:18px}
+#kmSwitch.km-alert{color:var(--bad);background:var(--bad-bg)}
+#kmSwitch:active,.km-turn:active{background:var(--ctl-a)}
+#kmSummary{display:flex;align-items:center;gap:16px;flex:1;order:3;min-width:0;font-size:20px;font-weight:700;white-space:nowrap}
+#kmSummary span,#kmNotice,.km-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#kmSummary strong{color:var(--ok)}
+#kmSummary strong.km-red{color:var(--bad)}
+body.km-active .network-strip{flex-wrap:nowrap}
+body.km-active .network-strip:after{display:none}
+body.km-active #pinBtn{order:7}
+body.km-active #hdrClock{order:8}
+#kmPanel{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;touch-action:pan-y}
+#kmTiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px;flex:1;min-height:0}
+.km-tile{background:var(--panel);border-radius:22px;min-width:0;display:flex;flex-direction:column;justify-content:space-between;
+  padding:clamp(12px,1.36vw,24px);font-size:clamp(16px,1.36vw,23px);font-variant-numeric:tabular-nums;line-height:1.28;box-shadow:inset 0 0 0 1px var(--line)}
+html[data-spectrum] .km-tile{background:var(--card)}
+.km-tile[data-state="0"]{box-shadow:inset 0 0 0 2px var(--bad)}
+.km-name{font-size:1.27em;font-weight:700}
+.km-line,.km-foot,.km-lat,#kmPages{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.km-line,.km-foot{color:var(--soft)}
+.km-line b{color:var(--text);font-weight:700}
+.km-lat b{font-size:1.72em;letter-spacing:-.03em}
+.km-lat small{font-size:16px;color:var(--muted);margin-left:5px}
+.km-lamp{font-weight:700;color:var(--muted)}
+.km-lamp:before{content:"";display:inline-block;background:currentColor;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:.12em}
+[data-state="0"] .km-lamp,.km-bars [data-beat="0"]{color:var(--bad)}
+[data-state="1"] .km-lamp,.km-bars [data-beat="1"]{color:var(--ok)}
+[data-state="2"] .km-lamp,.km-bars [data-beat="2"],.km-line b.km-warn{color:var(--warn)}
+[data-state="3"] .km-lamp,.km-bars [data-beat="3"]{color:var(--blue)}
+.km-bars{height:clamp(22px,3.5vh,44px);display:flex;align-items:center;gap:3px}
+.km-bars i{flex:1;height:100%;border-radius:5px;color:var(--ctl-a);background:currentColor}
+.km-bars [data-beat="-"],.km-bars [data-beat="4"]{height:38%;color:var(--line)}
+.km-bars [data-beat="0"]{height:67%}
+.km-bars [data-beat="1"]:last-child{animation:kmBeat 2.6s ease-in-out 2}
+@keyframes kmBeat{50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.km-bars i{animation:none!important}}
+.motion-paused .km-bars i{animation-play-state:paused!important}
+.km-old #kmTiles{opacity:.58;filter:grayscale(1)}
+.km-old .km-bars i{animation:none!important}
+.km-foot{min-height:44px;font-size:17px;flex-shrink:0;gap:16px}
+#kmNotice{flex:1}
+#kmUpdated{white-space:nowrap;font-variant-numeric:tabular-nums}
+#kmPages{white-space:nowrap}
+.km-turn{width:52px;height:44px;border-radius:14px;background:var(--ctl);color:var(--text);font-size:28px;line-height:1}
+#kmPage{min-width:72px;font-size:18px;font-weight:700}
+.km-empty{grid-area:1/1/-1/-1;align-self:center;text-align:center;font-size:22px;color:var(--soft)}
+@media(orientation:portrait){
+  #kmTiles{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr))}
+  .km-tile{font-size:19px;padding:14px 18px}
+  #kmSummary{font-size:18px;gap:8px;justify-content:center}
+  body.km-active .network-strip #kmSummary span{display:none}
+  #kmSwitch{font-size:17px;padding:0 10px}
+  #kmUpdated{display:none}
+}
+@media(max-height:690px) and (orientation:landscape),(max-width:680px) and (orientation:portrait){
+  .km-tile{font-size:15px;padding:10px 12px;border-radius:16px}
+  .km-bars{height:19px;gap:2px}
+  .km-lat b{font-size:1.4em}
+  #kmPanel,#kmTiles{gap:8px}
+  .km-foot{font-size:15px}
+  #kmSwitch{font-size:16px;padding:0 8px}
+}
+</style>
 </head><body>
 <main class="screen">
   <header class="network-strip">
@@ -631,9 +698,23 @@ html[data-spectrum] body .d-bar i {background:var(--sp-strip)}
     </button>
     <button type="button" class="pin-btn" id="pinBtn" aria-pressed="false" aria-label="切换页面常驻不自动返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l1 7 3 3v2H5v-2l3-3 1-7Z"/></svg><span id="pinTxt">常驻</span></button>
     <button type="button" class="connection stale" id="connection" aria-label="服务器在线与账单总览"><i></i><span>正在同步…</span><svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 6 6 6-6 6"/></svg></button>
+    <div id="kmSummary" hidden><span>Uptime Kuma</span><strong id="kmCounts"></strong></div>
+    <button id="kmSwitch" type="button" hidden>服务 ›</button>
     <span class="hdr-clock" id="hdrClock" aria-label="现在时间">--:--</span>
   </header>
   <section class="grid" id="servers" aria-label="服务器状态"></section>
+  <section id="kmPanel" aria-label="Uptime Kuma 服务监控" hidden>
+    <div id="kmTiles"></div>
+    <footer class="km-foot">
+      <span id="kmNotice" role="status"></span>
+      <span id="kmUpdated"></span>
+      <nav id="kmPages" aria-label="服务翻页" hidden>
+        <button class="km-turn" id="kmPrev" aria-label="上一页">‹</button>
+        <button id="kmPage" aria-label="暂停自动翻页"></button>
+        <button class="km-turn" id="kmNext" aria-label="下一页">›</button>
+      </nav>
+    </footer>
+  </section>
 </main>
 
 <!-- 单机详情弹窗（含联通回程延时波形 + 实时双线网速波形） -->
@@ -1804,6 +1885,8 @@ function stepDetail(dir){
 function applySubCmd(cmd){
   cmd=String(cmd||'').trim();
   if(!cmd)return;
+  if(km.mode==='kuma'){pendingSubCmd='';return}
+  if(km.shown&&cmd!=='overview')kmShow(false);
   if(cmd==='overview'){pendingSubCmd='';closeModals();return}
   if(cmd==='isp'){pendingSubCmd='';openIspModal();return}
   if(cmd==='fleet'){pendingSubCmd='';openFleet('expire',true);return}
@@ -1844,6 +1927,133 @@ function create(s){
   const rec={el:card,flag,name,lampEl,lampText,exp,planEl,netEl,metrics,upVal:nets[0].querySelector('.netvalue'),upTr:nets[0].querySelector('.transfer'),downVal:nets[1].querySelector('.netvalue'),downTr:nets[1].querySelector('.transfer'),quota:null};
   cards.set(s.id,rec);return rec;
 }
+
+// Kuma uses its own revision. Never block or retry a Nezha refresh on its behalf.
+const km={mode:'nezha',shown:false,page:0,auto:true,timer:0,request:null,rev:'',wanted:'',data:null};
+const kmLabels=['异常','正常','检测中','维护','未知'];
+function kmNode(parent,tag,cls,value){
+  const el=document.createElement(tag);
+  if(cls)el.className=cls;
+  if(value!=null)el.textContent=value;
+  parent.appendChild(el);return el;
+}
+function kmRatio(tile,row,key,label){
+  const line=kmNode(tile,'div','km-line'),v=row[key],n=row[key+'_samples'];
+  const period=n<60?n+'分':n<1440?Math.floor(n/60)+'时':Math.floor(n/1440)+'天';
+  const partial=n>0&&n<(key==='week'?10080:1440);
+  kmNode(line,'span','',partial?label+' · '+period:label+'可用率');
+  kmNode(line,'b','',v==null?'—':v===1?'100%':v>0.9999?'>99.99%':(v*100).toFixed(2)+'%');
+}
+function kmTile(parent,row,old){
+  const tile=kmNode(parent,'article','km-tile');
+  tile.dataset.state=old?4:row.status;
+  kmNode(tile,'div','km-name',row.name).title=row.name;
+  const lat=kmNode(tile,'div','km-lat');
+  kmNode(lat,'span','km-lamp',old?'待更新':kmLabels[row.status]);
+  const value=kmNode(lat,'b','',row.ping==null?'—':row.ping>=10000?(row.ping/1000).toFixed(1):Math.round(row.ping));
+  if(row.ping!=null)kmNode(value,'small','',row.ping>=10000?'秒':'ms');
+  const bars=kmNode(tile,'div','km-bars');
+  bars.setAttribute('aria-label','最近心跳，从左至右');
+  for(const beat of row.beats.slice(-36).padStart(36,'-'))kmNode(bars,'i').dataset.beat=beat;
+  kmRatio(tile,row,'day','24h');kmRatio(tile,row,'week','7天');
+  const cert=kmNode(tile,'div','km-line');
+  kmNode(cert,'span','','证书');
+  kmNode(cert,'b',row.cert!=null&&row.cert<=14?'km-warn':'',
+    row.cert==null?'—':row.cert<0?'已过期':row.cert===0?'今天到期':Math.floor(row.cert)+' 天');
+}
+function kmRotate(){
+  clearTimeout(km.timer);km.timer=0;
+  if(km.shown&&km.auto&&pageActive()&&km.data?.rows.length>8)
+    km.timer=setTimeout(()=>kmStep(1),15000);
+}
+function kmPaint(){
+  const d=km.data,rows=d?.rows||[],pages=Math.max(1,Math.ceil(rows.length/8));
+  const old=!!d?.stale,down=rows.filter(r=>r.status===0).length,ok=rows.filter(r=>r.status===1).length;
+  km.page=Math.min(km.page,pages-1);
+  $('kmPanel').classList.toggle('km-old',old);
+  const frag=document.createDocumentFragment();
+  for(const item of rows.slice(8*km.page,8*km.page+8))kmTile(frag,item,old);
+  if(!rows.length)kmNode(frag,'div','km-empty',d?.error||'正在读取服务状态…');
+  $('kmTiles').replaceChildren(frag);
+  $('kmCounts').textContent=old?'待更新':!rows.length?'同步中':ok+' / '+rows.length+' 正常'+(down?' · '+down+' 异常':'');
+  $('kmCounts').classList.toggle('km-red',!old&&down>0);
+  $('kmNotice').textContent=old?(rows.length?(d.error||'同步中断')+'，以下为上次记录':'请检查后台的服务监控设置'):
+    d?.notice||'心跳从左至右 · 时段后的数字为实际采样时长';
+  $('kmUpdated').textContent=d?.updated?'更新于 '+fmtHM(d.updated*1000):'';
+  $('kmPages').hidden=pages===1;
+  $('kmPage').textContent=(km.page+1)+' / '+pages+(km.auto?' Ⅱ':' ▶');
+  $('kmPage').setAttribute('aria-label',km.auto?'暂停自动翻页':'开启自动翻页');
+  kmRotate();
+}
+function kmStep(dir){
+  const pages=Math.max(1,Math.ceil((km.data?.rows.length||0)/8));
+  km.page=(km.page+dir+pages)%pages;kmPaint();
+}
+function kmFail(reason){
+  km.rev='';
+  km.data={rows:km.data?.rows||[],updated:km.data?.updated,stale:true,error:reason};
+  if(km.shown)kmPaint();
+}
+async function kmFetch(){
+  if(!km.shown||!pageActive()||km.request||!km.wanted||km.rev===km.wanted)return;
+  const req=km.request=new AbortController(),timer=setTimeout(()=>req.abort(),5000);
+  try{
+    const r=await fetch('/api/kuma',{cache:'no-store',signal:req.signal});
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(km.request!==req||!Array.isArray(data.rows))return;
+    if(data.rev!==km.wanted)return;
+    km.rev=data.rev;km.data=data;kmPaint();
+  }catch(e){if(km.request===req)kmFail('读取服务状态失败')}
+  finally{clearTimeout(timer);if(km.request===req)km.request=null}
+}
+function kmStop(){
+  clearTimeout(km.timer);km.request?.abort();km.request=null;
+}
+function kmShow(on){
+  km.shown=on;kmStop();closeModals();
+  document.body.classList.toggle('km-active',on);
+  $('kmPanel').hidden=$('kmSummary').hidden=!on;
+  $('kmSwitch').textContent=on?'哪吒 ›':'服务 ›';
+  $('kmSwitch').classList.toggle('km-alert',!!lastData?.kuma_down&&!on);
+  if(on){kmPaint();kmFetch()}
+}
+function kmSync(d){
+  const mode=d.monitor_source||'nezha',rev=d.kuma_rev||'';
+  if(mode===km.mode&&mode==='nezha')return;
+  const changed=mode!==km.mode;
+  const reset=changed||rev.split('.')[0]!==km.wanted.split('.')[0];
+  if(reset){
+    kmStop();km.rev='';km.data=null;km.page=0;
+  }
+  km.mode=mode;km.wanted=rev;
+  if(changed){
+    document.body.classList.toggle('km-dual',mode==='both');
+    $('kmSwitch').hidden=mode!=='both';
+    kmShow(mode==='kuma');
+  }else if(reset&&km.shown)kmPaint();
+  $('kmSwitch').classList.toggle('km-alert',!!d.kuma_down&&!km.shown);
+  if(!rev&&mode!=='nezha')kmFail('请在后台配置 Uptime Kuma');
+  else kmFetch();
+}
+$('kmPrev').onclick=()=>kmStep(-1);
+$('kmNext').onclick=()=>kmStep(1);
+$('kmPage').onclick=()=>{km.auto=!km.auto;kmPaint()};
+$('kmSwitch').onclick=()=>kmShow(!km.shown);
+let kmStart=null;
+const board=document.querySelector('main.screen');
+board.addEventListener('touchstart',e=>{
+  kmStart=km.mode!=='nezha'&&e.touches.length===1&&!e.target.closest('header,nav')?e.touches[0]:null;
+},{passive:true});
+board.addEventListener('touchcancel',()=>{kmStart=null},{passive:true});
+board.addEventListener('touchend',e=>{
+  const start=kmStart;kmStart=null;
+  if(!start||!e.changedTouches.length)return;
+  const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY;
+  if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.6)return;
+  if(km.mode==='both')kmShow(!km.shown);
+  else if(km.shown)kmStep(dx<0?1:-1);
+},{passive:true});
 
 let graceShown=false;
 function render(d){
@@ -2114,6 +2324,7 @@ function syncAutoHomeTimer(){
 }
 
 function disconnected(){
+  if(km.mode!=='nezha')kmFail('监控服务暂时离线');
   stateEtag='';lastNeedFast=true;alertAction=null;
   renderQuota(resolveTraffic({traffic:{server_id:quotaServerId,available:false}}));
   connEl.classList.remove('warn','bad');connEl.classList.add('stale','clickable');
@@ -2147,6 +2358,7 @@ async function tick(){
   try{
     const r=await fetch('/api/state',{cache:'no-store',headers:stateEtag?{'If-None-Match':stateEtag}:undefined,signal:controller.signal});
     if(r.status===304){
+      if(km.shown)kmFetch();
       if(graceShown&&monoNow()>=wakeGraceUntil&&lastData)render(lastData);
       if(lastNeedFast&&pageActive()&&fastRetry<4){
         fastRetry++;clearTimeout(fastRetryT);
@@ -2158,6 +2370,8 @@ async function tick(){
     const data=await r.json();
     if(!data||!Array.isArray(data.servers))throw new Error();
     const et=r.headers.get('ETag');if(et)stateEtag=et;
+    kmSync(data);
+    if(km.mode==='kuma'){lastNeedFast=false;clearTimeout(fastRetryT);return}
     render(data);
     const needFast=(!data.connected||(data.traffic&&!data.traffic.available));
     lastNeedFast=!!needFast;
@@ -2198,11 +2412,11 @@ function syncVis(fromParent){
   const act=pageActive();
   document.body.classList.toggle('motion-paused',!act);
   if(!act){
-    stopPoll();closeModals();
+    stopPoll();kmStop();closeModals();
     if(typeof window.tsStopPortraitScroll==='function')window.tsStopPortraitScroll();
     if(request){hiddenController=request;request.abort()}
   }else{
-    startPoll(!!fromParent);
+    startPoll(!!fromParent);if(km.shown)kmRotate();
   }
 }
 window.addEventListener('message',e=>{

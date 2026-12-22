@@ -3276,6 +3276,18 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 
             <!-- 服务器监控 -->
             <div class="cfg-page" id="cfgPage-monitor" data-save="nezha" hidden>
+              <div class="card">
+                <div class="card-hd"><h2>服务器监控</h2></div>
+                <label class="field">看板数据源
+                  <select class="sel" id="monSource">
+                    <option value="nezha">哪吒监控</option>
+                    <option value="kuma">Uptime Kuma</option>
+                    <option value="both">哪吒 + Uptime Kuma</option>
+                  </select>
+                </label>
+                <div class="note" id="monNote"></div>
+                <label class="sw-row" id="kmForgetBox" hidden><span>保存时删除 Kuma 地址和密钥</span><input class="sw" type="checkbox" id="kmForget"></label>
+              </div>
               <div class="card" id="cfgNzCard">
                 <div class="card-hd">
                   <h2>哪吒监控</h2>
@@ -3292,6 +3304,28 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="act-bar">
                   <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试</button>
                   <span class="test-msg" id="resTestNezha"></span>
+                </div>
+              </div>
+              <div class="card" id="cfgKumaCard" hidden>
+                <div class="card-hd"><h2>Uptime Kuma</h2><span class="pill acc"><i></i>只读</span></div>
+                <div class="cfg-grid">
+                  <label class="field">接入方式
+                    <select class="sel" id="kmKind">
+                      <option value="public">公开状态页</option>
+                      <option value="metrics">指标接口 · API Key</option>
+                    </select>
+                  </label>
+                  <label class="field"><span id="kmUrlLabel">公开状态页地址</span>
+                    <input class="inp" type="url" id="kmUrl" spellcheck="false" autocomplete="off">
+                  </label>
+                  <label class="field" id="kmKeyBox" hidden>API Key
+                    <input class="inp" type="password" id="kmKey" autocomplete="new-password" spellcheck="false">
+                  </label>
+                </div>
+                <div class="note" id="kmHelp"></div>
+                <div class="act-bar">
+                  <button class="btn sm tint" type="button" id="btnTestKuma"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
+                  <span class="test-msg" id="resTestKuma" role="status"></span>
                 </div>
               </div>
             </div>
@@ -5862,7 +5896,7 @@ function cfgRowValue(id) {
     case 'search': return on((ap.web_search || {}).enabled !== false);
     case 'music': { const q = ex.qqmusic || {}; return q.login_expired ? ['要重新登录', true] : [q.logged_in ? '已登录' : '没登录']; }
     case 'study': return on((s.study || {}).enabled);
-    case 'monitor': return [ex.nezha_servers ? `${ex.nezha_servers} 台` : ''];
+    case 'monitor': return [ex.monitor_source === 'kuma' ? 'Uptime Kuma' : ex.monitor_source === 'both' ? '哪吒 + Kuma' : ex.nezha_servers ? `${ex.nezha_servers} 台` : ''];
     case 'screen': return [dv.brightness != null ? `亮度 ${dv.brightness}% · 音量 ${dv.volume != null ? dv.volume : '—'}%` : ''];
     case 'update': {
       const o = _otaData || {}, up = dv.update || {};
@@ -7350,8 +7384,18 @@ function renderSettings(j, keep) {
   $('nzSrvPill').className = 'pill ' + (ex.nezha_servers ? 'ok' : '');
   $('nzSrvPill').innerHTML = `<i></i>${ex.nezha_servers ? ex.nezha_servers + ' 台服务器' : '还没连上'}`;
   if (!keep.has('nezha')) {
+  $('monSource').value = ex.monitor_source || 'nezha';
+  $('kmKind').value = ex.kuma_kind || 'public';
+  $('kmUrl').value = ex.kuma_url || '';
+  delete $('kmUrl').dataset.public;
+  $('kmKey').value = '';
+  $('kmKey').placeholder = ex.kuma_key_saved ? '已保存，原地址留空沿用' : '填写指标接口的 API Key';
+  $('kmForget').checked = false;
+  $('kmForgetBox').dataset.saved = ex.kuma_url ? '1' : '';
+  syncMonitorForm();
   $('nzHost').value = ex.nezha_host || 'https://nezha.example.com';
   $('nzProxy').value = ex.nezha_proxy != null ? ex.nezha_proxy : 'http://127.0.0.1:7890';
+  for (const id of ['nzHost','nzProxy']) $(id).dataset.original = $(id).value;
   }
   const qq = ex.qqmusic || {};
   const qp = $('qqStatePill'), qn = $('qqStateNote');
@@ -7697,7 +7741,48 @@ function buildDevicePayload() {
   }
   return out;
 }
-const buildNezhaPayload = () => ({ nezha_host: $('nzHost').value.trim(), nezha_proxy: $('nzProxy').value.trim() });
+function syncMonitorForm() {
+  const mode = $('monSource').value, priv = $('kmKind').value === 'metrics';
+  $('cfgNzCard').hidden = mode === 'kuma';
+  $('cfgKumaCard').hidden = mode === 'nezha';
+  $('kmForgetBox').hidden = mode !== 'nezha' || !$('kmForgetBox').dataset.saved;
+  $('monNote').textContent = mode === 'both' ? '默认显示哪吒。点击顶栏切换，或左右滑动查看服务。'
+    : mode === 'kuma' ? '只读取 Kuma，不连接哪吒。原有哪吒设置会保留。' : '显示服务器负载和流量，不连接 Kuma。';
+  $('kmKeyBox').hidden = !priv;
+  $('kmUrlLabel').textContent = priv ? 'Kuma 站点地址' : '公开状态页地址';
+  $('kmUrl').placeholder = priv ? 'https://kuma.example.com' : 'https://kuma.example.com/status/home';
+  $('kmHelp').textContent = priv
+    ? '使用 HTTPS 直连 /metrics。请在 Kuma 设置中生成 API Key。首次生成会停用指标接口原有的账号密码认证。更换地址需重新填写。'
+    : '只显示此页面公开的服务。粘贴含 /status/ 的完整链接，无需账号或密钥。';
+}
+$('monSource').addEventListener('change', syncMonitorForm);
+$('kmKind').addEventListener('change', () => {
+  const address = $('kmUrl'), old = address.value.trim();
+  if ($('kmKind').value === 'metrics') {
+    address.dataset.public = old;
+    address.value = old.replace(/\/status\/[\w-]+\/?$/, '');
+  } else {
+    $('kmKey').value = '';
+    const prior = address.dataset.public || '';
+    if (prior && old === prior.replace(/\/status\/[\w-]+\/?$/, '')) address.value = prior;
+  }
+  syncMonitorForm();
+});
+$('kmUrl').addEventListener('input', () => { $('kmKey').value = ''; });
+for (const id of ['kmUrl','kmKind','kmKey','monSource']) $(id).addEventListener('input', () => {
+  setTestMsg('resTestKuma', '', '');
+});
+function kumaPayload() {
+  return { kuma_kind: $('kmKind').value, kuma_url: $('kmUrl').value.trim(),
+    kuma_key: $('kmKind').value === 'metrics' ? $('kmKey').value.trim() : '' };
+}
+function buildNezhaPayload() {
+  const mode = $('monSource').value;
+  const edited = ['nzHost','nzProxy'].some(id => $(id).dataset.original !== $(id).value);
+  return {monitor_source: mode, ...(mode !== 'kuma' && edited ? {
+    nezha_host: $('nzHost').value.trim(), nezha_proxy: $('nzProxy').value.trim()
+  } : {}), ...(mode === 'nezha' ? {forget_kuma: $('kmForget').checked} : kumaPayload())};
+}
 const buildQqPayload = () => ({
   action: 'qq_quality',
   quality_level: $('qqQualitySel').value,
@@ -8620,6 +8705,10 @@ if ($('btnTestStudyCloud')) $('btnTestStudyCloud').addEventListener('click', e =
   kind: 'study_cloud_vision',
   cloud_llm_entry: $('stCloudLlmEntry') ? $('stCloudLlmEntry').value : '',
 }, 36000));
+
+$('btnTestKuma').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestKuma', {
+  kind: 'kuma', ...kumaPayload(),
+}));
 
 $('btnTestNezha').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
   kind: 'nezha',

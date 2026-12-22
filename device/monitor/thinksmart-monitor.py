@@ -1620,6 +1620,9 @@ class Monitor:
         self._ledger_path = self._resolve_state_file(state_dir, 'traffic_ledger.json')
         self._load_traffic_ledger()
         self._override_cfg_path = self._resolve_state_file(state_dir, 'config.json')
+        self._kuma = None
+        self._kuma_generation = time.monotonic_ns()
+        self._in_service = False
         self._override_sig = None
         self._override_checked = 0.0
         self._override_cfg = {}
@@ -1842,6 +1845,32 @@ class Monitor:
         if dirty:
             self._save_events()
 
+    def _source(self):
+        source = getattr(self, '_override_cfg', {}).get('monitor_source')
+        return source if source in ('kuma', 'both') else 'nezha'
+
+    def _sync_kuma(self):
+        if not getattr(self, '_in_service', False):
+            return
+        cfg = self._override_cfg.get('kuma') if self._source() != 'nezha' else None
+        if self._kuma:
+            if self._kuma.cfg == cfg and not self._kuma.task.done():
+                return
+            self._kuma.task.cancel()
+            self._kuma = None
+        if isinstance(cfg, dict):
+            from thinksmart_kuma import Feed
+            self._kuma_generation += 1
+            self._kuma = Feed(cfg, self._override_cfg_path.with_name('kuma-history.gz'))
+            self._kuma.task = asyncio.create_task(self._kuma.run(self._runtime_override))
+
+    def _kuma_revision(self):
+        feed = self._kuma
+        if not feed:
+            return ''
+        view = feed.view()
+        return f"{self._kuma_generation}.{feed.rev}.{int(view['stale'])}.{int(bool(view['notice']))}"
+
     def _runtime_override(self) -> dict:
         p = getattr(self, '_override_cfg_path', None)
         if p is None:
@@ -1862,10 +1891,12 @@ class Monitor:
         except (OSError, ValueError):
             self._override_sig = None
             self._override_cfg = {}
+        self._sync_kuma()
         raw_prx = self._override_cfg.get('nezha_proxy')
         eff = (
             self._clean_nezha_origin(self._override_cfg.get('nezha_host', '')),
             raw_prx.strip() if isinstance(raw_prx, str) else None,
+            self._source() == 'kuma',
         )
         prev_eff = getattr(self, '_eff_override_tuple', None)
         if prev_eff is not None and eff != prev_eff:
@@ -1873,7 +1904,7 @@ class Monitor:
             self._upstream_gen = getattr(self, '_upstream_gen', 0) + 1
             if hasattr(self, 'wake_retry'):
                 self.wake_retry.set()
-            if eff[0] != prev_eff[0]:
+            if eff[0] != prev_eff[0] or eff[2:] != prev_eff[2:]:
                 self._host_gen = getattr(self, '_host_gen', 0) + 1
                 self._last_upstream_err = ''
                 self._traffic_failures = 0
@@ -1962,6 +1993,8 @@ class Monitor:
         order = self._proxy_order()
         last_exc = None
         async with cm as session:
+            if self._source() == 'kuma':
+                raise OSError('Nezha disabled')
             for idx, cand in enumerate(order):
                 try:
                     async with session.get(url, proxy=cand, allow_redirects=False) as response:
@@ -1985,6 +2018,8 @@ class Monitor:
     async def _ws_connect_with_fallback(self, session, receive_timeout: float):
         order = self._proxy_order()
         ws_url, ws_origin = self._ws_upstream_and_origin()
+        if self._source() == 'kuma':
+            raise OSError('Nezha disabled')
         last_exc = None
         for idx, cand in enumerate(order):
             try:
@@ -2798,6 +2833,12 @@ class Monitor:
         self._local_links_memo = (time.monotonic(), prefer_direct, links)
 
     def snapshot(self):
+        self._runtime_override()
+        if self._source() == 'kuma':
+            return {'connected': False, 'age': None, 'received_at': None, 'nezha_configured': False,
+                    'servers': [], 'traffic': None, 'traffic_cached': None, 'extra_traffic': {},
+                    'carriers': [], 'speed_hist': {}, 'unicom_map': {}, 'isp_map': {},
+                    'local_links': [], 'offline_since': {}, 'events': []}
         self._reload_servers_config()
         self._reload_traffic_config()
         now_m = time.monotonic()
@@ -2927,6 +2968,18 @@ class Monitor:
                 'probe_fresh': bool(probe_fresh),
             }
 
+        def kuma_badge():
+            feed = self._kuma
+            if not feed or feed.view()['stale']:
+                return _out('待更新', True, False, alert_kind='kuma')
+            if feed.down:
+                return _out(f'{feed.down}异常', False, True, alert_kind='kuma', probe_fresh=True)
+            if feed.view()['notice']:
+                return _out('已恢复', False, False, alert_kind='kuma', probe_fresh=True)
+            return _out('', False, False, probe_fresh=bool(feed.updated))
+
+        if self._source() == 'kuma':
+            return kuma_badge()
         servers = self.servers if (getattr(self, 'auto_discover', False) and self.servers) or len(self.servers) == len(self.seed) else self._seed_fallback
         age = (now_m - self.received_at) if self.received_at is not None else None
         recent_probe = age is not None and age < 1500.0
@@ -2981,6 +3034,10 @@ class Monitor:
             if bad_cnt >= 2 or uni_bad:
                 return _out('线路波动', True, False, alert_kind='carrier', probe_fresh=recent_probe)
 
+        if self._source() == 'both' and self._kuma:
+            result = kuma_badge()
+            if result['text']:
+                return result
         return _out('', False, False, alert_kind='none', probe_fresh=recent_probe)
 
     def _has_offline_server(self) -> bool:
@@ -3086,6 +3143,8 @@ class Monitor:
 
     def _has_configured_nezha(self) -> bool:
         self._runtime_override()
+        if self._source() == 'kuma':
+            return False
         eff_tuple = getattr(self, '_eff_override_tuple', None)
         if eff_tuple and eff_tuple[0]:
             return True
@@ -3183,6 +3242,9 @@ class Monitor:
                 delay = min(delay * 2, 30)
 
     async def _wake_and_snapshot(self, wait_s: float | None = None, lease: float | None = None):
+        self._runtime_override()
+        if self._source() == 'kuma':
+            return self.snapshot()
         idle = not self.connected
         self.touch(lease=lease)
         if (
@@ -3354,8 +3416,19 @@ class Monitor:
 
         index = _static_file('index.html', 'text/html')
 
+        async def kuma_data(request):
+            self._runtime_override()
+            if not self._kuma:
+                raise web.HTTPNotFound()
+            return web.json_response(dict(rev=self._kuma_revision(), **self._kuma.view()),
+                                     headers={'Cache-Control': 'no-store'})
+
         async def state(request):
             snap = await self._wake_and_snapshot()
+            if self._source() != 'nezha':
+                snap.update(monitor_source=self._source(), kuma_rev=self._kuma_revision())
+                if self._kuma and not self._kuma.view()['stale']:
+                    snap['kuma_down'] = self._kuma.down
             tr = snap['traffic']
             links_sig = tuple((l['id'], l['status'], l['detail']) for l in snap['local_links'])
             umap_sig = tuple(sorted((k, v.get('ms'), v.get('status')) for k, v in snap['unicom_map'].items()))
@@ -3371,7 +3444,7 @@ class Monitor:
                 (c.get('name'), c.get('latest_ms'), c.get('loss_pct'), c.get('status'), c.get('stale'), c.get('end_ts'))
                 for c in snap['carriers'] if isinstance(c, dict)
             )
-            mkey = (self._seq, len(self.servers), snap['received_at'], snap['connected'],
+            mkey = (snap.get('monitor_source'), snap.get('kuma_rev'), self._seq, len(self.servers), snap['received_at'], snap['connected'],
                     snap['age'] is not None, snap.get('nezha_configured'), snap.get('upstream_error'),
                     self._traffic_seq, bool(tr and tr.get('available')),
                     bool(snap['traffic_cached']), extra_sig, carriers_sig,
@@ -3396,6 +3469,9 @@ class Monitor:
         srv_lat_memo = {}
 
         async def server_latency(request):
+            self._runtime_override()
+            if self._source() == 'kuma':
+                raise web.HTTPNotFound()
             raw_id = request.query.get('id') or ''
             try:
                 sid = int(raw_id)
@@ -3499,7 +3575,19 @@ class Monitor:
                 self._open_ui_cmd = ui_cmd
                 self._open_ui_mono = time.monotonic()
                 self.open_ui_seq += 1
-            txt = build_voice_summary(snap, query=q, focus=focus)
+            if self._source() == 'kuma' or (self._source() == 'both' and 'kuma' in q_low):
+                view = self._kuma.view() if self._kuma else None
+                if not view or view['stale'] or not view['updated']:
+                    txt = '服务监控暂时没有最新数据。'
+                else:
+                    rows = view['rows']
+                    failed = [r['name'] for r in rows if r['status'] == 0]
+                    online = sum(r['status'] == 1 for r in rows)
+                    txt = f'共监控 {len(rows)} 项服务，{online} 项正常。'
+                    if failed:
+                        txt += f"{len(failed)} 项异常，包括" + '、'.join(failed[:3]) + '。'
+            else:
+                txt = build_voice_summary(snap, query=q, focus=focus)
             return web.json_response(
                 {'ok': True, 'text': txt, 'connected': snap['connected'], 'open_ui': want_open, 'open_ui_cmd': ui_cmd},
                 headers={'Cache-Control': 'no-store'},
@@ -3540,6 +3628,9 @@ class Monitor:
         async def lifecycle(_app):
             self.traffic_session = aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=6.5, sock_connect=3.5), trust_env=False, **_conn_kw(8))
+            self._in_service = True
+            self._override_checked = 0.0
+            self._runtime_override()
             task = asyncio.create_task(self.consume())
             probe_task = asyncio.create_task(self._idle_probe_loop())
             self._idle_probe_task = probe_task
@@ -3552,7 +3643,8 @@ class Monitor:
             try:
                 yield
             finally:
-                for bg in (task, probe_task, self._warm_task, self._traffic_task):
+                self._in_service = False
+                for bg in (self._kuma.task if self._kuma else None, task, probe_task, self._warm_task, self._traffic_task):
                     if bg is not None and not bg.done():
                         bg.cancel()
                         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -3572,6 +3664,7 @@ class Monitor:
         app.cleanup_ctx.append(lifecycle)
         app.router.add_get('/', index)
         app.router.add_get('/api/state', state)
+        app.router.add_get('/api/kuma', kuma_data)
         app.router.add_get('/api/server_latency', server_latency)
         app.router.add_get('/api/badge', badge)
         app.router.add_route('OPTIONS', '/api/badge', badge_preflight)

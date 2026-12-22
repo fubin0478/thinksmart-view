@@ -480,7 +480,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         'thinksmart_muse_inbox.py', 'thinksmart_pdf_vendor.zip',
         'thinksmart_subsonic.py', 'thinksmart_fnmusic.py', 'thinksmart_smb_music.py',
         'thinksmart_smb_vendor.zip', 'thinksmart_wakeword.py', 'thinksmart_wakeword_pinyin.txt',
-        'thinksmart_study_local.py', 'thinksmart_chat.py',
+        'thinksmart_study_local.py', 'thinksmart_chat.py', 'thinksmart_kuma.py',
     })
 
     def _is_junk(p: Path) -> bool:

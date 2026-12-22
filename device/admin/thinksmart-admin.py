@@ -2264,6 +2264,24 @@ def _check_ip_target(ip, eff_port: int, label: str = '接口地址', allow_local
     return ip
 
 
+def _monitor_public_settings(cfg):
+    kuma = cfg.get('kuma')
+    if not isinstance(kuma, dict):
+        return {}
+    return {'monitor_source': cfg.get('monitor_source', 'nezha'),
+            'kuma_url': kuma.get('url', ''), 'kuma_kind': kuma.get('kind', 'public'),
+            'kuma_key_saved': bool(kuma.get('key'))}
+
+
+def _kuma_settings(data, cfg):
+    from thinksmart_kuma import configure, KumaError
+    try:
+        return configure({'kind': data.get('kuma_kind'), 'url': data.get('kuma_url'),
+                          'key': data.get('kuma_key')}, cfg.get('kuma'))
+    except KumaError as exc:
+        raise ApiError(str(exc)) from None
+
+
 def check_safe_url(
     raw: str,
     label: str = '接口地址',
@@ -5884,6 +5902,7 @@ class Admin:
                 'nezha_host': str(mon_cfg.get('nezha_host') or DEFAULT_NEZHA_HOST),
                 'nezha_proxy': str(mon_cfg['nezha_proxy']) if 'nezha_proxy' in mon_cfg and isinstance(mon_cfg.get('nezha_proxy'), str) else 'http://127.0.0.1:7890',
                 'nezha_servers': srv_cnt,
+                **_monitor_public_settings(mon_cfg),
                 'password_on': self.auth.record() is not None,
                 'username': self.auth.username(),
                 'wan_enabled': self.wan_enabled(),
@@ -8607,6 +8626,9 @@ class Admin:
             log.info('settings/extra qq_quality: quality=%s radio=%s', q_lvl, r_mode or '-')
             return jok(note='已保存，马上生效', **(await self._full_settings()))
 
+        source = d.get('monitor_source')
+        if source is not None and source not in ('nezha', 'kuma', 'both'):
+            raise ApiError('请选择监控数据源')
         raw_host = str(d.get('nezha_host') or '').strip().rstrip('/')
         if raw_host and not raw_host.startswith(('http://', 'https://')):
             raw_host = 'https://' + raw_host
@@ -8623,12 +8645,19 @@ class Admin:
                 mcfg = read_json(MONITOR_STATE / 'config.json', {})
                 if not isinstance(mcfg, dict):
                     mcfg = {}
-                mcfg['nezha_host'] = nz_host or DEFAULT_NEZHA_HOST
-                mcfg['nezha_proxy'] = nz_prx
+                if source is not None:
+                    if source in ('kuma', 'both'):
+                        mcfg['kuma'] = _kuma_settings(d, mcfg)
+                    elif d.get('forget_kuma') is True:
+                        mcfg.pop('kuma', None)
+                    mcfg['monitor_source'] = source
+                if source != 'kuma' and (source is None or 'nezha_host' in d):
+                    mcfg['nezha_host'] = nz_host or DEFAULT_NEZHA_HOST
+                    mcfg['nezha_proxy'] = nz_prx
                 write_private_json(MONITOR_STATE / 'config.json', mcfg)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
-        log.info('settings/extra updated: nezha_host=%s', _hostname(nz_host) if nz_host else 'default')
+        log.info('settings/extra updated: monitor source=%s', source or 'unchanged')
         return jok(note='已保存，马上生效', **(await self._full_settings()))
 
     async def get_timezones(self, request):
@@ -10252,6 +10281,18 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '语音合成服务'), 502)
 
+        if kind == 'kuma':
+            from thinksmart_kuma import fetch, KumaError
+            mcfg = read_json(MONITOR_STATE / 'config.json', {})
+            cfg = _kuma_settings(d, mcfg if isinstance(mcfg, dict) else {})
+            try:
+                rows = await fetch(cfg)
+            except KumaError as exc:
+                raise ApiError(str(exc), 502) from None
+            ms = round((time.monotonic() - t0) * 1000)
+            up = sum(r['status'] == 1 for r in rows)
+            return jok(ms=ms, message=f'连接成功，{len(rows)} 个服务中 {up} 个正常 · {ms} ms')
+
         if kind == 'nezha':
             mcfg = read_json(MONITOR_STATE / 'config.json', {})
             if not isinstance(mcfg, dict):
@@ -10335,7 +10376,7 @@ _SANITIZE_KEYS = frozenset({
     'cookie', 'cookies', 'cookies_str', 'uin', 'user_profile', 'userid', 'nickname', 'avatarurl',
     'musickey', 'pskey', 'p_skey', 'qm_keyst',
     'psrf_qqrefresh_token', 'psrf_qqopenid', 'x-api-key',
-    'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host',
+    'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host', 'kuma', 'monitor_source',
 })
 _BACKUP_MUSE_HOST_KEY_ARC_RE = re.compile(r'^client/muse_ops_keys/host_([a-zA-Z0-9][a-zA-Z0-9._-]{0,31})\.key$')
 _BACKUP_URL_CREDS_RE = re.compile(r'((?:https?|wss?)://)[^/\s@]+@([^\s/\'"<>)\]]+)', re.I)

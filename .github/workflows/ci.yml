@@ -63,6 +63,7 @@ jobs:
             device.tests.test_r94_weston_frametime_claude_20261219 \
             device.tests.test_r102_model_list_claude_20261222 \
             device.tests.test_r103_nas_on_songs_page_claude_20261222 \
+            device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \
             device.tests.test_muse_link_state \
