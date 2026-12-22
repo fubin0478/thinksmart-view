@@ -41,7 +41,8 @@ DEFAULTS = {
     # digital gain in front of the wake word model (not its quiet gate): it misses more at low
     # levels; with 10 dB eval/wake missed 15% -> 7% at -30 dBFS, 39% -> 32% across the room
     'kws_gain_db': 10,
-    # second look at each wake word hit (wake_verify.py): 'hub' asks the hub's speech recogniser
+    # second look at each wake word hit (wake_verify.py): 'hub' asks the hub's speech recogniser, only for
+    # the words wake_local_verify cannot check on this device (r106)
     # whether the wake word is really there, '' trusts the wake word model. Off for now: the hub
     # takes 2-2.5 s here, which delays the answer to "小麦小麦今天天气怎么样" said in one go by ~4 s
     'wake_verify': '',

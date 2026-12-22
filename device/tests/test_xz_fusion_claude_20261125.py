@@ -82,8 +82,9 @@ class BasePageTests(unittest.TestCase):
                   'displaySleepLinkCard', 'alarmShortcutCard', 'netMonitorCard', 'sleepVolRange', 'sleepShortcutCard'):
             self.assertNotIn(f'id="{i}"', self.html)
         self.assertIn('window.__tsOpenHomeAlarms()', self.js)
-        for k in ('wake_words', 'kws_threshold', 'kws_gain_db', 'kws_score', 'kws_paths', 'wake_verify', 'wake_sound', 'follow_up_seconds', 'asr_engine', 'silence_ms',
-                  'vad_threshold', 'no_voice_close_sec', 'tts_engine', 'edge_voice', 'edge_rate', 'edge_pitch', 'edge_volume', 'openai_speed', 'history', 'max_messages',
+        # r106: no_voice_close_sec is gone from the page, it changed nothing (the talk is kept anyway)
+        for k in ('wake_words', 'kws_threshold', 'kws_gain_db', 'kws_score', 'kws_paths', 'wake_local_verify', 'wake_verify', 'wake_sound', 'follow_up_seconds', 'asr_engine', 'silence_ms',
+                  'vad_threshold', 'tts_engine', 'edge_voice', 'edge_rate', 'edge_pitch', 'edge_volume', 'openai_speed', 'history', 'max_messages',
                   'summary', 'call_names', 'quality_level', 'play_mode', 'radio_audio_mode', 'max_cache_mb', 'extra_cities', 'interval',
                   'burst_frames', 'burst_gap', 'cooldown', 'min_gap', 'auto_off_hours'):
             self.assertIn(f"'{k}'" if f"'{k}'" in self.set else k, self.set, k)

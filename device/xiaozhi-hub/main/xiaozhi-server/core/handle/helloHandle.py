@@ -14,7 +14,7 @@ from core.providers.asr.dto.dto import InterfaceType
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.wakeup_word import WakeupWordsConfig
-from core.handle.sendAudioHandle import sendAudioMessage, send_tts_message
+from core.handle.sendAudioHandle import sendAudioMessage, send_stt_message, send_tts_message
 from core.utils.util import remove_punctuation_and_length, opus_datas_to_wav_bytes
 from core.providers.tools.device_mcp import MCPClient, send_mcp_initialize_message
 
@@ -97,13 +97,23 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     enable_wakeup_words_response_cache = (conn.config or {}).get(
         "enable_wakeup_words_response_cache", False
     )
-    if not enable_wakeup_words_response_cache:
+    greets = (conn.config or {}).get("enable_greeting", True)
+    if greets and not enable_wakeup_words_response_cache:
         return False
 
     _, filtered_text = remove_punctuation_and_length(text)
     wakeup_words = (conn.config or {}).get("wakeup_words") or ()
     if not isinstance(wakeup_words, (list, tuple, set)) or filtered_text not in wakeup_words:
         return False
+
+    if not greets:
+        # [ThinkSmart r106] 后台关了“只喊名字不说事时，主动问好”：说出来的也不回答，接着听。以前只对打字有效
+        conn.client_abort = False
+        conn.sentence_id = str(uuid.uuid4().hex)
+        await send_stt_message(conn, text)
+        await send_tts_message(conn, "stop", None, reason="quiet")
+        conn.client_is_speaking = False
+        return True
 
     # 等待tts初始化，最多等待3秒
     start_time = time.time()

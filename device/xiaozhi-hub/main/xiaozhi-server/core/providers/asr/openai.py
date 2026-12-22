@@ -330,4 +330,5 @@ class ASRProvider(ASRProviderBase):
                     text = await mac_failover.backup_asr(artifacts.pcm_bytes)
                     if text is not None:
                         return text, artifacts.file_path
-            return "", None
+            # None = 两边都没连上（屏幕照实说）；"" = 连上了，这段录音它不收（太短之类），和没听清一样
+            return ("" if self._is_client_input_error(e) else None), None

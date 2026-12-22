@@ -165,7 +165,7 @@ end_prompt:
   reply: 好一会儿没听到你说话，我先休息啦，有事再叫我。
   # 结束语
   prompt: |
-    请你以"时间过得真快"未来头，用富有感情、依依不舍的话来结束这场对话吧！
+    请你以"时间过得真快"来开头，用富有感情、依依不舍的话来结束这场对话吧！
 
 # 具体处理时选择的模块(The module selected for specific processing)
 selected_module:

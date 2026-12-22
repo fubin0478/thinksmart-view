@@ -16,6 +16,8 @@ TAG = __name__
 AUDIO_FRAME_DURATION = 60
 # 预缓冲包数量，直接发送以减少延迟
 PRE_BUFFER_COUNT = 5
+# 等声音发完时，这么久（秒）一包都没发出去就不等了
+AUDIO_STALL_SECONDS = 20.0
 
 
 def _pre_buffer_count(conn) -> int:
@@ -102,10 +104,17 @@ async def _wait_for_audio_completion(conn: "ConnectionHandler", sentence_id=None
             conn.audio_rate_controller.pending_send_task
             and not conn.audio_rate_controller.pending_send_task.done()
         ):
-            try:
-                await asyncio.wait_for(rate_controller.queue_empty_event.wait(), timeout=60.0)
-            except asyncio.TimeoutError:
-                rate_controller.queue_empty_event.set()
+            # [ThinkSmart r106] 以前最多等 60 秒：模型出完字时还排着一分钟以上的声音（讲故事、念长文），
+            # 后面的就被 stop_sending 丢掉了。现在只要还在往外发就接着等，一整段时间一包都没发出去才放弃。
+            while True:
+                sent_before = rate_controller.play_position
+                try:
+                    await asyncio.wait_for(rate_controller.queue_empty_event.wait(), timeout=AUDIO_STALL_SECONDS)
+                    break
+                except asyncio.TimeoutError:
+                    if rate_controller.play_position == sent_before:
+                        rate_controller.queue_empty_event.set()
+                        break
         if getattr(conn, "client_abort", False) or (
             sentence_id is not None and sentence_id != getattr(conn, "sentence_id", None)
         ):
@@ -352,13 +361,16 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     )
 
 
-async def send_tts_message(conn: "ConnectionHandler", state, text=None):
-    """发送 TTS 状态消息"""
+async def send_tts_message(conn: "ConnectionHandler", state, text=None, reason=None):
+    """发送 TTS 状态消息。reason：这一轮本来就不出声的原因（exit 说了退出、quiet 只喊了名字），
+    屏幕据此不提示“没收到回答”"""
     if text is None and state == "sentence_start":
         return
     message = {"type": "tts", "state": state, "session_id": conn.session_id}
     if text is not None:
         message["text"] = textUtils.check_emoji(text)
+    if reason:
+        message["reason"] = reason
 
     # TTS播放结束
     if state == "stop":

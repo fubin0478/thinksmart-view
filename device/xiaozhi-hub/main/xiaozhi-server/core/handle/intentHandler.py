@@ -72,7 +72,7 @@ async def check_direct_exit(conn: "ConnectionHandler", text):
         conn.client_abort = False
         conn.sentence_id = str(uuid.uuid4().hex)
         await send_stt_message(conn, text)
-        await send_tts_message(conn, "stop", None)
+        await send_tts_message(conn, "stop", None, reason="exit")
         await conn.close()
         return True
     return False

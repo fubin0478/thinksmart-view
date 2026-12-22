@@ -1031,7 +1031,9 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
     from core.handle.sendAudioHandle import send_stt_message
     from core.utils.util import remove_punctuation_and_length
 
-    send_vad_event = getattr(sys.modules.get("core.handle.sendAudioHandle"), "send_vad_event", None)
+    # [ThinkSmart r106] 它在 asr.base 里：以前只到 sendAudioHandle 里找，一直是 None，插件关着时屏幕要干等 15 秒
+    send_vad_event = (getattr(sys.modules.get("core.handle.sendAudioHandle"), "send_vad_event", None)
+                      or getattr(sys.modules.get("core.providers.asr.base"), "send_vad_event", None))
 
     gen = turn_gen.current(conn) if gen is None else gen
     try:

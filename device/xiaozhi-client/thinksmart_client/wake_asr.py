@@ -19,6 +19,12 @@ r88 (2026-12-18): from a metre or more the user's own voice came out as 你好 m
 right after a whole 你好 / 您好 / 哈喽 / hello (not 好 / 还 alone); 没有X only when nothing follows it,
 and miss after an English hello only when it ends there (English lessons: "Hello, Miss Wang").
 
+r106 (2026-12-22): 你好小智 was still held to the exact sound of 智, and the recogniser seldom writes
+that: of the test calls the wake word model caught, 50 of 204 near and 88 of 137 far were turned
+away (你好小俊 / 小雪 / 小学 / 小 j ...). A whole 你好 with 小 right after it is now enough, unless what
+follows is somebody or something else (小朋友, 小姐, 小度, 小心, 小芝麻 ...); none of the everyday
+sentences that reached this check has that shape. See judge_xiaozhi.
+
 User rule (2026-12-18): 唤醒不要离开设备. Nothing here talks to the network; the audio and the
 text stay in this process. Only a few characters of the text go to the journal, for tuning.
 
@@ -73,6 +79,28 @@ _MI_EN_RE = re.compile(r'^mi[lwu]{0,2}[aeiou]?[sz]{1,2}e?$')     # miss / mise /
 _M_EN_HEAD_RE = re.compile(r'^m[iu][lwu]{0,2}$')                 # mil / miu / mu ... with 斯 after it
 _NAME1_MI = frozenset({'mi', 'ming', 'min'})                      # 名死 / 命斯 / 米斯, never 名字 / 密室 / 迷失
 _MEIYOU_END = frozenset({'si', 'shi'})                            # 没有事 / 没有四, nothing after it
+
+
+# r106: 你好小X with an X that is not 智, by sound. Family and visitors, other assistants, surnames, animals,
+# and the words 小气 / 小心 / 小声 / 小可爱 / 小时 / 笑死 (heard as 小死).
+_XIAO = frozenset('小晓肖萧筱')       # never 笑 / 校 / 效: 你好笑
+_XIAO_OTHER = frozenset({
+    'peng', 'bao', 'hai', 'mei', 'di', 'ge', 'huo', 'wa', 'zai', 'gui',
+    'du', 'ai', 'yi', 'bu', 'bing', 'bai', 'mai', 'wei', 'fei', 'tian', 'ou', 'dou', 'bei', 'na',
+    'wang', 'li', 'zhang', 'liu', 'chen', 'yang', 'huang', 'zhou', 'wu', 'zhao', 'sun', 'ma', 'hu', 'luo', 'gao',
+    'lin', 'he', 'guo', 'ming', 'hong', 'hua', 'mi', 'zhu', 'mao', 'gou', 'tu', 'niao', 'xiong', 'niu', 'long', 'hou',
+    'qi', 'xin', 'sheng', 'ke', 'shi', 'si', 'shuo', 'qu',
+})
+_XIAO_OTHER_CHARS = frozenset('姐鸡鱼')      # their sounds (杰, 计, 玉 / 雨) do stand for a blurred 智
+_XIAO_OTHER_WORDS = frozenset({
+    '芝麻', '知了', '知道', '知识', '侄子', '侄女', '侄儿', '直升', '蜘蛛', '学生', '学校', '学弟', '学妹', '学姐', '学长',
+    '雪人', '雪花', '雪球', '月亮', '月饼', '玉米', '雨伞', '雨点', '雨滴',
+})
+# the greeting itself blurred (你 fàng / fā / fó 小智: the user's own voice, 12-14 and 12-15, see test_r74):
+# then the name has to sound like 智, or like what is written for it
+_BLURRED_NI = frozenset({'ni', 'nin', 'li', 'mi', 'yi', 'ne'})
+_BLURRED_HAO = frozenset({'fa', 'fang', 'fo', 'fou', 'fu'})
+_ZHI_LIKE = frozenset({'zhi', 'zhe', 'zhen', 'zheng', 'jun', 'ju', 'jue', 'xue', 'xu'})
 
 
 def model_dir(root) -> pathlib.Path | None:
@@ -189,6 +217,40 @@ def judge_muse(text):
     return False, 'asr_other'
 
 
+def judge_xiaozhi(text, matcher):
+    """(wake?, why) for what the recogniser heard in a 你好小智 hit window."""
+    ok, why = matcher.judge(text, expected_label=XIAOZHI_LABEL)
+    if ok and wake_verify.label_matches(XIAOZHI_LABEL, why) and why not in ('unclear', 'empty'):
+        return True, f'asr_{why}'
+    toks = _tokens(text)
+    if not toks:
+        return False, 'asr_nothing'
+    n = len(toks)
+    for i, (t, _p) in enumerate(toks):
+        if t not in _XIAO:
+            continue
+        j = i - 1
+        if j >= 0 and toks[j][0] in _FILLER_CHARS:
+            j -= 1
+        if j < 1 or toks[j][0].isascii():
+            continue
+        greet = (toks[j - 1][1], toks[j][1])
+        name, sound = toks[i + 1] if i + 1 < n else ('', '')
+        if greet[0] in _BLURRED_NI and greet[1] in _BLURRED_HAO:
+            if sound in _ZHI_LIKE:
+                return True, 'asr_xz_blurred'
+            continue
+        if greet not in _GREET_PAIRS:
+            continue
+        after = toks[i + 2][0] if i + 2 < n else ''
+        if (sound in _XIAO_OTHER or name in _XIAO_OTHER_CHARS or name + after in _XIAO_OTHER_WORDS
+                or (name == '子' and not after)                          # 你好小子
+                or (name.isascii() and len(name) > 2)):                  # one letter is a blurred 智, a word is not
+            return False, 'asr_xz_other_name'
+        return True, 'asr_xz_near' if name else 'asr_xz_cut'
+    return False, f'asr_{why}'.replace(' ', '_')
+
+
 class AsrVerifier:
     """Loads the recogniser once in the background; check() is thread safe (one decode at a time)."""
 
@@ -262,9 +324,7 @@ class AsrVerifier:
         elif label == XIAOZHI_LABEL:
             if self._xz is None:
                 self._xz = wake_verify.Matcher(['n ǐ h ǎo x iǎo zh ì @你好小智'])
-            ok, why = self._xz.judge(text, expected_label=XIAOZHI_LABEL)
-            ok = bool(ok) and wake_verify.label_matches(XIAOZHI_LABEL, why) and why not in ('unclear', 'empty')
-            why = f'asr_{why}'.replace(' ', '_')
+            ok, why = judge_xiaozhi(text, self._xz)
         else:
             return True, 'asr_other_label', text
         return ok, why, text

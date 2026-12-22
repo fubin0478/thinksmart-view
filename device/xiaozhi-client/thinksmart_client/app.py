@@ -98,6 +98,7 @@ REBOOT = ('sudo', '-n', 'systemctl', 'reboot')
 HALT_AFTER = 3           # seconds to read "正在关机 … 等 10 秒再拔" before the screen goes dark
 MAX_LISTEN = 60          # seconds: one wake never keeps the mic open longer (a TV could otherwise)
 RECOGNITION_WAIT = 15    # seconds to wait for the hub's text after the user stops (long sentences)
+BYE_WITHIN = 10          # seconds: a connection closed longer after the last word than this closes without the chime
 NORMAL_STOP_TAIL = 0.6   # a normal "tts stop" leaves less than this queued; more means aborted
 PUNCT = set('，。！？；：、,.!?;:…')
 HISTORY_LIMIT = 50       # messages per model shown from the hub's saved conversations
@@ -311,6 +312,7 @@ class Client:
         self.events = Events()
         self.loop = None
         self.state = 'idle'
+        self._idle_since = -math.inf  # monotonic: when the last conversation ended (none yet)
         self.uploading = False
         self.deadline = None          # monotonic: stop listening if nothing is said by then
         self.listen_since = 0.0       # monotonic: when this wake started listening
@@ -767,6 +769,7 @@ class Client:
             log.info('state: %s', state)
             # only on a real change: set_state(self.state) just refreshes the page
             if state == 'idle':
+                self._idle_since = time.monotonic()
                 if getattr(self, '_screen_held', True):
                     self.screen.release()
                     self._screen_held = False
@@ -1178,6 +1181,9 @@ class Client:
                 or self._asr_ready(label)
             )
         )
+        # [Claude r106] 'wake_verify': 'hub' sends the recording to the hub's recogniser: only for the words
+        # this device cannot check itself. What 你好小智 / 你好缪斯 heard stays here (the user, 12-18)
+        ask_hub = getattr(self, 'verifier', None) is not None and not (has_local_v and self._asr_ready(label))
         try:
             if capture is not None:
                 kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
@@ -1200,7 +1206,7 @@ class Client:
                 local_why = 'skipped'
                 verify_audio = audio
                 verify_meta = hit_meta
-                if has_local_v or self.verifier:
+                if has_local_v or ask_hub:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
                         if has_local_v:
@@ -1211,7 +1217,7 @@ class Client:
                             v_ok, local_why = await asyncio.to_thread(
                                 self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                             )
-                        if v_ok and self.verifier:
+                        if v_ok and ask_hub:
                             res_chk = await self._check_wake(label, verify_audio)
                             verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
                             label_ok = wake_verify.label_matches(label, res_chk.get('why'))
@@ -1239,11 +1245,11 @@ class Client:
                             'test_id': session[1] if session is not None else None,
                             'label': label,
                             'text': v_text,
-                            'verified': bool(self.verifier or has_local_v) and not verification_unavailable,
+                            'verified': bool(ask_hub or has_local_v) and not verification_unavailable,
                             **({'verification_unavailable': True} if verification_unavailable else {}),
                             'at': int(time.time()),
                         })
-            elif self.ring or (not self.verifier and not has_local_v):
+            elif self.ring or (not ask_hub and not has_local_v):
                 await self.wake('voice', **wake_kw)
             elif self.in_turn():
                 # don't cut a reply off for what may not be the wake word
@@ -1269,7 +1275,7 @@ class Client:
                         else:
                             log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
                                      getattr(kws_obj, 'last_local_heard', '') or '-')
-                    if ok_loc and self.verifier:
+                    if ok_loc and ask_hub:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
                     elif ok_loc:
@@ -1306,7 +1312,7 @@ class Client:
                 # Hold off chime & screen wake while local/hub verification checks the trigger
                 deferred_chime = not_awake or has_local_v
                 if not deferred_chime:
-                    self.chime('voice', **chime_kw, defer_muse_toast=bool(self.verifier))
+                    self.chime('voice', **chime_kw, defer_muse_toast=ask_hub)
                     self.screen.poke()
                 self._silent_verifying = bool(deferred_chime)
                 self.set_state('connecting', wake_screen=not deferred_chime)
@@ -1336,7 +1342,7 @@ class Client:
                         else:
                             log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
                                      getattr(kws_obj, 'last_local_heard', '') or '-')
-                    if ok_loc and self.verifier:
+                    if ok_loc and ask_hub:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
                     elif ok_loc:
@@ -1614,6 +1620,10 @@ class Client:
         self._muse_live_stt = ''
         self._muse_live_stt_at = 0.0
         self.set_state('idle')
+        # [Claude r106] 说一声不听了。以前只是不再发声音，服务端一直以为还在听：连接不超时（最长挂过两小时，
+        # 里面的日期、音色都是旧的），后台换了音色也不让这条连接重连，下一次唤醒还是旧的
+        if getattr(self.hub, 'connected', False):
+            await self.hub.send({'type': 'listen', 'state': 'cancel'})
 
     async def finish_follow_up(self):
         """Silently end an idle follow-up listening window without closing the hub session.
@@ -1704,6 +1714,7 @@ class Client:
         self._blank_after_reply = False
         self.vad_ended = self.recognising = self.awaiting_text = self.hub_pending = False
         self.deadline = None
+        self._idle_since = time.monotonic()   # somebody ends it now, however long it was quiet: the chime is theirs
         await self.hub.close()
         self._active_route = 'default'
         self._muse_live_stt = ''
@@ -2049,6 +2060,14 @@ class Client:
                 if self.uploading and not self.recognising:
                     self.recognising = self.vad_ended = True
                     self.set_state(self.state)
+            elif (state == 'empty' and msg.get('reason') == 'asr_failed'
+                    and (self.uploading or self.awaiting_text or self.recognising)):
+                # [Claude r106] 不是没听清：识别服务（连同备用线路）没连上。再说一遍也一样，照实说，不接着听
+                log.warning('speech recognition is unreachable')
+                await self.stop_uploading()
+                self.play('error')
+                self.events.publish('toast', {'kind': 'error', 'text': '网络还没连上，稍后再试' if not has_default_route()
+                                              else '语音识别暂时连不上，稍后再试'})
             elif state == 'empty':
                 self.hub_pending = self.vad_ended = False
                 log.info('the hub recognised nothing')
@@ -2145,14 +2164,19 @@ class Client:
                     if self.bot_msg:
                         self.bot_msg['interrupted'] = True
                         self.publish_message(self.bot_msg)
-                elif self.question is not None and self.bot_msg is None and not self.mute_audio:
+                elif (self.question is not None and self.bot_msg is None and not self.mute_audio
+                        and msg.get('reason') not in ('exit', 'quiet')):   # [Claude r106] meant to be silent
                     # over without a word: the model and the hub's spoken apology both failed to reach
                     # their servers (no network yet after a boot, an outage); say so on the page
                     log.warning('the turn ended without a reply')
                     self.events.publish('toast', {'kind': 'error', 'text': '网络还没连上，稍后再试' if not has_default_route()
                                                   else '没收到回答，可能是网络或模型服务连不上，稍后再试'})
                 self.bot_msg = self.question = None
-                if self.listen_after_reply or getattr(self, '_suppress_followup_once', False):
+                if msg.get('reason') == 'exit':
+                    # 「退出」: the hub closes the connection next (_on_closed plays the goodbye); not listening again
+                    self.listen_after_reply = self._suppress_followup_once = False
+                    self.set_state('idle')
+                elif self.listen_after_reply or getattr(self, '_suppress_followup_once', False):
                     asyncio.create_task(self._listen_after_reply(self._reply_gen))
                 elif self.uploading:
                     self.heard = True
@@ -2323,7 +2347,10 @@ class Client:
             self._reply_gen += 1
         silent, self._silent_close = self._silent_close, False
         self._reconnect_when_idle = False
-        if not silent and not verifying and not muse_call:
+        # [Claude r106] 聊完三分钟后服务端关掉空闲的连接，以前这时也响一声结束音，人早走开了，夜里也响。
+        # 只有对话还在进行、或者刚停下就断开的（说了再见、按了结束），才响
+        idle_for = time.monotonic() - getattr(self, '_idle_since', math.inf) if self.state == 'idle' else 0
+        if not silent and not verifying and not muse_call and idle_for < BYE_WITHIN:
             self.play('bye')
         self.uploading = False
         self.vad_ended = False
@@ -4377,6 +4404,7 @@ class Client:
     async def _model_poller(self):
         # often while the hub is down (after a boot the page would show no models for over a minute),
         # then only to notice changes made in the hub's admin page
+        clip_waits = {}   # reminder id -> (not before, the wait after that)
         while True:
             up = False
             try:
@@ -4387,8 +4415,14 @@ class Client:
                     missing_clips = [
                         it for it in self.alarms.active()
                         if it.get('kind') == 'reminder' and not it.get('clip')
-                    ][:2]
-                    for it in missing_clips:
+                    ]
+                    # [Claude r106] words that cannot be synthesised now (the Mac is off, no backup line) were
+                    # tried again on every round, day and night: wait longer each time, five minutes at most
+                    now = time.monotonic()
+                    clip_waits = {it['id']: clip_waits.get(it['id'], (0, MODEL_POLL)) for it in missing_clips}
+                    for it in [i for i in missing_clips if now >= clip_waits[i['id']][0]][:2]:
+                        wait = clip_waits[it['id']][1]
+                        clip_waits[it['id']] = (now + wait, min(wait * 2, 300))
                         await self._make_clip(it)
             except asyncio.CancelledError:
                 raise

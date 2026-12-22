@@ -145,9 +145,8 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
                     'sherpa': {'model_dir': SENSE}, 'doubao': {'auth_mode': 'appid', 'appid': '', 'resource_id': '', 'access_token': '', 'api_key': ''},
                     'hotwords': '演示词', 'corrections': '小智 = 小志'},
             'vad': {'silence_ms': 650},
-            'session': {'no_voice_close_sec': 95, 'exit_commands': '退下，回见', 'end_prompt_enabled': True, 'end_prompt_reply': '回见', 'end_prompt_prompt': '用一句话告别',
-                        'enable_greeting': False, 'system_error_response': '演示：出错了'},
-            'wakeup': {'wake_words': CLIENT['wake_words'], 'kws_threshold': 0.31, 'follow_up_seconds': 13, 'wake_sound': 'chime', 'wake_verify': 'hub'},
+            'session': {'exit_commands': '退下，回见', 'enable_greeting': False, 'system_error_response': '演示：出错了'},
+            'wakeup': {'wake_words': CLIENT['wake_words'], 'kws_threshold': 0.31, 'follow_up_seconds': 13, 'wake_sound': 'chime', 'wake_verify': 'hub', 'wake_local_verify': True},
         }
 
     async def test_model_page(self):
@@ -189,6 +188,30 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         await self.save('voice', self.voice_body())
         self.assertEqual(changes(before, self.hub()), {})
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), CLIENT)      # 识别增益、热词权重这些都在
+
+    async def test_the_check_before_waking(self):
+        """r106：「叫醒前再确认一遍」管的是大屏自己的确认。没动过就不写；改了才写，并且马上告诉语音程序"""
+        async def shown():
+            return (await (await self.client.get('/admin/api/settings')).json())['voice']['wakeup']
+
+        async def save(on):
+            self.posts.clear()
+            body = self.voice_body()
+            body['wakeup']['wake_local_verify'] = on
+            await self.save('voice', body)
+            return json.loads(A.CLIENT_CFG.read_text()).get('wake_local_verify', 'none'), [b['values'] for p, b in self.posts if p == '/api/settings']
+        w = await shown()
+        self.assertEqual((w['wake_local_verify'], w['wake_local_words']), (True, ['你好小智', '你好缪斯']))
+        self.assertEqual(await save(True), ('none', []))
+        saved, told = await save(False)
+        self.assertIs(saved, False)
+        self.assertIs(told[0]['wake_local_verify'], False)
+        self.assertFalse((await shown())['wake_local_verify'])
+        self.assertIs((await save(True))[0], True)
+        for old, on in (('muse', True), ('off', False), (0, False), ('true', True)):
+            A.CLIENT_CFG.write_text(json.dumps({**CLIENT, 'wake_local_verify': old}, ensure_ascii=False), encoding='utf-8')
+            self.assertIs((await shown())['wake_local_verify'], on, old)
+            self.assertEqual(await save(on), (old, []))
 
     async def test_voice_kinds_without_a_card_keep_working(self):
         """火山、硅基没有卡片了：正在用它们的大屏存别的设置，声音方案和密钥都不动；没在用的不能凭空切过去。"""

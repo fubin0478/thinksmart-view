@@ -49,6 +49,8 @@ else:
 _INITIALS = frozenset(('zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w'))
 _STRIP_TONE_MAP = str.maketrans('āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńǹ', 'aaaaeeeeiiiioooouuuuüüüünn')
 _XZ_BAD_FOLLOW_ANY = frozenset({('p', 'iao'), ('t', 'iao'), ('zh', 'u'), ('z', 'uo')})
+# r106: what this small model writes for a real 智 besides zhì / zhè / shì (a fifth of the r87 test calls)
+_XZ_NEAR = frozenset({('j', 'un'), ('j', 'u'), ('x', 'u'), ('d', 'ui'), ('l', 'ü')})
 _XZ_BAD_FOLLOW_TONE1 = frozenset({('sh', 'i'), ('j', 'ia'), ('y', 'uan'), ('j', 'in'), ('ch', 'u'), ('m', 'a'), ('l', 'iao')})
 # 缪 as the small model hears it alone (miù / mòu / mù / mò / miào) and split in two (méi + yǒu);
 # 斯 is s/z/sh/c + the apical i (sh/c only after a clear m-, so 牛市 stays out; tone rules below).
@@ -416,6 +418,10 @@ class Kws:
                 if not (s_xiao[0] in ('x', 'q', 'j', 's') and s_xiao[2] in ('iao', 'iang', 'ia', 'iu', 'ie', 'ao')):
                     continue
                 zi, _zft, zfb, zt = s_zhi
+                if ((zi, zfb) in _XZ_NEAR and i >= 2 and syls[i - 1][0] != 'f'
+                        and (s_xiao[0], s_xiao[2], s_xiao[3]) == ('x', 'iao', 3)
+                        and (zt == 4 or (zt == 1 and i + 2 == len(syls)))):
+                    return True, 'xz_ok_near'                # nǐ hǎo xiǎo jùn; the whole greeting only
                 # zhè / zhèn: how fast and synthetic voices come out; zhēn (知了, 芝麻) stays out
                 zh_e = zi == 'zh' and zfb in ('e', 'en') and zt in (4, 0)
                 if (zfb != 'i' and not zh_e) or zt in (2, 3):

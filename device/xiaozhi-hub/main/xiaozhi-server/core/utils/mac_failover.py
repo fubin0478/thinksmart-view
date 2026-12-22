@@ -237,6 +237,13 @@ def _write_status() -> None:
                     os.unlink(tmp)
 
 
+def refresh_status() -> None:
+    """[ThinkSmart r106] 服务启动时调一次。状态文件只在切换那一刻写：正用着备用时服务重启过，文件里就一直留着
+    “备用”，后台照着显示旧的。有旧文件才重写，没有就不建（重启后一律从主线路开始，连不上会再切）。"""
+    if os.path.isfile(STATUS_PATH):
+        _write_status()
+
+
 def _set_using(kind: str, using: bool, reason: str = "") -> None:
     with _state_lock:
         st = _state[kind]

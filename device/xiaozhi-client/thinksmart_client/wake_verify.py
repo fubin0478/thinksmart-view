@@ -42,7 +42,7 @@ TAIL = 8000   # samples of silence after the hit (0.5 s)
 LEVEL = 10 ** (-20 / 20)   # loudest 100 ms brought to this RMS, with at most MAX_GAIN
 MAX_GAIN = 10 ** (30 / 20)
 LATIN = {'hello': ['ha', 'lou'], 'hallo': ['ha', 'lou'], 'halo': ['ha', 'lou'], 'muse': ['miu', 'si'], 'muses': ['miu', 'si']}
-_XIAOZHI_NON_NAME_TAIL = frozenset('纸制知指直值织植枝址肢脂止执职质治置致只之支汁芝吱侄殖趾旨')
+_XIAOZHI_NON_NAME_TAIL = frozenset('纸制知指直值织植枝址肢脂止执职质治置致只之支汁芝吱侄殖趾旨蜘')
 
 INITIALS = ('zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r',
             'z', 'c', 's', 'y', 'w')

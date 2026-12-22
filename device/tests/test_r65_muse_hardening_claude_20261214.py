@@ -334,7 +334,8 @@ class WakeVerifierRules(unittest.TestCase):
             ok, why = self._ok('你好小智', heard)
             self.assertTrue(ok, f'{heard} -> {why}')
         for heard in ('nǐ hǎo xiǎo jiě', 'nǐ hǎo xiǎo zhī ma', 'nǐ hǎo xiǎo zhī liǎo', 'nǐ hǎo xiǎo zhū',
-                      'nǐ hǎo xiǎo míng', 'nǐ hǎo xiǎo zhōu', 'nǐ hǎo lǎo shī', 'nǐ hǎo xiǎo zi', 'nǐ hǎo xiǎo jùn',
+                      # r106: nǐ hǎo xiǎo jùn moved to test_r106, it is how the small model writes a real 小智
+                      'nǐ hǎo xiǎo míng', 'nǐ hǎo xiǎo zhōu', 'nǐ hǎo lǎo shī', 'nǐ hǎo xiǎo zi',
                       'nǐ hǎo xiǎo zhēn yáo', 'nǐ hǎo xū yào qù', 'xiǎo zhì tóng xué', 'nǐ hǎo xiào shì',
                       'nǐ hǎo xiào sǐ le'):
             ok, why = self._ok('你好小智', heard)

@@ -1019,7 +1019,9 @@ class AdminHandler:
                     or getattr(conn, "_client_listening", False)
                     or getattr(conn, "_turn_processing", False)
                 )
-                if ws is not None and not is_busy:
+                if ws is not None and is_busy:
+                    conn._reconnect_when_idle = True  # 聊完再说，见 ConnectionHandler.reconnect_if_idle
+                elif ws is not None:
                     try:
                         await ws.send(json.dumps({"type": "server", "action": "reconnect_idle"}))
                     except Exception:

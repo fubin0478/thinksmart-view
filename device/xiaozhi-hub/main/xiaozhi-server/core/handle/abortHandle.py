@@ -54,7 +54,7 @@ async def handleAbortMessage(conn: "ConnectionHandler", played_ms=None, drop_aud
     return gen
 
 
-def _drop_pending_audio(conn: "ConnectionHandler") -> None:
+def _drop_pending_audio(conn: "ConnectionHandler", why: str = "打断") -> None:
     """识别中被打断：识别线程这时卡在识别上，后面收到的录音（常常就是唤醒词）还排着队，
     不清掉就会拼进打断后的新问题。"""
     dropped = 0
@@ -72,4 +72,4 @@ def _drop_pending_audio(conn: "ConnectionHandler") -> None:
             pass
     conn.reset_audio_states()
     if dropped:
-        conn.logger.bind(tag=TAG).info(f"打断：丢掉排队未识别的录音 {dropped} 帧")
+        conn.logger.bind(tag=TAG).info(f"{why}：丢掉排队未识别的录音 {dropped} 帧")

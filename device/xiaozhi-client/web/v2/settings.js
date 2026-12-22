@@ -465,7 +465,12 @@
     const kwsGain = val('assistant', 'kws_gain_db', a.kws_gain_db);
     const kwsScore = val('assistant', 'kws_score', a.kws_score);
     const kwsPaths = val('assistant', 'kws_paths', a.kws_paths);
-    const tailHtml = row('唤醒二次确认', '醒来前再听一遍，更准但慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '唤醒二次确认'))
+    // [r106] 本机能自己确认的词（你好小智、你好缪斯）和要送去语音识别才能确认的词，各管各的
+    const here = a.wake_local_words || [];
+    const active = words.map(w => String(w).split('@').pop().trim())
+      .concat(musePlgOn && val('assistant', 'muse_wake_enabled', !!a.muse_wake_enabled) ? [a.muse_wake_label || '你好缪斯'] : []);
+    const tailHtml = (active.some(w => here.includes(w)) ? row('唤醒二次确认', '醒来前本机再听一遍，减少电视声音误唤醒', sw('assistant', 'wake_local_verify', !!a.wake_local_verify, '唤醒二次确认')) : '')
+      + (active.some(w => !here.includes(w)) ? row('其他唤醒词也确认', '录音会送去语音识别，慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '其他唤醒词也确认')) : '')
       + adv('wake', '高级唤醒调优', `放大 ${kwsGain} dB · 加权 ${Number(kwsScore).toFixed(1)} · 细致 ${kwsPaths}`,
         row('远处说话放大', '离得远、声音小时调大', step('assistant', 'kws_gain_db', a.kws_gain_db, 0, 24, 2, x => x + ' dB'))
         + row('唤醒词加权', '越大越容易醒', step('assistant', 'kws_score', a.kws_score, 1, 4, .5, x => Number(x).toFixed(1)))
@@ -496,10 +501,9 @@
     const fu = val('assistant', 'follow_up_seconds', a.follow_up_seconds);
     const asr = v && v.asr && v.asr.engines.length > 1 ? `<div class="rw col"><div class="lb"><b>听写用谁</b><span>把说的话转成文字</span></div><div class="opts">${v.asr.engines.map(e => `<button type="button" class="${e.id === val('assistant', 'asr_engine', v.asr.selected) ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="asr_engine" data-v="${esc(e.id)}">${esc(e.label)}<small>${esc(e.note)}</small></button>`).join('')}</div></div>` : '';
     const listenAdv = v ? adv('listen', '高级收音与断句',
-      `停顿 ${(val('assistant', 'silence_ms', v.vad.silence_ms) / 1000).toFixed(1)} 秒 · 门槛 ${Number(val('assistant', 'vad_threshold', v.vad.threshold)).toFixed(2)} · 结束 ${val('assistant', 'no_voice_close_sec', v.session.no_voice_close_sec)} 秒`,
+      `停顿 ${(val('assistant', 'silence_ms', v.vad.silence_ms) / 1000).toFixed(1)} 秒 · 门槛 ${Number(val('assistant', 'vad_threshold', v.vad.threshold)).toFixed(2)}`,
       row('说完停多久算说完', '停顿多、说得慢就调长', step('assistant', 'silence_ms', v.vad.silence_ms, 300, 2000, 100, x => (x / 1000).toFixed(1) + ' 秒'))
-      + row('收音门槛', '环境吵就调高，免得把杂音当说话', step('assistant', 'vad_threshold', v.vad.threshold, .2, .8, .05, x => Number(x).toFixed(2)))
-      + row('多久没说话算聊完', '聊完后再叫，从新的话题开始', step('assistant', 'no_voice_close_sec', v.session.no_voice_close_sec, 30, 300, 30, x => x + ' 秒'))) : '';
+      + row('收音门槛', '环境吵就调高，免得把杂音当说话', step('assistant', 'vad_threshold', v.vad.threshold, .2, .8, .05, x => Number(x).toFixed(2)))) : '';
     h += box(row('应答提示音', '喊醒时的声音', seg('assistant', 'wake_sound', a.wake_sound, [['zai', '叮＋在'], ['chime', '只叮一声'], ['off', '不出声']]))
       + row('回答完继续听', fu ? '这段时间里不用再喊小智' : '每次都要先喊小智', step('assistant', 'follow_up_seconds', a.follow_up_seconds, 0, 30, 2, x => x ? x + ' 秒' : '不听'))
       + asr + listenAdv);

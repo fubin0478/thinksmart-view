@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import datetime
 import email.message
 import http.client
 import io
@@ -827,12 +828,39 @@ MUSIC_TOOLS = [
             'required': ['action'],
         },
     },
+    # 2026-12-22 (Claude r106)：课程表和吃药提醒以前只能“打开页面”，问“明天有什么课”“药吃了没有”答不上来
+    {
+        'name': 'self.home.schedule',
+        'description': '查孩子的课程表：某天有什么课、第几节是什么、哪天有某门课。只能查，改课表在屏幕或后台的课程表里改。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'day': {'type': 'string', 'description': 'today/tomorrow/后天/周三 或 YYYY-MM-DD；all 整周（问“哪天有体育课”时用）；默认 today'},
+                'who': {'type': 'string', 'description': '哪个孩子，没说就不填（两个都查）'},
+            },
+        },
+    },
+    {
+        'name': 'self.home.checkin',
+        'description': '吃药提醒：status 查今天谁的药吃了、谁的没吃、下一次几点；done 用户说药吃过了时打勾；undo 撤销打错的勾。没有真的打勾不要说记下了。新增、改时间在屏幕的吃药提醒里弄。',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'action': {'type': 'string', 'enum': ['status', 'done', 'undo']},
+                'keyword': {'type': 'string', 'description': '药名，如 钙片'},
+                'who': {'type': 'string', 'description': '谁的药'},
+                'time': {'type': 'string', 'description': '哪一次，如 08:00、早上、睡前'},
+                'all': {'type': 'boolean', 'description': '到点的几项都吃了才传 true'},
+            },
+            'required': ['action'],
+        },
+    },
 ]
 _MY_TOOLS = (
     'self.music.play', 'self.music.control', 'self.music.sleep_timer', 'self.study.focus',
     'self.music.ambient', 'self.home.timer', 'self.home.message', 'self.home.reminder',
     'self.home.countdown', 'self.home.photos', 'self.server.status', 'self.tutor.explain',
-    'self.tutor.dictation', 'self.study.summary',
+    'self.tutor.dictation', 'self.study.summary', 'self.home.schedule', 'self.home.checkin',
 )
 
 
@@ -1148,6 +1176,178 @@ def _call_home_countdown(args_: dict) -> str:
         raise RuntimeError('倒数日服务没有回应')
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
+
+
+def _home_json(path: str, body: dict | None = None) -> dict:
+    """主页服务的一个接口：不带 body 是 GET，带了是 POST。出错时抛出它自己说的原因。"""
+    req = urllib.request.Request(
+        f'{_HOME_BASE}{path}',
+        data=None if body is None else json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'X-TS-Internal': '1'},
+        method='GET' if body is None else 'POST',
+    )
+    try:
+        with _NO_PROXY_OPENER.open(req, timeout=6) as r:
+            data = json.loads(r.read(262144).decode('utf-8', errors='replace'))
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(4096).decode('utf-8', errors='replace')
+        finally:
+            e.close()
+        try:
+            reason = str(json.loads(raw).get('error') or '')
+        except (ValueError, AttributeError):
+            reason = ''
+        raise RuntimeError(reason or f'主页服务没有办成（{e.code}）') from None
+    if not isinstance(data, dict):
+        raise RuntimeError('主页服务暂时没有回应')
+    return data
+
+
+def _local_day(offset: int = 0):
+    from . import muse_hook_handlers as mh
+    return (mh._local_now_dt() + datetime.timedelta(days=offset)).date()
+
+
+def _call_home_schedule(args_: dict) -> str:
+    """[Claude r106] 某天有什么课。放假、调休按节假日表提醒一句：课表只写了周几，不知道哪天放假。"""
+    from . import muse_hook_handlers as mh
+    from .alarms import _is_china_tz
+    from .workdays import is_workday
+    kids = [k for k in (_home_json('/api/home/schedules').get('kids') or []) if isinstance(k, dict)]
+    who = str(args_.get('who') or '').strip()[:12]
+    if who and who not in ('都', '全部', '两个', '两个孩子', '孩子', '孩子们', 'all', 'both'):
+        _, kid, err = mh._resolve_kid(kids, who)
+        if kid is None:
+            return err or f'没有找到{who}的课程表'
+        kids = [kid]
+    kids = [mh._compact_kid_schedule(k) for k in kids]
+    if not any(any(row) for k in kids for row in k['grid'].values()):
+        return '课程表还没有填，可以在屏幕的课程表页面或者后台填上'
+
+    def line(row):
+        got = [f'第{i}节{s}' for i, s in enumerate(row, 1) if s]
+        return '、'.join(got) or '没有课'
+
+    raw = str(args_.get('day') or 'today').strip().lower()[:20]
+    if raw in ('all', 'week', '整周', '一周', '全部', '这周', '本周'):
+        return '\n'.join(
+            f"{k['name']}：" + '；'.join(f'{mh._WEEKDAY_CN[d]} {line(k["grid"][d])}' for d in sorted(k['grid']))
+            for k in kids)
+    date, said = None, ''
+    offset = {'today': 0, '今天': 0, '今日': 0, 'tomorrow': 1, '明天': 1, '明日': 1, '后天': 2, 'day after tomorrow': 2}.get(raw)
+    if offset is not None:
+        date, said = _local_day(offset), ('今天', '明天', '后天')[offset]
+    else:
+        try:
+            date = datetime.date.fromisoformat(raw)
+            said = f'{date.month}月{date.day}日'
+        except ValueError:
+            pass
+    if date is not None:
+        num, head = str(date.isoweekday()), f'{said}{mh._WEEKDAY_CN[str(date.isoweekday())]}'
+    else:
+        num = mh._parse_sched_day(raw.removeprefix('下').removeprefix('这').removeprefix('本'), mh._local_now_dt())
+        if num is None:
+            return '没听懂是哪一天，说今天、明天或者周几就行'
+        head = mh._WEEKDAY_CN[num]
+    note = ''
+    if date is not None and _is_china_tz(None):
+        worked = is_workday(date)
+        if int(num) <= 5 and not worked:
+            note = f'{head}放假，不上课。按平时的{mh._WEEKDAY_CN[num]}，本来是：'
+        elif int(num) >= 6 and worked:
+            note = f'{head}是调休上班的日子，学校上哪天的课以通知为准。'
+    rows = [f"{k['name']}{line(k['grid'].get(num) or [])}" for k in kids]
+    if note.endswith('。') or not note:
+        return f"{note}{head}，{'；'.join(rows)}"
+    return note + '；'.join(rows)
+
+
+def _call_home_checkin(args_: dict) -> str:
+    """[Claude r106] 吃药提醒：查、打勾、撤销。拿不准是哪一项就回去问，绝不替人多打一个勾：打了勾就不再响铃催了。"""
+    from . import muse_hook_handlers as mh
+    act = str(args_.get('action') or 'status').strip().lower()
+    act = {'punch': 'done', 'unpunch': 'undo', 'list': 'status', 'query': 'status', '查': 'status',
+           '吃了': 'done', '打勾': 'done', '打卡': 'done', '撤销': 'undo'}.get(act, act)
+    if act not in ('status', 'done', 'undo'):
+        raise ValueError(f'不支持的操作: {act}')
+    data = _home_json('/api/home/checkins')
+    kw, who = str(args_.get('keyword') or '').strip().lower()[:20], str(args_.get('who') or '').strip()[:12]
+    log = data.get('today_log') if isinstance(data.get('today_log'), dict) else {}
+    due = data.get('due_map') if isinstance(data.get('due_map'), dict) else {}
+    today = [it for it in (data.get('items') or []) if isinstance(it, dict) and it.get('enabled', True) and it.get('active_today', True)]
+    if not today:
+        return '今天没有要吃的药' if data.get('items') else '还没有设吃药提醒，可以在屏幕的吃药提醒页面里添加'
+
+    def name(it):
+        return f"{it.get('who') or ''}的{it.get('title') or '药'}"
+
+    picked = [it for it in today
+              if (not kw or kw in str(it.get('title') or '').lower() or mh._is_for(it, kw)) and (not who or mh._is_for(it, who))]
+    if not picked:
+        return f"今天没有找到这一项，今天要吃的有：{'、'.join(name(it) for it in today)}"
+    # (时间, 这一项, 今天的记录)
+    slots = sorted(((str(hm), it, log.get(f"{it.get('id')}|{hm}")) for it in picked for hm in (it.get('times') or ())),
+                   key=lambda s: s[0])
+
+    def says(found):
+        return '、'.join(f'{name(it)}（{hm}）' for hm, it, _ in found)
+
+    want = str(args_.get('time') or '').strip()[:12]
+    if want:
+        at_that_time = [s for s in slots
+                        if mh._resolve_checkin_slot(want, [str(t) for t in (s[1].get('times') or ())]) == s[0]]
+        if not at_that_time:
+            return f'没有这个时间的，今天要吃的是：{says(slots)}'
+        slots = at_that_time
+    waiting = [s for s in slots if not s[2]]
+    late = [s for s in waiting if due.get(f"{s[1].get('id')}|{s[0]}")]
+
+    if act == 'status':
+        parts = []
+        taken = [s for s in slots if s[2]]
+        if taken:
+            parts.append('已经吃了：' + '、'.join(f'{name(it)}（{hm} 那次，{at} 打的勾）' for hm, it, at in taken))
+        if late:
+            parts.append('到点了还没打勾：' + says(late))
+        ahead = [s for s in waiting if s not in late]
+        if ahead:
+            parts.append('还没到时间：' + says(ahead))
+        return '；'.join(parts) or '今天没有要吃的药'
+
+    pool = waiting if act == 'done' else [s for s in slots if s[2]]
+    if act == 'undo':
+        if not pool:
+            return '今天没有可以撤销的打勾'
+        chosen = [max(pool, key=lambda s: str(s[2]))]
+    else:
+        if not pool:
+            return '这一次已经打过勾了' if want else '今天这几次都已经打过勾了'
+        ready = [s for s in pool if s in late]
+        if ready:
+            # 一种药有两次都到点了：说的是刚响的那次，更早的留着，告诉他一声
+            newest = {}
+            for s in ready:
+                newest[s[1].get('id')] = s
+            chosen = list(newest.values())
+            if len(chosen) > 1 and _opt_bool(args_.get('all')) is not True:
+                return f'到点没打勾的有 {len(chosen)} 项：{says(chosen)}。问一下是哪一项，还是都吃了（都吃了再传 all=true）'
+        elif kw or who or want:
+            if len({s[1].get('id') for s in pool}) > 1:
+                return f'有好几项都对得上：{says(pool)}。问一下是哪一项'
+            chosen = [pool[0]]
+        else:
+            return f'现在没有到点没吃的药，下一次是{says(pool[:1])}。要提前打勾的话，问一下是不是这一项'
+    for hm, it, _ in chosen:
+        data = _home_json('/api/home/checkins', {'action': 'punch' if act == 'done' else 'unpunch', 'id': it.get('id'), 'slot': hm})
+    out = ('已经打勾：' if act == 'done' else '已经撤销打勾：') + says(chosen)
+    if act == 'done':
+        rest = [s for s in late if s not in chosen]
+        out += f"。今天 {data.get('total')} 次，吃了 {data.get('done')} 次"
+        if rest:
+            out += f'；到点没打勾的还有{says(rest)}'
+    return out
 
 
 def _call_home_photos(args_: dict) -> str:
@@ -1772,6 +1972,10 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
         return await loop.run_in_executor(None, _call_home_reminder, args_)
     if name == 'self.home.countdown':
         return await loop.run_in_executor(None, _call_home_countdown, args_)
+    if name == 'self.home.schedule':
+        return await loop.run_in_executor(None, _call_home_schedule, args_)
+    if name == 'self.home.checkin':
+        return await loop.run_in_executor(None, _call_home_checkin, args_)
     if name == 'self.home.photos':
         if _plugins is not None and not _plugins.is_plugin_enabled('photos'):
             return '电子相框插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。'

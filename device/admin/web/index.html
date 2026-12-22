@@ -631,6 +631,9 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .sw-row > span, .sw-row > label { flex: 1; min-width: 0; cursor: pointer; }
 .sw-row small { display: block; font-size: 13px; color: var(--muted); }
 .sw-row small[hidden] { display: none; }
+.no-hw [data-addhw] { display: none; }
+.cfg-page[inert] { opacity: .5; }
+#cfgLoadNote { margin: 0 0 12px; }
 .sw-row small.url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .lead code, .setup code { padding: 1px 6px; border-radius: 6px; background: var(--surface-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
 .sw-row > .sel, .sw-row > .inp { width: auto; min-height: 42px; flex: 0 0 auto; }
@@ -2343,6 +2346,10 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
         <div class="cfg-wrap" id="cfgWrap">
           <nav class="cfg-list" id="cfgList" aria-label="设置"></nav>
           <div class="cfg-main" id="cfgMain">
+            <div class="note act" id="cfgLoadNote" hidden>
+              <span id="cfgLoadTxt"></span>
+              <button class="btn sm" type="button" id="btnCfgReload">再读一次</button>
+            </div>
             <!-- 大模型 -->
             <div class="cfg-page" id="cfgPage-model" data-save="llm" hidden>
               <div class="card">
@@ -2639,7 +2646,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <details class="card trash" id="asrRecentDetails">
                 <summary><h2>最近听到的话</h2><span class="sub muted small" id="asrRecentCount"></span><svg class="i s chev"><use href="#i-chev"/></svg></summary>
                 <div class="lbl-row">
-                  <span class="lead">听错的可以一键加进热词或纠错</span>
+                  <span class="lead">听错的点一下，教它改过来</span>
                   <button class="chip" type="button" id="btnRefreshAsrRecent"><svg class="i s"><use href="#i-refresh"/></svg>刷新</button>
                 </div>
                 <div id="asrRecentList"></div>
@@ -2647,6 +2654,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 
               <details class="card trash" id="asrHwDetails">
                 <summary><h2>热词</h2><span class="sub muted small" id="asrHwCount"></span><svg class="i s chev"><use href="#i-chev"/></svg></summary>
+                <div class="note" id="asrHwNote" hidden></div>
                 <div class="field">人名和专有名词（每行一个，最多 200 个）
                   <textarea class="txt" id="asrHwText" rows="4" placeholder="例如：&#10;DeepSeek&#10;你好小智"></textarea>
                 </div>
@@ -2698,7 +2706,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   </select>
                 </label>
                 <div class="sw-list">
-                  <label class="sw-row"><span>叫醒前再确认一遍<small>减少电视声音误唤醒</small></span><input class="sw" type="checkbox" id="wkVerifyHub"></label>
+                  <label class="sw-row" id="wkVerifyRow"><span>叫醒前再确认一遍<small>大屏自己再听一遍，减少电视声音误唤醒</small></span><input class="sw" type="checkbox" id="wkVerifyLocal" checked></label>
+                  <label class="sw-row" id="wkVerifyHubRow" hidden><span>其他唤醒词也确认<small>录音会送去语音识别，慢 2 秒左右</small></span><input class="sw" type="checkbox" id="wkVerifyHub"></label>
                   <label class="sw-row"><span>只喊名字不说事时，主动问好</span><input class="sw" type="checkbox" id="sessGreetingEn" checked></label>
                 </div>
               </div>
@@ -2711,31 +2720,16 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <label class="field">答完后继续听（秒，0 不听）
                     <input class="inp" type="number" id="wkFollowUp" min="0" max="30" value="10">
                   </label>
-                  <label class="field">没人说话多久结束（秒）
-                    <input class="inp" type="number" id="sessNoVoiceSec" min="30" max="600" step="10" value="120">
-                  </label>
                   <label class="field">停顿多久算说完（毫秒，默认 800）
                     <input class="inp" type="number" id="vadSilenceMs" min="200" max="5000" step="50" value="800">
                   </label>
                   <label class="field">结束对话的口令（逗号隔开）
                     <input class="inp" type="text" id="sessExitCmds" placeholder="退出，关闭，退下吧" maxlength="120">
                   </label>
-                </div>
-                <details class="cfg-adv">
-                  <summary><span>结束语</span></summary>
-                  <div class="sw-list">
-                    <label class="sw-row"><span>结束前说句再见</span><input class="sw" type="checkbox" id="sessEndPromptEn" checked></label>
-                  </div>
-                  <label class="field">固定说这句（留空让小智自己说）
-                    <input class="inp" type="text" id="sessEndPromptReply" placeholder="留空由大模型生成" maxlength="120">
-                  </label>
-                  <label class="field">告诉小智怎么告别（上面留空才用）
-                    <input class="inp" type="text" id="sessEndPromptAi" placeholder="例如：用温柔的话跟孩子说再见" maxlength="200">
-                  </label>
                   <label class="field">出错时说
                     <input class="inp" type="text" id="sessSysErrReply" placeholder="现在有点忙，我们稍后再试吧。" maxlength="120">
                   </label>
-                </details>
+                </div>
               </div>
             </div>
 
@@ -5912,6 +5906,15 @@ function cfgRowValue(id) {
     default: return [''];
   }
 }
+/* 你好小智、你好缪斯由大屏自己确认；别的唤醒词要送去语音识别，选了才显示那个开关 */
+function syncWakeCheckRows() {
+  const wk = ((cfgState || {}).voice || {}).wakeup || {};
+  const here = wk.wake_local_words || [];
+  const on = Array.from($('wkPresetsBox').querySelectorAll('input[data-ww]:checked')).map(x => x.dataset.ww.split('@').pop().trim());
+  if (wk.muse_wake_enabled) on.push(wk.muse_wake_label || '你好缪斯');
+  $('wkVerifyRow').hidden = !on.some(w => here.includes(w));
+  $('wkVerifyHubRow').hidden = !on.some(w => !here.includes(w));
+}
 const wkMuseTxt = (name, on) => on ? `「${name}」叫的是 Muse，不占这里的名额。` : `想用「${name}」叫 Muse，在 Muse 设置里打开，不占这里的名额。`;
 const cfgVer = v => String(v || '').replace(/-self(?:\+[0-9a-f]+)?$/i, '').replace(/^v/i, '');
 function renderCfgList() {
@@ -5946,6 +5949,7 @@ function openCfgPage(page, force) {
   if (prev !== page) leaveCfgPage(prev);
   renderCfgList();
   syncCfgHead();
+  syncCfgReady();
   syncTopbar();
   if (prev !== page) window.scrollTo(0, page ? 0 : (cfgUi.listY || 0));
   if (page === 'clash') clashEnter();
@@ -6121,9 +6125,18 @@ $('museSubTabs')?.addEventListener('click', e => {
   if (b && b.dataset.msub !== cfgUi.museSub) switchMuseSub(b.dataset.msub);
 });
 
+/* 大屏现在的设置读到之前，要保存的页面先不能动：空白的表单一保存，没改的几项也被冲成空的 */
+let cfgReady = false, cfgWait = '';
+function syncCfgReady() {
+  document.querySelectorAll('.cfg-page').forEach(p => { p.inert = !cfgReady && !!(p.dataset.save || p.querySelector('[data-save]')); });
+  const p = cfgUi.page && $('cfgPage-' + cfgUi.page);
+  $('cfgLoadNote').hidden = !(cfgWait && p && p.inert);
+  $('cfgLoadTxt').textContent = cfgWait;
+}
 async function loadSettings(opts) {
   const gen = _authGen, seq = ++_settingsSeq;
   const silentErr = !!(opts && opts.silent);
+  const slow = cfgReady ? 0 : setTimeout(() => { cfgWait = '正在读大屏的设置…'; $('btnCfgReload').hidden = true; syncCfgReady(); }, 700);
   try {
     const j = await api('api/settings');
     if (gen !== _authGen || seq !== _settingsSeq || !loggedIn) return;
@@ -6141,10 +6154,15 @@ async function loadSettings(opts) {
     syncWanUi();
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
   } catch (e) {
-    if (gen !== _authGen || !loggedIn || e?.status === 401 || silentErr) return;
-    toast(e.message);
-  }
+    if (gen !== _authGen || !loggedIn || e?.status === 401) return;
+    if (!cfgReady && seq === _settingsSeq) {
+      cfgWait = `没读到大屏的设置，读到之前先不能改。${e.message}`;
+      $('btnCfgReload').hidden = false;
+      syncCfgReady();
+    } else if (!silentErr) toast(e.message);
+  } finally { clearTimeout(slow); }
 }
+$('btnCfgReload').addEventListener('click', () => loadSettings());
 /* 任何一个设置接口都会带回最新的全部设置：记下来重画，没保存的分组不动 */
 function applySettings(j) {
   cfgState = j;
@@ -6185,7 +6203,7 @@ function setCfgDirty(g, on) {
 }
 /* 这个控件改了：记下它的分组和所在的页面 */
 function touchCfg(el) {
-  const g = cfgGroupOf(el);
+  const g = cfgReady && cfgGroupOf(el);
   if (!g) return;
   const p = el.closest('.cfg-page');
   if (p) (cfgDirtyPages[g] = cfgDirtyPages[g] || new Set()).add(p.id.slice(8));
@@ -6522,7 +6540,21 @@ function selectAsrMode(mode) {
     if (box) box.hidden = m !== mode;
   }
   setTestMsg('resTestAsr', '', '');
+  syncHotwordNote();
 }
+/* 只有豆包和一部分离线模型会看热词：选了别的，照实说，也不给「加为热词」 */
+function syncHotwordNote() {
+  const sh = (((((cfgState || {}).voice || {}).asr || {}).sherpa || {}).models || []).find(m => m.dir === $('asrSherpaModel').value);
+  const works = cfgUi.asr === 'DoubaoStreamASRV2' || (cfgUi.asr === 'SherpaXASR' && !!sh && sh.type === 'transducer');
+  $('asrHwNote').hidden = works;
+  const mac = $('asrMacPrompt').value.trim() === '@default'
+    ? '「自己的电脑」不看热词，用的是那台电脑上的词表（asr_context.txt），要加词就写进那个文件。'
+    : '「自己的电脑」不看热词。要它认得某个词，写进上面的「提示词」。';
+  $('asrHwNote').textContent = (cfgUi.asr === 'MacASR' ? mac : '现在选的离线模型不看热词。') + '老是听错的，写进下面的「听错自动改正」。';
+  $('asrRecentList').classList.toggle('no-hw', !works);
+}
+$('asrSherpaModel').addEventListener('change', syncHotwordNote);
+$('asrMacPrompt').addEventListener('input', syncHotwordNote);
 $('asrModeGrid').addEventListener('click', e => {
   const b = e.target.closest('[data-asr]');
   if (b) selectAsrMode(b.dataset.asr);
@@ -7012,16 +7044,13 @@ function renderSettings(j, keep) {
 
   $('vadSilenceMs').value = vad.silence_ms != null ? vad.silence_ms : 800;
   const sess = vc.session || {};
-  $('sessNoVoiceSec').value = sess.no_voice_close_sec != null ? sess.no_voice_close_sec : 120;
   $('sessExitCmds').value = sess.exit_commands_text != null ? sess.exit_commands_text : '退出，关闭';
-  $('sessEndPromptEn').checked = sess.end_prompt_enabled !== false;
-  $('sessEndPromptReply').value = sess.end_prompt_reply != null ? sess.end_prompt_reply : '好一会儿没听到你说话，我先休息啦，有事再叫我。';
-  $('sessEndPromptAi').value = sess.end_prompt_prompt != null ? sess.end_prompt_prompt : '请你以“时间过得真快”为开头，用富有感情、依依不舍的话来结束这场对话吧！';
   $('sessGreetingEn').checked = sess.enable_greeting !== false;
   $('sessSysErrReply').value = sess.system_error_response != null ? sess.system_error_response : '现在有点忙，我们稍后再试吧。';
   $('wkFollowUp').value = wk.follow_up_seconds != null ? wk.follow_up_seconds : 10;
   $('wkSound').value = ['zai', 'chime', 'off'].includes(wk.wake_sound) ? wk.wake_sound : 'zai';
   $('wkVerifyHub').checked = wk.wake_verify === 'hub';
+  $('wkVerifyLocal').checked = wk.wake_local_verify !== false;
   $('wkHubSyncNote').hidden = wk.hub_wakeup_synced !== false;
   if ($('museWakeEn')) $('museWakeEn').checked = !!wk.muse_wake_enabled;
   if ($('wkMuseNoteTxt')) {
@@ -7054,8 +7083,10 @@ function renderSettings(j, keep) {
         chk.checked = false;
         toast(`最多选 ${wkMaxAct} 个，先去掉一个`, 'error');
       }
+      syncWakeCheckRows();
     });
   }
+  syncWakeCheckRows();
   for (const db of $('wkPresetsBox').querySelectorAll('button[data-wkdel]')) {
     db.addEventListener('click', async () => {
       const raw = db.dataset.wkdel || '';
@@ -7452,6 +7483,7 @@ function renderSettings(j, keep) {
   renderAccount();
   for (const g of [...cfgDirty]) if (!keep.has(g)) cfgDirty.delete(g);
   renderCfgList();
+  if (!cfgReady) { cfgReady = true; cfgWait = ''; syncCfgReady(); }
 }
 
 /* 一个动作按钮：发出去、回来重画、提示一句；成功时把结果交回去 */
@@ -7695,11 +7727,7 @@ function buildVoicePayload() {
     },
     vad: { silence_ms: Number($('vadSilenceMs').value) || 800 },
     session: {
-      no_voice_close_sec: Number($('sessNoVoiceSec').value) || 120,
       exit_commands: $('sessExitCmds').value,
-      end_prompt_enabled: $('sessEndPromptEn').checked,
-      end_prompt_reply: $('sessEndPromptReply').value.trim(),
-      end_prompt_prompt: $('sessEndPromptAi').value.trim(),
       enable_greeting: $('sessGreetingEn').checked,
       system_error_response: $('sessSysErrReply').value.trim(),
     },
@@ -7709,6 +7737,7 @@ function buildVoicePayload() {
       follow_up_seconds: numOr('wkFollowUp', 10),
       wake_sound: $('wkSound').value,
       wake_verify: $('wkVerifyHub').checked ? 'hub' : '',
+      wake_local_verify: $('wkVerifyLocal').checked,
     },
   };
 }
@@ -11497,6 +11526,7 @@ function renderMuse(j, silent) {
   if ($('wkMuseNoteTxt')) {
     $('wkMuseNoteTxt').textContent = wkMuseTxt(mLbl, j.muse_wake_enabled);
   }
+  syncWakeCheckRows();
 
   $('museTokenHint').textContent = !j.token_set ? '' : !j.token_valid ? '存着的 Token 格式不对，请重新粘贴。'
     : `已保存（${j.token_hint || 'mgst_****'}），换一个就重新粘贴。` + (j.token_in_use === false ? '现在连着 Muse 的还是配对时用的那个，重新配对后才换成这个。' : '');
@@ -11912,8 +11942,9 @@ const _MUSE_ALL_PERMS = ['notify_card', 'alarms', 'device_status', 'device_displ
 for (const pid of [..._MUSE_ALL_PERMS.map(k => 'musePerm_' + k), 'museDndEn', 'museDndStart', 'museDndEnd', 'museDndScreenOff', 'museDndUrgent', 'museProEn', 'museProAlarm', 'museProCheckin', 'museProOverdueMin', 'museProMonitor', 'museProLight', 'museProLightHour', 'museProLightLux']) {
   const el = $(pid);
   if (el) {
-    el.addEventListener('change', () => { _musePolicyDirty = true; updateMuseDndEqualWarn(); syncMuseSubDim(); syncMuseDirty(); });
-    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', () => { _musePolicyDirty = true; syncMuseDirty(); });
+    // 还没读到时改的不算：读到以后照大屏的填，不会把没填的几项一起存成默认值
+    el.addEventListener('change', () => { _musePolicyDirty = !!_museData; updateMuseDndEqualWarn(); syncMuseSubDim(); syncMuseDirty(); });
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.addEventListener('input', () => { _musePolicyDirty = !!_museData; syncMuseDirty(); });
   }
 }
 $('btnMuseResetPolicy')?.addEventListener('click', () => {
@@ -11932,7 +11963,7 @@ $('btnMusePermAll')?.addEventListener('click', () => {
   for (const k of _MUSE_ALL_PERMS) {
     if ($('musePerm_' + k)) $('musePerm_' + k).checked = true;
   }
-  _musePolicyDirty = true;
+  _musePolicyDirty = !!_museData;
   syncMuseDirty();
 });
 $('btnMusePermReadonly')?.addEventListener('click', () => {
@@ -11940,7 +11971,7 @@ $('btnMusePermReadonly')?.addEventListener('click', () => {
   for (const k of _MUSE_ALL_PERMS) {
     if ($('musePerm_' + k)) $('musePerm_' + k).checked = ro.has(k);
   }
-  _musePolicyDirty = true;
+  _musePolicyDirty = !!_museData;
   syncMuseDirty();
 });
 $('museInboxFilters')?.addEventListener('click', e => {
@@ -13093,7 +13124,7 @@ function pfPickFit(mode) {
     b.setAttribute('aria-pressed', b.dataset.pffit === mode);
   });
 }
-function pfCfgTouched() { _pfDisplayDirty = true; pfRenderCfg(); }
+function pfCfgTouched() { _pfDisplayDirty = !!_pfData; pfRenderCfg(); }   // 还没读到时改的不算，读到后照大屏的填
 function pfSyncNasProtoUi() {
   const isSmb = ($('pfNasProto')?.value || 'webdav') === 'smb';
   const isStream = ($('pfNasMode')?.value || 'stream') === 'stream';

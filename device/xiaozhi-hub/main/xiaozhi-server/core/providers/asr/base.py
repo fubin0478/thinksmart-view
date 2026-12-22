@@ -38,14 +38,18 @@ SEGMENT_MIN_BYTES = 16000 * 2  # [xiaozhi-hub] 边说边识别：不到 1 秒的
 SEGMENT_CUT_BYTES = 16000 * 2 * 15 // 100
 
 
-async def send_vad_event(conn: "ConnectionHandler", state: str):
+async def send_vad_event(conn: "ConnectionHandler", state: str, reason: str = ""):
     """[xiaozhi-hub] 给 hello 里声明了 features.vad_end 的客户端发 {"type": "vad", "state": ...}：
     end = 判定说完、开始识别（界面显示"正在识别"）；empty = 这句什么也没识别出来（咳嗽、太短、只有回声、
-    识别出错），客户端不用再等文字，马上提示"没听清"。"""
+    识别出错），客户端不用再等文字，马上提示"没听清"。
+    [ThinkSmart r106] reason="asr_failed"：不是没听清，是识别服务（连同备用）都没连上，客户端照实说。"""
     if not (conn.features or {}).get("vad_end"):
         return
+    msg = {"type": "vad", "state": state, "session_id": conn.session_id}
+    if reason:
+        msg["reason"] = reason
     try:
-        await conn.websocket.send(json.dumps({"type": "vad", "state": state, "session_id": conn.session_id}))
+        await conn.websocket.send(json.dumps(msg))
     except Exception:
         pass
 
@@ -302,6 +306,7 @@ class ASRProviderBase(ABC):
                 raw_text = ""
             else:
                 raw_text, _ = asr_result
+            asr_failed = isinstance(asr_result, Exception) or raw_text is None
             if segments:
                 earlier = await asyncio.gather(*segments, return_exceptions=True)
                 texts = ["" if isinstance(t, Exception) else t for t in earlier]
@@ -367,8 +372,11 @@ class ASRProviderBase(ABC):
             if text_len > 0:
                 conn._wake_route = wake_route
                 await startToChat(conn, enhanced_text, gen=gen, route=wake_route)
-            elif not turn_gen.stale(conn, gen):
-                # 被打断丢掉的不用说：设备已经在听下一句了
+            elif turn_gen.stale(conn, gen):
+                pass  # 被打断丢掉的不用说：设备已经在听下一句了
+            elif asr_failed:
+                await send_vad_event(conn, "empty", "asr_failed")  # [ThinkSmart r106]
+            else:
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub] 没识别出字，或只是回复的回声
         except Exception as e:
             logger.bind(tag=TAG).error(f"处理语音停止失败: {e}")

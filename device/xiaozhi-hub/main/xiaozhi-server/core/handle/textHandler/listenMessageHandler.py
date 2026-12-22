@@ -200,6 +200,13 @@ class ListenTextMessageHandler(TextMessageHandler):
                         await conn.asr.handle_voice_stop(conn, asr_audio_task)
                 else:
                     await send_vad_event(conn, "empty")
+        elif state == "cancel":
+            # [ThinkSmart r106] 设备静静地停止收音了（聊完后没人接着说、没听清、关了麦克风）。以前它只是不再发声音，
+            # 这边一直以为还在听：连接不超时，后台改了音色也不让它重连，下一次唤醒还是旧的。
+            # 不识别、不换轮次：已经送去识别的那句照常回答。
+            from core.handle.abortHandle import _drop_pending_audio
+            _drop_pending_audio(conn, "停止收音")
+            await conn.reconnect_if_idle()
         elif state == "detect":
             allowed_route = _resolve_wake_route(conn, msg_json.get("route"))
             conn._wake_route = allowed_route
@@ -284,7 +291,7 @@ class ListenTextMessageHandler(TextMessageHandler):
                     conn.client_abort = False
                     conn.sentence_id = str(uuid.uuid4().hex)
                     await send_stt_message(conn, original_text)
-                    await send_tts_message(conn, "stop", None)
+                    await send_tts_message(conn, "stop", None, reason="quiet")
                     conn.client_is_speaking = False
                 elif is_wakeup_words:
                     mark_just_woken_up(conn)

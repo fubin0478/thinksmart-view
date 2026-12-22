@@ -1737,6 +1737,7 @@ WAKE_PRESETS = (
     {'raw': 'n ǐ h ǎo d òu b āo @你好豆包', 'label': '你好豆包'},
 )
 WAKE_PRESET_MAP = {w['raw']: w['label'] for w in WAKE_PRESETS}
+WAKE_LOCAL_WORDS = ('你好小智', '你好缪斯')   # 大屏自己能再确认一遍的词，和客户端 assistant.LOCAL_CHECK_LABELS 一致
 WAKE_SOUND_IDS = ('zai', 'chime', 'off')
 INTENT_PLUGINS = (
     {'id': 'get_weather', 'label': '查天气'},
@@ -5642,6 +5643,7 @@ class Admin:
             except (TypeError, ValueError):
                 fup_sec = 10
             wk_verify = 'hub' if str(ccfg.get('wake_verify') or '').strip() == 'hub' else ''
+            wk_local = _wake_local_on(ccfg)
             raw_wk_snd = str(ccfg.get('wake_sound') or 'zai').strip()
             wk_sound = raw_wk_snd if raw_wk_snd in WAKE_SOUND_IDS else 'zai'
 
@@ -5825,6 +5827,8 @@ class Admin:
                     'kws_gain_db': kws_gain,
                     'follow_up_seconds': fup_sec,
                     'wake_verify': wk_verify,
+                    'wake_local_verify': wk_local,
+                    'wake_local_words': list(WAKE_LOCAL_WORDS),
                     'wake_sound': wk_sound,
                     'hub_wakeup_synced': hub_ww_synced,
                     'muse_wake_enabled': bool(ccfg.get('muse_wake_enabled', False)),
@@ -7671,6 +7675,8 @@ class Admin:
                 wk_patch['kws_paths'] = _int_or(wk_in.get('kws_paths'), 8, 4, 16)
             if 'wake_verify' in wk_in:
                 wk_patch['wake_verify'] = 'hub' if (wk_in.get('wake_verify') in ('hub', True, 1, '1')) else ''
+            if isinstance(wk_in.get('wake_local_verify'), bool):
+                wk_patch['wake_local_verify'] = wk_in['wake_local_verify']
             if 'wake_sound' in wk_in and wk_in.get('wake_sound') not in (None, ''):
                 ws_val = str(wk_in.get('wake_sound')).strip()
                 if ws_val not in WAKE_SOUND_IDS:
@@ -7770,9 +7776,12 @@ class Admin:
                     except (TypeError, ValueError):
                         cur_thr, cur_sc, cur_gain, cur_fsec = 0.25, 2.0, 10, 10
                     cur_paths = _int_or(cur_cc.get('kws_paths'), 8, 4, 16)
+                    if wk_patch.get('wake_local_verify') is _wake_local_on(cur_cc):
+                        wk_patch.pop('wake_local_verify')   # 没改就不写（旧值可能是 'muse'：只确认你好缪斯）
                     diff_wk = (
                         ('wake_words' in wk_patch and wk_patch['wake_words'] != cur_ww)
                         or ('wake_verify' in wk_patch and wk_patch['wake_verify'] != cur_wv)
+                        or 'wake_local_verify' in wk_patch
                         or ('wake_sound' in wk_patch and wk_patch['wake_sound'] != cur_ws)
                         or ('kws_score' in wk_patch and wk_patch['kws_score'] != cur_sc)
                         or ('kws_paths' in wk_patch and wk_patch['kws_paths'] != cur_paths)
@@ -7800,7 +7809,7 @@ class Admin:
             hot_vals = {
                 k: (v == 'hub' if k == 'wake_verify' else v)
                 for k, v in wk_patch.items()
-                if k in ('wake_words', 'wake_verify', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds')
+                if k in ('wake_words', 'wake_verify', 'wake_local_verify', 'wake_sound', 'kws_threshold', 'kws_score', 'kws_gain_db', 'kws_paths', 'follow_up_seconds')
             }
             hot_ok = False
             if hot_vals:
@@ -11516,6 +11525,8 @@ async def _backup_import_ep(self, request):
                     hot_vals['muse_wake_word'] = cc['muse_wake_word'].strip()
                 if 'wake_verify' in cc:
                     hot_vals['wake_verify'] = str(cc.get('wake_verify') or '').strip() == 'hub'
+                if 'wake_local_verify' in cc:
+                    hot_vals['wake_local_verify'] = 'muse' if cc['wake_local_verify'] == 'muse' else _wake_local_on(cc)
                 if hot_vals:
                     async with self.sess.post(
                         CLIENT_API + '/api/settings',
@@ -11650,6 +11661,12 @@ def _strip_muse_widgets(raw_txt: str) -> str:
     if clean_txt:
         return clean_txt
     return 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' if had_widget else raw_txt.strip()
+
+
+def _wake_local_on(cc: dict) -> bool:
+    """大屏自己的二次确认开没开；没写过这一项就是开着，写法和客户端 config.load 一致"""
+    v = (cc or {}).get('wake_local_verify', True)
+    return v.strip().lower() not in ('false', '0', 'off', 'no', '') if isinstance(v, str) else bool(v)
 
 
 def _muse_reserved_label(cc: dict) -> tuple[str, str]:

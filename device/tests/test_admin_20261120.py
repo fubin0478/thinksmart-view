@@ -2321,7 +2321,7 @@ class SettingsConsoleTests(Base):
         # 1) HTML DOM & bug-fix markers check
         html = await (await self.client.get('/admin/')).text()
         for dom_id in (
-            'ttsEdgeVolume', 'sessEndPromptAi',
+            'ttsEdgeVolume', 'sessSysErrReply',      # r106：告别语那三项从页面上去掉了（这块屏上走不到），接口照旧
             'studyShutterWarn', 'devShutterWarnNote', 'devDeskTimerBar', 'btnStopDeskTimer',
             'btnAbortVoice', 'clashFull', 'fb-clash',
         ):

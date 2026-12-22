@@ -116,6 +116,11 @@ async def main():
             _ft._tz_mod.follow_system_timezone()
     except Exception:
         pass
+    try:
+        from core.utils import mac_failover
+        mac_failover.refresh_status()
+    except Exception:
+        pass
     if os.environ.get("SKIP_DOCTOR") != "1":
         check_ffmpeg_installed()
     config = await load_config()

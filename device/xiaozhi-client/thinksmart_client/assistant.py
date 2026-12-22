@@ -76,6 +76,9 @@ def normalize_local_verify_mode(val):
     return bool(val)
 
 
+LOCAL_CHECK_LABELS = ('你好小智', MUSE_DEFAULT_LABEL)   # the words this device can check itself (wake_asr.py)
+
+
 def local_verify_labels(cfg) -> frozenset[str]:
     """Wake-word labels guarded by the local offline zipformer second-pass check."""
     mode = normalize_local_verify_mode((cfg or {}).get('wake_local_verify', True))
@@ -83,7 +86,7 @@ def local_verify_labels(cfg) -> frozenset[str]:
         return frozenset()
     if mode == 'muse':
         return frozenset({MUSE_DEFAULT_LABEL})
-    return frozenset({'你好小智', MUSE_DEFAULT_LABEL})
+    return frozenset(LOCAL_CHECK_LABELS)
 
 
 def effective_wake_words(cfg, *, muse_allowed=True):
@@ -290,6 +293,7 @@ def view(cfg):
         'muse_wake_pinyin': _format_pinyin(muse_raw),
         'wake_verify': str(cfg.get('wake_verify') or '') == 'hub',
         'wake_local_verify': normalize_local_verify_mode(cfg.get('wake_local_verify', True)),
+        'wake_local_words': list(LOCAL_CHECK_LABELS),
         'wake_sound': cfg.get('wake_sound') if cfg.get('wake_sound') in WAKE_SOUNDS else 'zai',
         'max_active_wake_words': MAX_ACTIVE_WAKE_WORDS,
         'max_custom_wake_words': MAX_CUSTOM_WAKE_WORDS,
