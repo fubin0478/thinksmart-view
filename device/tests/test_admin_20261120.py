@@ -59,7 +59,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         t = self.tmp
         for d in ('state', 'ui', 'local', 'hub', 'usb', 'mihomo-ui/_nuxt',
                   'xz-hub/data', 'xz-hub/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
-                  'home-state', 'study-state', 'tutor-state', 'mon-state', 'mon-share', 'update-state', 'client-sounds'):
+                  'home-state', 'study-state', 'tutor-state', 'mon-state', 'update-state', 'client-sounds'):
             (t / d).mkdir(parents=True)
         shutil.copy(ADMIN_HTML, t / 'ui' / 'index.html')
         (t / 'mihomo.yaml').write_text('mixed-port: 7890\nexternal-controller: 0.0.0.0:9090\nsecret: "s3cret-key"\n')
@@ -73,12 +73,11 @@ class Base(unittest.IsolatedAsyncioTestCase):
             'Intent:\n  function_call:\n    type: function_call\n    functions:\n      - get_weather\n      - play_music\n      - web_search\n',
             encoding='utf-8',
         )
-        (t / 'mon-share/servers.json').write_text('[{"id":1,"name":"HK-1"},{"id":2,"name":"US-1"}]', encoding='utf-8')
         self._saved = {k: getattr(A, k) for k in (
             'STATE_DIR', 'UI_DIR', 'MUSIC_LOCAL', 'MUSIC_HUB', 'MUSIC_USB', 'USB_ASSUME_MOUNTED',
             'MIHOMO_API', 'MIHOMO_CFG', 'MIHOMO_UI', 'QQ_API', 'RESERVE_SYSTEM',
             'HUB_DIR', 'HUB_API', 'HOME_STATE', 'HOME_API', 'STUDY_STATE', 'STUDY_API',
-            'TUTOR_STATE', 'TUTOR_API', 'MONITOR_STATE', 'MONITOR_SHARE',
+            'TUTOR_STATE', 'TUTOR_API', 'MONITOR_STATE',
             'MONITOR_API', 'CLIENT_API', 'INTERCOM_API', 'CLIENT_CFG', 'UPDATE_STATE',
             'METASO_TEST_URL', 'AMAP_TEST_URL', 'SILICONFLOW_TTS_URL', 'NEWSNOW_API_URL',
             'OPEN_METEO_GEO_URL', 'OPEN_METEO_FORECAST_URL', 'QWEATHER_PROTO',
@@ -102,7 +101,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         A.HOME_STATE, A.HOME_API = t / 'home-state', 'http://127.0.0.1:9'
         A.STUDY_STATE, A.STUDY_API = t / 'study-state', 'http://127.0.0.1:9'
         A.TUTOR_STATE, A.TUTOR_API = t / 'tutor-state', 'http://127.0.0.1:9'
-        A.MONITOR_STATE, A.MONITOR_SHARE = t / 'mon-state', t / 'mon-share'
+        A.MONITOR_STATE = t / 'mon-state'
         A.MONITOR_API, A.CLIENT_API, A.INTERCOM_API = 'http://127.0.0.1:9', 'http://127.0.0.1:9', 'http://127.0.0.1:9'
         A.CLIENT_CFG = t / 'client-cfg' / 'config.json'
         A.UPDATE_STATE = t / 'update-state'
@@ -1678,6 +1677,13 @@ class SettingsConsoleTests(Base):
         up.router.add_get('/api/v1/service', lambda _r: web.json_response({
             'success': True, 'data': {'services': {'1': {'name': '联通'}, '2': {'name': '电信'}, '3': {'name': '移动'}}},
         }))
+        async def nz_live(req):
+            ws = web.WebSocketResponse()
+            await ws.prepare(req)
+            await ws.send_json({'now': 1, 'servers': [{'id': 1}, {'id': 2}]})
+            await ws.receive()
+            return ws
+        up.router.add_get('/api/v1/ws/server', nz_live)
         up.router.add_get('/api/', lambda req: (
             web.json_response({'message': 'API running.'})
             if req.headers.get('Authorization') == 'Bearer ha-ok'
@@ -1789,7 +1795,7 @@ class SettingsConsoleTests(Base):
         self.assertIn('A股三大指数', (await r_nw.json())['message'])
         r_nz = await self.client.post('/admin/api/settings/test', json={'kind': 'nezha', 'nezha_host': base, 'nezha_proxy': ''}, headers=self.hdr())
         self.assertEqual(r_nz.status, 200, await r_nz.text())
-        self.assertIn('3 个', (await r_nz.json())['message'])
+        self.assertIn('2 台服务器、3 个监控项', (await r_nz.json())['message'])
 
         # 4) ASR (SherpaXASR local, MacASR real multipart WAV POST, Doubao credentials) + Study Vision HMAC seal verification
         for n in ('model.int8.onnx', 'tokens.txt'):                 # 光有文件夹不算装好

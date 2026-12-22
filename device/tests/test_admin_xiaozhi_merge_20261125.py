@@ -65,7 +65,7 @@ class TestAdminXiaozhiMerge(unittest.IsolatedAsyncioTestCase):
         for d in (
             'state', 'ui', 'local', 'hub', 'usb', 'mihomo-ui/_nuxt',
             'xz-hub/data', 'xz-hub/models/SenseVoiceSmall',
-            'home-state', 'study-state', 'tutor-state', 'mon-state', 'mon-share', 'update-state', 'client-sounds',
+            'home-state', 'study-state', 'tutor-state', 'mon-state', 'update-state', 'client-sounds',
         ):
             (t / d).mkdir(parents=True)
         shutil.copy(ADMIN_HTML, t / 'ui' / 'index.html')
@@ -83,7 +83,7 @@ class TestAdminXiaozhiMerge(unittest.IsolatedAsyncioTestCase):
                 'STATE_DIR', 'UI_DIR', 'MUSIC_LOCAL', 'MUSIC_HUB', 'MUSIC_USB', 'USB_ASSUME_MOUNTED',
                 'MIHOMO_API', 'MIHOMO_CFG', 'MIHOMO_UI', 'QQ_API', 'RESERVE_SYSTEM',
                 'HUB_DIR', 'HUB_API', 'HOME_STATE', 'HOME_API', 'STUDY_STATE', 'STUDY_API',
-                'TUTOR_STATE', 'TUTOR_API', 'MONITOR_STATE', 'MONITOR_SHARE',
+                'TUTOR_STATE', 'TUTOR_API', 'MONITOR_STATE',
                 'MONITOR_API', 'CLIENT_API', 'INTERCOM_API', 'CLIENT_CFG', 'UPDATE_STATE',
                 'QQ_CFG_DIR', 'QW_CFG_DIR', 'CLIENT_SOUNDS_DIR', 'CLIENT_ALARMS_PATH', 'RESTORE_BACKUP_DIR',
             )
@@ -98,7 +98,7 @@ class TestAdminXiaozhiMerge(unittest.IsolatedAsyncioTestCase):
         A.HOME_STATE, A.HOME_API = t / 'home-state', 'http://127.0.0.1:9'
         A.STUDY_STATE, A.STUDY_API = t / 'study-state', 'http://127.0.0.1:9'
         A.TUTOR_STATE, A.TUTOR_API = t / 'tutor-state', 'http://127.0.0.1:9'
-        A.MONITOR_STATE, A.MONITOR_SHARE, A.MONITOR_API = t / 'mon-state', t / 'mon-share', 'http://127.0.0.1:9'
+        A.MONITOR_STATE, A.MONITOR_API = t / 'mon-state', 'http://127.0.0.1:9'
         A.CLIENT_API, A.INTERCOM_API = 'http://127.0.0.1:9', 'http://127.0.0.1:9'
         A.CLIENT_CFG = t / 'client-cfg' / 'config.json'
         A.CLIENT_ALARMS_PATH = t / 'client-cfg' / 'alarms.json'

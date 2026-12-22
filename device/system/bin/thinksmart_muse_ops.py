@@ -3306,9 +3306,47 @@ def _latency_lines(raw: object) -> list[dict[str, object]]:
     return out
 
 
+def _monitor_services(kuma: dict[str, object] | None) -> dict[str, object]:
+    """Uptime Kuma's services as plain rows."""
+    rows = [r for r in (kuma.get('rows') if isinstance(kuma, dict) else None) or [] if isinstance(r, dict)]
+    words = {0: 'down', 1: 'up', 2: 'pending', 3: 'maintenance'}
+    out: dict[str, object] = {'services': [{
+        'name': str(r.get('name') or ''),
+        'status': words.get(r.get('status'), 'unknown'),
+        **({'ping_ms': r['ping']} if r.get('ping') is not None else {}),
+        **({f'{k}_uptime_pct': round(100.0 * r[k], 2) for k in ('day', 'week') if isinstance(r.get(k), (int, float))}),
+    } for r in rows[:64]]}
+    if kuma.get('stale') or not rows:
+        out['services_note'] = '服务监控暂时没有最新数据' + (f"（{kuma['error']}）" if kuma.get('error') else '')
+    return out
+
+
+def _node_quota(state: dict[str, object], sid: object) -> dict[str, object] | None:
+    """This month's traffic of one server, in GB."""
+    tr = state.get('traffic') if isinstance(state.get('traffic'), dict) else {}
+    if not (tr.get('available') and tr.get('server_id') == sid):
+        tr = state.get('traffic_cached') if isinstance(state.get('traffic_cached'), dict) else {}
+    if not (tr.get('available') and tr.get('server_id') == sid):
+        extra = state.get('extra_traffic') if isinstance(state.get('extra_traffic'), dict) else {}
+        tr = extra.get(str(sid)) if isinstance(extra.get(str(sid)), dict) else {}
+    limit = _safe_num(tr.get('limit_bytes'), 0.0)
+    if tr.get('available') is not True or limit <= 0:
+        return None
+    left = tr.get('remaining_bytes')
+    return {
+        'used_gb': round(_safe_num(tr.get('used_bytes'), 0.0) / 1e9, 1),
+        'limit_gb': round(limit / 1e9),
+        'left_gb': None if left is None else round(_safe_num(left, 0.0) / 1e9, 1),
+        'until': str(tr.get('to') or '')[:10],
+        # Counting began in the middle of this period, so the real use is higher.
+        **({'partial': True} if left is None else {}),
+    }
+
+
 def format_monitor_nodes(
     state_data: dict[str, object] | None,
     *,
+    kuma: dict[str, object] | None = None,
     voice_summary: str = '',
     latency_data: dict[str, object] | None = None,
     action: str = 'summary',
@@ -3318,6 +3356,9 @@ def format_monitor_nodes(
     if not isinstance(state_data, dict):
         return 503, {'ok': False, 'error': '哪吒监控服务未响应或未配置'}
     if not state_data.get('nezha_configured', True):
+        if isinstance(kuma, dict):
+            return 200, {'ok': True, 'action': action, 'connected': not kuma.get('stale'), 'online_count': 0, 'total_count': 0,
+                         'matched_count': 0, 'voice_summary': str(voice_summary or '').strip(), 'warnings': [], 'nodes': [], **_monitor_services(kuma)}
         return 409, {'ok': False, 'error': '哪吒监控尚未配置服务器面板'}
     raw_servers = state_data.get('servers')
     servers = [s for s in raw_servers if isinstance(s, dict)] if isinstance(raw_servers, list) else []
@@ -3325,6 +3366,13 @@ def format_monitor_nodes(
     nf = str(node_filter or '').strip().lower()
     nodes_out: list[dict[str, object]] = []
     warnings: list[str] = []
+    notes: list[str] = []
+    age, gap = state_data.get('age'), state_data.get('panel_gap')
+    since = state_data.get('offline_since') if isinstance(state_data.get('offline_since'), dict) else {}
+    if not state_data.get('connected', True):
+        notes.append('监控面板暂时连不上' + (f'，下面是 {max(1, round(age / 60))} 分钟前的数据' if isinstance(age, (int, float)) and age >= 60 else ''))
+    if isinstance(gap, dict) and gap.get('count'):
+        notes.append(f"{gap['count']} 台服务器同时没有上报，多半是监控面板那边的问题，服务器本身不一定有事")
     online_cnt = 0
     for s in servers:
         raw_alive = s.get('alive')
@@ -3368,6 +3416,14 @@ def format_monitor_nodes(
             'expires': str(s.get('expires') or '')[:10],
             'price': str(s.get('price') or ''),
         }
+        quota = _node_quota(state_data, sid)
+        if quota:
+            item['quota'] = quota
+        if s.get('auto_renewal') is True:
+            item['auto_renewal'] = True
+        off_at = _safe_num(since.get(str(sid)), 0.0)
+        if alive is False and off_at > 0:
+            item['offline_since'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(off_at))
         if alive is False:
             warnings.append(f'{name} 当前离线')
         elif alive is True:
@@ -3392,6 +3448,10 @@ def format_monitor_nodes(
         'warnings': warnings,
         'nodes': nodes_out[:40],
     }
+    if notes:
+        out['note'] = '；'.join(notes)
+    if isinstance(kuma, dict):
+        out.update(_monitor_services(kuma))
     if isinstance(latency_data, dict) and latency_data:
         names = {str(s.get('id')): str(s.get('name') or '') for s in servers}
         out['latency'] = {

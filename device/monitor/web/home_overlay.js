@@ -574,6 +574,7 @@
   .msg-rich .rc .nodes div{background:var(--inset)}
   .rc .nodes i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
   .rc .nodes .off i{background:var(--bad)}
+  .rc .nodes .na i{background:var(--t3)}
   .rc .nodes span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* 竖版「设置 → 对话」里卡片只有 474 宽：服务器排两列，闹钟/计时/学习等的按钮换到下一行，空气质量并进说明，音乐的封面和按钮收小、歌名可以两行 */
   .rc .aqs{display:none;font-style:normal}
@@ -2670,11 +2671,13 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       return `<div class="rc nw"><div class="lst">${n.items.map((t, i) => `<button type="button" data-rc-act="say" data-rc-say="详细说说第${i + 1}条"><i>${i + 1}</i><span>${escHtml(t)}</span><u class="nw-arr" aria-hidden="true">›</u></button>`).join('')}</div></div>`;
     }
     if (k === 'server') {
-      const s = ctx && ctx.servers, b = (ctx && ctx.server) || {}, nodes = (s && s.nodes) || [], up = nodes.filter(x => x.alive).length;
+      const s = ctx && ctx.servers, b = (ctx && ctx.server) || {}, nodes = (s && s.nodes) || [], up = nodes.filter(x => x.alive).length, off = nodes.filter(x => x.alive === false).length;
       if (!nodes.length) return `<div class="rc">${head(RC_ICONS.server, 'sv', '服务器', b.text || '', rBtn('open-server', '打开'))}</div>`;
       const tr = s.traffic && s.traffic.limit ? `本月流量 ${tb(s.traffic.used)} / ${tb(s.traffic.limit)}` : '';
       const car = (s.carriers || []).filter(c => c.ms != null).map(c => `${c.name} ${Math.round(c.ms)}`).join(' · ');
-      return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${up === nodes.length ? `${up} 台全部在线` : `${up} / ${nodes.length} 台在线`}</b><span>${escHtml([tr, car ? car + ' ms' : ''].filter(Boolean).join('，'))}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${nodes.slice(0, 8).map(x => `<div class="${x.alive ? '' : 'off'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
+      const title = s.silent ? `${s.silent} 台没有上报` : up === nodes.length ? `${up} 台全部在线` : up || off ? `${up} / ${nodes.length} 台在线` : '暂时没有数据';
+      const old = s.minutes_old, note = old != null ? `监控面板连不上，这是 ${old < 90 ? `${old} 分钟` : `${Math.round(old / 60)} 小时`}前的情况` : s.silent ? '多半是监控面板那边的问题' : '';
+      return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${title}</b><span>${escHtml(note || [tr, car ? car + ' ms' : ''].filter(Boolean).join('，'))}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${nodes.slice(0, 8).map(x => `<div class="${x.alive ? '' : x.alive === false ? 'off' : 'na'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
     }
     if (k === 'tutor') return `<div class="rc">${head(RC_ICONS.tutor, 'vi', 'AI 讲题', '在黑板上一步一步讲', rBtn('open-tutor', '打开黑板'))}</div>`;
     if (k === 'volume') return `<div class="rc one">${slider(spec.alarm ? 'alarmvol' : 'vol', spec.alarm ? RC_ICONS.alarm : RC_ICONS.vol, Number((spec.alarm ? dev.alarm_volume : dev.volume) ?? 50), spec.alarm ? '闹钟音量' : '音量')}${rBtn(spec.alarm ? 'open-alarms' : 'open-set-sound', spec.alarm ? '闹钟' : '更多')}</div>`;

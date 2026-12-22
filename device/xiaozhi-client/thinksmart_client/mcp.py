@@ -267,7 +267,7 @@ async def handle(payload, client=None):
                        'serverInfo': {'name': 'thinksmart-client', 'version': '0.1.0'}})
     if method == 'tools/list':
         dis = _plugins.disabled_mcp_tools()
-        tools_out = [t for t in TOOLS if t.get('name') not in dis] if dis else TOOLS
+        tools_out = [bridge.with_server_names(t) for t in TOOLS if t.get('name') not in dis]
         return result({'tools': tools_out})
     if method == 'tools/call':
         name = params.get('name')

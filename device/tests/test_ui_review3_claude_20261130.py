@@ -78,8 +78,9 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("' 00:00重置'+daily", self.m)
 
     def test_fleet_log_shows_whole_entries(self):
-        self.assertEqual(self.m.count('恢复（离线 ${shortOffDur(ev.duration_s)}）'), 2)
-        self.assertNotIn('恢复（曾离线 ${shortOffDur(ev.duration_s)}）', self.m)   # 详情里的整句说明空间够，仍写「曾离线」
+        self.assertEqual(self.m.count('恢复（离线${dur}）'), 1)   # r105：两处记录共用一个 evPill
+        self.assertGreaterEqual(self.m.count('evPill('), 2)
+        self.assertNotIn('恢复（曾离线${dur}）', self.m)   # 详情里的整句说明空间够，仍写「曾离线」
         self.assertIn('function fitFleetEvents(){', self.m)
         self.assertIn("if(!box||fleetEvExpanded||!box.clientWidth||!$('flEvToggle'))return;", self.m)
         self.assertIn('while(ps.length>1&&ps.some(p=>p.scrollWidth>p.clientWidth+1))ps.pop().remove();', self.m)

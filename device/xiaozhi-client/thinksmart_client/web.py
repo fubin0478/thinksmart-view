@@ -690,7 +690,7 @@ def make_app(client: Client, display_ctl=None):
             if need_sb:
                 slots.append('sb'); coros.append(_fetch_local_json('http://127.0.0.1:8092/api/badge', '127.0.0.1:8092', timeout_s=2.5))
             if need_srv:
-                slots.append('sj'); coros.append(_fetch_local_json('http://127.0.0.1:8092/api/state', '127.0.0.1:8092', timeout_s=4.0))
+                slots.append('sj'); coros.append(_fetch_local_json('http://127.0.0.1:8092/api/state', '127.0.0.1:8092', timeout_s=6.0))
             if need_tut:
                 slots.append('tb'); coros.append(_fetch_local_json('http://127.0.0.1:8096/api/tutor/badge', '127.0.0.1:8096', timeout_s=2.2))
             fetched = dict(zip(slots, await asyncio.gather(*coros)))
@@ -728,8 +728,12 @@ def make_app(client: Client, display_ctl=None):
             out['server'] = {'text': sb.get('text') or '', 'amber': bool(sb.get('amber')), 'bad': bool(sb.get('bad'))}
         if need_srv and isinstance(sj, dict):
             tr = sj.get('traffic') if isinstance(sj.get('traffic'), dict) else {}
+            age, gap = sj.get('age'), sj.get('panel_gap')
             out['servers'] = {
-                'nodes': [{'name': str(v.get('name') or '')[:16], 'alive': bool(v.get('alive')), 'cpu': v.get('cpu'),
+                # null = the panel has not said yet; minutes_old is only there when the panel cannot be reached
+                'minutes_old': round(age / 60) if not sj.get('connected') and isinstance(age, (int, float)) and age >= 60 else None,
+                'silent': gap.get('count') if isinstance(gap, dict) else None,
+                'nodes': [{'name': str(v.get('name') or '')[:16], 'alive': v.get('alive') if isinstance(v.get('alive'), bool) else None, 'cpu': v.get('cpu'),
                            'up': v.get('net_out_speed'), 'down': v.get('net_in_speed')}
                           for v in (sj.get('servers') or [])[:16] if isinstance(v, dict)],
                 'carriers': [{'name': c.get('name'), 'ms': c.get('latest_ms'), 'status': c.get('status')}

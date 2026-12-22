@@ -586,6 +586,19 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   #dmUniStats > .us-a, #dmUniStats > .us-b { display: block; overflow: hidden; text-overflow: ellipsis; }
   #dmUniStats > .us-sep { display: none; }
 }
+/* 2026-12-22 Claude r105：没有服务器可显示时说清楚原因；面板里没配延时探测时不留空的延时条 */
+.carriers[hidden] { display: none !important; }
+.carriers[hidden] + .pin-btn { margin-left: auto; }
+.mon-empty { grid-column: 1 / -1; align-self: center; justify-self: center; max-width: 760px; padding: 0 24px; text-align: center; line-height: 32px; font-size: 20px; color: var(--soft); }
+.mon-empty strong { display: block; margin-bottom: 10px; font-size: 28px; line-height: 40px; font-weight: 700; color: var(--text); }
+.card.quiet .lamp { background: var(--warn-bg); color: var(--warn-fg); }
+/* 2026-12-22 Claude r105：竖版卡片用设备上的字体排时，右上两个小标签会叠 2px，流量说明贴着进度条；从行高里匀出来，卡片不变高 */
+@media (orientation: portrait) {
+  .lamp { height: 24px; align-self: flex-start; }
+  .billing .plan-tag { line-height: 18px; padding-top: 1px; padding-bottom: 1px; }
+  .quotaline, .quotaline strong { line-height: 19px; }
+  .quota-track { margin-top: 4px; }
+}
 /* 2026-12-04 Claude r24：竖版集群总览。「实时负载」「续费账单」两列太窄，「CPU 0% · 内存 40%」只剩「CPU 0% · 内…」；
    竖版改成两行（CPU / 内存，价格 / 自动），横版还是一行。 */
 @media (orientation: portrait) {
@@ -693,8 +706,8 @@ html[data-spectrum] .km-tile{background:var(--card)}
       <i class="split"></i>
       <div class="aggregate down"><span>↓</span><strong id="download">—</strong></div>
     </div>
-    <button type="button" class="carriers" id="carrierBtn" aria-label="查看美国优化线路三网实时延迟">
-      <span class="c-src">美优</span><span class="c-item" id="carriersEmpty">三网延时同步中…</span>
+    <button type="button" class="carriers" id="carrierBtn" aria-label="查看主力线路三网实时延迟">
+      <span class="c-src">线路</span><span class="c-item" id="carriersEmpty">延时同步中…</span>
     </button>
     <button type="button" class="pin-btn" id="pinBtn" aria-pressed="false" aria-label="切换页面常驻不自动返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l1 7 3 3v2H5v-2l3-3 1-7Z"/></svg><span id="pinTxt">常驻</span></button>
     <button type="button" class="connection stale" id="connection" aria-label="服务器在线与账单总览"><i></i><span>正在同步…</span><svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -735,7 +748,7 @@ html[data-spectrum] .km-tile{background:var(--card)}
     <div class="m-body">
       <div class="m-col">
         <div class="m-box">
-          <div class="m-box-h"><span>资源与系统负载</span><small id="dmLoadTxt">Load —</small></div>
+          <div class="m-box-h"><span id="dmLoadTtl">资源与系统负载</span><small id="dmLoadTxt">Load —</small></div>
           <div class="d-row"><div class="d-top"><span>CPU 处理器</span><em id="dmCpuSpec"></em><strong id="dmCpuPct">—</strong></div><div class="d-bar"><i id="dmCpuBar"></i></div></div>
           <div class="d-row"><div class="d-top"><span>物理内存</span><em id="dmMemAmt"></em><strong id="dmMemPct">—</strong></div><div class="d-bar"><i id="dmMemBar" style="background:var(--cyan)"></i></div></div>
           <div class="d-row"><div class="d-top"><span>Swap 交换</span><em id="dmSwapAmt"></em><strong id="dmSwapPct">—</strong></div><div class="d-bar"><i id="dmSwapBar" style="background:var(--amber)"></i></div></div>
@@ -786,7 +799,7 @@ html[data-spectrum] .km-tile{background:var(--card)}
             <div class="spark-rates"><span class="spark-leg up" id="dmUpRate">↑ —</span><span class="spark-leg down" id="dmDownRate">↓ —</span></div>
           </div>
           <div class="chart-wrap" id="dmSparkWrap"><svg class="spark-svg" id="dmSpark" viewBox="0 0 460 104" preserveAspectRatio="none"></svg><div class="scrub-v spd" hidden></div><div class="scrub-pop" hidden></div></div>
-          <div class="spark-foot"><span id="dmBootTr">重启后累计：—</span><span id="dmPeak">近60秒峰值：—</span></div>
+          <div class="spark-foot"><span id="dmBootTr">重启后累计：—</span><span id="dmPeak">近2分钟峰值：—</span></div>
         </div>
       </div>
     </div>
@@ -808,7 +821,7 @@ html[data-spectrum] .km-tile{background:var(--card)}
         <button type="button" class="m-btn m-close" id="ispClose" aria-label="关闭三网监控">×</button>
       </div>
     </div>
-    <div class="m-sub"><span>仅展示主力「美国优化线路」回程延迟（按 联通 → 电信 → 移动 排序 · P96 智能削峰过滤单次毛刺）</span></div>
+    <div class="m-sub"><span id="ispSub">仅展示主力「美国优化线路」回程延迟（按 联通 → 电信 → 移动 排序 · P96 智能削峰过滤单次毛刺）</span></div>
     <div class="isp-list" id="ispList"></div>
   </div>
 </div>
@@ -840,14 +853,27 @@ const HM_FMT=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',ho
 const MDHM_FMT=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 const serversEl=$('servers'),upHdr=$('upload'),downHdr=$('download'),connEl=$('connection'),connTxt=connEl.querySelector('span'),carrierBtn=$('carrierBtn'),pinBtn=$('pinBtn'),pinTxt=$('pinTxt');
 const CARRIER_RANK={'联通':0,'电信':1,'移动':2};
-const USD_CNY=7.25, AUTO_HOME_MS=300000;
+const AUTO_HOME_MS=300000;
+const CURRENCIES=[   // 和 thinksmart-monitor.py 的 PRICE_CURRENCIES 一致；都不是就按美元
+  ['usd','$',7.25,/usd|美元|美金/i],
+  ['cny','¥',0.048,/jpy|jp[¥￥]|日元|円/i],
+  ['hkd','HK$',0.93,/hk\$|hkd|港币|港元/i],
+  ['eur','€',8.4,/€|eur|欧元/i],
+  ['gbp','£',9.7,/£|gbp|英镑/i],
+  ['cny','¥',1,/[¥￥]|cny|rmb|元/i]
+];
 const FLAGS={
   jp:'<rect width="36" height="24" fill="#f3f3f5"/><circle cx="18" cy="12" r="6.8" fill="#c9384d"/>',
   fr:'<path fill="#344e9b" d="M0 0h12v24H0z"/><path fill="#f4f5f6" d="M12 0h12v24H12z"/><path fill="#df5960" d="M24 0h12v24H24z"/>',
   de:'<path fill="#25282e" d="M0 0h36v8H0z"/><path fill="#cf4250" d="M0 8h36v8H0z"/><path fill="#edc865" d="M0 16h36v8H0z"/>',
   us:'<rect width="36" height="24" fill="#f2eeee"/><path stroke="#c64b61" stroke-width="2" d="M0 1h36M0 5h36M0 9h36M0 13h36M0 17h36M0 21h36"/><path fill="#3f528e" d="M0 0h16v13H0z"/><path stroke="#edf0ff" stroke-width="1" stroke-dasharray="1 2" d="M2 3h11M2 6h11M2 9h11"/>',
   vn:'<path fill="#d64a54" d="M0 0h36v24H0z"/><path fill="#f4d379" d="m18 4 2.1 5.5h5.8l-4.7 3.4 1.7 5.6-4.9-3.4-4.9 3.4 1.7-5.6-4.7-3.4h5.8Z"/>',
-  hk:'<path fill="#cf4152" d="M0 0h36v24H0z"/>'+Array.from({length:5},(_,i)=>'<path fill="#fff" d="M18 12c-5-1-5-8-1-8 4 0 4 5 1 8" transform="rotate('+i*72+' 18 12)"/>').join('')
+  hk:'<path fill="#cf4152" d="M0 0h36v24H0z"/>'+Array.from({length:5},(_,i)=>'<path fill="#fff" d="M18 12c-5-1-5-8-1-8 4 0 4 5 1 8" transform="rotate('+i*72+' 18 12)"/>').join(''),
+  gb:'<path fill="#2b3f7e" d="M0 0h36v24H0z"/><path stroke="#f2f3f7" stroke-width="5" d="m0 0 36 24M36 0 0 24"/><path stroke="#c9384d" stroke-width="2" d="m0 0 36 24M36 0 0 24"/><path stroke="#f2f3f7" stroke-width="8" d="M18 0v24M0 12h36"/><path stroke="#c9384d" stroke-width="4" d="M18 0v24M0 12h36"/>',
+  sg:'<path fill="#f3f3f5" d="M0 0h36v24H0z"/><path fill="#d6384b" d="M0 0h36v12H0z"/><circle cx="9" cy="6" r="4" fill="#fff"/><circle cx="11" cy="6" r="4" fill="#d6384b"/><path stroke="#fff" stroke-width="1.6" stroke-linecap="round" d="M13 3.6h0M10.8 5.6h0M15.2 5.6h0M11.7 8.4h0M14.3 8.4h0"/>',
+  kr:'<path fill="#f3f3f5" d="M0 0h36v24H0z"/><path fill="#c9384d" d="M12 12a6 6 0 0 1 12 0z"/><path fill="#2b4f9e" d="M12 12a6 6 0 0 0 12 0z"/><path stroke="#25282e" stroke-width="1.6" d="m5 7 4-4M7 9l4-4M27 5l4 4M25 7l4 4M5 17l4 4M7 15l4 4M27 19l4-4M25 17l4-4"/>',
+  nl:'<path fill="#c43a4a" d="M0 0h36v8H0z"/><path fill="#f3f3f5" d="M0 8h36v8H0z"/><path fill="#2f4f94" d="M0 16h36v8H0z"/>',
+  ca:'<path fill="#f3f3f5" d="M0 0h36v24H0z"/><path fill="#d6384b" d="M0 0h9v24H0zM27 0h9v24h-9zM18 4l2 4 4-1-2 5-3 3v5h-2v-5l-3-3-2-5 4 1z"/>'
 };
 function text(el,val){val=String(val??'');if(el&&el.textContent!==val)el.textContent=val}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -858,6 +884,12 @@ function carrierRank(n){for(const k in CARRIER_RANK)if(String(n||'').includes(k)
 function sortCarriers(list){return Array.isArray(list)?[...list].sort((a,b)=>carrierRank(a.name)-carrierRank(b.name)):[]}
 function fmtHM(ms){try{return HM_FMT.format(new Date(ms))}catch(e){return '--:--'}}
 function fmtMDHM(ms){try{return MDHM_FMT.format(new Date(ms))}catch(e){return '--:--'}}
+// 不是今天的时刻要带日期，不然「12:17 离线」看不出是哪一天
+function fmtWhen(ms){return new Date(ms).toDateString()===new Date().toDateString()?fmtHM(ms):fmtMDHM(ms)}
+function fmtDay(v){return DATE_FMT.format(new Date(v)).replace(/\//g,'-')}
+function expireDays(v){const dDiff=v?Date.parse(v)-Date.now():NaN;return Number.isFinite(dDiff)?(dDiff>=0?Math.ceil(dDiff/86400000):-1):null}
+// 三大运营商写简称；别的探测点（自己起名的）用它自己的名字
+function lineKey(n){n=String(n||'');for(const k in CARRIER_RANK)if(n.includes(k))return k;return n.slice(0,10)||'线路'}
 function parseTrafficLimitBytes(tl){
   const m=/^\s*(\d+(?:\.\d+)?)\s*(TB|GB|T|G)\s*$/i.exec(String(tl||''));
   if(!m)return 0;
@@ -908,14 +940,14 @@ function planBadge(s,withTraf=false){
   const hideTl=!withTraf&&(s.id===quotaServerId||hasExtraRule(s.id));
   const prem=rt.includes('优化')||rt.includes('精品')||rt.includes('CN2')||rt.includes('GIA');
   if(rt&&!rt.startsWith('普通')){
-    const parts=[rt,bw,hideTl?'':tl].filter(Boolean);
-    return {txt:parts.join(' · '),prem};
+    // 竖版表格里放不下要折行：从线路后面折，「1G · 1T」不拆开
+    return {txt:[rt,[bw,hideTl?'':tl].filter(Boolean).join('\u00a0·\u00a0')].filter(Boolean).join(' · '),prem};
   }
   if(bw&&tl&&!hideTl)return {txt:bw+' · '+tl,prem:false};
   return {txt:bw||(hideTl?'':tl)||rt,prem:false};
 }
 
-let quotaServerId=3,stateEtag='',lastData=null,selectedId=null,ispOpen=false,fleetOpen=false,alertAction=null;
+let mainId=3,quotaServerId=3,freshSince=0,stateEtag='',lastData=null,selectedId=null,ispOpen=false,fleetOpen=false,alertAction=null;
 let fleetSort='expire',fleetAsc=true,fleetEvExpanded=false;
 let detailWin='1h',detailIsp='联通',ispWin='1h',modalIdleT=0,wakeGraceUntil=monoNow()+5500;
 let lastGoodTraffic=null,lastGoodTrafficAt=0,pendingSubCmd='';
@@ -932,6 +964,11 @@ pinBtn.onclick=()=>{
   try{sessionStorage.setItem('ts.monPin',pinned?'1':'0')}catch(e){}
   syncPinUi();
 };
+
+// 顶栏延时条、延时弹窗说的是哪一台：面板流量规则指定的主力，没指定就是面板里的第一台
+const mainName=()=>String((lastData?.servers||[]).find(x=>x.id===mainId)?.name||'')||'主力';
+function mainShort(){const n=mainName();return n.startsWith('美国优化')?'美优':n.slice(0,6)}
+const linesMissing=()=>!lastData?.servers?.length||(freshSince>0&&monoNow()-freshSince>25000);
 
 const subParentOrigin=(()=>{
   try{
@@ -985,7 +1022,7 @@ function updateScrubView(wrap){
   }else if(meta.kind==='speed'){
     const sp=meta.samples||[];if(sp.length<2){hideScrub(wrap);return}
     const idx=Math.max(0,Math.min(sp.length-1,Math.round(ratio*(sp.length-1))));
-    const secAgo=Math.round((sp.length-1-idx)*1.5);
+    const secAgo=(sp.length-1-idx)*2;   // 面板每 2 秒来一次数据
     const [u,d]=sp[idx];
     label=(secAgo<=0?'现在':secAgo+'秒前')+' · ↑'+full(u,true)+' ↓'+full(d,true);
   }
@@ -1186,28 +1223,30 @@ function renderDetailUnicom(sid){
   const srvObj=(lastData?.servers||[]).find(x=>x.id===sid);
   const isOff=Boolean(lastData?.connected&&srvObj&&srvObj.alive===false);
   let entry=srvLatCache.get(sid);
-  if(!entry&&sid===quotaServerId&&Array.isArray(lastData?.carriers)&&lastData.carriers.length){
+  if(!entry&&sid===mainId&&Array.isArray(lastData?.carriers)&&lastData.carriers.length){
     const ordered=sortCarriers(lastData.carriers);
     const uni=ordered.find(c=>String(c.name||'').includes('联通'))||ordered[0];
     const others={};for(const c of ordered)if(c!==uni)others[c.name]=c.latest_ms;
     entry={ok:true,server_id:sid,unicom:uni,others,carriers:ordered};
   }
   if(!entry||!entry.unicom){
-    text(pill,isOff?'机器离线':'同步中');pill.className='m-pill'+(isOff?' bad':' warn');
+    const none=!isOff&&latFailAt.has(sid);
+    text(pill,isOff?'机器离线':none?'没有数据':'同步中');pill.className='m-pill'+(isOff?' bad':' warn');
     msEl.className='uni-ms'+(isOff?' bad':'');
     if(msEl.dataset.v!=='—'){msEl.dataset.v='—';msEl.innerHTML='—<small>ms</small>'}
-    const emptySig='empty:'+(isOff?1:0);
+    const emptySig='empty:'+(isOff?1:none?2:0);
     if(svg.dataset.sig!==emptySig){
       svg.dataset.sig=emptySig;
-      svg.innerHTML='<line x1="0" y1="54" x2="460" y2="54" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="59" text-anchor="middle" fill="var(--muted)" font-size="15">'+(isOff?'机器当前离线，暂无实时回程响应':'正在拉取本机 24 小时分钟级回程延时…')+'</text>';
+      svg.innerHTML='<line x1="0" y1="54" x2="460" y2="54" stroke="var(--line)" stroke-dasharray="4 4"/><text x="230" y="59" text-anchor="middle" fill="var(--muted)" font-size="15">'+(isOff?'机器当前离线，暂无实时回程响应':none?'面板里没有这台服务器的延时探测数据':'正在拉取本机 24 小时分钟级回程延时…')+'</text>';
     }
     setLatencyMeta(wrap,null,detailWin);
-    text(stTxt,isOff?'节点离线告警中':'正在同步哪吒三网探针记录…');
+    text(stTxt,isOff?'节点离线告警中':none?'在哪吒面板的「服务监控」里添加 Ping 就会有':'正在同步哪吒三网探针记录…');
     if(swEl.dataset.sig!=='empty'){swEl.dataset.sig='empty';swEl.innerHTML=''}
     return;
   }
   const ordered=sortCarriers(Array.isArray(entry.carriers)&&entry.carriers.length?entry.carriers:[entry.unicom]);
-  const cur=ordered.find(c=>String(c.name||'').includes(detailIsp))||entry.unicom||ordered[0];
+  const cur=ordered.find(c=>lineKey(c.name)===detailIsp)||entry.unicom||ordered[0],curKey=lineKey(cur.name);
+  text(titleEl,curKey in CARRIER_RANK?curKey+'回程延时波形':curKey+' 延时波形');
   const w=cur.win?.[detailWin]||cur.win?.['1h']||cur;
   const isStale=Boolean(cur.stale||isOff);
   const st=isStale?'bad':(cur.status||'ok');
@@ -1225,16 +1264,16 @@ function renderDetailUnicom(sid){
   const avg=w.avg??cur.avg_ms,mn=w.min??cur.min_ms,mx=w.max??cur.max_ms,loss=w.loss??cur.loss_pct??0;
   if(avg!=null)setTwoPart(stTxt,`均 ${Math.round(avg)}ms · ${Math.round(mn)}~${Math.round(mx)}ms`,`丢包 ${Number(loss).toFixed(1)}%`+(cur.stale?' · 陈旧':''),'us-a','us-b');
   else text(stTxt,'暂无有效探测样本');
-  const chipSig=sid+'|'+detailIsp+'|'+isOff+'|'+ordered.slice(0,3).map(c=>c.name+':'+(c.latest_ms??'-')+':'+c.status+':'+(c.stale?1:0)).join('|');
+  const chipSig=sid+'|'+curKey+'|'+isOff+'|'+ordered.slice(0,3).map(c=>c.name+':'+(c.latest_ms??'-')+':'+c.status+':'+(c.stale?1:0)).join('|');
   if(swEl.dataset.sig!==chipSig){
     swEl.dataset.sig=chipSig;
     swEl.innerHTML=ordered.slice(0,3).map(c=>{
-      const key=String(c.name||'').includes('电信')?'电信':String(c.name||'').includes('移动')?'移动':'联通';
+      const key=lineKey(c.name);
       const cStale=Boolean(c.stale||isOff);
       const ms=(!cStale&&c.latest_ms!=null)?Math.round(c.latest_ms)+'ms':'—';
       const cls=(cStale||c.status==='bad')?'bad':c.status==='warn'?'warn':'';
-      const on=key===detailIsp?' on':'';
-      return `<button type="button" class="isp-chip${on}" data-isp="${key}" role="tab" aria-selected="${key===detailIsp}"><i class="c-dot ${cls}"></i><span>${esc(key)} ${ms}</span></button>`;
+      const on=key===curKey?' on':'';
+      return `<button type="button" class="isp-chip${on}" data-isp="${esc(key)}" role="tab" aria-selected="${key===curKey}"><i class="c-dot ${cls}"></i><span>${esc(key)} ${ms}</span></button>`;
     }).join('');
     for(const btn of swEl.querySelectorAll('.isp-chip')){
       btn.onclick=()=>{detailIsp=btn.dataset.isp;hideScrub(wrap);renderDetailUnicom(sid);armModalIdle()};
@@ -1269,19 +1308,21 @@ function fmtQuotaRem(remB){
 }
 
 function renderQuota(t){
-  if(t?.server_id&&t.server_id!==quotaServerId){
+  // 没有单独配流量规则时，每台的额度都走 renderExtraQuotas，主力不另占一块「待更新」
+  const sid=lastData?.quota_configured===false?null:(t?.server_id||quotaServerId||mainId);
+  if(sid!==quotaServerId){
     const oldRec=cards.get(quotaServerId);
     if(oldRec?.quota){oldRec.quota.el.remove();oldRec.quota=null;oldRec.el.classList.remove('has-quota')}
-    quotaServerId=t.server_id;
+    quotaServerId=sid;
   }
   const rec=cards.get(quotaServerId);if(!rec)return;
-  const q=ensureQuotaDom(rec);
+  const q=ensureQuotaDom(rec),rDay=t?.reset_day||(lastData?.servers||[]).find(x=>x.id===quotaServerId)?.traffic_reset_day,dayTxt=rDay?`每月${rDay}日`:'按月';
   if(!t?.available||!(t.limit_bytes>0)){
-    text(q.label,'周期流量');text(q.value,'待更新');text(q.note,'每月16日 00:00 重置');
+    text(q.label,'周期流量');text(q.value,'待更新');text(q.note,dayTxt+' 00:00 重置');
     q.bar.hidden=false;q.span.style.transform='scaleX(0)';q.span.style.background='';q.el.classList.remove('partial');return;
   }
   const used=t.used_bytes/1e9,limit=t.limit_bytes/1e9,pct=Math.min(100,Math.max(0,100*used/limit));
-  const rd=new Date(t.to),reset=Number.isNaN(rd.getTime())?'每月16日':RESET_FMT.format(rd);
+  const rd=new Date(t.to),reset=Number.isNaN(rd.getTime())?dayTxt:RESET_FMT.format(rd);
   const usable=t.complete||t.calibrated;
   text(q.label,t.calibrated?'本期估算':t.complete?'本期已用':'已记录');
   text(q.value,fmtQuotaPair(t.used_bytes,t.limit_bytes,t.calibrated?'≈':''));
@@ -1291,8 +1332,7 @@ function renderQuota(t){
     const daily=(daysLeft>0.2&&remGb>0)?' · 日均'+Math.round(remGb/Math.max(0.5,daysLeft))+'G':'';
     text(q.note,'剩'+(t.calibrated?'≈':' ')+fmtQuotaRem(t.remaining_bytes)+' · '+reset+' 重置'+daily);
   }else{
-    const rDay=t.reset_day||16;
-    text(q.note,`每月${rDay}日 00:00 重置`+(reset!=='每月16日'?` · 下次 ${reset}`:''));
+    text(q.note,dayTxt+' 00:00 重置'+(reset!==dayTxt?` · 下次 ${reset}`:''));
   }
   q.el.classList.toggle('partial',!usable);q.bar.hidden=false;
   const qTf='scaleX('+(pct/100).toFixed(3)+')',qBg=pct>=92?'var(--bad)':pct>=78?'var(--warn)':'';
@@ -1340,23 +1380,25 @@ function renderExtraQuotas(exMap){
 }
 
 function renderCarriers(rawList){
-  const list=sortCarriers(rawList);
+  const list=sortCarriers(rawList),src=esc(mainShort());
+  carrierBtn.hidden=!list.length&&linesMissing();
   if(!list.length){
-    if(!carrierBtn.querySelector('#carriersEmpty')){
-      carrierBtn.innerHTML='<span class="c-src">美优</span><span class="c-item" id="carriersEmpty">三网延时同步中…</span>';
+    if(carrierBtn.dataset.sig!=='empty:'+src){
+      carrierBtn.dataset.sig='empty:'+src;
+      carrierBtn.innerHTML='<span class="c-src">'+src+'</span><span class="c-item" id="carriersEmpty">延时同步中…</span>';
     }
     return;
   }
-  const usSrv=(lastData?.servers||[]).find(x=>x.id===quotaServerId);
+  const usSrv=(lastData?.servers||[]).find(x=>x.id===mainId);
   const usOff=Boolean(lastData?.connected&&usSrv&&usSrv.alive===false);
-  const sig=usOff+'|'+list.slice(0,3).map(c=>c.name+':'+(c.latest_ms??'-')+':'+c.status+':'+(c.stale?1:0)).join('|');
+  const sig=src+'|'+usOff+'|'+list.slice(0,3).map(c=>c.name+':'+(c.latest_ms??'-')+':'+c.status+':'+(c.stale?1:0)).join('|');
   if(carrierBtn.dataset.sig===sig)return;
   carrierBtn.dataset.sig=sig;
-  const html='<span class="c-src">美优</span>'+list.slice(0,3).map(c=>{
+  const html='<span class="c-src">'+src+'</span>'+list.slice(0,3).map(c=>{
     const cStale=Boolean(c.stale||usOff);
     const ms=(!cStale&&c.latest_ms!=null)?Math.round(c.latest_ms)+'ms':'—';
     const cls=(cStale||c.status==='bad')?'bad':c.status==='warn'?'warn':'';
-    return '<span class="c-item"><i class="c-dot '+cls+'"></i><span>'+esc(c.name)+'</span><b>'+ms+'</b></span>';
+    return '<span class="c-item"><i class="c-dot '+cls+'"></i><span>'+esc(lineKey(c.name))+'</span><b>'+ms+'</b></span>';
   }).join('')+'<svg class="c-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 6 6 6-6 6"/></svg>';
   carrierBtn.innerHTML=html;
 }
@@ -1365,20 +1407,23 @@ function renderIspModal(){
   if(!ispOpen)return;
   for(const b of $('ispWinTabs').querySelectorAll('.w-tab'))b.classList.toggle('on',b.dataset.w===ispWin);
   const list=sortCarriers(lastData?.carriers||[]).slice(0,3);
-  const box=$('ispList'),pill=$('ispSummaryPill');
+  const box=$('ispList'),pill=$('ispSummaryPill'),name=mainName();
+  text($('ispTitle'),name+' · 三网实时延迟监控');
+  text($('ispSub'),`仅展示主力「${name}」回程延迟（按 联通 → 电信 → 移动 排序 · P96 智能削峰过滤单次毛刺）`);
   if(!list.length){
-    if(box.dataset.sig!=='empty'){
-      box.dataset.sig='empty';
-      box.innerHTML='<div class="m-box"><div style="font-size:18px;color:var(--muted);padding:24px 0;text-align:center">正在同步美国优化线路三网探测数据…</div></div>';
+    const none=linesMissing(),es='empty:'+name+(none?1:0);
+    if(box.dataset.sig!==es){
+      box.dataset.sig=es;
+      box.innerHTML=`<div class="m-box"><div style="font-size:18px;color:var(--muted);padding:24px 0;text-align:center">${none?'面板里没有这台服务器的延时探测数据':`正在同步${esc(name)}三网探测数据…`}</div></div>`;
     }
-    text(pill,'同步中');pill.className='m-pill warn';
+    text(pill,none?'没有数据':'同步中');pill.className='m-pill warn';
     return;
   }
   box.dataset.sig='';
-  const usSrv=(lastData?.servers||[]).find(x=>x.id===quotaServerId);
+  const usSrv=(lastData?.servers||[]).find(x=>x.id===mainId);
   const usOff=Boolean(lastData?.connected&&usSrv&&usSrv.alive===false);
   const hasBad=usOff||list.some(c=>c.status==='bad'||c.stale),hasWarn=list.some(c=>c.status==='warn');
-  text(pill,usOff?'美国优化离线':hasBad?'存在异常波动':hasWarn?'轻微波动':'三网连接稳定');
+  text(pill,usOff?mainShort()+'离线':hasBad?'存在异常波动':hasWarn?'轻微波动':'三网连接稳定');
   pill.className='m-pill'+(hasBad?' bad':hasWarn?' warn':'');
   const winLbl=ispWin==='24h'?'24h':ispWin==='6h'?'6h':'1h';
   let rows=box.querySelectorAll('.isp-row');
@@ -1417,9 +1462,9 @@ function getSrvUnicom(s,d){
   if(!s||s.alive===false)return null;
   const u=(d?.unicom_map||{})[String(s.id)];
   if(u)return u;
-  if(s.id===quotaServerId&&Array.isArray(d?.carriers)&&d.carriers.length){
+  if(s.id===mainId&&Array.isArray(d?.carriers)&&d.carriers.length){
     const c=sortCarriers(d.carriers)[0];
-    if(c&&!c.stale&&c.latest_ms!=null)return {ms:c.latest_ms,status:c.status||'ok'};
+    if(c&&!c.stale&&c.latest_ms!=null)return {ms:c.latest_ms,status:c.status||'ok',name:lineKey(c.name)};
   }
   return null;
 }
@@ -1435,10 +1480,8 @@ function isAlertServer(s,d,tr){
     const u=getSrvUnicom(s,d);
     if(u?.status==='bad')return true;
   }
-  if(s.expires){
-    const ep=Date.parse(s.expires);
-    if(Number.isFinite(ep)&&Math.ceil((ep-Date.now())/86400000)<=14)return true;
-  }
+  const dLeft=expireDays(s.expires);
+  if(dLeft!==null&&dLeft<=14&&s.auto_renewal!==true)return true;   // 会自动续费的不算要处理的事
   if(tr?.available&&tr.server_id===s.id&&tr.limit_bytes>0&&(100*tr.used_bytes/tr.limit_bytes)>=85)return true;
   const er=d?.extra_traffic?.[String(s.id)];
   if(er?.available!==false&&er?.limit_bytes>0&&(100*er.used_bytes/er.limit_bytes)>=85)return true;
@@ -1485,9 +1528,10 @@ function renderFleetModal(){
   }).join('');
   if($('flLinks').dataset.sig!==linksHtml){$('flLinks').dataset.sig=linksHtml;$('flLinks').innerHTML=linksHtml}
 
-  let cores=0,memTot=0,diskTot=0,upRate=0,dnRate=0,trAll=0,usdYr=0,cnyYr=0,onCnt=0;
+  let cores=0,memTot=0,diskTot=0,upRate=0,dnRate=0,trAll=0,onCnt=0,offCnt=0,eqYr=0;
+  const costs=new Map();   // 币种 → [符号, 一年多少]
   for(const s of list){
-    if(s.alive)onCnt++;
+    if(s.alive)onCnt++;else if(s.alive===false)offCnt++;
     cores+=Number(s.cpu_cores)||0;
     memTot+=Number(s.mem_total)||0;
     diskTot+=Number(s.disk_total)||0;
@@ -1496,28 +1540,30 @@ function renderFleetModal(){
     const rp=String(s.price||'').trim();
     const m=/(\d+(?:\.\d+)?)/.exec(rp);
     if(m){
-      const amt=parseFloat(m[1]),mult=normCycle(s.cycle).mult;
-      if(/jpy|jp[¥￥]|日元|円/i.test(rp))cnyYr+=amt*mult*0.048;
-      else if(/[¥￥]|cny|rmb/i.test(rp))cnyYr+=amt*mult;
-      else usdYr+=amt*mult;
+      const amt=parseFloat(m[1])*normCycle(s.cycle).mult,[cur,mark,rate]=CURRENCIES.find(c=>c[3].test(rp))||CURRENCIES[0];
+      const c=costs.get(cur)||[mark,0];
+      c[1]+=/jpy|jp[¥￥]|日元|円/i.test(rp)?amt*rate:amt;costs.set(cur,c);eqYr+=amt*rate;
     }
   }
-  const eqYear=Math.round(usdYr*USD_CNY+cnyYr),eqMon=Math.round(eqYear/12);
-  text($('flPill'),`${onCnt}/${list.length} 在线`);
-  $('flPill').className='m-pill'+(onCnt<list.length?' bad':'');
+  const eqYear=Math.round(eqYr),eqMon=Math.round(eqYear/12);
+  const gap=lastData.panel_gap,ago=!lastData.connected&&lastData.received_at?Date.now()/1000-lastData.received_at:0;
+  text($('flPill'),ago>60?`连不上面板 · ${shortOffDur(ago)}前的数据`:gap?`${gap.count} 台没有上报`:`${onCnt}/${list.length} 在线`);
+  $('flPill').className='m-pill'+(offCnt&&ago<=60?' bad':onCnt<list.length||ago>60?' warn':'');
 
   const expTs=s=>{const v=s.expires?Date.parse(s.expires):Infinity;return Number.isFinite(v)?v:Infinity};
   const byExp=[...list].sort((a,b)=>expTs(a)-expTs(b));
-  const near=byExp[0];
-  const nearDays=(near?.expires&&Number.isFinite(Date.parse(near.expires)))?Math.ceil((Date.parse(near.expires)-Date.now())/86400000):null;
+  const near=byExp[0],nearDays=near?expireDays(near.expires):null;
+  const nearIn=nearDays===null?'到期充裕':nearDays<0?'已到期':near.auto_renewal===true?`${nearDays} 天后续费`:`剩 ${nearDays} 天`;
   const remGb=(t&&t.available&&t.remaining_bytes!=null)?Math.round(t.remaining_bytes/1e9)+' GB':'待同步';
-  const costMain=[usdYr?`$${Math.round(usdYr)}/年`:'',cnyYr?`¥${Math.round(cnyYr)}/年`:''].filter(Boolean).join(' + ')||'—';
+  const costMain=CURRENCIES.filter((c,i)=>CURRENCIES.findIndex(x=>x[0]===c[0])===i&&costs.get(c[0])?.[1]).map(c=>costs.get(c[0])[0]+Math.round(costs.get(c[0])[1]));
+  const costTop=!costMain.length?'—':costMain.length>2?`≈ ¥${eqYear}/年`:costMain.map(x=>x+'/年').join(' + ');
 
   const kpisHtml=
     `<div class="fl-kpi"><small>集群总算力与容量</small><strong>${list.length} 台 · ${cores||'—'} 核</strong><span>内存 ${full(memTot)} · 存储 ${full(diskTot)}</span></div>`
-    +`<div class="fl-kpi"><small>总实时与累计流量</small><strong>↑ ${full(upRate,true)}</strong><span>↓ ${full(dnRate,true)} · 累计 ${full(trAll)}</span></div>`
-    +`<div class="fl-kpi"><small>年度续费总账单</small><strong>${esc(costMain)}</strong><span>折合 ≈ ¥${eqYear}/年 · 月均 ≈ ¥${eqMon}</span></div>`
-    +`<div class="fl-kpi"><small>美优流量与最近到期</small><strong>美优剩 ≈ ${esc(remGb)}</strong><span>${near&&nearDays!=null?esc(near.name)+` · 剩 ${nearDays} 天`:'到期充裕'}</span></div>`;
+    +`<div class="fl-kpi"><small>总实时与累计流量</small><strong>↑ ${onCnt&&lastData.connected?full(upRate,true):'—'}</strong><span>↓ ${onCnt&&lastData.connected?full(dnRate,true):'—'} · 累计 ${full(trAll)}</span></div>`
+    +`<div class="fl-kpi"><small>年度续费总账单</small><strong>${esc(costTop)}</strong><span>${costMain.length>2?esc(costMain.join(' + ')):`折合 ≈ ¥${eqYear}/年 · 月均 ≈ ¥${eqMon}`}</span></div>`
+    +(quotaServerId===null?`<div class="fl-kpi"><small>最近到期</small><strong>${nearIn}</strong><span>${nearDays!==null?esc(near.name)+' · '+fmtDay(near.expires):'面板备注里没有到期时间'}</span></div>`
+      :`<div class="fl-kpi"><small>${esc(mainShort())}流量与最近到期</small><strong>${esc(mainShort())}剩 ≈ ${esc(remGb)}</strong><span>${nearDays!==null?esc(near.name)+' · ':''}${nearIn}</span></div>`);
   if($('flKpis').dataset.sig!==kpisHtml){$('flKpis').dataset.sig=kpisHtml;$('flKpis').innerHTML=kpisHtml}
 
   const idxMap=new Map(list.map((s,i)=>[s.id,i]));
@@ -1554,7 +1600,7 @@ function renderFleetModal(){
 
   const sortMeta={
     default:'服务器（点行看详情）',
-    lat:'联通延时',
+    lat:list.some(s=>(lastData.unicom_map?.[String(s.id)]?.name||'联通')==='联通')?'联通延时':'线路延时',
     load:'实时负载',
     expire:'到期剩余'
   };
@@ -1594,8 +1640,8 @@ function renderFleetModal(){
     const memP=(s.alive&&s.mem_total)?Math.round(100*(s.mem_used||0)/s.mem_total)+'%':'—';
     const dskP=(s.alive&&s.disk_total)?Math.round(100*(s.disk_used||0)/s.disk_total):0;
     const loadExtra=dskP>=85?` · 盘${dskP}%`:'';
-    const prA=s.price?(s.price+'/'+normCycle(s.cycle).lbl):'—',prB=(s.price&&s.auto_renewal)?'自动':'';
-    const dDiff=(s.expires&&Number.isFinite(Date.parse(s.expires)))?(Date.parse(s.expires)-Date.now()):NaN,dLeft=Number.isFinite(dDiff)?(dDiff>=0?Math.ceil(dDiff/86400000):-1):null;
+    const prA=s.price?(/\d/.test(s.price)?s.price+'/'+normCycle(s.cycle).lbl:s.price):'—',prB=(s.price&&s.auto_renewal)?'自动':'';
+    const dLeft=expireDays(s.expires);
     const expTxt=dLeft!=null?(dLeft>=0?`剩余 ${dLeft} 天`:'已到期'):'长期';
     r.classList.toggle('alert',isAlertServer(s,lastData,t));
     text(r.querySelector('.fl-nm'),s.name||'');
@@ -1606,43 +1652,49 @@ function renderFleetModal(){
     setTwoPart(r.querySelector('.fl-pr'),prA,prB);
     const exEl=r.querySelector('.fl-ex');
     text(exEl,expTxt);
-    const dueSoon=(dLeft!=null&&dLeft<=30);
+    const dueSoon=(dLeft!=null&&dLeft<=30&&s.auto_renewal!==true);
     exEl.classList.toggle('fl-ex-due',dueSoon);
     const exClr=dueSoon?'var(--bad-fg)':'var(--text)';
     if(exEl.style.color!==exClr)exEl.style.color=exClr;
   });
 
-  const evBox=$('flEvents'),offSince=lastData.offline_since||{},evs=Array.isArray(lastData.events)?lastData.events:[];
+  const evBox=$('flEvents'),offSince=lastData.offline_since||{},allEvs=Array.isArray(lastData.events)?lastData.events.filter(Boolean):[];
   const nowS=Date.now()/1000;
-  const liveOffPills=[];
+  const liveOffPills=[],liveOff=new Set();
+  if(ago>60)liveOffPills.push(`<span class="fl-ev-pill">${esc(lastData.upstream_reason||'网络连不到面板')} · 正在自动重试</span>`);
+  if(gap){
+    liveOff.add(0);
+    liveOffPills.push(`<span class="fl-ev-pill">${gap.count} 台服务器 · ${fmtWhen(gap.since*1000)} 起没有上报 · 多半是面板那边的问题</span>`);
+  }
   for(const s of list){
     if(s.alive===false){
       const ts=Number(offSince[String(s.id)])||0;
-      const info=ts?`${fmtHM(ts*1000)} 离线 · 已 ${shortOffDur(nowS-ts)}`:'当前离线';
+      const info=ts?`${fmtWhen(ts*1000)} 离线 · 已 ${shortOffDur(nowS-ts)}`:'当前离线';
+      liveOff.add(s.id);
       liveOffPills.push(`<span class="fl-ev-pill bad">${esc(s.name)} · ${esc(info)}</span>`);
     }
   }
-  const fullEvPills=evs.map(ev=>{
-    if(!ev)return '';
-    const stamp=fmtMDHM((ev.at||nowS)*1000);
-    if(ev.type==='recovered')return `<span class="fl-ev-pill ok">${esc(ev.name)} · ${esc(stamp)} 恢复（离线 ${shortOffDur(ev.duration_s)}）</span>`;
-    if(ev.type==='offline')return `<span class="fl-ev-pill bad">${esc(ev.name)} · ${esc(stamp)} 离线</span>`;
-    return '';
-  }).filter(Boolean);
+  // 新的在前。已经恢复的、正在离线的，不再单列一条「离线」：恢复那条写着离线了多久
+  const evs=allEvs.filter((ev,i)=>ev.type==='recovered'||(ev.type==='offline'&&!liveOff.has(ev.id)&&!allEvs.slice(0,i).some(r=>r.type==='recovered'&&r.id===ev.id)));
+  const evPill=(ev,when)=>{
+    const stamp=when((ev.at||nowS)*1000);
+    if(ev.type==='offline')return `<span class="fl-ev-pill bad">${esc(ev.name)} · ${esc(stamp)} ${ev.fleet?'同时没有上报':'离线'}</span>`;
+    const dur=(ev.approx?'约 ':' ')+shortOffDur(ev.duration_s);
+    return `<span class="fl-ev-pill ok">${esc(ev.name)} · ${esc(stamp)} ${ev.fleet?`恢复上报（中断${dur}）`:`恢复（离线${dur}）`}</span>`;
+  };
+  const fullEvPills=evs.map(ev=>evPill(ev,fmtMDHM));
 
   const briefPills=[...liveOffPills];
   for(const ev of evs){
     if(briefPills.length>=3)break;
-    if(ev&&ev.type==='recovered'){
-      briefPills.push(`<span class="fl-ev-pill ok">${esc(ev.name)} · ${fmtHM((ev.at||nowS)*1000)} 恢复（离线 ${shortOffDur(ev.duration_s)}）</span>`);
-    }
+    if(ev.type==='recovered')briefPills.push(evPill(ev,fmtWhen));
   }
   const canExpand=(liveOffPills.length+fullEvPills.length)>briefPills.length||fullEvPills.length>3;
   const hasToggle=canExpand||briefPills.length>1;
   const shown=(fleetEvExpanded&&hasToggle)?[...liveOffPills,...fullEvPills]:briefPills;
   evBox.classList.toggle('expanded',Boolean(fleetEvExpanded&&hasToggle));
   const toggleBtn=hasToggle?`<button type="button" class="fl-ev-more" id="flEvToggle" data-always="${canExpand?'1':'0'}"${canExpand||fleetEvExpanded?'':' style="display:none"'}>${fleetEvExpanded?'收起 ▴':(evs.length?`历史 ${evs.length} 条 ▾`:`全部 ${liveOffPills.length} 条 ▾`)}</button>`:'';
-  const evHtml='<span class="fl-ev-lbl">运行记录</span>'+(shown.length?shown.join(''):`<span class="fl-ev-pill ok">全部 ${list.length} 台节点持续稳定在线 · 近期无掉线记录</span>`)+toggleBtn;
+  const evHtml='<span class="fl-ev-lbl">运行记录</span>'+(shown.length?shown.join(''):onCnt&&onCnt===list.length?`<span class="fl-ev-pill ok">全部 ${list.length} 台节点持续稳定在线 · 近期无掉线记录</span>`:'<span class="fl-ev-pill">近期没有掉线记录</span>')+toggleBtn;
   const evSig=innerWidth+':'+evHtml;
   if(evBox.dataset.sig!==evSig){
     evBox.dataset.sig=evSig;
@@ -1673,7 +1725,7 @@ function renderDetailModal(){
   text($('dmName'),s.name||'服务器');
   const stEl=$('dmStatus');
   const offSinceS=Number((lastData.offline_since||{})[String(s.id)])||0;
-  if(!fresh||!known){text(stEl,'同步中');stEl.className='m-pill warn'}
+  if(!fresh||!known){text(stEl,!fresh?lostText(lastData):lastData.panel_gap?.ids?.includes(s.id)?'没有上报':'同步中');stEl.className='m-pill warn'}
   else if(s.alive){text(stEl,'在线运行');stEl.className='m-pill'}
   else{text(stEl,offSinceS?('离线告警 · '+shortOffDur(Date.now()/1000-offSinceS)):'离线告警');stEl.className='m-pill bad'}
 
@@ -1682,17 +1734,18 @@ function renderDetailModal(){
   else if(s.cpu_cores)subParts.push(s.cpu_cores+' 核处理器');
   const osPart=[s.platform,s.arch,s.virt?s.virt.toUpperCase():''].filter(Boolean).join(' · ');
   if(osPart)subParts.push(osPart);
-  if(known&&!s.alive&&offSinceS)subParts.push('离线始于 '+fmtHM(offSinceS*1000));
+  if(known&&!s.alive&&offSinceS)subParts.push('离线始于 '+fmtWhen(offSinceS*1000));
   else if(known&&s.uptime)subParts.push('连续在线 '+uptime(s.uptime));
   if(known&&s.alive&&Array.isArray(lastData.events)){
     const recEv=lastData.events.find(ev=>ev&&ev.id===s.id&&ev.type==='recovered'&&(Date.now()/1000-(ev.at||0))<86400);
-    if(recEv)subParts.push(fmtHM(recEv.at*1000)+' 恢复（曾离线 '+shortOffDur(recEv.duration_s)+'）');
+    if(recEv)subParts.push(fmtWhen(recEv.at*1000)+' 恢复（曾离线'+(recEv.approx?'约 ':' ')+shortOffDur(recEv.duration_s)+'）');
   }
   const subHtml=subParts.map(p=>'<span>'+esc(p)+'</span>').join('<span>·</span>');
   if($('dmSub').dataset.sig!==subHtml){$('dmSub').dataset.sig=subHtml;$('dmSub').innerHTML=subHtml}
 
   const l1=Number(s.load_1||0).toFixed(2),l5=Number(s.load_5||0).toFixed(2),l15=Number(s.load_15||0).toFixed(2);
   text($('dmLoadTxt'),known?`Load ${l1} / ${l5} / ${l15}`:'Load —');
+  text($('dmLoadTtl'),s.alive===false?'离线前的资源与负载':'资源与系统负载');
 
   const cpuPct=known?Math.min(100,Math.max(0,s.cpu||0)):0;
   const memPct=(known&&s.mem_total)?Math.min(100,Math.max(0,100*(s.mem_used||0)/s.mem_total)):0;
@@ -1720,22 +1773,24 @@ function renderDetailModal(){
   $('dmDiskPct').className=known?(dskPct>=92?'bad':dskPct>=85?'warn':''):'';
   setDetailBar($('dmDiskBar'),dskPct,dskPct>=92?'var(--bad)':dskPct>=85?'var(--warn)':'var(--teal)');
 
-  text($('dmTcp'),known?Math.round(s.tcp_conn_count||0):'—');
-  text($('dmUdp'),known?Math.round(s.udp_conn_count||0):'—');
-  text($('dmProc'),known?Math.round(s.process_count||0):'—');
-  text($('dmUp'),known?uptime(s.uptime):'—');
+  const up=known&&s.alive;   // 离线的机器没有连接数和在线时长可说
+  text($('dmTcp'),up?Math.round(s.tcp_conn_count||0):'—');
+  text($('dmUdp'),up?Math.round(s.udp_conn_count||0):'—');
+  text($('dmProc'),up?Math.round(s.process_count||0):'—');
+  text($('dmUp'),up?uptime(s.uptime):'—');
 
   renderDetailUnicom(s.id);
   const latCached=srvLatCache.get(s.id);
   if(s.alive!==false&&(!latCached||monoNow()-latCached._at>=58000))ensureServerLatency(s.id);
 
-  text($('dmUpRate'),'↑ '+(live?full(s.net_out_speed,true):'0 B/s'));
-  text($('dmDownRate'),'↓ '+(live?full(s.net_in_speed,true):'0 B/s'));
+  const rate=v=>live?full(v,true):fresh&&known?'0 B/s':'—';
+  text($('dmUpRate'),'↑ '+rate(s.net_out_speed));
+  text($('dmDownRate'),'↓ '+rate(s.net_in_speed));
   text($('dmBootTr'),'重启后累计：↑ '+full(s.net_out_transfer)+' · ↓ '+full(s.net_in_transfer));
 
   const samples=getSpeedSamples(s.id);
   let peak=0;for(const [u,d] of samples)peak=Math.max(peak,u,d);
-  text($('dmPeak'),'近60秒峰值：'+full(peak,true));
+  text($('dmPeak'),'近2分钟峰值：'+full(peak,true));
   const svg=$('dmSpark'),spWrap=$('dmSparkWrap');
   if(samples.length<2){
     if(svg.dataset.sig!=='empty'){
@@ -1771,8 +1826,7 @@ function renderDetailModal(){
     const usedB=Math.max(0,Number(t.used_bytes)||0),limB=t.limit_bytes,qPct=Math.min(100,Math.max(0,100*usedB/limB));
     setDetailBar(qBar,qPct,qPct>=92?'var(--bad)':qPct>=78?'var(--warn)':'var(--teal)');
     const extraTxt=t.extra_bytes>0?` · 含 ${Math.round(t.extra_bytes/1e9)}G 流量包`:'';
-    const rDay=t.reset_day||s.traffic_reset_day||16;
-    const rd=new Date(t.to),reset=Number.isNaN(rd.getTime())?`每月${rDay}日 00:00`:RESET_FMT.format(rd)+' 00:00';
+    const rd=new Date(t.to),rDay=t.reset_day||s.traffic_reset_day||rd.getDate()||1,reset=Number.isNaN(rd.getTime())?`每月${rDay}日 00:00`:RESET_FMT.format(rd)+' 00:00';
     const usable=Boolean((t.complete||t.calibrated)&&t.remaining_bytes!=null);
     text($('dmQuotaTitle'),(t.calibrated?'本期估算':usable?'本期已用':'已记录')+extraTxt);
     if(usable){
@@ -1832,13 +1886,8 @@ function renderDetailModal(){
   text($('dmTrafLim'),(s.traffic_limit||'—')+extraPkg+(effType?' · '+effType:''));
   text($('dmIpv6'),s.ipv6===true?'已支持':s.ipv6===false?'仅 IPv4':'—');
   text($('dmPrice'),s.price?(s.price+(s.cycle?' / '+normCycle(s.cycle).lbl:'')):'—');
-  if(s.expires){
-    const ep=Date.parse(s.expires);
-    if(Number.isFinite(ep)){
-      const dDiff=ep-Date.now(),days=dDiff>=0?Math.ceil(dDiff/86400000):-1;
-      text($('dmExpDate'),DATE_FMT.format(new Date(ep)).replace(/\//g,'-')+(days>=0?` (${days}天)`:' (已到期)'));
-    }else text($('dmExpDate'),s.expires);
-  }else text($('dmExpDate'),'长期');
+  const days=expireDays(s.expires);
+  text($('dmExpDate'),days===null?(s.expires||'长期'):fmtDay(s.expires)+(days>=0?` (${days}天)`:' (已到期)'));
 }
 
 function openDetail(id,isp){
@@ -1904,7 +1953,8 @@ function applySubCmd(cmd){
   }
 }
 
-function flagSvg(cc){return '<svg viewBox="0 0 36 24">'+(Object.prototype.hasOwnProperty.call(FLAGS,cc)?FLAGS[cc]:'<rect width="36" height="24" fill="#263e63"/>')+'</svg>'}
+// 没画国旗的国家写两个字母，比一块空白的蓝色好认
+function flagSvg(cc){return '<svg viewBox="0 0 36 24">'+(Object.prototype.hasOwnProperty.call(FLAGS,cc)?FLAGS[cc]:'<rect width="36" height="24" fill="#263e63"/>'+(/^[a-z]{2}$/.test(cc)?`<text x="18" y="18" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">${cc.toUpperCase()}</text>`:''))+'</svg>'}
 
 function create(s){
   const cc=s.country||'';
@@ -2064,9 +2114,32 @@ board.addEventListener('touchend',e=>{
 },{passive:true});
 
 let graceShown=false;
+function renderEmpty(d){
+  let title='',note='';
+  if(!(d.servers||[]).length){
+    if(d.nezha_configured===false){title='还没有连接服务器面板';note='在网页后台「服务器监控」填上哪吒面板的地址并保存，这里就有了。'}
+    else if(d.connected){title='面板连上了，但没有看到服务器';note='到哪吒面板里看一下：服务器是不是设成了「对游客隐藏」。'}
+    else if(monoNow()<wakeGraceUntil+6000){title='正在连接服务器面板…'}
+    else{title='连不上服务器面板';note=(d.upstream_reason||'网络连不到面板')+'。大屏会自动重试，也可以到网页后台「服务器监控」核对地址。'}
+  }
+  let el=$('monEmpty');
+  if(!title){if(el)el.remove();return}
+  if(!el){el=document.createElement('div');el.id='monEmpty';el.className='mon-empty';el.innerHTML='<strong></strong><span></span>';serversEl.appendChild(el)}
+  text(el.firstChild,title);text(el.lastChild,note);
+}
+// 顶栏右上角：断了多久一眼能看到
+function lostText(d){
+  if(d.nezha_configured===false)return '未设置面板';
+  if(monoNow()<wakeGraceUntil||(d.age===null&&!d.upstream_error))return '正在同步…';
+  const ago=d.received_at?Date.now()/1000-d.received_at:0;
+  return '连接中断'+(ago>60?' · '+shortOffDur(ago):'');
+}
 function render(d){
   lastData=d;
   const fresh=d.connected===true;
+  mainId=d.main_id||d.traffic?.server_id||mainId;
+  freshSince=fresh?freshSince||monoNow():0;
+  renderEmpty(d);
   if(fresh)wakeGraceUntil=0;
   else if(d.received_at===null){lastGoodTraffic=null;lastGoodTrafficAt=0;srvLatCache.clear();hist.clear();}
   graceShown=!fresh&&d.age!==null&&monoNow()<wakeGraceUntil;
@@ -2074,10 +2147,10 @@ function render(d){
   const usFallbackUni=(()=>{
     const ordered=sortCarriers(d.carriers);
     const u=ordered.find(c=>String(c.name||'').includes('联通'))||ordered[0];
-    return u&&!u.stale&&u.latest_ms!=null?{ms:u.latest_ms,status:u.status||'ok'}:null;
+    return u&&!u.stale&&u.latest_ms!=null?{ms:u.latest_ms,status:u.status||'ok',name:lineKey(u.name)}:null;
   })();
   const ids=new Set();
-  const offlineIds=[],critDiskIds=[],critMemIds=[],expCritIds=[],expWarnIds=[],highLoadIds=[];
+  const offlineIds=[],critDiskIds=[],critMemIds=[],expCritIds=[],expWarnIds=[],highLoadIds=[],gapIds=new Set(d.panel_gap?.ids||[]);
   let up=0,down=0,knownCount=0,onlineCount=0,minExpDays=null;
   for(const s of d.servers||[]){
     ids.add(s.id);
@@ -2094,28 +2167,30 @@ function render(d){
     if(card.dataset.country!==cc){card.dataset.country=cc;rec.flag.innerHTML=flagSvg(cc)}
     card.classList.toggle('unknown',!fresh||!known);
     card.classList.toggle('offline',fresh&&known&&!s.alive);
+    card.classList.toggle('quiet',fresh&&gapIds.has(s.id));
     if(!fresh||!known){
       rec.lampEl.className='lamp';
-      text(rec.lampText,'待更新');
+      text(rec.lampText,fresh&&gapIds.has(s.id)?'没有上报':'待更新');
     }else if(!s.alive){
       rec.lampEl.className='lamp bad';
       const ts=Number(offMap[String(s.id)])||0;
       text(rec.lampText,ts?('离线 '+shortOffDur(Date.now()/1000-ts)):'离线');
     }else{
-      const u=umap[String(s.id)]||(s.id===quotaServerId?usFallbackUni:null);
+      const u=umap[String(s.id)]||(s.id===mainId?usFallbackUni:null);
       if(u&&u.ms!=null){
         rec.lampEl.className='lamp'+(u.status==='bad'?' bad':u.status==='warn'?' warn':'');
-        text(rec.lampText,'联通 '+Math.round(u.ms)+'ms');
+        const isp=u.name||'联通';
+        text(rec.lampText,(isp in CARRIER_RANK?isp+' ':'')+Math.round(u.ms)+'ms');
       }else{
         rec.lampEl.className='lamp';
         text(rec.lampText,'在线');
       }
     }
 
-    const diff=s.expires?Date.parse(s.expires)-Date.now():NaN,days=Number.isFinite(diff)?(diff>=0?Math.ceil(diff/86400000):-1):null,hasDays=days!==null;
-    text(rec.exp,hasDays?(diff>=0?'剩余 '+days+' 天':'已到期'):'');
-    rec.exp.classList.toggle('due',hasDays&&days<=30);
-    if(hasDays){
+    const days=expireDays(s.expires),hasDays=days!==null,renews=s.auto_renewal===true;
+    text(rec.exp,hasDays?(days>=0?'剩余 '+days+' 天':'已到期'):'');
+    rec.exp.classList.toggle('due',hasDays&&days<=30&&!renews);
+    if(hasDays&&!renews){   // 会自动续费的到点就续上了，不用提醒
       if(minExpDays===null||days<minExpDays)minExpDays=days;
       if(days<=3)expCritIds.push(s.id);
       else if(days<=14)expWarnIds.push(s.id);
@@ -2197,8 +2272,8 @@ function render(d){
       if(!maxTraffic||p>maxTraffic.pct)maxTraffic={sid:Number(sidStr),pct:p};
     }
   }
-  const usSrv=(d.servers||[]).find(x=>x.id===quotaServerId);
-  const top3Carriers=(usSrv?.alive===false)?[]:sortCarriers(d.carriers).slice(0,3);
+  const usSrv=(d.servers||[]).find(x=>x.id===mainId);
+  const top3Carriers=(usSrv?.alive===false)?[]:sortCarriers(d.carriers).slice(0,3).filter(c=>carrierRank(c.name)<99);
   const badCarriers=top3Carriers.filter(c=>c.status==='bad');
   const uniBad=badCarriers.some(c=>String(c.name||'').includes('联通'));
 
@@ -2208,14 +2283,18 @@ function render(d){
   alertAction=null;
   if(!fresh){
     connEl.classList.add('stale','clickable');
-    text(connTxt,(d.age===null||monoNow()<wakeGraceUntil)?'正在同步…':'连接中断');
+    text(connTxt,lostText(d));
+  }else if(!totalCount){
+    connEl.classList.add('stale','clickable');
+    text(connTxt,'没有服务器');
   }else if(offCount>0){
     connEl.classList.add('bad','clickable');
     alertAction=pickTarget(offlineIds,'alert');
     text(connTxt,offCount+' 台离线');
-  }else if(!complete){
-    connEl.classList.add('stale','clickable');
-    text(connTxt,onlineCount+'/'+totalCount+' 同步中');
+  }else if(d.panel_gap){
+    connEl.classList.add(Date.now()/1000-d.panel_gap.since>=600?'bad':'warn','clickable');
+    alertAction={kind:'fleet',sort:'default'};
+    text(connTxt,d.panel_gap.count+' 台没有上报');
   }else if(maxTraffic&&maxTraffic.pct>=95){
     connEl.classList.add('bad','clickable');
     alertAction={kind:'detail',id:maxTraffic.sid};
@@ -2235,7 +2314,10 @@ function render(d){
   }else if(top3Carriers.length>=3&&badCarriers.length>=3){
     connEl.classList.add('bad','clickable');
     alertAction={kind:'isp'};
-    text(connTxt,'美优三网故障');
+    text(connTxt,mainShort()+'三网故障');
+  }else if(!complete){
+    connEl.classList.add('stale','clickable');
+    text(connTxt,onlineCount+'/'+totalCount+' 同步中');
   }else if(maxTraffic&&maxTraffic.pct>=85){
     connEl.classList.add('warn','clickable');
     alertAction={kind:'detail',id:maxTraffic.sid};
@@ -2267,7 +2349,7 @@ connEl.addEventListener('click',()=>{
   if(alertAction?.kind==='detail')openDetail(alertAction.id);
   else if(alertAction?.kind==='isp')openIspModal();
   else if(alertAction?.kind==='fleet')openFleet(alertAction.sort);
-  else openFleet('expire',true);
+  else if(lastData?.servers?.length)openFleet('expire',true);
 });
 carrierBtn.addEventListener('click',()=>openIspModal());
 for(const b of $('dmUniTabs').querySelectorAll('.w-tab')){
@@ -2337,7 +2419,8 @@ function disconnected(){
   renderQuota(resolveTraffic({traffic:{server_id:quotaServerId,available:false}}));
   connEl.classList.remove('warn','bad');connEl.classList.add('stale','clickable');
   text(connTxt,monoNow()<wakeGraceUntil?'正在同步…':'连接中断');
-  for(const rec of cards.values()){rec.el.classList.add('unknown');rec.el.classList.remove('offline','warn');rec.lampEl.className='lamp';text(rec.lampText,'待更新');clearSpeed(rec.upVal);clearSpeed(rec.downVal)}
+  if(!cards.size)renderEmpty({connected:false,servers:[],upstream_reason:'大屏自己的监控服务没有回应'});
+  for(const rec of cards.values()){rec.el.classList.add('unknown');rec.el.classList.remove('offline','warn');rec.el.classList.remove('quiet');rec.lampEl.className='lamp';text(rec.lampText,'待更新');clearSpeed(rec.upVal);clearSpeed(rec.downVal)}
   clearSpeed(upHdr);clearSpeed(downHdr);
 }
 async function hydrateSeed(){
@@ -2369,6 +2452,7 @@ async function tick(){
     if(r.status===304){
       if(km.shown)kmFetch();
       if(graceShown&&monoNow()>=wakeGraceUntil&&lastData)render(lastData);
+      else if(lastData&&!lastData.connected&&!km.shown){renderEmpty(lastData);if(monoNow()>=wakeGraceUntil)text(connTxt,lostText(lastData))}   // 断了多久要跟着走
       if(lastNeedFast&&pageActive()&&fastRetry<4){
         fastRetry++;clearTimeout(fastRetryT);
         fastRetryT=setTimeout(()=>{fastRetryT=0;if(pageActive())tick()},1200);

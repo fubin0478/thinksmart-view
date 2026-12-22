@@ -4010,6 +4010,10 @@ def register_hook_routes(
         if st_s != 200 or not isinstance(state_j, dict):
             return web.json_response({'ok': False, 'error': '无法连接本机哪吒监控服务（thinksmart-monitor）'}, status=503)
         vs_txt = str(vs_j.get('text') or '') if isinstance(vs_j, dict) else ''
+        kuma = None
+        if state_j.get('monitor_source') in ('kuma', 'both'):
+            st_k, kuma_j = await _local_http(_monitor_base(), '/api/kuma', timeout_s=3.0)
+            kuma = kuma_j if st_k == 200 and isinstance(kuma_j, dict) else {'rows': [], 'stale': True}
         lat_map: dict[str, object] = {}
         if act == 'detail' or bool(b.get('include_latency')):
             raw_srvs = state_j.get('servers') if isinstance(state_j.get('servers'), list) else []
@@ -4042,6 +4046,7 @@ def register_hook_routes(
                         }
         st_o, out = ops_mod.format_monitor_nodes(
             state_j,
+            kuma=kuma,
             voice_summary=vs_txt,
             latency_data=lat_map or None,
             action=act,
@@ -4386,14 +4391,21 @@ def register_hook_routes(
     async def family_monitor():
         if not _plg_on('monitor') or not _perm_allowed('monitor_read'):
             return ''
-        status, snapshot = await _local_http(_monitor_base(), '/api/state', timeout_s=3)
+        # An idle monitor needs up to 4 s for its first numbers.
+        status, snapshot = await _local_http(_monitor_base(), '/api/state', timeout_s=6)
         if status != 200:
             return '服务器监控暂不可用'
+        if snapshot.get('monitor_source') == 'kuma':
+            down = snapshot.get('kuma_down')
+            return f'服务监控 · {down} 项异常' if down else ''
         code, result = _muse_ops().format_monitor_nodes(snapshot, action='offline')
         if code != 200:
             return ''
         if not result.get('connected'):
-            return '服务器监控暂时离线'
+            return '服务器监控暂时连不上面板'
+        gap = snapshot.get('panel_gap') or {}
+        if gap.get('count'):
+            return f"{gap['count']} 台服务器同时没有上报，多半是监控面板的问题"
         count = result.get('matched_count',0)
         return f'服务器 · {count} 台离线或负载偏高' if count else ''
 

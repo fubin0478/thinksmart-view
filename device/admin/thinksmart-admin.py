@@ -157,7 +157,6 @@ STUDY_API = os.environ.get('ADMIN_STUDY_API', 'http://127.0.0.1:8093').rstrip('/
 TUTOR_STATE = _env_path('ADMIN_TUTOR_STATE', '/var/lib/thinksmart-tutor')
 TUTOR_API = os.environ.get('ADMIN_TUTOR_API', 'http://127.0.0.1:8096').rstrip('/')
 MONITOR_STATE = _env_path('ADMIN_MONITOR_STATE', '/var/lib/thinksmart-monitor')
-MONITOR_SHARE = _env_path('ADMIN_MONITOR_SHARE', '/usr/local/share/thinksmart-monitor')
 MONITOR_API = os.environ.get('ADMIN_MONITOR_API', 'http://127.0.0.1:8092').rstrip('/')
 CLIENT_API = os.environ.get('ADMIN_CLIENT_API', 'http://127.0.0.1:8090').rstrip('/')
 
@@ -2282,6 +2281,36 @@ def _monitor_config_for_write():
         return {}
     except (OSError, ValueError, RecursionError):
         raise ApiError('无法读取已有监控配置，已保留原文件，请先检查配置', 409) from None
+
+
+def _nezha_origin(raw) -> str:
+    """大屏只用面板网址最前面那一段（https://网址:端口），从浏览器粘进来的整条地址也能用。"""
+    s = str(raw or '').strip()
+    if s and not s.lower().startswith(('http://', 'https://')):
+        s = 'https://' + s
+    s = check_safe_url(s, '哪吒面板地址', allow_empty=True)
+    if not s:
+        return ''
+    sp = urllib.parse.urlsplit(s)
+    return f'{sp.scheme.lower()}://{sp.netloc}'
+
+
+def _is_example_panel(origin: str) -> bool:
+    host = (urllib.parse.urlsplit(origin).hostname or '') if origin else ''
+    return host in ('', 'nezha.example.com', 'example.com')
+
+
+def _nezha_state(h) -> tuple[str, str]:
+    """(状态, 原因)：off 监控没有回应（disabled 是插件里关着）/ unset 没填面板 / down 连不上 / empty 面板里没有服务器 / wait 正在连 / ok。"""
+    if not isinstance(h, dict) or 'servers' not in h:
+        return 'off', ''
+    if h.get('configured') is False:
+        return 'unset', ''
+    if h.get('reason') and not h.get('connected'):
+        return 'down', str(h['reason'])[:80]
+    if _int_or(h.get('servers'), 0, 0, 9999):
+        return 'ok', ''
+    return ('empty' if h.get('connected') else 'wait'), ''
 
 
 def _monitor_public_settings(cfg):
@@ -5916,12 +5945,10 @@ class Admin:
             mon_cfg = read_json(MONITOR_STATE / 'config.json', {})
             if not isinstance(mon_cfg, dict):
                 mon_cfg = {}
-            srv_list = read_json(MONITOR_SHARE / 'servers.json', [])
-            srv_cnt = len(srv_list) if isinstance(srv_list, list) else 0
             extra_out = {
                 'nezha_host': str(mon_cfg.get('nezha_host') or DEFAULT_NEZHA_HOST),
                 'nezha_proxy': str(mon_cfg['nezha_proxy']) if 'nezha_proxy' in mon_cfg and isinstance(mon_cfg.get('nezha_proxy'), str) else 'http://127.0.0.1:7890',
-                'nezha_servers': srv_cnt,
+                'nezha_servers': 0, 'nezha_state': 'off', 'nezha_reason': '',
                 **_monitor_public_settings(mon_cfg),
                 'password_on': self.auth.record() is not None,
                 'username': self.auth.username(),
@@ -6601,8 +6628,20 @@ class Admin:
 
             await asyncio.gather(_p_ic(), _p_hm())
 
+        async def _probe_monitor():
+            if _display_api_base() != MONITOR_API:   # 插件里关着，8092 上没有东西，别去连
+                snap['extra']['nezha_state'] = 'disabled'
+                return
+            with contextlib.suppress(Exception):
+                async with self.sess.get(MONITOR_API + '/api/health', timeout=aiohttp.ClientTimeout(total=1.2)) as r:
+                    if r.status == 200:
+                        hj = json.loads((await read_resp_bounded(r, 8192)).decode('utf-8'))
+                        st, why = _nezha_state(hj)
+                        snap['extra'].update(nezha_state=st, nezha_reason=why,
+                                             nezha_servers=_int_or(hj.get('servers'), 0, 0, 9999))
+
         await asyncio.gather(
-            _probe_qq(), _probe_display(), _probe_client(),
+            _probe_qq(), _probe_display(), _probe_client(), _probe_monitor(),
             _probe_memory(), _probe_diag(), _probe_study(), _probe_intercom_and_home(),
         )
         snap['extra']['qqmusic'] = qq_info
@@ -8653,10 +8692,13 @@ class Admin:
         edit_proxy = source != 'kuma' and 'nezha_proxy' in d
         if source is None and not (edit_host or edit_proxy):
             raise ApiError('请指定要修改的监控设置')
-        raw_host = str(d.get('nezha_host') or '').strip().rstrip('/') if edit_host else ''
-        if raw_host and not raw_host.startswith(('http://', 'https://')):
-            raw_host = 'https://' + raw_host
-        nz_host = check_safe_url(raw_host, '哪吒监控面板地址', allow_empty=True)
+        nz_host = _nezha_origin(d.get('nezha_host')) if edit_host else ''
+        nz_name = (urllib.parse.urlsplit(nz_host).hostname or '').rstrip('.')
+        with contextlib.suppress(ValueError):
+            if ipaddress.ip_address(nz_name).is_loopback:
+                nz_name = 'localhost'
+        if nz_name == 'localhost' or nz_name.endswith('.localhost'):   # 监控程序不收这种地址，存了也不会生效
+            raise ApiError('面板地址要填别的机器能打开的那个，不能填 127.0.0.1')
         nz_prx = str(d.get('nezha_proxy') or '').strip() if edit_proxy else ''
         if nz_prx.lower().startswith(('socks5://', 'socks5h://')):
             # thinksmart-monitor 使用原生 aiohttp（仅支持 HTTP 代理协议；Clash 7890 为 HTTP+SOCKS 混合端口）
@@ -8673,8 +8715,10 @@ class Admin:
                     elif d.get('forget_kuma') is True:
                         mcfg.pop('kuma', None)
                     mcfg['monitor_source'] = source
-                if edit_host:
-                    mcfg['nezha_host'] = nz_host or DEFAULT_NEZHA_HOST
+                if edit_host and nz_host:
+                    mcfg['nezha_host'] = nz_host
+                elif edit_host:
+                    mcfg.pop('nezha_host', None)   # 清空就是不指定，别把示例网址当成真的存进去
                 if edit_proxy:
                     mcfg['nezha_proxy'] = nz_prx
                 if len(json.dumps(mcfg, ensure_ascii=False).encode()) > 16384:
@@ -8683,6 +8727,10 @@ class Admin:
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
         log.info('settings/extra updated: monitor source=%s', source or 'unchanged')
+        if _display_api_base() == MONITOR_API:
+            with contextlib.suppress(Exception):   # 叫监控程序现在就去连新地址，不用等有人打开那一页
+                async with self.sess.get(MONITOR_API + '/api/state', timeout=aiohttp.ClientTimeout(total=2)) as r:
+                    await read_resp_bounded(r, 1048576)
         return jok(note='已保存，马上生效', **(await self._full_settings()))
 
     async def get_timezones(self, request):
@@ -9337,6 +9385,88 @@ class Admin:
         note_s = f'已保存（{"；".join(warns)}）' if warns else '已保存，马上生效'
         log.info('settings/device updated: display=%s vol=%s bt=%s', (auto_b, b_lvl) if has_disp else '-', vol, bt_en)
         return jok(note=note_s, **snap)
+
+    async def _nezha_live_count(self, origin: str, proxy) -> int:
+        """大屏上的数据从面板的 WebSocket 来：真的连一次，数一数第一帧里有几台服务器。"""
+        async with self.sess.ws_connect('ws' + origin[4:] + '/api/v1/ws/server', origin=origin, proxy=proxy,
+                                        max_msg_size=1048576) as ws:
+            msg = await ws.receive()
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                raise ValueError('no frame')
+            j = json.loads(msg.data)
+            servers = j.get('servers') if isinstance(j, dict) else None
+            return len(servers) if isinstance(servers, list) else 0
+
+    async def _test_nezha(self, d, t0):
+        mcfg = read_json(MONITOR_STATE / 'config.json', {})
+        if not isinstance(mcfg, dict):
+            mcfg = {}
+        nz_h = _nezha_origin(d.get('nezha_host') or mcfg.get('nezha_host') or DEFAULT_NEZHA_HOST)
+        if _is_example_panel(nz_h):
+            raise ApiError('先填上哪吒面板的地址')
+        raw_p = str(d['nezha_proxy'] if 'nezha_proxy' in d else (mcfg['nezha_proxy'] if 'nezha_proxy' in mcfg else 'http://127.0.0.1:7890')).strip()
+        if raw_p.lower().startswith(('socks5://', 'socks5h://')):
+            raw_p = 'http://' + raw_p.split('://', 1)[1]
+        nz_p = check_safe_url(raw_p, '哪吒代理地址', schemes=('http', 'https'), allow_local_proxy=True) if raw_p else None
+        svc_url = nz_h + '/api/v1/service'
+        nz_info = await _verify_outbound_url(svc_url, '哪吒面板地址')
+        if nz_p:
+            await _verify_outbound_url(nz_p, '哪吒代理地址', allow_local_proxy=True)
+        order = [None] if not nz_p or nz_info.get('local') else [nz_p, None]
+        svcs, last_err = None, None
+        for cand in list(order):
+            try:
+                async with self.sess.get(svc_url, proxy=cand, allow_redirects=False,
+                                         timeout=aiohttp.ClientTimeout(total=8, sock_connect=4)) as r:
+                    raw = await read_resp_bounded(r, 1048576)
+                    if r.status != 200:
+                        if r.status in (301, 302, 303, 307, 308):
+                            to = urllib.parse.urlsplit(str(r.headers.get('Location') or ''))
+                            last_err = ApiError('面板会自动转到 https，把地址改成 https:// 开头就行' if to.scheme == 'https' and nz_h.startswith('http://')
+                                                else '面板把这个网址转走了，请填浏览器最后停在的那个网址', 502)
+                        elif r.status in (401, 403, 404):
+                            last_err = ApiError(f'这里不是哪吒面板（要 V1 或更新的版本），或者要登录才能看（HTTP {r.status}）', 502)
+                        else:
+                            last_err = ApiError(f'哪吒面板返回 HTTP {r.status}', 502)
+                        if cand and r.status >= 500:
+                            continue
+                        break
+                    try:
+                        j = json.loads(raw.decode('utf-8', errors='replace'))
+                    except ValueError:
+                        j = None
+                    if not isinstance(j, dict):
+                        last_err = ApiError('这个网址回的不是哪吒面板的数据，看看是不是填错了', 502)
+                    elif j.get('success') is False:
+                        last_err = ApiError('面板要登录才能看。请在哪吒面板里允许游客访问', 502)
+                    else:
+                        data = j.get('data') if isinstance(j.get('data'), dict) else {}
+                        svcs = len(data.get('services') or {}) if isinstance(data.get('services'), dict) else 0
+                        order.remove(cand)
+                        order.insert(0, cand)   # 实时数据先走刚才通的那条路
+                    break
+            except ApiError as ae:
+                last_err = ae
+                break
+            except Exception as e:
+                last_err = e
+        if svcs is None:
+            raise last_err if isinstance(last_err, ApiError) else ApiError(fmt_net_err(last_err or Exception(), '哪吒面板'), 502)
+        count, live_err = None, None
+        for cand in order:
+            try:
+                count = await asyncio.wait_for(self._nezha_live_count(nz_h, cand), 6)
+                break
+            except Exception as e:
+                live_err = live_err or e
+        if count is None:
+            code = getattr(live_err, 'status', None)
+            raise ApiError('面板网页能打开，但收不到实时数据' + (f'（HTTP {code}）' if code else '')
+                           + '。面板前面如果有反向代理，要让它放行 WebSocket', 502)
+        if not count:
+            raise ApiError('面板连上了，但没有看到服务器。到哪吒面板看一下，是不是都设成了「对游客隐藏」', 502)
+        ms = round((time.monotonic() - t0) * 1000)
+        return jok(ms=ms, message=f'能用：{count} 台服务器、{svcs} 个监控项（{"经代理" if cand else "直连"} · {ms} ms）')
 
     async def test_settings(self, request):
         d = await json_body(request, 32768)
@@ -10319,54 +10449,7 @@ class Admin:
             return jok(ms=ms, message=f'连接成功，{len(rows)} 个服务中 {up} 个正常 · {ms} ms')
 
         if kind == 'nezha':
-            mcfg = read_json(MONITOR_STATE / 'config.json', {})
-            if not isinstance(mcfg, dict):
-                mcfg = {}
-            raw_h = str(d.get('nezha_host') or mcfg.get('nezha_host') or DEFAULT_NEZHA_HOST).strip().rstrip('/')
-            if raw_h and not raw_h.startswith(('http://', 'https://')):
-                raw_h = 'https://' + raw_h
-            nz_h = check_safe_url(raw_h, '哪吒监控面板地址')
-            raw_p = str(d['nezha_proxy'] if 'nezha_proxy' in d else (mcfg['nezha_proxy'] if 'nezha_proxy' in mcfg else 'http://127.0.0.1:7890')).strip()
-            if raw_p.lower().startswith(('socks5://', 'socks5h://')):
-                raw_p = 'http://' + raw_p.split('://', 1)[1]
-            nz_p = check_safe_url(raw_p, '哪吒代理地址', schemes=('http', 'https'), allow_local_proxy=True) if raw_p else None
-            svc_url = nz_h.rstrip('/') + '/api/v1/service'
-            nz_info = await _verify_outbound_url(svc_url, '哪吒监控面板地址')
-            if nz_p:
-                await _verify_outbound_url(nz_p, '哪吒代理地址', allow_local_proxy=True)
-            last_err = None
-            for cand_p in ((nz_p, None) if nz_p else (None,)):
-                if cand_p and nz_info.get('local'):
-                    continue
-                try:
-                    async with self.sess.get(
-                        svc_url,
-                        proxy=cand_p,
-                        timeout=aiohttp.ClientTimeout(total=8, sock_connect=4),
-                        allow_redirects=False,
-                    ) as r:
-                        raw = await read_resp_bounded(r, 1048576)
-                        ms = round((time.monotonic() - t0) * 1000)
-                        if r.status != 200:
-                            ae = ApiError(f'哪吒面板返回 HTTP {r.status}', 502)
-                            if cand_p and r.status >= 500:
-                                last_err = ae
-                                continue
-                            raise ae
-                        j = json.loads(raw.decode('utf-8', errors='replace'))
-                        data_obj = j.get('data') if isinstance(j, dict) and isinstance(j.get('data'), dict) else {}
-                        svcs = len(data_obj.get('services') or {}) if isinstance(data_obj.get('services'), dict) else 0
-                        via = '经代理' if cand_p else '直连'
-                        return jok(ms=ms, message=f'能用（{via}，{svcs} 个监控项 · {ms} ms）')
-                except ApiError as ae:
-                    last_err = ae
-                    break
-                except Exception as e:
-                    last_err = e
-            if isinstance(last_err, ApiError):
-                raise last_err
-            raise ApiError(fmt_net_err(last_err or Exception(), '哪吒监控面板'), 502)
-
+            return await self._test_nezha(d, t0)
 
         if kind == 'alarm_tone_preview':
             atone = str(d.get('tone') or 'coffee').strip()

@@ -26,7 +26,7 @@ Most features work right after the installation. This page covers the accounts y
 - **Wireless mic**: a Xiaomi Bluetooth Remote 2 Pro; the standard Remote 2 and the Chromecast Voice Remote have experimental support
 - **Your own music library**: address and account for OpenSubsonic / Navidrome, fnOS Music or an SMB shared folder
 - **QQ Music**: scan the QR code on the music page with QQ or WeChat; a VIP account plays lossless music
-- **Server dashboard** — a Nezha v1 dashboard, a Uptime Kuma status page or metrics endpoint, or both services
+- **Server dashboard**: a Nezha dashboard (V1 or later), an Uptime Kuma status page or metrics endpoint, or both services
 - **Web search**: a DeepSeek or Claude API key is enough for live information; add a Metaso (秘塔) key for better Chinese results and an Amap (高德) Web Service key for routes and places nearby
 - **Study companion**: a model that understands images, or an Apple silicon Mac
 - **Document camera or USB drive**: a USB hub with its own power supply
@@ -113,6 +113,15 @@ For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim
 ## Server monitoring
 
 Go to **Settings → Server monitoring** in the web admin. Existing installations keep Nezha and send no requests to Kuma. Choosing Kuma alone pauses Nezha without deleting its settings. With both enabled, tap 服务 or swipe horizontally to switch from the Nezha view.
+
+### Nezha
+
+- Use Nezha V1 or later. Enter only the front part of the address, such as `https://nezha.example.org`. Tap **测试** (Test), check the server count, then save. The display connects shortly after
+- The dashboard must allow guests, and the servers you want to see must not be hidden from guests. If a reverse proxy sits in front of it, let WebSocket connections through
+- Prices, expiry dates and traffic plans come from the [public note](https://nezha.wiki/en_US/guide/servers.html) of each server. Servers marked as auto-renewing raise no alarm before they renew
+- When a server stops reporting, its card turns red at once. The alert and the outage record follow after a full minute. When most servers go silent together, the dashboard is the likely cause, so the display says 没有上报 (no reports) and records no separate outages
+
+### Uptime Kuma
 
 - For a **public status page**, enter the full URL, such as `https://kuma.example.org/status/home`. Include the status slug even for a custom domain. Only monitors published on that page are shown.
 - For **metrics**, enter the HTTPS site URL and a Kuma API key. The display reads `/metrics` directly. Creating the first key disables username and password authentication for that endpoint. Check existing collectors first. [Kuma key documentation](https://github.com/louislam/uptime-kuma/wiki/Prometheus-API-Keys)

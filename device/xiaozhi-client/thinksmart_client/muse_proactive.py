@@ -52,6 +52,33 @@ def _local_now() -> datetime:
     return datetime.now().astimezone()
 
 
+def _alert_id(badge: dict) -> str:
+    """What the trouble is, without numbers that wander: 92% -> 93% is not news, another server is."""
+    txt, kind = str(badge.get('text') or '').strip(), str(badge.get('alert_kind') or '')
+    names = badge.get('alert_names')
+    if kind not in ('offline', 'disk', 'mem', 'carrier', 'expiry', 'panel') or not isinstance(names, list) or not names:
+        return txt
+    return ':'.join([kind, ','.join(sorted(map(str, names)))] + ([txt] if kind in ('offline', 'expiry') else []))
+
+
+def _alert_text(badge: dict, off_names: list[str]) -> str:
+    txt, kind = str(badge.get('text') or '').strip() or '发现异常', str(badge.get('alert_kind') or '')
+    names = '、'.join(str(n) for n in (badge.get('alert_names') or [])[:5])
+    if kind == 'panel' and names:
+        return f'服务器监控：{names}同时没有上报，已经超过 10 分钟。多半是监控面板那边的问题，服务器本身不一定有事。'
+    if kind == 'expiry' and names:
+        return f"服务器续费提醒：{names}{'已到期' if txt == '已到期' else f' {txt}内到期'}。"
+    if off_names:
+        detail = f"（离线节点：{'、'.join(off_names[:5])}）"
+    elif names:
+        detail = f'（{names}）'
+    elif badge.get('probe_fresh') is False or kind == 'stale':
+        detail = '（探针数据暂未刷新）'
+    else:
+        detail = ''
+    return f"{'Kuma 服务' if kind == 'kuma' else '服务器监控'}告警：{txt}{detail}"
+
+
 class MuseProactiveReporter:
     """Watches key device/family events and pushes concise updates to the owner's Muse chat."""
 
@@ -392,7 +419,7 @@ class MuseProactiveReporter:
         if not isinstance(badge, dict) or not badge.get('ok'):
             return 0
         bad = bool(badge.get('bad'))
-        txt = str(badge.get('text') or '').strip()
+        ident = _alert_id(badge)
         instance = badge.get('kuma_instance')
         states = badge.get('kuma_status') or {}
         if self._kuma_alarm and self._kuma_alarm[0] != instance:
@@ -415,8 +442,8 @@ class MuseProactiveReporter:
                     failed.clear()
                 self._kuma_alarm = (instance, failed)
         if bad:
-            if not self._monitor_bad or (txt and txt != self._monitor_last_txt):
-                dedup = f'mon_bad:{txt}'
+            if not self._monitor_bad or (ident and ident != self._monitor_last_txt):
+                dedup = f'mon_bad:{ident}'
                 if not self._can_push(dedup, cooldown_s=900.0, urgent=True):
                     return 0
                 has_inline_names = isinstance(badge.get('offline_names'), list)
@@ -428,20 +455,11 @@ class MuseProactiveReporter:
                             if isinstance(srv, dict) and srv.get('alive') is False and srv.get('name'):
                                 off_names.append(str(srv['name']))
                 alert_kind = str(badge.get('alert_kind') or '').strip()
-                probe_fresh = badge.get('probe_fresh')
-                if off_names:
-                    detail = f"（离线节点：{'、'.join(off_names[:5])}）"
-                elif probe_fresh is False or alert_kind == 'stale':
-                    detail = '（探针数据暂未刷新）'
-                else:
-                    detail = ''
-                label = 'Kuma 服务' if alert_kind == 'kuma' else '服务器监控'
-                msg = f"{label}告警：{txt or '发现异常'}{detail}"
-                st, _ = await muse_api.push_report(self.client, msg, category='monitor_alert', source='device')
+                st, _ = await muse_api.push_report(self.client, _alert_text(badge, off_names), category='monitor_alert', source='device')
                 if st == 200:
                     self._mark_sent(dedup)
                     self._monitor_bad = True
-                    self._monitor_last_txt = txt
+                    self._monitor_last_txt = ident
                     self._kuma_alarm = None
                     if alert_kind == 'kuma' and instance:
                         self._kuma_alarm = (instance, failed)

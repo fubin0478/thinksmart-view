@@ -664,7 +664,7 @@ MUSIC_TOOLS = [
     # 2026-11-12 (Antigravity): server health, US-optimized traffic quota, 3-carrier latency, cross-server compare, local tunnels, offline events, and voice screen open
     {
         'name': 'self.server.status',
-        'description': '查询或打开哪吒服务器监控：集群概览/跨机对比/美国优化流量/单机三网延迟波形(绿云/越南/法国/香港/德国/美日小鸡)/隧道Clash/掉线记录/到期年费；要大屏展示时 open_ui=true。',
+        'description': '查询或打开哪吒服务器监控：集群概览/跨机对比/月流量/单机三网延迟波形/隧道Clash/掉线记录/到期年费；要大屏展示时 open_ui=true。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -675,7 +675,7 @@ MUSIC_TOOLS = [
                 },
                 'query': {
                     'type': 'string',
-                    'description': '关键词或机器+运营商名（如 香港小鸡电信、日本绿云、美国优化）',
+                    'description': '关键词，或机器名、国家加运营商（如 日本电信、主力流量）',
                 },
                 'open_ui': {
                     'type': 'boolean',
@@ -1185,6 +1185,25 @@ def _call_home_photos(args_: dict) -> str:
     if not isinstance(data, dict):
         raise RuntimeError('电子相框服务没有回应')
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
+
+
+_SERVER_LISTS = ('/var/lib/thinksmart-monitor/servers_cache.json', '/usr/local/share/thinksmart-monitor/servers.json')
+
+
+def with_server_names(tool: dict) -> dict:
+    """「绿云怎么样」 only reaches the monitor when the assistant knows that 绿云 is a server."""
+    if tool.get('name') != 'self.server.status':
+        return tool
+    for path in _SERVER_LISTS:
+        try:
+            with open(path, encoding='utf-8') as fh:
+                rows = json.loads(fh.read(262144))
+            names = [str(s['name']).strip()[:16] for s in rows if isinstance(s, dict) and str(s.get('name') or '').strip()]
+        except (OSError, ValueError, TypeError):
+            continue
+        if names:
+            return {**tool, 'description': f"{tool['description']}机器有：{'、'.join(names[:16])}。"}
+    return tool
 
 
 _SERVER_OPEN_KW = ('打开', '看面板', '看看面板', '看波形', '波形图', '看详情', '切到', '切屏', '调出', '大盘', '显示面板', '展开面板', '弹出来', '点开')

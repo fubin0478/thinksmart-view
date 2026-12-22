@@ -3304,6 +3304,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                     <input class="inp" type="text" id="nzProxy" placeholder="http://127.0.0.1:7890" spellcheck="false">
                   </label>
                 </div>
+                <div class="note" id="nzWhy" hidden></div>
                 <div class="act-bar">
                   <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试</button>
                   <span class="test-msg" id="resTestNezha"></span>
@@ -3318,7 +3319,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                       <option value="metrics">指标接口 · API Key</option>
                     </select>
                   </label>
-                  <label class="field"><span id="kmUrlLabel">公开状态页地址</span>
+                  <label class="field"><span class="f-t"><span class="f-l" id="kmUrlLabel">公开状态页地址</span></span>
                     <input class="inp" type="url" id="kmUrl" spellcheck="false" autocomplete="off">
                   </label>
                   <label class="field" id="kmKeyBox" hidden>API Key
@@ -5899,7 +5900,8 @@ function cfgRowValue(id) {
     case 'search': return on((ap.web_search || {}).enabled !== false);
     case 'music': { const q = ex.qqmusic || {}; return q.login_expired ? ['要重新登录', true] : [q.logged_in ? '已登录' : '没登录']; }
     case 'study': return on((s.study || {}).enabled);
-    case 'monitor': return [ex.monitor_source === 'kuma' ? 'Uptime Kuma' : ex.monitor_source === 'both' ? '哪吒 + Kuma' : ex.nezha_servers ? `${ex.nezha_servers} 台` : ''];
+    case 'monitor': return ex.monitor_source !== 'kuma' && ex.nezha_state === 'down' ? ['连不上', true]
+      : [ex.monitor_source === 'kuma' ? 'Uptime Kuma' : ex.monitor_source === 'both' ? '哪吒 + Kuma' : ex.nezha_servers ? `${ex.nezha_servers} 台` : ex.nezha_state === 'unset' ? '没设置' : ''];
     case 'screen': return [dv.brightness != null ? `亮度 ${dv.brightness}% · 音量 ${dv.volume != null ? dv.volume : '—'}%` : ''];
     case 'update': {
       const o = _otaData || {}, up = dv.update || {};
@@ -7398,8 +7400,13 @@ function renderSettings(j, keep) {
   }
 
   const ex = j.extra || {};
-  $('nzSrvPill').className = 'pill ' + (ex.nezha_servers ? 'ok' : '');
-  $('nzSrvPill').innerHTML = `<i></i>${ex.nezha_servers ? ex.nezha_servers + ' 台服务器' : '还没连上'}`;
+  const [nzCls, nzTxt] = { ok: ['ok', ex.nezha_servers + ' 台服务器'], down: ['warn', '连不上'], empty: ['warn', '没有服务器'],
+    wait: ['acc', '正在连接'], unset: ['', '还没填地址'] }[ex.nezha_state] || ['', '监控没有运行'];
+  $('nzSrvPill').className = 'pill ' + nzCls;
+  $('nzSrvPill').innerHTML = `<i></i>${nzTxt}`;
+  $('nzWhy').textContent = ex.nezha_state === 'down' ? `现在拿不到数据。${ex.nezha_reason || '连不上面板'}。`
+    : ex.nezha_state === 'empty' ? '面板连上了，但没有看到服务器。到哪吒面板看一下，是不是都设成了「对游客隐藏」。' : '';
+  $('nzWhy').hidden = !$('nzWhy').textContent;
   if (!keep.has('nezha')) {
   if ($('kmUrl').value !== (ex.kuma_url || '') || $('kmKind').value !== (ex.kuma_kind || 'public')
       || $('monSource').value !== (ex.monitor_source || 'nezha') || $('kmKey').value) clearKumaTest();
@@ -7412,7 +7419,7 @@ function renderSettings(j, keep) {
   $('kmForget').checked = false;
   $('kmForgetBox').dataset.saved = ex.kuma_url ? '1' : '';
   syncMonitorForm();
-  $('nzHost').value = ex.nezha_host || 'https://nezha.example.com';
+  $('nzHost').value = /^https?:\/\/(nezha\.)?example\.com$/.test(ex.nezha_host || '') ? '' : ex.nezha_host || '';
   $('nzProxy').value = ex.nezha_proxy != null ? ex.nezha_proxy : 'http://127.0.0.1:7890';
   for (const id of ['nzHost','nzProxy']) $(id).dataset.original = $(id).value;
   }
@@ -7766,7 +7773,7 @@ function syncMonitorForm() {
   $('cfgKumaCard').hidden = mode === 'nezha';
   $('kmForgetBox').hidden = mode !== 'nezha' || !$('kmForgetBox').dataset.saved;
   $('monNote').textContent = mode === 'both' ? '默认显示哪吒。点击顶栏切换，或左右滑动查看服务。'
-    : mode === 'kuma' ? '只读取 Kuma，不连接哪吒。原有哪吒设置会保留。' : '显示服务器负载和流量，不连接 Kuma。';
+    : mode === 'kuma' ? '只读取 Kuma，不连接哪吒。原有哪吒设置会保留。' : '显示每台服务器的负载、流量和到期时间。';
   $('kmKeyBox').hidden = !priv;
   $('kmUrlLabel').textContent = priv ? 'Kuma 站点地址' : '公开状态页地址';
   $('kmUrl').placeholder = priv ? 'https://kuma.example.com' : 'https://kuma.example.com/status/home';
@@ -7870,6 +7877,7 @@ async function saveCfg() {
       }
     }
     toast(list.length === 1 && last && last.note ? last.note : `已保存：${names}`);
+    if (list.some(x => x.g === 'nezha')) setTimeout(() => { if (loggedIn) loadSettings({ silent: true }); }, 6000);   // 新地址要几秒才连上
   } finally {
     btn.disabled = $('btnCfgDiscard').disabled = $('cfgMain').inert = false;
     btn.innerHTML = orig;

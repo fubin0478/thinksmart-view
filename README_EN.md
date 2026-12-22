@@ -230,7 +230,7 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **Focus and sleep**: a focus timer with 12 ambient sounds; sleep sounds that fade out, and a screen that slowly brightens to wake you
 - **World clock and screensaver**: time and weather around the world on one screen; large clock, flip clock and pure black screensavers
 - **Photo frame**: upload photos in the web admin or follow an Immich album; pick it as the screensaver to show them while the screen is idle
-- **Server dashboard**: track load and traffic with Nezha v1 or service uptime, latency and certificate expiry with Uptime Kuma. Enable either source or swipe between both
+- **Server dashboard**: track load and traffic with Nezha or service uptime, latency and certificate expiry with Uptime Kuma. Enable either source or swipe between both
 - **Video calls**: open a web page on your phone to call the screen at home
 - **Feature switches**: switch off any feature you don't use to free up memory
 
