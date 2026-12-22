@@ -3,7 +3,7 @@
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "camera_snap"],
   "optional": {
     "action": {"type": "string", "description": "One of: snap (default), burst, record_clip, status."},
-    "include_base64": {"type": "boolean", "description": "When true on snap/burst, include inline base64 JPEG data in JSON response."},
+    "include_base64": {"type": "boolean", "description": "When true on snap/burst, put the picture into the answer as base64 JPEG; a big one is included as a smaller copy and the full size stays at path."},
     "max_side": {"type": "integer", "description": "Max width/height in pixels (320-1600 for snap, 320-1280 for burst, 320-960 for clip)."},
     "quality": {"type": "integer", "description": "JPEG quality for snap/burst (55-95, default 84/80)."},
     "count": {"type": "integer", "description": "Number of frames for burst (2-6, default 3)."},

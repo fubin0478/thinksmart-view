@@ -416,6 +416,19 @@ def _read_token_status() -> tuple[bool, bool, str]:
     return True, ok, _mask_token(raw) if ok else "无效格式"
 
 
+def _token_in_use(paired: bool) -> bool | None:
+    """Whether the current pairing was made with the saved token. A new one only counts after pairing again."""
+    sd = _state_dir()
+    try:
+        if not paired or any((sd / n).is_symlink() for n in ("sdk_token", "pairing.json")):
+            return None
+        saved = (sd / "sdk_token").read_text(encoding="utf-8").strip()
+        start = json.loads((sd / "pairing.json").read_text(encoding="utf-8")).get("sdk_token_hint")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return saved.startswith(start) if saved and isinstance(start, str) and start else None
+
+
 def _read_proxy_url() -> str:
     p = _proxy_conf_path()
     try:
@@ -832,6 +845,7 @@ def cmd_status(brief: bool = False) -> dict:
         "token_set": token_set,
         "token_valid": token_valid,
         "token_hint": token_hint,
+        "token_in_use": _token_in_use(paired),
         "paired": paired,
         "ble_name": ble_name,
         "node_id": node_id,
@@ -2318,15 +2332,30 @@ def cmd_pair_worker(prev_powered: bool) -> int:
 
             err_tail = " | ".join(last_lines[-2:]) if last_lines else f"exit {rc}"
             state_name = "timeout" if "closed without pairing" in err_tail.lower() else "failed"
+            print(f"pairing ended: {err_tail}", file=sys.stderr, flush=True)
             _write_pair_state(
                 active=False,
                 state=state_name,
                 ble_name=ble_name,
                 expires_at=0,
-                message="配对超时，未收到手机确认" if state_name == "timeout" else f"配对未完成：{err_tail}",
+                message="配对超时，未收到手机确认" if state_name == "timeout" else _pair_failure(err_tail),
             )
             return rc or 1
     return 0 if (rc == 0 or stopped_by_signal) else (rc or 1)
+
+
+def _pair_failure(tail: str) -> str:
+    """Why pairing stopped, for the admin page. What the pairing tool itself says is English and goes to the log."""
+    low = tail.lower()
+    if "sdk token" in low or "can't pair" in low:
+        return "SDK Token 不能用，请到 gadgets.muse.ai 重新复制一次再保存"
+    if "bluetooth" in low or "adapter" in low or "bluez" in low or "rfkill" in low:
+        return "蓝牙没有准备好。请把蓝牙关掉再打开，然后重新配对"
+    if "token check failed" in low or "auth_failed" in low or "http 4" in low:
+        return "Muse 没有接受这次配对。请在手机 Muse App 里删掉这台设备，再配对一次"
+    if any(k in low for k in ("timed out", "timeout", "resolve", "unreachable", "connection", "http 5")):
+        return "连不上 Muse 服务器，请检查网络和代理后再配对一次"
+    return "配对没有完成，请再试一次"
 
 
 def _is_voice_worker_pid(pid: int) -> bool:
@@ -3652,7 +3681,8 @@ def handle_sock_request(req: dict) -> dict:
         if inbox:
             if set(body) - {"title","body","folder","revision","attachment","attachment_url","attachment_bytes","attachment_sha256","now"}:
                 return {"ok":False, "bad_request":True}
-        elif (set(body) - {"revision", "known", "folder"} or not isinstance(body.get("folder"), str)
+        elif (set(body) - {"revision", "known", "folder", "make"} or not isinstance(body.get("folder"), str)
+                or type(body.get("make", False)) is not bool
                 or not isinstance(known, list) or len(known) > 100
                 or any(not isinstance(tag, str) or len(tag) != 32 for tag in known)):
             return {"ok":False, "bad_request":True}
@@ -3667,7 +3697,7 @@ def handle_sock_request(req: dict) -> dict:
                 env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":pw.pw_dir})
             return json.loads(proc.stdout)
         except (OSError, KeyError, ValueError, subprocess.SubprocessError):
-            return {"ok":False, "error":"无法读取本机资料目录"}
+            return {"ok":False, "error":"这个文件没收下来，请检查链接和本机空间后再发一次" if inbox else "无法读取本机资料目录"}
     if sub == "hw-switches":
         _rc, out = cmd_hw_switches()
         return out

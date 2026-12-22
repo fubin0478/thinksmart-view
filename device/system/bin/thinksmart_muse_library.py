@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -25,6 +26,10 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_TEXT = 60000
 INDEX_LIMIT = 2_000_000
 CTL = '/run/thinksmart-muse-ctl.sock'
+
+
+class FolderMissing(FamilyError):
+    """The workspace answers, but the chosen folder is not in it."""
 
 
 def resolve(mode, nas_revision):
@@ -119,14 +124,35 @@ def extract(raw, ext):
     return out, ('部分索引' if partial else '') if out else '无文字层或空文档'
 
 
-def scan_files(fs, folder, known):
+def make_folder(fs, folder):
+    """Create the chosen folder (and the ones above it) inside the workspace. Existing ones stay as they are."""
+    parts = folder.split('/')
+    for n in range(1, len(parts) + 1):
+        target = fs.path('/'.join(parts[:n]), new=True)
+        try:
+            fs.checked(target)
+        except OSError as exc:
+            if exc.errno != errno.ENOENT:
+                raise
+            fs._call('mkdir', target)
+
+
+def scan_files(fs, folder, known, make=False):
     ws._parts(folder)
     if any(p.startswith('.') for p in folder.split('/')):
         raise FamilyError('请选择非隐藏目录')
     if not stat.S_ISDIR(fs.checked(fs.root).st_mode):
         raise FamilyError('工作区根目录无效')
-    if not stat.S_ISDIR(fs.checked(fs.path(folder)).st_mode):
-        raise FamilyError('请选择已有子目录')
+    if make:
+        make_folder(fs, folder)
+    try:
+        top = fs.checked(fs.path(folder))
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            raise FolderMissing() from None
+        raise
+    if not stat.S_ISDIR(top.st_mode):
+        raise FamilyError('这个名字是一个文件，请填文件夹')
     stack, updates, keep, skipped = [(folder, 0)], [], [], []
     count = size = 0
     partial = False
@@ -210,7 +236,7 @@ def _worker(mode, req):
         fs = ws._connect(cfg['target'])
     else:
         raise FamilyError('资料来源无效')
-    return scan_files(fs, req['folder'], req.get('known', []))
+    return scan_files(fs, req['folder'], req.get('known', []), req.get('make') is True)
 
 
 def local_read(req):
@@ -224,6 +250,8 @@ def local_read(req):
 
 def read_files(cfg, known):
     req = dict(folder=cfg['folder'], known=known, revision=cfg['revision'])
+    if cfg.get('make'):
+        req['make'] = True
     if cfg['source'] == 'local':
         result = local_read(req)
     else:
@@ -240,7 +268,12 @@ def read_files(cfg, known):
             )
             result = json.loads(proc.stdout)
     if not result.get('ok'):
-        raise FamilyError('目录不可读，请检查授权、资料子目录或网络')
+        if result.get('missing'):
+            raise FolderMissing(
+                f"{'NAS ' if cfg['source'] == 'nas' else '本机'}里还没有「{cfg['folder']}」文件夹，"
+                '到网页后台「Muse 云电脑 → 家庭与文件」里可以新建'
+            )
+        raise FamilyError(clean(result.get('error') or '目录不可读，请检查授权、资料子目录或网络', 200))
     return result
 
 
@@ -257,15 +290,23 @@ def refresh(store, *, reader=read_files):
         cfg = store.config(c)
         gen = store.get(c, 'generation', '')
         tags = [x[0] for x in c.execute('SELECT tag FROM docs')]
+        if store.get(c, 'make_folder', False):
+            cfg['make'] = True      # asked for in the admin, once
+            store.put(c, 'make_folder', False)
         store.put(c, 'refresh', False)
     check_binding(store, cfg)
     try:
         data = reader(cfg, tags)
-    except (OSError, ValueError, subprocess.SubprocessError, ws.StorageError):
+    except (OSError, ValueError, subprocess.SubprocessError, ws.StorageError) as exc:
+        # Our own errors say what is wrong (folder missing, NAS not found, access denied). Others stay general.
+        why = str(exc) if isinstance(exc, (FamilyError, ws.StorageError)) else '资料源不可用，请检查目录或网络'
         with store.db() as c:
             if gen == store.get(c, 'generation', ''):
-                store.put(c, 'scan', dict(error='资料源不可用，请检查目录或网络', at=int(time.time())))
-        raise FamilyError('资料源不可用，请检查目录或网络，未返回过期内容') from None
+                scan = dict(error=why, at=int(time.time()))
+                if isinstance(exc, FolderMissing):
+                    scan['missing'] = True
+                store.put(c, 'scan', scan)
+        raise (exc if isinstance(exc, FamilyError) else FamilyError(why)) from None
     check_binding(store, cfg)
     with store.db() as c:
         if gen != store.get(c, 'generation', '') or source_key(cfg) != source_key(store.config(c)):
@@ -322,7 +363,7 @@ def search(store, query, *, cloud=False, tag='', page=0):
         live = store.config(c)
         scan = store.get(c, 'scan', {})
         if source_key(live) != source_key(cfg) or not scan or scan.get('error'):
-            raise FamilyError('请等待资料源完成同步')
+            raise FamilyError(scan.get('error') or '请等待资料源完成同步')
         if cloud and not live['cloud']:
             raise FamilyError('知识库仅限本机检索，未允许向 Muse 发送摘录')
         rows = list(c.execute('SELECT data FROM docs'))
@@ -429,6 +470,9 @@ def news(url):
 if __name__ == '__main__':
     try:
         reply = _worker(sys.argv[1], json.load(sys.stdin))
-    except Exception:
-        reply = dict(ok=False)
+    except FolderMissing:
+        reply = dict(ok=False, missing=True)
+    except Exception as exc:
+        # Fixed sentences only: never a path, an account or an address.
+        reply = dict(ok=False, error=str(exc) if isinstance(exc, FamilyError) else ws._error(exc))
     print(dump(reply))

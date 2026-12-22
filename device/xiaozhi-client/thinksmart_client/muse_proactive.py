@@ -29,6 +29,10 @@ DEFAULT_MONITOR_URL = 'http://127.0.0.1:8092'
 _HM_RE = re.compile(r'^(\d{1,2}):(\d{2})$')
 _PROACTIVE_SENT_TTL_S = 86400.0
 _DEFAULT_PROD_POLICY = '/home/ubuntu/.config/thinksmart-client/muse_policy.json'
+# Things that are reported once only wait here while Muse cannot be reached.
+_LATE_MAX = 8
+_LATE_KEEP_S = 12 * 3600.0
+_ALARM_KEEP_S = 7 * 86400.0
 
 _DEFAULT_PROACTIVE: dict[str, object] = {
     'enabled': True,
@@ -71,6 +75,10 @@ class MuseProactiveReporter:
         self._light_hits = 0
         self._sess: aiohttp.ClientSession | None = None
         self._loaded_sent_path: str | None = None
+        self._late: list[dict[str, object]] = []
+        self._late_fails = 0
+        self._late_skip = 0
+        self._alarm_saved: dict[str, object] | None = None
         self._load_sent()
 
     def _sent_store_path(self) -> Path | None:
@@ -105,10 +113,35 @@ class MuseProactiveReporter:
                     ts = float(v)
                     if 0.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
                         self._sent_keys[k] = ts
+            self._late = [
+                {k: str(m.get(k) or '') for k in ('text', 'category', 'source')} | {'at': float(m['at'])}
+                for m in (raw.get('_late') or [])[-_LATE_MAX:]
+                if isinstance(m, dict) and m.get('text') and isinstance(m.get('at'), (int, float))
+            ]
+            self._load_alarm(raw.get('_alarm'), now_w)
         except Exception:
             log.debug('load proactive_sent failed', exc_info=True)
 
+    def _open_alarm(self) -> dict[str, object] | None:
+        """The server trouble Muse was told about and that is not over yet."""
+        if not self._monitor_bad:
+            return None
+        kuma = getattr(self, '_kuma_alarm', None)
+        return {'text': self._monitor_last_txt, 'kuma': [kuma[0], sorted(kuma[1])] if kuma else None}
+
+    def _load_alarm(self, raw: object, now_w: float) -> None:
+        """Without this a restart in the middle of an outage swallows the all-clear."""
+        if not isinstance(raw, dict) or not 0.0 <= now_w - float(raw.get('at') or 0) <= _ALARM_KEEP_S:
+            return
+        self._monitor_bad = True
+        self._monitor_last_txt = str(raw.get('text') or '')
+        kuma = raw.get('kuma')
+        if isinstance(kuma, list) and len(kuma) == 2 and isinstance(kuma[1], list):
+            self._kuma_alarm = (kuma[0], set(kuma[1]))
+        self._alarm_saved = self._open_alarm()
+
     def _save_sent(self) -> None:
+        self._alarm_saved = self._open_alarm()
         p = self._sent_store_path()
         if p is None:
             return
@@ -118,6 +151,10 @@ class MuseProactiveReporter:
                 k: v for k, v in self._sent_keys.items()
                 if isinstance(v, (int, float)) and 0.0 <= (now_w - float(v)) <= _PROACTIVE_SENT_TTL_S
             }
+            if self._late:
+                pruned['_late'] = self._late
+            if self._alarm_saved:
+                pruned['_alarm'] = {**self._alarm_saved, 'at': now_w}
             p.parent.mkdir(parents=True, exist_ok=True)
             data_s = json.dumps(pruned, ensure_ascii=False, separators=(',', ':'))
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=str(p.parent), prefix='.proactive_sent_', suffix='.tmp', delete=False) as tf:
@@ -190,6 +227,53 @@ class MuseProactiveReporter:
         if flush:
             self._save_sent()
 
+    async def push_or_keep(self, text: str, *, category: str, source: str = 'device', later: str = '') -> bool:
+        """Report something that happens only once. What Muse cannot take now is sent when it is back."""
+        st, out = await muse_api.push_report(self.client, text, category=category, source=source)
+        if st == 200:
+            return True
+        if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
+            self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time()})
+            del self._late[:-_LATE_MAX]
+            self._save_sent()
+        return False
+
+    def _late_batch(self) -> tuple[str, list[dict[str, object]]]:
+        """As many of the waiting messages as fit into one, oldest first, each with its time."""
+        now_dt, taken, parts = _local_now(), [], []
+        for m in self._late:
+            at = datetime.fromtimestamp(float(m['at']), now_dt.tzinfo)
+            part = f"{'昨天 ' if at.date() != now_dt.date() else ''}{at:%H:%M} {m['text']}"
+            if taken and sum(map(len, parts)) + len(part) > 300:
+                break
+            taken.append(m)
+            parts.append(part)
+        return '当时没连上 Muse，现在补上：' + '；'.join(parts), taken
+
+    async def flush_late(self) -> int:
+        """Send what is waiting. Called about once a minute while Muse is connected."""
+        now_w = time.time()
+        fresh = [m for m in self._late if 0.0 <= now_w - float(m['at']) <= _LATE_KEEP_S]
+        if len(fresh) != len(self._late):
+            self._late = fresh
+            self._save_sent()
+        if self._late_skip > 0:
+            self._late_skip -= 1
+            return 0
+        sent = 0
+        while self._late:
+            text, taken = self._late_batch()
+            st, _ = await muse_api.push_report(self.client, text, category=str(taken[0]['category']), source=str(taken[0]['source']))
+            if st not in (200, 400):
+                self._late_fails += 1
+                self._late_skip = min(15, 2 ** self._late_fails)
+                break
+            self._late = [m for m in self._late if not any(m is t for t in taken)]
+            self._late_fails = 0
+            self._save_sent()
+            sent += len(taken)
+        return sent
+
     async def notify_missed_alarm(self, items: list[dict], started: float) -> bool:
         valid = [it for it in (items or ()) if isinstance(it, dict)]
         if not valid:
@@ -219,9 +303,8 @@ class MuseProactiveReporter:
                 with contextlib.suppress(Exception):
                     hm_s = datetime.fromtimestamp(float(started), tz).strftime('%H:%M')
             parts.append(f'{hm_s} {lbl}'.strip())
-        msg = f"漏响闹钟提醒：刚才的「{'、'.join(parts)}」无人停止，已自动停止响铃。"
-        st, _ = await muse_api.push_report(self.client, msg, category='missed_alarm', source='device')
-        if st == 200:
+        what = f"「{'、'.join(parts)}」无人停止，已自动停止响铃。"
+        if await self.push_or_keep(f'漏响闹钟提醒：刚才的{what}', category='missed_alarm', later=f'漏响闹钟提醒：{what}'):
             self._mark_sent(key)
             return True
         return False
@@ -365,6 +448,8 @@ class MuseProactiveReporter:
                     return 1
             return 0
         if self._monitor_bad:
+            if badge.get('probe_fresh') is False and not getattr(self, '_kuma_alarm', None):
+                return 0      # the monitor has no fresh numbers itself, so this silence is not an all-clear
             if self._kuma_alarm:
                 failed = self._kuma_alarm[1]
                 if not failed or not all(states.get(k) == 1 for k in failed):
@@ -444,18 +529,26 @@ class MuseProactiveReporter:
                 raise
             except Exception:
                 log.debug('muse proactive %s check error', key, exc_info=True)
+        if self._open_alarm() != self._alarm_saved:
+            self._save_sent()
         return counts
+
+    async def poll_once(self) -> None:
+        cfg = self._policy_cfg()
+        if not plugins.is_plugin_enabled('muse') or not (cfg.get('enabled') or self._late):
+            return
+        probe = await asyncio.to_thread(muse_api.probe_muse, False)
+        if probe.get('connected'):
+            await self.flush_late()
+            if cfg.get('enabled'):
+                await self.run_once()
 
     async def run_loop(self) -> None:
         try:
             await asyncio.sleep(25.0)
             while True:
                 try:
-                    cfg = self._policy_cfg()
-                    if plugins.is_plugin_enabled('muse') and cfg.get('enabled'):
-                        probe = await asyncio.to_thread(muse_api.probe_muse, False)
-                        if probe.get('connected'):
-                            await self.run_once()
+                    await self.poll_once()
                 except asyncio.CancelledError:
                     raise
                 except Exception:

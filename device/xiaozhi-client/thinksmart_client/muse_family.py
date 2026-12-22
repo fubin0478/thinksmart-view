@@ -30,6 +30,7 @@ class FamilyRuntime:
         self.workers = []
         self.scan_task = None
         self.last_scan = 0.0
+        self.logged = {}
         self.inbox_lock = asyncio.Lock()
 
     def permitted(self, key):
@@ -54,8 +55,12 @@ class FamilyRuntime:
                 if self.enabled() and self.store.path.exists():
                     await fn()
             except Exception as exc:
-                # No private file names, snippets or task labels in logs.
-                log.warning('Muse family %s: %s', fn.__name__, type(exc).__name__)
+                # No private file names, snippets or task labels in logs. The same trouble is noted once
+                # until something changes: the pages show the reason all the time.
+                why = (type(exc).__name__, str(exc))
+                if self.logged.get(fn.__name__) != why:
+                    self.logged[fn.__name__] = why
+                    log.warning('Muse family %s: %s', fn.__name__, type(exc).__name__)
             await asyncio.sleep(interval)
 
     async def scan(self, force=False):
@@ -85,6 +90,7 @@ class FamilyRuntime:
                 info = await asyncio.to_thread(st.library_info)
                 if info.get('queued') or time.time() - info.get('at', 0) > 900:
                     await self.scan(True)
+                    self.logged.pop('maintenance', None)
 
     async def digest(self, slot, now, cfg):
         if slot not in ('morning', 'evening'):
@@ -131,15 +137,19 @@ class FamilyRuntime:
                     st.settings
                 ):
                     if await asyncio.to_thread(st.save_edition, data, now):
-                        result = await self.present(
-                            data['title'],
-                            '\n'.join('• ' + s for s in data['lines'][:3])
-                            + ('\n更多内容见 Muse 家庭助手' if len(data['lines']) > 3 else ''),
-                            '家庭简报',
-                            cfg['speak'],
-                        )
-                        if not result.get('logged'):
-                            await asyncio.to_thread(st.retry_edition, slot, now)
+                        result = {}
+                        try:
+                            result = await self.present(
+                                data['title'],
+                                '\n'.join('• ' + s for s in data['lines'][:3])
+                                + ('\n更多内容见 Muse 家庭助手' if len(data['lines']) > 3 else ''),
+                                '家庭简报',
+                                cfg['speak'],
+                            )
+                        finally:
+                            # Also when showing it failed with an error: the next round tries again.
+                            if not result.get('logged'):
+                                await asyncio.to_thread(st.retry_edition, slot, now)
             tasks = await asyncio.to_thread(st.reminders, now, consume=False)
             if tasks:
                 batch = tasks[:5]

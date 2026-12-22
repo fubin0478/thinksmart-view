@@ -78,6 +78,11 @@ _STAR_LOCK = threading.Lock()
 _STAR_CACHE: dict[str, tuple[float, set[str]]] = {}
 _PLAYLIST_LOCK = threading.Lock()
 _PLAYLIST_CACHE = {}
+# Servers that let a request run into its time limit (switched off, other network), and when. For the next
+# half hour a search over all sources and the playlist overview wait only briefly for them.
+_AWAY: dict[str, float] = {}
+_AWAY_WAIT = 1.5
+_AWAY_FOR = 1800.0
 
 
 def _protocol_of(sub: dict) -> str:
@@ -87,6 +92,7 @@ def _protocol_of(sub: dict) -> str:
 
 def clear_caches(source: str | None = None) -> None:
     src = str(source).strip().lower() if source else ''
+    _AWAY.clear()
     if not src or src == 'subsonic':
         with _COVER_LOCK:
             _COVER_CACHE.clear()
@@ -372,6 +378,23 @@ def is_subsonic_active(cfg: object, source: str | None = None) -> bool:
 def _cfg_sig(sub: dict) -> str:
     credentials = (_protocol_of(sub), sub.get('url'), sub.get('username'), sub.get('subsonic_password'))
     return hashlib.sha256(repr(credentials).encode('utf-8')).hexdigest()
+
+
+def is_away(cfg: object, *, source: str | None = None) -> bool:
+    at = _AWAY.get(_cfg_sig(_extract_sub_dict(cfg, source=source)))
+    return at is not None and time.monotonic() - at < _AWAY_FOR
+
+
+def _patience(sub: dict, timeout: float) -> float:
+    # A shared folder answers from its own file list; its limit is for the look-around behind that.
+    return min(float(timeout), _AWAY_WAIT) if is_away(sub) and _protocol_of(sub) != 'smb' else float(timeout)
+
+
+def _note_reach(sub: dict, error: str | None, took: float) -> None:
+    if not error:
+        _AWAY.pop(_cfg_sig(sub), None)
+    elif took >= _AWAY_WAIT * 0.9 and not is_away(sub):
+        _AWAY[_cfg_sig(sub)] = time.monotonic()
 
 
 class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -690,20 +713,30 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False, *, sou
     pub = public_subsonic_config(sub)
     if not pub['active']:
         return [], None
+    began = time.monotonic()
+    result = _read_playlists(sub, pub, timeout, force)
+    _note_reach(sub, result[1], time.monotonic() - began)
+    return result
+
+
+def _read_playlists(sub: dict, pub: dict, timeout: float, force: bool) -> tuple[list[dict], str | None]:
     proto = _protocol_of(sub)
+    wait = {'fnmusic': max(timeout, 5.0), 'smb': max(timeout, 6.0)}.get(proto, timeout)
+    if not force:
+        wait = _patience(sub, wait)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.get_playlists(sub, timeout=max(timeout, 5.0), force=force)
+        return fnm.get_playlists(sub, timeout=wait, force=force)
     if proto == 'smb':
         import thinksmart_smb_music as smbm
-        return smbm.get_playlists(sub, timeout=max(timeout, 6.0), force=force)
+        return smbm.get_playlists(sub, timeout=wait, force=force)
     key = (_cfg_sig(sub), pub['name'])
     with _PLAYLIST_LOCK:
         cached = _PLAYLIST_CACHE.get(key)
         if not force and cached and time.monotonic() < cached[0]:
             return [dict(p) for p in cached[1][0]], cached[1][1]
     try:
-        sr = _api_get_json(sub, 'getPlaylists', timeout=timeout)
+        sr = _api_get_json(sub, 'getPlaylists', timeout=wait)
     except Exception as exc:
         res_pls, res_err = _cache_playlists(key, ([], str(exc)), 4)
         return [dict(p) for p in res_pls], res_err
@@ -958,7 +991,10 @@ def query_cjk_fallback(query: str) -> str:
 
 
 def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> list[dict]:
-    tracks, _ = search_songs_checked(cfg, query, limit, offset, timeout, source=source)
+    sub = _extract_sub_dict(cfg, source=source)
+    began = time.monotonic()
+    tracks, error = search_songs_checked(sub, query, limit, offset, _patience(sub, timeout))
+    _note_reach(sub, error, time.monotonic() - began)
     return tracks
 
 

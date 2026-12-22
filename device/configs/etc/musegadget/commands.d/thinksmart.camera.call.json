@@ -3,7 +3,7 @@
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "camera_call"],
   "optional": {
     "action": {"type": "string", "description": "One of: start (default, invite & ring home), ring, status, hangup."},
-    "caller": {"type": "string", "description": "Caller display name announced at home (e.g. 爸爸, 付总)."},
+    "caller": {"type": "string", "description": "Caller display name announced at home (e.g. 爸爸, 妈妈)."},
     "message": {"type": "string", "description": "Optional custom greeting announced on the home display."},
     "volume": {"type": "integer", "description": "Optional announcement volume (45-100, default 78)."},
     "urgent": {"type": "boolean", "description": "Allow breaking through Night DND to ring home (default true)."}

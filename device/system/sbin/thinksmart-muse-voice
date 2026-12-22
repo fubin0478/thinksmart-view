@@ -489,10 +489,10 @@ def _friendly_error(exc: BaseException) -> str:
     low = msg.lower()
     if "not paired" in low or "node id" in low:
         return "Muse 尚未完成配对，请先到管理后台配对"
-    if "vm" in low and ("no " in low or "lease" in low or "select" in low or "lookup" in low or "401" in low):
-        return "未能获取 Muse 云端通话实例，请检查手机端账号与网络"
-    if "token" in low or "401" in low or "unauthorized" in low:
-        return "Muse 登录凭证已失效，请重新配对或检查 Token"
+    if ("vm" in low and ("no " in low or "lease" in low or "select" in low or "lookup" in low or "401" in low)
+            or "token" in low or "401" in low or "unauthorized" in low):
+        # A sleeping cloud answers like this as well, so that comes first.
+        return "Muse 云端没让这台设备接入，多半是在休眠。先打开手机上的 Muse App；还不行，再到管理后台重新配对"
     if "http 400" in low or "request refused" in low or "http 409" in low:
         return "Muse 语音通道刚关闭或正忙，请稍等 2 秒再试"
     if "502" in low or "503" in low:

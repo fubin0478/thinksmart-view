@@ -4,7 +4,7 @@
   "optional": {
     "action": {"type": "string", "description": "One of: record (default), level, status, start_voice, stop_voice."},
     "duration_s": {"type": "number", "description": "Capture duration in seconds (1-20 for record default 5, 1-5 for level default 1.5)."},
-    "include_base64": {"type": "boolean", "description": "When true on short record clips (<=320KB), include inline base64 WAV data."},
+    "include_base64": {"type": "boolean", "description": "When true on record, put the sound into the answer as base64 (WAV up to 2 s, longer ones MP3, see audio_mime); the full WAV stays at path."},
     "show_toast": {"type": "boolean", "description": "Show brief on-screen indicator while recording (default true)."}
   },
   "timeout_ms": 32000

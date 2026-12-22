@@ -11023,6 +11023,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': len(tracks) >= limit, 'source': src})
 
         qq_coro = loop.run_in_executor(None, qq_search, q_raw, limit, page)
+        away = []
         if src == 'all' and page == 1:
             per_src_lim = min(8, limit) if len(active_srcs) > 1 else min(12, limit)
             loc_coro = loop.run_in_executor(None, search_local, q_raw, min(8, limit))
@@ -11045,6 +11046,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 elif isinstance(sr, Exception):
                     log.warning('NAS search in all-source skipped (%s): %s', s_id, type(sr).__name__)
             tracks = tracks_loc + tracks_sub[:12] + tracks_qq
+            away = [str(subsonic.public_subsonic_config(src_cfgs[s])['name']) for s in active_srcs if subsonic.is_away(src_cfgs[s])]
         else:
             tracks = await qq_coro
             tracks_qq = tracks
@@ -11052,7 +11054,8 @@ def make_app(ctrl_pool=None) -> web.Application:
         with _SEARCH_HM_LOCK:
             has_more = _SEARCH_HAS_MORE.get(hm_key, len(tracks_qq) >= limit)
         # a full page (or backend meta hint when grp=1 collapses duplicates) means there may be more
-        return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': bool(has_more), 'source': src})
+        return web.json_response({'ok': True, 'tracks': tracks, 'page': page, 'has_more': bool(has_more), 'source': src,
+                                  **({'away': away} if away else {})})
 
     async def suggest(req):
         q = _clean_smartbox_query(req.query.get('q', ''))

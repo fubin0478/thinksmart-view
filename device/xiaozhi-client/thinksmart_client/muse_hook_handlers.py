@@ -29,7 +29,7 @@ import weakref
 import aiohttp
 from aiohttp import web
 
-from . import bridge as _bridge, muse_api
+from . import bridge as _bridge, muse_api, muse_proactive
 
 for _sys_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[2] / 'system' / 'bin')):
     if os.path.isdir(_sys_dir) and _sys_dir not in sys.path:
@@ -148,6 +148,8 @@ _WHO_ALIAS_INDEX = {
     '大宝': 2, '老大': 2, 'kid1': 2, '孩子1': 2,
     '二宝': 3, '老二': 3, 'kid2': 3, '孩子2': 3,
 }
+# The check-in page calls people by these names, the message board by their own; both lists are in this order.
+_CHECKIN_PEOPLE = ('爸爸', '妈妈', '大宝', '二宝')
 _SCENE_STATE_NAME = 'muse_scene.json'
 
 
@@ -163,6 +165,25 @@ def _map_family_who(raw: object, family: list[str]) -> str:
         return family[idx]
     hits = [f for f in family if f and (f in s or s in f)]
     return hits[0] if len(hits) == 1 else ''
+
+
+def _person_no(raw: object) -> int | None:
+    s = str(raw or '').strip().lower()
+    names = [str(n).lower() for n in getattr(_bridge, '_FAMILY', ())[:len(_CHECKIN_PEOPLE)]]
+    return names.index(s) if s in names else _WHO_ALIAS_INDEX.get(s)
+
+
+def _checkin_person(raw: object) -> str:
+    """The name the check-in page has for this person; a name it does not know stays as it was given."""
+    no = _person_no(raw)
+    return _CHECKIN_PEOPLE[no] if no is not None else str(raw or '').strip()
+
+
+def _is_for(item: dict, who: str) -> bool:
+    """Whether a check-in belongs to who, whichever of the person's names either side uses."""
+    stored = str(item.get('who') or '').strip()
+    no = _person_no(who)
+    return who.strip().lower() in stored.lower() or (no is not None and no == _person_no(stored))
 
 
 def _confirm_flag(body: dict) -> tuple[bool, str | None]:
@@ -384,6 +405,25 @@ def _summarize_music_result(action: str, parsed: dict, raw_out: object) -> tuple
     if isinstance(raw_out, str) and raw_out.strip() and not raw_out.strip().startswith('{'):
         return raw_out.strip()[:240], title, artist
     return (_MUSIC_ACTION_LABELS.get(action) or f'已完成音乐操作：{action}')[:240], title, artist
+
+
+@web.middleware
+async def log_command(request, handler):
+    """One line per command from the phone: which one, how it ended, how long it took. Never what it said."""
+    began, status, action = time.monotonic(), 500, ''
+    try:
+        resp = await handler(request)
+        status = resp.status
+        with contextlib.suppress(Exception):
+            word = json.loads(await request.read()).get('action')
+            if isinstance(word, str) and len(word) <= 24 and word.replace('_', '').isalnum() and word.isascii():
+                action = f' {word}'
+        return resp
+    except web.HTTPException as exc:
+        status = exc.status
+        raise
+    finally:
+        log.info('muse command %s%s: %s, %.1f s', request.path, action, status, time.monotonic() - began)
 
 
 def _home_base() -> str:
@@ -2859,11 +2899,11 @@ def register_hook_routes(
 
         if act in _CHECKIN_READ_ACTIONS:
             kw_q = str(body.get('keyword') or body.get('title') or '').strip().lower()
-            who_q = str(body.get('who') or '').strip().lower()
+            who_q = str(body.get('who') or '').strip()
             filtered = [
                 it for it in brief_items
-                if (not kw_q or kw_q in str(it['title']).lower() or kw_q in str(it['who']).lower())
-                and (not who_q or who_q in str(it['who']).lower())
+                if (not kw_q or kw_q in str(it['title']).lower() or _is_for(it, kw_q))
+                and (not who_q or _is_for(it, who_q))
             ]
             sum_parts = []
             for it in filtered[:8]:
@@ -2900,7 +2940,7 @@ def register_hook_routes(
             pay: dict[str, object] = {'action': 'create', 'title': title}
             for sk in ('who', 'cat', 'meal', 'cyc'):
                 if isinstance(body.get(sk), str) and body[sk].strip():
-                    pay[sk] = body[sk].strip()[:16]
+                    pay[sk] = (_checkin_person(body[sk]) if sk == 'who' else body[sk].strip())[:16]
             if body.get('times') is not None:
                 if not isinstance(body['times'], list) or not all(isinstance(x, str) for x in body['times']):
                     return web.json_response({'ok': False, 'error': 'times 必须是 HH:MM 字符串数组'}, status=400)
@@ -2950,11 +2990,11 @@ def register_hook_routes(
             hits = [x for x in raw_items if x.get('id') == cid_in]
         elif kw_in:
             kw_l = kw_in.lower()
-            pool = [x for x in raw_items if not who_in or who_in.lower() in str(x.get('who') or '').lower()]
+            pool = [x for x in raw_items if not who_in or _is_for(x, who_in)]
             exact = [x for x in pool if str(x.get('title') or '').strip().lower() == kw_l]
             hits = exact if len(exact) == 1 else [x for x in pool if kw_l in str(x.get('title') or '').lower()]
         elif who_in and act in ('punch', 'unpunch', 'toggle', 'delete', 'remove'):
-            hits = [x for x in raw_items if who_in.lower() in str(x.get('who') or '').lower()]
+            hits = [x for x in raw_items if _is_for(x, who_in)]
         elif len(raw_items) == 1 and act in ('punch', 'unpunch', 'toggle'):
             hits = list(raw_items)
         else:
@@ -3035,7 +3075,7 @@ def register_hook_routes(
             pay_u['title'] = body['title'].strip()[:20]
         for sk in ('who', 'cat', 'meal', 'cyc'):
             if isinstance(body.get(sk), str) and body[sk].strip():
-                pay_u[sk] = body[sk].strip()[:16]
+                pay_u[sk] = (_checkin_person(body[sk]) if sk == 'who' else body[sk].strip())[:16]
         if body.get('times') is not None:
             if not isinstance(body['times'], list) or not all(isinstance(x, str) for x in body['times']):
                 return web.json_response({'ok': False, 'error': 'times 必须是 HH:MM 字符串数组'}, status=400)
@@ -4085,7 +4125,10 @@ def register_hook_routes(
                     'duration': tr.get('duration'),
                     'vip': bool(tr.get('vip')),
                 })
-            return web.json_response({'ok': True, 'action': 'search', 'query': q, 'source': search_src, 'count': len(items), 'tracks': items})
+            out_s: dict[str, object] = {'ok': True, 'action': 'search', 'query': q, 'source': search_src, 'count': len(items), 'tracks': items}
+            if sj.get('away'):
+                out_s['note'] = f"「{'」「'.join(str(x) for x in sj['away'])}」没有回应，里面的歌这次没搜到"
+            return web.json_response(out_s)
 
         if act == 'play':
             q = str(b.get('query') or '').strip()[:120]
@@ -4157,6 +4200,7 @@ def register_hook_routes(
                 return web.json_response({'ok': False, 'error': str((pj or {}).get('error') or '获取歌单列表失败')}, status=st_p if 400 <= st_p < 500 else 502)
             pls = []
             active_nas: list[str] = []
+            away: list[str] = []
             for item in (pj.get('playlists') or pj.get('items') or [])[:25]:
                 if isinstance(item, dict) and not _is_virtual_album_entry(item):
                     pls.append({'id': str(item.get('id') or item.get('dissid') or ''), 'name': str(item.get('name') or item.get('title') or ''), 'count': item.get('song_num') or item.get('count'), 'source': 'qq'})
@@ -4164,8 +4208,11 @@ def register_hook_routes(
             for nsid in ('subsonic', 'fnmusic', 'smb'):
                 nobj = nas_map.get(nsid)
                 if isinstance(nobj, dict):
-                    if nobj.get('active'):
+                    # Albums are asked for one more time each: only where the first question was answered.
+                    if nobj.get('active') and nobj.get('ok', True):
                         active_nas.append(nsid)
+                    elif nobj.get('active'):
+                        away.append(f"「{nobj.get('name') or nsid}」：{nobj.get('error') or '没有回应'}")
                     for item in (nobj.get('playlists') or [])[:20]:
                         if isinstance(item, dict) and not _is_virtual_album_entry(item):
                             pls.append({'id': str(item.get('id') or ''), 'name': str(item.get('name') or item.get('title') or ''), 'count': item.get('count') or item.get('songCount'), 'source': nsid})
@@ -4184,7 +4231,8 @@ def register_hook_routes(
                                 if not pl_id and raw_aid:
                                     pl_id = raw_aid if raw_aid.startswith(('subsonic:', 'fnmusic:', 'smb:')) else f'{nsid}:album:{raw_aid}'
                                 albs.append({'id': pl_id or raw_aid, 'album_id': raw_aid, 'name': str(item.get('name') or item.get('title') or ''), 'artist': str(item.get('artist') or ''), 'source': str(item.get('source') or nsid)})
-            return web.json_response({'ok': True, 'action': 'playlists', 'playlists': pls, 'subsonic_albums': albs})
+            return web.json_response({'ok': True, 'action': 'playlists', 'playlists': pls, 'subsonic_albums': albs,
+                                      **({'note': '没读到 ' + '；'.join(away)} if away else {})})
 
         if act == 'play_playlist':
             pid = str(b.get('id') or '').strip()[:128]
@@ -4206,7 +4254,7 @@ def register_hook_routes(
                 for nsid in ('subsonic', 'fnmusic', 'smb'):
                     nobj = nas_map.get(nsid)
                     if isinstance(nobj, dict):
-                        if nobj.get('active'):
+                        if nobj.get('active') and nobj.get('ok', True):
                             active_nas_l.append(nsid)
                         if isinstance(nobj.get('playlists'), list):
                             all_pls.extend([x for x in nobj['playlists'] if isinstance(x, dict) and not _is_virtual_album_entry(x)])
@@ -4524,8 +4572,12 @@ async def execute_card_action(
                 reply_txt = f'{reply_txt}（本机已执行：{exec_msg}）'
 
             async def _relay_to_muse():
+                reporter = getattr(client, '_muse_proactive', None)
                 with contextlib.suppress(Exception):
-                    await muse_api.push_report(client, reply_txt[:360], category='card_action', source='screen')
+                    if isinstance(reporter, muse_proactive.MuseProactiveReporter):
+                        await reporter.push_or_keep(reply_txt[:360], category='card_action', source='screen')
+                    else:
+                        await muse_api.push_report(client, reply_txt[:360], category='card_action', source='screen')
 
             with contextlib.suppress(RuntimeError):
                 muse_api.track_bg_task(_relay_to_muse())

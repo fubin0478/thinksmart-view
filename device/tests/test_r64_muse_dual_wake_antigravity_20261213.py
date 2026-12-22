@@ -749,7 +749,10 @@ class MuseDualWakeTests(unittest.TestCase):
                     input=json.dumps({'text': '测试禁用拦截'}),
                     capture_output=True, text=True, env=env, timeout=10,
                 )
-                self.assertNotEqual(r_off.returncode, 0)
+                # r104: a refusal is an answer too. With another exit code the SDK drops this text.
+                self.assertEqual(r_off.returncode, 0, r_off.stderr)
+                off = json.loads(r_off.stdout)
+                self.assertEqual((off['ok'], off['disabled']), (False, True))
 
                 self.assertEqual(len(received), 3)
                 self.assertEqual(received[0]['path'], '/api/voice/say')

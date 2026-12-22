@@ -172,7 +172,7 @@ _muse_policy = muse_api._muse_policy()
 
 
 def make_muse_hook_app(client) -> web.Application:
-    hook = web.Application(client_max_size=64 * 1024)
+    hook = web.Application(client_max_size=64 * 1024, middlewares=[muse_hook_handlers.log_command])
     runtime = muse_hook_handlers.register_hook_routes(
         hook,
         client,

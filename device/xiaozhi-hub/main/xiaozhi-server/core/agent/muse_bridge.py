@@ -1001,7 +1001,9 @@ def _spawn_watch_task(baseline: dict) -> None:
             spoken_src = clean_for_tts(f"Muse 任务完成了：{recorded}", max_chars=MAX_SPEAK_CHARS) or "Muse 云电脑任务已完成，请在大屏或手机 Muse 查看。"
             await asyncio.to_thread(announce_sync, spoken_src, "muse-done")
         else:
-            err_body = _redact_secrets(final_text or "").strip() or "Muse 云电脑任务未能完成或连接中断，请打开手机 Muse App 查看。"
+            err_body = _redact_secrets(final_text or "").strip()
+            if not re.search(r"[\u4e00-\u9fff]", err_body):   # nothing, or technical English
+                err_body = "Muse 云电脑任务未能完成或连接中断，请打开手机 Muse App 查看。"
             await asyncio.to_thread(
                 upsert_inbox_reply, err_body, "error", "async", reply_to=reply_to
             )

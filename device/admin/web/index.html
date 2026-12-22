@@ -1487,8 +1487,10 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <button class="btn sm bad" type="button" id="btnMuseUnpair" hidden>解除配对</button>
                 </div>
                 <div class="muse-pair-box" id="musePairBox" hidden>
-                  <div class="small" style="font-weight:700">在手机 Muse App 里选这台设备<span id="musePairRemain"></span></div>
-                  <div class="muse-ble" id="museBleName">MuseGadget</div>
+                  <div id="musePairHow">
+                    <div class="small" style="font-weight:700">在手机 Muse App 里选这台设备<span id="musePairRemain"></span></div>
+                    <div class="muse-ble" id="museBleName">MuseGadget</div>
+                  </div>
                   <div class="muted small" id="musePairMsg"></div>
                 </div>
               </div>
@@ -1661,13 +1663,14 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                     <option value="nas">只用 NAS</option>
                   </select>
                 </label>
-                <label class="field">文件夹（要先建好）
+                <label class="field">文件夹
                   <input class="inp" id="mfaFolder" value="知识库" maxlength="160" autocomplete="off" placeholder="知识库/学校通知"></label>
               </div>
               <p class="lead" id="mfaHint"></p>
               <p id="mfaStatus" class="lead" role="status"></p>
               <p id="mfaSkipped" class="lead"></p>
               <div class="act-bar">
+                <button type="button" class="btn solid sm" id="mfaMake" hidden>建这个文件夹</button>
                 <button type="button" class="btn sm" id="mfaRefresh" disabled>重新整理</button>
                 <span class="test-msg" id="mfaResult" role="status"></span>
               </div>
@@ -6018,7 +6021,8 @@ function mfaSync(){
   if ($('mfaCloud').disabled) $('mfaCloud').checked=false;
   $('mfaSave').disabled = !mfaData || mfaBusy || (enabled && unavailable);
   $('mfaSaveBar').hidden = !mfaDirty();
-  $('mfaRefresh').disabled = !current?.library || !enabled || mfaBusy || changed;
+  $('mfaRefresh').disabled = $('mfaMake').disabled = !current?.library || !enabled || mfaBusy || changed;
+  $('mfaMake').hidden = !current?.library || changed || !mfaData.index?.missing || !!mfaData.index.queued;
   $('mfaStatus').hidden=$('mfaSkipped').hidden=changed;
 }
 async function mfaRequest(action='status', keep=false) {   // keep：只更新读到的状态，改到一半的不覆盖
@@ -6036,12 +6040,12 @@ async function mfaRequest(action='status', keep=false) {   // keep：只更新�
     body.source=mfaLocation(); body.revision=body.source==='nas'?mfaData.nas_revision:'local';
   }
   mfaBusy=true; mfaSync();
-  setTestMsg('mfaResult','正在读取…','');
+  if (!keep) setTestMsg('mfaResult','正在读取…','');
   try {
     const r = await api('api/muse/family',action==='status'?{noEtag:true}:{method:'POST',json:body,timeout:12000});
     if (auth!==_authGen || cur!=='muse') return;
     mfaData=r;
-    if(action!=='refresh' && !keep) {
+    if(action!=='refresh' && action!=='make_folder' && !keep) {
       for (const [k,id] of Object.entries(mfaFields)) {
         const el=$('mfa'+id);
         if(el.type==='checkbox') el.checked=!!r.settings[k];
@@ -6050,19 +6054,32 @@ async function mfaRequest(action='status', keep=false) {   // keep：只更新�
       mfaChecks.forEach(c=>c.checked=r.settings.sections.includes(c.value));
     }
     const scan=r.index||{};
-    $('mfaStatus').textContent=!r.settings.library?'':scan.queued?'正在排队整理，大约一分钟后刷新看结果。':scan.error||
+    $('mfaStatus').textContent=!r.settings.library?'':scan.queued?'正在整理，大约要一分钟。':
+      scan.missing?(r.source==='nas'?'NAS ':'本机')+'里还没有「'+r.settings.folder+'」文件夹。':scan.error||
       ('整理好 '+(scan.count||0)+' 份'+(scan.ignored?'，跳过 '+scan.ignored+' 份':'')+(scan.partial?'，已到上限':'')+(scan.at?' · '+ago(scan.at):''));
     $('mfaSkipped').textContent=(scan.skipped||[]).map(a=>a.join(' · ')).join('，');
-    setTestMsg('mfaResult',action==='refresh'?'已安排，稍后刷新看结果':'','ok');
+    setTestMsg('mfaResult','','ok');
     if (action==='save') toast('简报和资料已保存');
+    if (action!=='status') mfaPoll();
   } catch(e) { if (auth===_authGen) { setTestMsg('mfaResult',e.message||'操作失败','bad'); if (action==='save') toast('没存上：'+(e.message||'操作失败')); } }
   finally { mfaBusy=false; mfaSync(); }
+}
+let mfaPollT = 0;
+function mfaPoll(n=8) {   // 整理完自己更新，不用手动刷新
+  clearTimeout(mfaPollT);
+  if (!n || !mfaData?.index?.queued) return;
+  mfaPollT = setTimeout(async () => {
+    if (cur!=='muse' || cfgUi.museSub!=='family') return;
+    await mfaRequest('status',true);
+    mfaPoll(n-1);
+  }, 10000);
 }
 $('museSec-family').addEventListener('change',mfaSync);
 $('mfaFolder').addEventListener('input',mfaSync);
 $('mfaSave').onclick=()=>mfaRequest('save');
 $('mfaReload').onclick=()=>{ setTestMsg('mfaResult','',''); mfaRequest(); };
 $('mfaRefresh').onclick=()=>mfaRequest('refresh');
+$('mfaMake').onclick=()=>mfaRequest('make_folder');
 
 
 function switchMuseSub(sub) {
@@ -11473,7 +11490,8 @@ function renderMuse(j, silent) {
     $('wkMuseNoteTxt').textContent = wkMuseTxt(mLbl, j.muse_wake_enabled);
   }
 
-  $('museTokenHint').textContent = !j.token_set ? '' : j.token_valid ? `已保存（${j.token_hint || 'mgst_****'}），换一个就重新粘贴。` : '存着的 Token 格式不对，请重新粘贴。';
+  $('museTokenHint').textContent = !j.token_set ? '' : !j.token_valid ? '存着的 Token 格式不对，请重新粘贴。'
+    : `已保存（${j.token_hint || 'mgst_****'}），换一个就重新粘贴。` + (j.token_in_use === false ? '现在连着 Muse 的还是配对时用的那个，重新配对后才换成这个。' : '');
   $('museTokenBar').hidden = !j.token_set;
   $('btnMuseClearToken').hidden = !j.token_set;
   if (!silent || document.activeElement !== $('museProxyUrl')) {
@@ -11543,7 +11561,7 @@ function renderMuse(j, silent) {
 
   if (pActive) {
     $('musePairSub').textContent = '';
-    $('musePairBox').hidden = false;
+    $('musePairBox').hidden = $('musePairHow').hidden = false;
     $('museBleName').textContent = ble || '正在准备…';
     const rem = Number(p.remaining_s || 0);
     $('musePairRemain').textContent = rem > 0 ? `（还剩 ${Math.floor(rem / 60)} 分 ${rem % 60} 秒）` : '';
@@ -11564,9 +11582,8 @@ function renderMuse(j, silent) {
     }
     const showHint = !plgOff && !!(p.message && p.state && p.state !== 'idle');
     $('musePairBox').hidden = !showHint;
-    if (showHint) {
-      $('museBleName').textContent = ble || 'MuseGadget';
-      $('musePairRemain').textContent = '';
+    if (showHint) {   // 已经结束了，只说结果
+      $('musePairHow').hidden = true;
       $('musePairMsg').textContent = p.message;
     }
     $('musePairSub').textContent = j.paired ? `已配对${ble ? ' · ' + ble : ''}` : '还没配对。';

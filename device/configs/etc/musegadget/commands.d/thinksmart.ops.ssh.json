@@ -31,5 +31,5 @@
       "description": "Command timeout in seconds (4-30, default 15)."
     }
   },
-  "timeout_ms": 35000
+  "timeout_ms": 40000
 }

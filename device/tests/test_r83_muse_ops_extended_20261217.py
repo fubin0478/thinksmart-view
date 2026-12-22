@@ -644,7 +644,7 @@ class TestMuseHookEndpointsAsync(unittest.IsolatedAsyncioTestCase):
 
                 async with TestClient(TestServer(app)) as cli:
                     # 1. Proactive converse: speaks opening, navigates to muse, auto-starts live voice call!
-                    r_conv = await cli.post('/converse', json={'opening': '晚上想吃什么？', 'who': '付总', 'auto_listen': True})
+                    r_conv = await cli.post('/converse', json={'opening': '晚上想吃什么？', 'who': '妈妈', 'auto_listen': True})
                     self.assertEqual(r_conv.status, 200)
                     j_conv = await r_conv.json()
                     self.assertTrue(j_conv['started'])

@@ -210,7 +210,7 @@ In **Muse 云电脑 → 家庭与文件** (Family and files), choose under **家
 - **自动** (Auto, the default): prefers a NAS authorized on this display and uses local storage if there is no grant
 - **只用本机** (Local only) or **只用 NAS** (NAS only): NAS only needs an authorized NAS
 
-Create a subfolder such as `知识库` at that location, enter its relative path, enable indexing and save. This choice is independent of the default file destination.
+Enter a folder name such as `知识库`, turn on **让 Muse 能搜家里的资料** (let Muse search these files) and save. If the folder does not exist yet, the page says so and **建这个文件夹** (create this folder) makes it. This choice is independent of the default file destination.
 
 Search by filename or keyword, check the excerpt and its source line or page, then edit and confirm the draft to create or extend a checklist. Indexing checks for changes every 15 minutes and on demand.
 

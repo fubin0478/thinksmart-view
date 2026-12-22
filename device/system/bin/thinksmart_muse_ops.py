@@ -52,6 +52,10 @@ MAX_LAN_BODY_BYTES = 32768
 MAX_SNAPS_KEEP = 10
 MAX_CLIPS_KEEP = 3
 MAX_MIC_CLIPS_KEEP = 5
+# Muse cuts an answer at 96 KB and then cannot read any of it, so what is put inside one stays below this.
+MAX_INLINE_BYTES = 66_000
+# longest side, quality, and the room below which that size is not worth a try
+_INLINE_SIZES = ((800, 72, 30_000), (640, 70, 18_000), (480, 62, 9_000), (360, 55, 0), (280, 55, 0))
 
 _SLUG_RE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$')
 _HOST_RE = re.compile(r'^[a-zA-Z0-9._:\-\[\]]{1,128}$')
@@ -2184,8 +2188,7 @@ async def capture_camera_snapshot(
         'captured_at': int(time.time()),
     }
     if include_base64:
-        out['image_base64'] = base64.b64encode(final_bytes).decode('ascii')
-        out['mime'] = 'image/jpeg'
+        await _inline_picture(out, final_bytes, MAX_INLINE_BYTES)
     return 200, out
 
 
@@ -2251,6 +2254,24 @@ async def _upright_jpeg_bytes(raw_jpeg: bytes, rot_deg: int, *, max_side: int = 
                 with contextlib.suppress(Exception):
                     await proc.wait()
     return raw_jpeg, 0, 0
+
+
+async def _inline_picture(entry: dict[str, object], jpeg: bytes, room: int) -> None:
+    """Put the picture into the answer: as it is when it fits, otherwise a smaller copy."""
+    small, w, h = jpeg, 0, 0
+    if len(jpeg) > room:
+        for side, quality, min_room in _INLINE_SIZES:
+            if room < min_room:
+                continue
+            small, w, h = await _upright_jpeg_bytes(jpeg, 0, max_side=side, quality=quality)
+            if len(small) <= room:
+                break
+        else:
+            entry['image_note'] = '照片放不进这次回复' + ('，请用 file.read 读取 path' if entry.get('path') else '')
+            return
+        entry['image_note'] = f'这里附的是缩小版（{w}×{h}）' + ('，原图在 path，可以用 file.read 读取' if entry.get('path') else '')
+    entry['image_base64'] = base64.b64encode(small).decode('ascii')
+    entry['mime'] = 'image/jpeg'
 
 
 async def capture_camera_burst(
@@ -2321,7 +2342,7 @@ async def capture_camera_burst(
             saved_p = _write_snap_file_atomic(sdir, fname, fb)
         entry: dict[str, object] = {'index': idx + 1, 'path': saved_p, 'width': w, 'height': h, 'bytes': len(fb), 'rot_deg': rdeg}
         if include_base64:
-            entry['image_base64'] = base64.b64encode(fb).decode('ascii')
+            await _inline_picture(entry, fb, MAX_INLINE_BYTES // len(raw_frames))
         items.append(entry)
 
     if sdir is not None:
@@ -2536,6 +2557,32 @@ async def record_camera_clip(
         return 200, out_clip
 
 
+async def _speech_mp3(wav: bytes) -> bytes:
+    """A small MP3 of the recording (20 s is about 60 KB); empty when it cannot be made."""
+    ffmpeg_bin = shutil.which('ffmpeg')
+    if not ffmpeg_bin:
+        return b''
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0',
+            '-ac', '1', '-ar', '16000', '-b:a', '24k', '-f', 'mp3', 'pipe:1',
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        data, _ = await asyncio.wait_for(proc.communicate(wav), timeout=6.0)
+        return data if proc.returncode == 0 else b''
+    except (OSError, asyncio.TimeoutError):
+        return b''
+    finally:
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
+
+
 async def capture_mic_audio(
     *,
     duration_s: float = 5.0,
@@ -2669,12 +2716,17 @@ async def capture_mic_audio(
         out['bytes'] = len(wav_bytes)
         out['mime'] = 'audio/wav'
     if include_base64 and wav_bytes:
-        if len(wav_bytes) <= 320128:
-            out['audio_base64'] = base64.b64encode(wav_bytes).decode('ascii')
-            out['mime'] = 'audio/wav'
+        small, kind = wav_bytes, 'audio/wav'
+        if len(small) > MAX_INLINE_BYTES:
+            small, kind = await _speech_mp3(wav_bytes), 'audio/mpeg'
+        if small and len(small) <= MAX_INLINE_BYTES:
+            out['audio_base64'] = base64.b64encode(small).decode('ascii')
+            out['audio_mime'] = kind
+            if not saved_path:
+                out['mime'] = kind
         else:
             out['audio_base64_omitted'] = True
-            out['audio_base64_note'] = '录音超过 10 秒体积上限，已省略 base64，请直接读取 path 文件'
+            out['audio_base64_note'] = '录音放不进这次回复' + ('，请用 file.read 读取 path' if saved_path else '')
     return 200, out
 
 
@@ -3033,6 +3085,7 @@ def run_safe_remediation(
 
 DEFAULT_MUSE_CTL_SOCK = '/run/thinksmart-muse-ctl.sock'
 DEFAULT_TUTOR_STATE_DIR = '/var/lib/thinksmart-tutor'
+MAX_CHAT_ROWS_SEARCHED = 20_000
 DEFAULT_XIAOZHI_CHAT_DB = '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/chat.db'
 
 
@@ -3235,6 +3288,24 @@ def read_tutor_records(
     return 400, {'ok': False, 'error': f'不支持的讲题记录操作: {act}（支持 summary / history / mistakes / detail）'}
 
 
+def _latency_lines(raw: object) -> list[dict[str, object]]:
+    """Each line's numbers now and over 6 and 24 hours, without the points the screen draws its curves from."""
+    out: list[dict[str, object]] = []
+    for line in raw if isinstance(raw, list) else []:
+        if not isinstance(line, dict):
+            continue
+        item = {k: line.get(k) for k in (
+            'name', 'status', 'stale', 'latest_ms', 'avg_ms', 'min_ms', 'max_ms', 'p96_ms', 'loss_pct', 'avail_pct',
+        ) if line.get(k) is not None}
+        win = line.get('win') if isinstance(line.get('win'), dict) else {}
+        for span in ('6h', '24h'):
+            w = win.get(span)
+            if isinstance(w, dict):
+                item[span] = {f'{k}_pct' if k == 'loss' else f'{k}_ms': w[k] for k in ('avg', 'max', 'loss') if w.get(k) is not None}
+        out.append(item)
+    return out
+
+
 def format_monitor_nodes(
     state_data: dict[str, object] | None,
     *,
@@ -3322,7 +3393,11 @@ def format_monitor_nodes(
         'nodes': nodes_out[:40],
     }
     if isinstance(latency_data, dict) and latency_data:
-        out['latency'] = latency_data
+        names = {str(s.get('id')): str(s.get('name') or '') for s in servers}
+        out['latency'] = {
+            sid: {'node': names.get(sid, ''), 'lines': _latency_lines(d.get('carriers')), 'updated_at': d.get('updated_at')}
+            for sid, d in latency_data.items() if isinstance(d, dict)
+        }
     return 200, out
 
 
@@ -3399,21 +3474,16 @@ def xiaozhi_memory_action(
 
                 msgs: list[dict[str, object]] = []
                 if 'messages' in tables:
+                    # The newest lines first; a keyword is looked for in everything that is kept.
+                    where, args = "device=? AND role IN ('user','assistant') AND (tool_calls IS NULL OR tool_calls='')", [chosen]
                     if model_filter:
-                        rows = con.execute(
-                            "SELECT id, model, role, content, tool_calls, created FROM messages "
-                            "WHERE device=? AND model=? AND role IN ('user','assistant') AND (tool_calls IS NULL OR tool_calls='') "
-                            "ORDER BY id DESC LIMIT ?",
-                            (chosen, model_filter, lim * 4),
-                        ).fetchall()
-                    else:
-                        rows = con.execute(
-                            "SELECT id, model, role, content, tool_calls, created FROM messages "
-                            "WHERE device=? AND role IN ('user','assistant') AND (tool_calls IS NULL OR tool_calls='') "
-                            "ORDER BY id DESC LIMIT ?",
-                            (chosen, lim * 4),
-                        ).fetchall()
-                    for mid, m_name, role, content, tool_calls, created in reversed(rows):
+                        where += ' AND model=?'
+                        args.append(model_filter)
+                    rows = con.execute(
+                        f'SELECT id, model, role, content, tool_calls, created FROM messages WHERE {where} ORDER BY id DESC LIMIT ?',
+                        (*args, MAX_CHAT_ROWS_SEARCHED if kw else lim * 4),
+                    )
+                    for mid, m_name, role, content, tool_calls, created in rows:
                         if role not in ('user', 'assistant') or tool_calls:
                             continue
                         txt = _clean_chat_text(content)
@@ -3428,7 +3498,9 @@ def xiaozhi_memory_action(
                             'text': txt[:360],
                             'time': _safe_num(created, 0.0),
                         })
-                    msgs = msgs[-lim:]
+                        if len(msgs) >= lim:
+                            break
+                    msgs.reverse()
                 out: dict[str, object] = {
                     'ok': True,
                     'action': act,

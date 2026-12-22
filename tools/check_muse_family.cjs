@@ -230,11 +230,59 @@ async function checkAdmin(browser){
     console.log('PASS admin tab, both times, no NAS, save, privacy controls');
   }finally{await page.close();}
 }
+// 「家里的资料」：没有那个文件夹时说清楚，点一下就能建，整理完自己更新
+async function checkFolder(browser){
+  const page=await browser.newPage({viewport:{width:1060,height:850}});
+  const errors=[],sent=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(4500);
+  await page.clock.install();
+  const src=fs.readFileSync(path.resolve(__dirname,'../device/admin/web/index.html'),'utf8');
+  const setup="cur='muse';document.getElementById('app').hidden=false;document.querySelector('section[data-view=muse]').hidden=false;";
+  const settings={library_mode:'auto',morning:'08:00',evening:'21:00',sections:['tasks'],library:true,folder:'知识库'};
+  let index={missing:true,error:'NAS 里还没有「知识库」文件夹',at:1};
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname==='/admin/')return route.fulfill({contentType:'text/html',body:src.replace('\nbootSession();\n','\n'+setup+'\n')});
+    if(url.pathname==='/admin/api/muse/family'){
+      const r=route.request().postDataJSON();
+      if(r){sent.push(r.action);index={queued:true};}
+      return route.fulfill({json:{ok:true,nas_revision:'n',revision:'n',source:'nas',settings,index}});
+    }
+    if(url.pathname==='/admin/api/muse/storage')return route.fulfill({json:{ok:true,revision:'n',default:'nas',configured:true,nas:{host:'nas.local',port:445,share:'demo',folder:'muse'}}});
+    return route.abort();
+  });
+  try{
+    await page.goto('http://127.0.0.1:8097/admin/');
+    await page.click('[data-msub=family]');
+    await page.waitForSelector('#mfaMake:visible');
+    assert.equal(await page.textContent('#mfaStatus'),'NAS 里还没有「知识库」文件夹。');
+    for(const width of [1060,390]){
+      await page.setViewportSize({width,height:850});
+      await page.locator('#mfaMake').scrollIntoViewIfNeeded();
+      assert.ok(await page.evaluate(()=>document.getElementById('museSec-family').scrollWidth<=document.getElementById('museSec-family').clientWidth+1));
+      if(process.env.MUSE_OUTPUT)await page.locator('#museSec-family .card:has(#mfaMake)').screenshot({path:path.join(process.env.MUSE_OUTPUT,`kb-missing-${width}.png`)});
+    }
+    await page.fill('#mfaFolder','知识库/通知');
+    assert.ok(await page.isHidden('#mfaMake'),'改了名字还没保存，先不给建');
+    await page.fill('#mfaFolder','知识库');
+    await page.click('#mfaMake');
+    await page.waitForFunction(()=>document.getElementById('mfaStatus').textContent.includes('正在整理'));
+    assert.deepEqual(sent,['make_folder']);
+    assert.ok(await page.isHidden('#mfaMake'));
+    index={count:2,at:Math.floor(Date.now()/1000)};
+    await page.clock.runFor(10500);
+    await page.waitForFunction(()=>document.getElementById('mfaStatus').textContent.startsWith('整理好 2 份'));
+    assert.deepEqual(errors,[]);
+    console.log('PASS admin missing folder: named, made with one tap, status updates by itself');
+  }finally{await page.close();}
+}
 
 (async()=>{
   const browser=await pw[process.env.BROWSER||'webkit'].launch({executablePath:process.env.BROWSER_PATH||undefined});
   try{
     await checkAdmin(browser);
+    await checkFolder(browser);
     for(const [width,height] of [[1280,800],[800,1280]])await check(browser,width,height);
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

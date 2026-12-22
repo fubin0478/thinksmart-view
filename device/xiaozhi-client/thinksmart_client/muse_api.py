@@ -63,6 +63,7 @@ PROBE_TTL_S = 2.5
 CTL_PROBE_TTL_S = 20.0
 CTL_PROBE_TIMEOUT_S = 2.5
 CLOUD_AWAY_TEXT = 'Muse 云端暂时连不上，可能在休眠。打开手机上的 Muse App 可以唤醒，稍后再试'
+CLOUD_REFUSED_TEXT = 'Muse 云端没让这台设备接入，多半是在休眠。先打开手机上的 Muse App；还不行，再到管理后台重新配对'
 # States of the cloud link: thinksmart-muse-run publishes them, thinksmart-muse-ctl adds the first two.
 _LINK_STATES = frozenset({
     'unpaired', 'inactive', 'offline', 'unreachable', 'disconnected', 'refreshing',
@@ -179,8 +180,11 @@ def _friendly_muse_error(raw: object) -> str:
         return '发送给 Muse 失败，请稍后重试'
     if 'not paired' in low or 'pairing' in low:
         return 'Muse 尚未完成蓝牙配对，请先在管理后台配对'
-    if 'token' in low or 'unauthorized' in low or '401' in low or 'auth' in low:
+    if 'sdk token' in low:
         return 'Muse SDK Token 无效或已过期，请在管理后台重新保存'
+    if 'token' in low or 'unauthorized' in low or '401' in low or 'auth' in low:
+        # A sleeping cloud refuses this device's sign-in as well, so that comes first.
+        return CLOUD_REFUSED_TEXT
     if 'timeout' in low or 'timed out' in low:
         return 'Muse 云端响应超时，请稍后再试'
     if 'busy' in low or 'in_progress' in low or 'another request' in low:

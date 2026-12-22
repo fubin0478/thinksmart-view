@@ -8,7 +8,7 @@
     },
     "who": {
       "type": "string",
-      "description": "Optional sender label (e.g. 爸爸, 付总) prefixed when speaking."
+      "description": "Optional sender label (e.g. 爸爸, 妈妈) prefixed when speaking."
     },
     "volume": {
       "type": "integer",

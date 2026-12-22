@@ -251,6 +251,7 @@ class Store:
         self.put(c, 'receipt_binding', None)
         self.put(c, 'scan', {})
         self.put(c, 'refresh', False)
+        self.put(c, 'make_folder', False)
         self.put(c, 'generation', identifier())
 
     def revoke(self):
@@ -260,10 +261,12 @@ class Store:
                 self.clear_docs(c)
                 self.put(c, 'settings', dict(cfg, library=False, cloud=False, source='', revision=''))
 
-    def request_scan(self):
+    def request_scan(self, make_folder=False):
         with self.db() as c:
             if not self.config(c)['library']:
                 raise FamilyError('先到后台「Muse 云电脑 → 家庭与文件」里打开「让 Muse 能搜家里的资料」')
+            if make_folder:
+                self.put(c, 'make_folder', True)
             self.put(c, 'refresh', True)
 
     def library_info(self):

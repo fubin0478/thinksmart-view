@@ -11691,6 +11691,7 @@ def _muse_default_ctl_status() -> dict:
         'token_set': False,
         'token_valid': False,
         'token_hint': '',
+        'token_in_use': None,
         'paired': False,
         'ble_name': '',
         'node_id': '',
@@ -12187,9 +12188,9 @@ async def _admin_muse_family(self, request):
             cfg = store.configure(patch,location)
             if cfg['library']:
                 store.request_scan()
-        elif action == 'refresh':
+        elif action in ('refresh', 'make_folder'):
             check_binding(store,cfg)
-            store.request_scan()
+            store.request_scan(make_folder=action == 'make_folder')
         elif action != 'status':
             raise FamilyError('未知设置操作')
         location = resolve(cfg['library_mode'], nas_revision)

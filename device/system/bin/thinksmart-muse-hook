@@ -346,6 +346,9 @@ def _post_hook_endpoint(loopback_path: str, payload: dict, timeout: float = 10.0
         "available_hosts", "allowed_containers", "allowed_scripts", "available_rules",
         "allowed_services", "available_groups", "shutter_closed", "hw_mic_muted", "mic_on",
         "day_schedule", "returncode", "stdout", "stderr", "output", "status", "json", "text", "retryable",
+        # r104: what exactly was refused, and on which host / service / switch
+        "action", "message", "reason", "name", "host", "target", "service", "feature_disabled", "probe",
+        "days_parsed", "in_call",
     ):
         if k in data:
             out[k] = data[k]
@@ -911,7 +914,7 @@ def _cmd_ops_ssh(params: dict) -> tuple[int, dict]:
             if ierr:
                 return 1, {"ok": False, "error": ierr}
             payload[ik] = iv
-    return _post_hook_endpoint("/api/muse/hook/ops/ssh", payload, timeout=34.0)
+    return _post_hook_endpoint("/api/muse/hook/ops/ssh", payload, timeout=38.0)
 
 
 def _cmd_ops_lan(params: dict) -> tuple[int, dict]:
@@ -1192,17 +1195,16 @@ def _cmd_device_sensors(params: dict) -> tuple[int, dict]:
 def _cmd_family(params: dict) -> tuple[int, dict]:
     rc, out = _post_hook_endpoint("/api/muse/hook/family", params, timeout=53.0)
     if rc:
-        # SDK exposes stderr on nonzero exit. Never include query or user data.
-        err = str(out.get("error",""))
-        for token, hint in (("修改","Refresh the task version before retrying."),
-                            ("授权","Check library permissions and selected folder."),
-                            ("request_id","Use a stable unique request_id per change."),
-                            ("权限","Check family permissions on this display.")):
+        err = str(out.get("error", ""))
+        for token, hint in (("修改", "Refresh the task version before retrying."),
+                            ("授权", "Check library permissions and selected folder."),
+                            ("request_id", "Use a stable unique request_id per change."),
+                            ("权限", "Check family permissions on this display.")):
             if token in err:
-                print(hint,file=sys.stderr)
+                out["hint"] = hint
                 break
         else:
-            print("Family action failed. Verify task id, version, inputs and storage status.",file=sys.stderr)
+            out["hint"] = "Family action failed. Verify task id, version, inputs and storage status."
     return rc, out
 
 
@@ -1255,7 +1257,6 @@ _SUBCMDS = {
 
 
 def _transfer_error(result: dict) -> str:
-    # The SDK conveys stderr on failure. Keep query strings and private paths out.
     if result.get("saved"):
         return "File saved but card failed. Locate it in storage and retry the card by path only."
     if result.get("permission") or result.get("disabled"):
@@ -1276,6 +1277,53 @@ def _transfer_error(result: dict) -> str:
     return "Check the workspace and card status. Do not silently change destination or retry."
 
 
+# The SDK (0.1.0) passes a command's stdout on to Muse only when it exits 0. With any other exit code Muse
+# gets "thinksmart.xxx exited with 1" and one stderr line: the reason, the candidates to choose from and the
+# confirmation request were all lost. So every JSON answer exits 0, a refusal says ok:false inside.
+MAX_ANSWER_BYTES = 96_000     # the SDK cuts at 96 KiB, and cut JSON reaches Muse as broken text
+
+
+def _answer_size(out: dict) -> int:
+    """Size as the SDK counts it: the printed text as one JSON string, every Chinese character as 6 bytes."""
+    return len(json.dumps(json.dumps(out, ensure_ascii=False)))
+
+
+def _heaviest(node: object, kind: type) -> tuple[int, object, object]:
+    """(weight, container, key) of the longest text or the heaviest list anywhere inside."""
+    best: tuple[int, object, object] = (0, None, None)
+    pairs = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    for key, val in pairs:
+        if isinstance(val, kind) and len(val) > 1:
+            best = max(best, (len(json.dumps(val)), node, key), key=lambda x: x[0])
+        best = max(best, _heaviest(val, kind), key=lambda x: x[0])
+    return best
+
+
+def _fit_answer(out: dict) -> dict:
+    """Shorten an answer that is over the limit, so that it stays valid JSON, and say so."""
+    if _answer_size(out) <= MAX_ANSWER_BYTES:
+        return out
+    out = json.loads(json.dumps(out))
+    out["truncated"] = True
+    out["note"] = "回答太长，只保留了一部分。请缩小范围再问，或用 file.read 读取 path 指向的文件。"
+    while _answer_size(out) > MAX_ANSWER_BYTES:
+        weight, box, key = _heaviest(out, str)
+        if weight < 4000:
+            weight, box, key = _heaviest(out, list)
+        if box is None:
+            return {"ok": bool(out.get("ok")), "truncated": True, "error": "回答太长，请缩小范围再问"}
+        if str(key).endswith("base64"):
+            del box[key]          # half a picture is no picture
+        else:
+            box[key] = box[key][:len(box[key]) // 2]
+    return out
+
+
+def _answer(out: dict) -> int:
+    print(json.dumps(_fit_answer(out), ensure_ascii=False), flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1 or args[0] not in _SUBCMDS:
@@ -1285,21 +1333,17 @@ def main(argv: list[str] | None = None) -> int:
     subcmd = args[0]
     try:
         if not _plugin_enabled("muse"):
-            print(json.dumps({"ok": False, "disabled": True, "error": "muse plugin is disabled"}, ensure_ascii=False), flush=True)
-            return 1
+            return _answer({"ok": False, "disabled": True, "error": "muse plugin is disabled"})
         try:
             params = _read_stdin_json()
         except Exception as exc:
-            print(json.dumps({"ok": False, "error": f"invalid stdin JSON: {exc}"}, ensure_ascii=False), flush=True)
-            return 1
+            return _answer({"ok": False, "error": f"invalid stdin JSON: {exc}"})
         rc, out = _SUBCMDS[subcmd](params)
         if rc and subcmd == "card" and "attachment_url" in params:
-            print(_transfer_error(out), file=sys.stderr)
-        print(json.dumps(out, ensure_ascii=False), flush=True)
-        return rc
+            out["hint"] = _transfer_error(out)
+        return _answer(out)
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": f"hook error: {exc}"}, ensure_ascii=False), flush=True)
-        return 1
+        return _answer({"ok": False, "error": f"hook error: {exc}"})
 
 
 if __name__ == "__main__":
