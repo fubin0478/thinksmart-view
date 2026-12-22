@@ -9388,14 +9388,18 @@ class Admin:
 
     async def _nezha_live_count(self, origin: str, proxy) -> int:
         """大屏上的数据从面板的 WebSocket 来：真的连一次，数一数第一帧里有几台服务器。"""
-        async with self.sess.ws_connect('ws' + origin[4:] + '/api/v1/ws/server', origin=origin, proxy=proxy,
-                                        max_msg_size=1048576) as ws:
+        ws = await self.sess.ws_connect('ws' + origin[4:] + '/api/v1/ws/server', origin=origin, proxy=proxy, max_msg_size=1048576)
+        try:
             msg = await ws.receive()
             if msg.type != aiohttp.WSMsgType.TEXT:
                 raise ValueError('no frame')
             j = json.loads(msg.data)
             servers = j.get('servers') if isinstance(j, dict) else None
             return len(servers) if isinstance(servers, list) else 0
+        finally:
+            # 哪吒只管发，不回应「关闭」。默认要等它 10 秒，那时上面早就超时，好好的面板会被说成收不到
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.close(), 0.2)
 
     async def _test_nezha(self, d, t0):
         mcfg = read_json(MONITOR_STATE / 'config.json', {})

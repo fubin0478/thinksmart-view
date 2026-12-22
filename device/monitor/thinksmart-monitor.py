@@ -3255,6 +3255,10 @@ class Monitor:
         }
         for sid in self._pending_off:
             offline_since.setdefault(str(sid), round(self._quiet.get(sid, now_s), 1))
+        links = self._get_local_links(now_m)
+        if servers and not _is_main_line(next((s.get('name') for s in servers if s.get('id') == quota_sid), '')):
+            # 「美优隧道」「绿云隧道」 are what one household calls them.
+            links = [{**l, 'name': {'tun_us': '外网隧道', 'tun_jp': '备用隧道'}.get(l['id'], l['name'])} for l in links]
         return {
             'connected': fresh,
             'nezha_configured': self._has_configured_nezha(),
@@ -3270,7 +3274,7 @@ class Monitor:
             'speed_hist': {str(k): list(v) for k, v in self.speed_hist.items() if v},
             'unicom_map': unicom_map,
             'isp_map': isp_map,
-            'local_links': self._get_local_links(now_m),
+            'local_links': links,
             'offline_since': offline_since,
             'events': list(reversed(self._events[-MAX_EVENTS_HISTORY:])),
             'main_id': quota_sid,

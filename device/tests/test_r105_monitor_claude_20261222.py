@@ -251,6 +251,15 @@ class Answers(Case):
                 {'id': 12, 'name': '日本绿云', 'country': 'jp'}, {'id': 15, 'name': '日本小鸡', 'country': 'gb'}]
         self.assertEqual([ask(q) for q in ('美小', '日小', '日本小鸡', '绿云', '美优', '英国那台')], [6, 15, 15, 12, 3, 15])
 
+    def test_the_tunnel_has_a_name_everyone_understands(self):
+        links = [{'id': 'tun_us', 'name': '美优隧道', 'status': 'ok', 'detail': '已连通'}, {'id': 'clash', 'name': 'Clash代理', 'status': 'ok', 'detail': '正常'}]
+        for name, want in (('洛杉矶主力', '外网隧道'), ('美国优化线路', '美优隧道')):
+            m = self.monitor()
+            m.update(frame(fleet=[(3, name, 'us'), (12, '东京一号', 'jp')]))
+            with mock.patch.object(M, 'probe_local_links', lambda **_: links):
+                m._local_links_memo = (0.0, False, [])
+                self.assertEqual([x['name'] for x in m.snapshot()['local_links']], [want, 'Clash代理'])
+
     def test_a_household_without_a_traffic_file(self):
         m = self.monitor()
         m.update(frame(fleet=[(7, '香港一号', 'hk'), (9, '东京二号', 'jp')]))
@@ -357,8 +366,11 @@ class Admin(adm.Base):
             w = web.WebSocketResponse()
             await w.prepare(req)
             self.assertEqual(req.headers.get('Origin'), f'http://{req.host}')
-            await w.send_json({'now': 1, 'servers': [{'id': i} for i in range(live)]})
-            await w.receive()
+            # Like the real panel: it only ever sends, and never answers a close.
+            with contextlib.suppress(ConnectionError):
+                for _ in range(600):
+                    await w.send_json({'now': 1, 'servers': [{'id': i} for i in range(live)]})
+                    await asyncio.sleep(0.05)
             return w
         app.router.add_get('/api/v1/service', service)
         app.router.add_get('/api/v1/ws/server', stream)
@@ -371,8 +383,10 @@ class Admin(adm.Base):
 
     async def test_the_test_button_tries_what_the_screen_needs(self):
         await self.login()
+        t0 = time.monotonic()
         st, msg = await self.try_panel(await self.panel() + '/dashboard/?tab=1')
         self.assertEqual(st, 200, msg)
+        self.assertLess(time.monotonic() - t0, 3)
         self.assertIn('2 台服务器、2 个监控项', msg)
         for want, kw in (('允许游客访问', {'svc': {'success': False, 'error': 'ApiErrorUnauthorized'}}), ('放行 WebSocket', {'ws': 403}), ('对游客隐藏', {'live': 0}),
                          ('不是哪吒面板的数据', {'svc': 'html'}), ('改成 https:// 开头', {'location': 'https://panel.example.net/api/v1/service'}), ('不是哪吒面板', {'status': 404})):
@@ -434,6 +448,13 @@ class Page(unittest.TestCase):
             globalThis.out=[expireDays(d(0.4)),expireDays(d(9.2)),expireDays(d(-0.1)),expireDays(''),expireDays('长期'),
                             lineKey('上海联通'),lineKey('Cloudflare DNS'),lineKey('')];"""]))
         self.assertEqual(got, [1, 10, -1, None, None, '联通', 'Cloudflare', '线路'])
+
+    def test_long_names_and_tags_fit(self):
+        self.assertIn('流量与最近到期</small><strong>剩 ≈ ${esc(remGb)}</strong>', PAGE, '名字在上面一行写过了，再写一遍就挤掉单位')
+        self.assertIn("if(pb.two)setTwoPart(pt,pb.two[0],pb.two[1])", PAGE)
+        self.assertRegex(PAGE, r'\.fl-row \.plan-tag > \.fl-sep \{ display: none; \}')
+        got = run_js(self, fn(PAGE, 'fmtQuotaRem') + '\nglobalThis.out=[999.8e9,999.4e9,764e9,99.94e9,2.97e12].map(fmtQuotaRem)')
+        self.assertEqual(got, ['1.00 TB', '999 GB', '764 GB', '99.9 GB', '2.97 TB'])
 
     def test_records_share_one_pill(self):
         self.assertIn('恢复上报（中断${dur}）', PAGE)

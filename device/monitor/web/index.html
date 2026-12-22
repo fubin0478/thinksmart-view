@@ -605,6 +605,8 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
   .fl-ld, .fl-pr { line-height: 20px; }
   .fl-ld > span, .fl-pr > span { display: block; overflow: hidden; text-overflow: ellipsis; }
   .fl-ld > .fl-sep, .fl-pr > .fl-sep { display: none; }
+  .fl-row .plan-tag > span { display: block; }
+  .fl-row .plan-tag > .fl-sep { display: none; }
 }
 </style><style>
 /* 光谱 · 页面底色、前景层级与选中状态 */
@@ -940,8 +942,9 @@ function planBadge(s,withTraf=false){
   const hideTl=!withTraf&&(s.id===quotaServerId||hasExtraRule(s.id));
   const prem=rt.includes('优化')||rt.includes('精品')||rt.includes('CN2')||rt.includes('GIA');
   if(rt&&!rt.startsWith('普通')){
-    // 竖版表格里放不下要折行：从线路后面折，「1G · 1T」不拆开
-    return {txt:[rt,[bw,hideTl?'':tl].filter(Boolean).join('\u00a0·\u00a0')].filter(Boolean).join(' · '),prem};
+    // 竖版表格里分两行：上面线路，下面「1G · 1T」（不拆开）
+    const two=[rt,[bw,hideTl?'':tl].filter(Boolean).join('\u00a0·\u00a0')];
+    return {txt:two.filter(Boolean).join(' · '),two,prem};
   }
   if(bw&&tl&&!hideTl)return {txt:bw+' · '+tl,prem:false};
   return {txt:bw||(hideTl?'':tl)||rt,prem:false};
@@ -1303,7 +1306,7 @@ function fmtQuotaPair(usedB,limB,approx){
   return `${approx}${uS} / ${lG} GB (${Math.round(pct)}%)`;
 }
 function fmtQuotaRem(remB){
-  if(remB>=1e12)return (remB/1e12).toFixed(2)+' TB';
+  if(remB>=999.5e9)return (remB/1e12).toFixed(2)+' TB';   // 差一点到 1 TB 时别写成「1000 GB」
   const g=remB/1e9;return (g>=100?Math.round(g):g.toFixed(1))+' GB';
 }
 
@@ -1563,7 +1566,7 @@ function renderFleetModal(){
     +`<div class="fl-kpi"><small>总实时与累计流量</small><strong>↑ ${onCnt&&lastData.connected?full(upRate,true):'—'}</strong><span>↓ ${onCnt&&lastData.connected?full(dnRate,true):'—'} · 累计 ${full(trAll)}</span></div>`
     +`<div class="fl-kpi"><small>年度续费总账单</small><strong>${esc(costTop)}</strong><span>${costMain.length>2?esc(costMain.join(' + ')):`折合 ≈ ¥${eqYear}/年 · 月均 ≈ ¥${eqMon}`}</span></div>`
     +(quotaServerId===null?`<div class="fl-kpi"><small>最近到期</small><strong>${nearIn}</strong><span>${nearDays!==null?esc(near.name)+' · '+fmtDay(near.expires):'面板备注里没有到期时间'}</span></div>`
-      :`<div class="fl-kpi"><small>${esc(mainShort())}流量与最近到期</small><strong>${esc(mainShort())}剩 ≈ ${esc(remGb)}</strong><span>${nearDays!==null?esc(near.name)+' · ':''}${nearIn}</span></div>`);
+      :`<div class="fl-kpi"><small>${esc(mainShort())}流量与最近到期</small><strong>剩 ≈ ${esc(remGb)}</strong><span>${nearDays!==null?esc(near.name)+' · ':''}${nearIn}</span></div>`);
   if($('flKpis').dataset.sig!==kpisHtml){$('flKpis').dataset.sig=kpisHtml;$('flKpis').innerHTML=kpisHtml}
 
   const idxMap=new Map(list.map((s,i)=>[s.id,i]));
@@ -1645,7 +1648,7 @@ function renderFleetModal(){
     const expTxt=dLeft!=null?(dLeft>=0?`剩余 ${dLeft} 天`:'已到期'):'长期';
     r.classList.toggle('alert',isAlertServer(s,lastData,t));
     text(r.querySelector('.fl-nm'),s.name||'');
-    const pt=r.querySelector('.plan-tag');text(pt,pb.txt||'标准');pt.className='plan-tag'+(pb.prem?' prem':'');
+    const pt=r.querySelector('.plan-tag');if(pb.two)setTwoPart(pt,pb.two[0],pb.two[1]);else text(pt,pb.txt||'标准');pt.className='plan-tag'+(pb.prem?' prem':'');
     r.querySelector('.c-dot').className='c-dot'+(uCls?' '+uCls:'');
     text(r.querySelector('.fl-ums'),uMs);
     setTwoPart(r.querySelector('.fl-ld'),`CPU ${cpuP}`,`内存 ${memP}${loadExtra}`);
