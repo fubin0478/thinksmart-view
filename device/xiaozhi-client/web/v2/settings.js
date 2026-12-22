@@ -1090,7 +1090,7 @@
     if (s.disk && s.disk.total > 0) {
       const pct = Math.min(100, Math.max(0, Math.round(s.disk.used / s.disk.total * 100)));
       const bcls = pct >= 85 ? 'bad' : pct >= 70 ? 'warn' : '';
-      diskText = `${gb(s.disk.used)} / ${gb(s.disk.total)} · ${pct}%`;
+      diskText = `${gb(s.disk.used).replace(' GB', '')} / ${gb(s.disk.total)} · ${pct}%`;   // 竖版格子窄，两位数时百分比会被省掉
       diskBar = `<div class="fact-bar"><i class="${bcls}" style="width:${pct}%"></i></div>`;
     }
     put('facts', f('语音', s.audio && s.hub ? '正常' : s.audio ? '网关没响应' : '音频异常', s.audio && s.hub ? 'ok' : 'bad')

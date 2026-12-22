@@ -127,6 +127,7 @@ html[data-theme="light"] .tl-retry { background: #285498; color: #faf8f4; }
 .dc-inp-box svg { width: 22px; height: 22px; color: var(--sv); flex: none; }
 .dc-qtxt { font-size: 24px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .dc-qtxt.ph { font-size: 16px; font-weight: 400; color: var(--t3); }
+.dc-qtxt.tail { text-overflow: clip; }
 .dc-clr-x {
   position: relative; width: 40px; height: 40px; border-radius: 12px; background: var(--ctl); color: var(--t2);
   font-size: 20px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; touch-action: none;
@@ -613,7 +614,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
 .wc-wx-i { grid-area: i; width: 44px; height: 44px; }
 .wc-wx-i svg { display: block; width: 100%; height: 100%; }
 .wc-wx-t { grid-area: t; font-size: 28px; line-height: 44px; font-weight: 700; color: var(--t1); }
-.wc-wx-l { grid-area: l; max-width: 100%; text-align: center; display: flex; flex-direction: column; align-items: flex-end; gap: 0 8px; font-size: 16px; line-height: 20px; font-weight: 400; color: var(--t2); }
+.wc-wx-l { grid-area: l; min-width: 0; max-width: 100%; text-align: center; display: flex; flex-direction: column; align-items: flex-end; gap: 0 8px; font-size: 16px; line-height: 20px; font-weight: 400; color: var(--t2); }
 .wc-wx-d { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wc-wx-x, .wc-wx span:empty, .wc-wx b:empty { display: none; }
 .wc-wx.none .wc-wx-i { color: var(--pc); }
@@ -721,7 +722,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .wl-3 .wc-hm { font-size: 120px; line-height: 108px; }
   .wl-4 .wc-hm { font-size: 120px; line-height: 100px; }
   .wl-4 .wc-wx-i { width: 72px; height: 72px; } .wl-4 .wc-wx-t { font-size: 40px; line-height: 68px; }
-  .wl-4 .wc-wx-l { flex-direction: row; font-size: 18px; line-height: 26px; }
+  .wl-4 .wc-wx-l { flex-flow: row wrap; justify-content: flex-end; font-size: 18px; line-height: 26px; }
   .wl-1 .wc-card, .wl-2 .wc-card { --nh: 50px; } .wl-1 .wc-city, .wl-2 .wc-city { font-size: 40px; }
   .wl-1 .wc-ampm { font-size: 40px; } .wl-2 .wc-ampm { font-size: 28px; }
   .wl-1 .wc-diff, .wl-2 .wc-diff { justify-self: start; }
@@ -735,7 +736,8 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .wl-c .wc-city { font-size: 24px; }
   .wl-c .wc-diff { font-size: 18px; line-height: 30px; }
   .wl-c .wc-hm { font-size: 72px; line-height: 62px; }
-  .wl-c .wc-wx { max-width: 164px; } .wl-c .wc-wx-l { flex-direction: row; }
+  /* r108：「雷阵雨伴有冰雹 −20° / −28°」会压到大时间上。这一行放不下时，最高最低换到下一行、看不见，名字写全 */
+  .wl-c .wc-wx { max-width: 164px; } .wl-c .wc-wx-l { flex-flow: row wrap; justify-content: flex-end; height: 20px; overflow: hidden; }
   .wl-c .wc-wx-i { width: 42px; height: 42px; } .wl-c .wc-wx-t { line-height: 40px; }
   .wl-c .wc-date { font-size: 18px; line-height: 24px; } .wl-c .wc-stat { line-height: 24px; }
   .wl-c .wc-band { height: 8px; } .wl-c .wc-band i { height: 16px; top: -4px; }
@@ -743,6 +745,8 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .h12 .wl-2 .wc-hm { font-size: 160px; line-height: 150px; }
   .h12 .wl-3 .wc-hm { font-size: 96px; line-height: 96px; }
   .h12 .wl-6 .wc-hm { font-size: 80px; line-height: 84px; }
+  .h12 .wl-4 .wc-wx { max-width: 190px; }
+  .h12 .wl-c .wc-wx { max-width: 140px; }
 }
 
 @media (orientation: portrait) {
@@ -764,7 +768,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .wp-2 .wc-hm { font-size: 200px; line-height: 186px; letter-spacing: -6px; }
   .wp-2 .wc-wx { grid-template-columns: auto; grid-template-areas: "i" "t" "l"; }
   .wp-2 .wc-wx-i { width: 96px; height: 96px; } .wp-2 .wc-wx-t { font-size: 56px; line-height: 64px; }
-  .wp-2 .wc-wx-l { flex-direction: row; font-size: 20px; line-height: 28px; }
+  .wp-2 .wc-wx-l { flex-flow: row wrap; justify-content: center; max-width: 170px; font-size: 20px; line-height: 28px; }
   .wp-3 .wc-card { padding: 18px 28px 16px; }
   .wp-3 .wc-hm { font-size: 160px; line-height: 136px; letter-spacing: -4px; }
   .wp-3 .wc-wx { column-gap: 10px; }
@@ -782,7 +786,7 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .wp-1 .wc-band, .wp-2 .wc-band { height: 16px; } .wp-1 .wc-band i, .wp-2 .wc-band i { height: 28px; top: -6px; }
   /* 5～6 个：天气挪到右上角，数字占满一整行 */
   .wp-6 .wc-card { padding: 16px 20px 14px; grid-template-areas: "name wx" "diff wx" "time time" "date stat" "band band" "sun sun"; }
-  .wp-6 .wc-wx { align-self: start; max-width: 150px; } .wp-6 .wc-wx-l { flex-direction: row; }
+  .wp-6 .wc-wx { align-self: start; max-width: 138px; } .wp-6 .wc-wx-l { flex-flow: row wrap; justify-content: flex-end; }
   .wp-6 .wc-hm { font-size: 120px; line-height: 106px; }
   .wp-6 .wc-diff { justify-self: start; line-height: 28px; }
   .wp-8 .wc-card { --nh: 34px; padding: 12px 20px 10px; }
@@ -794,13 +798,14 @@ html[data-theme="light"] { --wc-day: #f0b93f; --wc-twi: #dc7a44; --wc-night: #6d
   .wp-c .wc-sun { display: none; }
   .wp-c .wc-city { font-size: 24px; } .wp-c .wc-diff { font-size: 18px; line-height: 32px; }
   .wp-c .wc-hm { font-size: 80px; line-height: 70px; }
-  .wp-c .wc-wx { max-width: 124px; } .wp-c .wc-wx-l { flex-direction: row; }
+  .wp-c .wc-wx { max-width: 136px; } .wp-c .wc-wx-l { flex-flow: row wrap; justify-content: flex-end; height: 20px; overflow: hidden; }
   .wp-c .wc-wx-i { width: 44px; height: 44px; }
   .wp-c .wc-date { font-size: 18px; line-height: 26px; } .wp-c .wc-stat { line-height: 26px; }
   .wp-c .wc-band { height: 8px; } .wp-c .wc-band i { height: 16px; top: -4px; }
   .h12 .wp-2 .wc-hm { font-size: 160px; line-height: 160px; }
   .h12 .wp-6 .wc-hm { font-size: 96px; line-height: 104px; }
   .h12 .wp-8 .wc-hm, .h12 .wp-c .wc-hm { font-size: 72px; line-height: 70px; }
+  .h12 .wp-c .wc-wx { max-width: 122px; }
 
   .wc-scrub-card { padding: 14px 20px 10px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "stat btns" "range range"; }
   .wc-map-card { flex: none; padding: 14px 16px; }
@@ -856,8 +861,8 @@ html.tskb-open #wcPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
 }
 .td-st-pills::-webkit-scrollbar { display: none; }
 .td-st-pills .tl-subpill { touch-action: pan-x; flex: none; }
-.td-days {
-  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+.td-days {   /* r108：收藏的站点多了，让站点那排滑动，七天一直都看得见 */
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex: none; max-width: 100%; overflow-x: auto; scrollbar-width: none;
   -webkit-overflow-scrolling: touch; touch-action: pan-x;
 }
 .td-days::-webkit-scrollbar { display: none; }
@@ -944,11 +949,12 @@ html[data-theme="light"] .td-canvas-wrap {
 .td-sum-acts { display: flex; align-items: center; gap: 8px; }
 
 .td-side {
-  display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; scrollbar-width: none;
   -webkit-overflow-scrolling: touch; touch-action: pan-y;
 }
 .td-side::-webkit-scrollbar { display: none; }
-.td-now-card { padding: 14px 18px; gap: 8px; flex: none; background: var(--card); }
+.td-now-card { padding: 12px 18px; gap: 6px; flex: none; background: var(--card); }
+.td-now-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
 .td-now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .td-now-hm { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--t1); }
 .td-now-h { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--td); }
@@ -990,6 +996,10 @@ html[data-theme="light"] .td-canvas-wrap {
 .td-wx-card { padding: 12px 18px; gap: 8px; flex: none; }
 .td-wx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 16px; font-weight: 700; color: var(--t1); }
 .td-wx-meta { font-size: 15px; font-weight: 400; color: var(--t2); }
+/* r108：大屏上的字（Noto）每行比电脑上高 2px，横屏右边这一列高出 15px（赶海时 48px），最后一张「海边实况」被切掉。
+   行高写死，涨落和下次潮时并成一行，两种模式都正好放下（列高 634px） */
+.td-now-rate, .td-ext-l, .td-ext-v { line-height: 24px; }
+.td-now-next, .td-side .tl-hint, .td-sec-hd, .td-apill, .td-apill b, .td-moon-lbl, .td-wx-row, .td-wx-meta { line-height: 22px; }
 
 .td-add-card { flex: 1; min-height: 0; }
 html.tskb-open #tdPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16px); }

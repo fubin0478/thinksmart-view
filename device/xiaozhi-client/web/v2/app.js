@@ -816,12 +816,14 @@ function renderRing() {
   const isMed = v => String(v.label || '').startsWith('吃药提醒 · '), med = items.some(isMed);
   $('ringKind').textContent = [...new Set(items.map(v => isMed(v) ? '吃药提醒' : v.type))].join('、') || '闹钟';
   const names = items.map(v => isMed(v) ? v.label.slice(7) : v.label).filter(Boolean);
-  $('ringLabel').textContent = names.join(med ? '\n' : '、');   // 几种药一起到点：一种一行，不会看串
-  $('ringLabel').classList.toggle('many', med && names.length > 2);
+  const len = names.join('').length, rows = med || names.length > 1 && len > 20;   // 几种药、几条长名字一起到点：一条一行，不会看串
+  $('ringLabel').textContent = (names.length > 8 ? [...names.slice(0, 7), `还有 ${names.length - 7} 条`] : names).join(rows ? '\n' : '、');
+  $('ringLabel').classList.toggle('many', rows && (names.length > 2 || len > 44));
+  $('ring').classList.toggle('full', rows && (names.length > 4 || len > 80));   // 横屏放不下时先收起铃铛，按钮永远留在屏幕里
   $('ringNote').textContent = (r.notes || []).join('；');
   $('ringTaken').style.display = med ? '' : 'none';
   $('ringStop').classList.toggle('sub', med);
-  $('ringSnooze').textContent = items.some(v => v.kind !== 'alarm') ? '10 分钟后再响' : '再睡 10 分钟';
+  $('ringSnooze').textContent = med || items.some(v => v.kind !== 'alarm') ? '10 分钟后再响' : '再睡 10 分钟';
   $('ringHint').textContent = med ? '也可以说「你好小智，药吃过了」' : '也可以喊「你好小智」停下';
 }
 $('openChatSecBtn').addEventListener('click', () => showSection('chat'));

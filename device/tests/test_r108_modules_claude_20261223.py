@@ -46,8 +46,10 @@ VENDOR = DEV / 'vendor' if IN_REPO else Path('/opt/thinksmart-addons/vendor')
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import aiohttp  # noqa: E402
 from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+from yarl import URL  # noqa: E402
 from test_r108_voice_claude_20261223 import Sandbox  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix='ts-r108-')
@@ -115,6 +117,7 @@ def setUpModule():
     BOX.open(VENDOR, CLIENT, DEV / 'system/bin' if IN_REPO else '/usr/local/bin')
     for k in ('HOME_CLIENT_URL', 'STATE_DIRECTORY'):
         os.environ.pop(k, None)
+    os.environ['HOME_CLASH_PROXY'] = ''      # no look at a proxy on this machine either
     os.environ['THINKSMART_PLUGINS_FILE'] = str(TMP / 'plugins.json')
     (TMP / 'plugins.json').write_text(json.dumps({'version': 2, 'plugins': {'tide': True}}), 'utf-8')
     H, C = load_home(), load_client()
@@ -212,6 +215,17 @@ class Base(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
         p = mock.patch.object(H, 'send_preview', lambda body: None)
+        p.start()
+        self.addCleanup(p.stop)
+        real = aiohttp.ClientSession._request
+
+        async def only_here(session, method, url, **k):
+            """Nothing leaves the test: not to the internet and, on the device, not to the services in use."""
+            u = URL(url)
+            if u.host != '127.0.0.1' or (u.port or 0) < 32768:
+                raise aiohttp.ClientConnectionError('offline')
+            return await real(session, method, url, **k)
+        p = mock.patch.object(aiohttp.ClientSession, '_request', only_here)
         p.start()
         self.addCleanup(p.stop)
 

@@ -300,6 +300,8 @@ class ScheduleCheckinSceneBroadcastEndToEndTests(unittest.TestCase):
                                         '3': ['英语', '语文', '数学', '体育', '信息', '音乐'],
                                     },
                                 }
+                                # Claude r108: the example it comes with is nobody's timetable, the first import just goes in
+                                self.assertEqual((await cli.post('/home/schedule', json=imp_body)).status, 200)
                                 # Claude r70: replacing a timetable that already has classes waits for the user's yes
                                 r_imp_nc = await cli.post('/home/schedule', json=imp_body)
                                 self.assertEqual(r_imp_nc.status, 409)

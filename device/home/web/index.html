@@ -445,7 +445,8 @@ body.no-photos .app[data-app="photos"] { display: none; }
 .ta-sc.pick { border-color: var(--sv); }
 .ta-sc.on { border-color: var(--sv); background: var(--sv-soft); font-weight: 700; }
 .ta-sc.pick svg, .ta-sc.on svg { color: var(--sv); }
-.ta-sc.lay::after { content: "叠加"; position: absolute; top: 6px; right: 8px; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 6px; background: var(--mu-soft); color: var(--mu-ink); }
+.ta-sc.lay::after { content: "叠加"; position: absolute; top: 15px; left: calc(50% - 5px); font-size: 12px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: var(--mu-soft); color: var(--mu-ink); }
+.ta-sc.lay svg { transform: translateX(-23px); }   /* r108：「叠加」盖住了图标的右半边：图标让开，两样并排居中 */
 .ta-vol { display: flex; align-items: center; gap: 14px; height: 48px; }
 .ta-vol > span { font-size: 18px; color: var(--t2); flex: none; }
 .ta-vol > b { font-size: 20px; font-weight: 700; width: 56px; text-align: right; flex: none; }
@@ -491,7 +492,6 @@ body.no-photos .app[data-app="photos"] { display: none; }
 /* ----- 睡眠 (2026-11-12): the sleep half of 计时睡眠 and the night view ----- */
 .tp-amb .ta-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
 .tp-amb .ta-sc { font-size: 18px; }
-.tp-amb .ta-sc.lay::after { top: 5px; right: 6px; font-size: 12px; padding: 0 5px; }
 .tp-mode { display: flex; gap: 4px; padding: 4px; border-radius: 18px; background: var(--ctl); flex: none; }
 .tp-md { height: 48px; padding: 0 28px; border-radius: 14px; font-size: 24px; font-weight: 700; color: var(--t2); white-space: nowrap; }
 .tp-md.on { background: var(--card); color: var(--t1); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
@@ -748,14 +748,15 @@ body.enter .dock > * { animation-delay: .06s; }
 .wp-hint { margin-left: auto; font-size: 16px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wp-hero { height: 274px; flex: none; padding: 16px 22px 16px; }
 .wp-now { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 96px; }
-.wp-now-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wp-now-l { display: flex; align-items: center; gap: 10px; flex: none; }
 .wp-ico { width: 96px; height: 96px; flex: none; contain: strict; }
 .wp-ico svg { width: 96px; height: 96px; display: block; }
 .wp-temp { font-size: 88px; line-height: 92px; font-weight: 700; letter-spacing: -3px; white-space: nowrap; }
-.wp-now-r { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0; text-align: right; }
-.wp-cond-row { display: flex; align-items: center; gap: 10px; }
-.wp-cond-row > b { font-size: 26px; line-height: 32px; font-weight: 700; white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
-.wp-hilo { font-size: 17px; color: var(--t2); white-space: nowrap; }
+/* r108：零下两位数时，「最高 / 最低」和天气名字压在大温度上。右边只占剩下的宽度，空气标签放不下就换到下一行 */
+.wp-now-r { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 1 1 0; min-width: 0; text-align: right; }
+.wp-cond-row { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 10px; max-width: 100%; }
+.wp-cond-row > b { font-size: 26px; line-height: 32px; font-weight: 700; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wp-hilo { font-size: 17px; line-height: 24px; color: var(--t2); white-space: nowrap; }
 .wp-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .wp-st { height: 62px; border-radius: 14px; background: var(--inset); padding: 7px 10px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
 .wp-st span { font-size: 14px; line-height: 18px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -811,6 +812,7 @@ body.enter .dock > * { animation-delay: .06s; }
   /* 给日出日落和月相预留换行空间，较矮窗口可滚动查看整张卡片。 */
   .wp-grid { grid-template-rows: minmax(0, 1fr); }
   .wp-hero, .wp-air { flex: 1 0 auto; height: auto; padding-block: 12px; gap: 8px; }
+  .wp-temp.long { font-size: 76px; }
   .wp-life { flex: none; gap: 10px; }
   .wp-astro { flex: none; flex-wrap: wrap; height: auto; min-height: 40px; padding: 8px 14px; row-gap: 2px; line-height: 22px; }
   .wp-dcard { min-height: min-content; }
@@ -923,6 +925,7 @@ html[data-theme="light"] .hero[data-sky="night"] { --sky: #cfd3e0; }
 .w-foot { margin-top: 14px; gap: 18px; }
 .w-sub { gap: 7px; }
 .w-text { font-size: 26px; line-height: 30px; }
+@media (orientation: portrait) { .w-text { max-width: 138px; } }   /* r108：名字长时不贴到时钟上 */
 .w-air { height: 32px; }
 .w-sep { height: 64px; }
 .w-meta { row-gap: 2px; font-size: 19px; line-height: 24px; }
@@ -1526,6 +1529,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   .sp-left { padding: 18px 24px 20px; gap: 10px; }
   .sp-right { padding: 20px 22px; gap: 10px; }
   .sp-sc { height: 96px; }
+  .sp-sc.lay::after { top: 11px; }
   /* iPhone iOS 18 竖版计算器：上方独立显示屏 + 5×4 横向科学胶囊 + 下方 4×5 经典大圆键；计算记录改为底部抽屉（12-03 Claude：按钮 44px、报错和长数字自动缩字） */
   .tpage[data-mode="calc"] .calc-grid { display: flex; flex-direction: column; }
   .calc-main { flex: 1; min-height: 0; padding: 18px 22px 22px; gap: 14px; border-radius: 32px; }
@@ -1720,17 +1724,18 @@ html[data-theme="light"] .mp-tab.on em:not(.unr), html[data-theme="light"] .mp-t
 html[data-theme="light"] .al-left, html[data-theme="light"] .al-right { box-shadow: 0 0 0 1px var(--line); }
 .al-banner { padding: 12px 16px; border-radius: 18px; background: var(--ms-soft); border: 2px solid var(--ms); display: flex; align-items: center; gap: 12px; flex: none; }
 .al-banner b { font-size: 19px; font-weight: 700; color: var(--ms-ink); margin-right: auto; }
-.al-banner button { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--card); color: var(--t1); font-size: 17px; font-weight: 700; }
+.al-banner button { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--card); color: var(--t1); font-size: 17px; font-weight: 700; flex: none; white-space: nowrap; }
 .al-banner button.pri { background: var(--ms); color: var(--bg); }
 html[data-theme="light"] .al-banner button.pri { color: #faf8f4; }
 .al-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .al-row { padding: 14px 18px; border-radius: 18px; background: var(--inset); display: flex; align-items: center; gap: 16px; flex: none; }
 .al-time { font-size: 38px; line-height: 42px; font-weight: 700; color: var(--t1); min-width: 108px; flex: none; }
 .al-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.al-meta-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.al-tag { height: 26px; padding: 0 10px; border-radius: 8px; background: var(--ms-soft); color: var(--ms-ink); font-size: 15px; line-height: 26px; font-weight: 700; flex: none; }
-.al-lbl { font-size: 21px; line-height: 28px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.al-sub { font-size: 16px; line-height: 22px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.al-meta-top { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.al-tag { height: 26px; padding: 0 10px; border-radius: 8px; background: var(--ms-soft); color: var(--ms-ink); font-size: 15px; line-height: 26px; font-weight: 700; flex: none; margin-top: 1px; }
+/* r108：小智设的闹钟名字可以很长，以前只露出前半句：名字最多三行，下面的重复和还有多久也写全 */
+.al-lbl { font-size: 21px; line-height: 28px; font-weight: 700; color: var(--t1); min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.al-sub { font-size: 16px; line-height: 22px; color: var(--t2); }
 .al-del { height: 48px; padding: 0 18px; border-radius: 14px; background: var(--ctl); color: var(--t2); font-size: 17px; font-weight: 700; flex: none; }
 .al-del.armed { background: var(--bad); color: #fff; }
 .al-ed { height: 48px; padding: 0 16px; border-radius: 14px; background: var(--ctl); color: var(--t1); font-size: 17px; font-weight: 700; flex: none; }
@@ -1894,6 +1899,7 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
 html[data-theme="light"] .tp-mode { box-shadow: 0 0 0 1px var(--line); }
 .ring .rt small, .s-act-lbl, .amb-card b i, .ta-sc.lay::after, .tp-amb .ta-sc.lay::after, .sp-sc em, .wp-st span, .wp-pol span, .wp-hpop, .cp-i-pin, .m-src-tag { font-size: 15px; }
 .wp-hpop { height: 18px; line-height: 18px; }
+.wp-hpop { max-width: 76px; overflow: hidden; text-overflow: ellipsis; }   /* r108：「雷阵雨伴有冰雹」不压到旁边那一格 */
 .amb-head-pill { font-size: 17px; }
 .amb-card b { font-size: 20px; }
 .amb-lay { font-weight: 700; }
@@ -1956,6 +1962,9 @@ html[data-theme="light"] .mp-tab em.done { color: #faf8f4; }
 .ck-title { font-size: 25px; line-height: 34px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 176px; flex: none; }
 .ck-note-pill { height: 34px; padding: 0 11px; border-radius: 999px; background: var(--ms-soft); color: var(--ms-ink); font-size: 17px; line-height: 34px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .ck-hd-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ck-hd.xlong { flex-wrap: wrap; }
+.ck-hd.xlong .ck-title { order: 1; flex: 1 0 100%; max-width: none; white-space: normal; }
+@media (orientation: landscape) { .ck-hd.long { flex-wrap: wrap; } .ck-hd.long .ck-title { order: 1; flex: 1 0 100%; max-width: none; white-space: normal; } }
 .ck-sw-b { height: 42px; padding: 0 12px; border-radius: 12px; background: var(--mu-soft); color: var(--mu-ink); font-size: 17px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--mu); flex: none; }
 .ck-sw-b.off { background: var(--ctl); color: var(--t3); box-shadow: inset 0 0 0 1px var(--line); }
 .ck-act-b { height: 42px; padding: 0 12px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 17px; font-weight: 700; flex: none; }
@@ -2134,7 +2143,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
 .mp-tab { font-size: 24px; line-height: 30px; }
 .mp-tab svg { width: 22px; height: 22px; }
 @media (orientation: portrait) {
-  .mp-tab { font-size: 22px; padding: 0 18px; }
+  .mp-tab { font-size: 22px; padding: 0 13px; }   /* r108：三个角标都是两位数时，时钟被挤到第二行 */
 }
 </style>
 <style id="claude-r26">
@@ -3930,6 +3939,7 @@ function renderWeatherPage() {
 
   $('wpIcon').innerHTML = wIcon(n.icon);
   setText($('wpTemp'), `${n.temp ?? '--'}°`);
+  toggleCls($('wpTemp'), 'long', String(n.temp ?? '').length > 2);
   setText($('wpCond'), n.text || '--');
   const air = d.air || null;
   let airBadge = '';
@@ -3941,7 +3951,7 @@ function renderWeatherPage() {
   const hiLo = [];
   if (d0.max != null && d0.max !== '') hiLo.push(`最高 ${d0.max}°`);
   if (d0.min != null && d0.min !== '') hiLo.push(`最低 ${d0.min}°`);
-  if (n.feels != null && n.feels !== '') hiLo.push(`体感 ${n.feels}°`);
+  if (n.feels != null && n.feels !== '' && (orientPortraitMql.matches || !hiLo.length)) hiLo.push(`体感 ${n.feels}°`);   // 横屏放不下，下面第一格就是体感
   setText($('wpHiLo'), hiLo.join(' · ') || '实时天气');
 
   const idxs = Array.isArray(d.indices) ? d.indices : [];
@@ -8032,7 +8042,7 @@ function renderAlarmListHtml(data) {
     else if (a.when && a.kind !== 'timer') subParts.push(String(a.when).replace(/（.*?）/g, '').replace(/\s*\d{1,2}:\d{2}$/, ''));
     if (a.snoozed) subParts.push('稍后再响');
     const isEd = alEditId === a.id;
-    const sub = (subParts.length ? esc(subParts.join(' · ')) + ' · ' : '') + `<span data-alat="${+a.at || 0}" data-alk="${esc(a.kind || '')}">${esc(alInTxt(+a.at || 0, a.kind))}</span>`;
+    const sub = (subParts.length ? esc(subParts.join(' · ').replace(/、周/g, '、')) + ' · ' : '') + `<span data-alat="${+a.at || 0}" data-alk="${esc(a.kind || '')}">${esc(alInTxt(+a.at || 0, a.kind))}</span>`;
     return `<div class="al-row${isEd ? ' editing' : ''}"><div class="al-time num">${esc(fmtAlRowHm(a))}</div>`
       + `<div class="al-meta"><div class="al-meta-top"><span class="al-tag">${esc(a.type || '闹钟')}</span><span class="al-lbl">${esc(a.label || (a.kind === 'alarm' ? '闹钟' : a.type || '提醒'))}</span></div>`
       + `<span class="al-sub num">${sub}</span></div>`
@@ -8110,13 +8120,13 @@ function ckMinOf(tm) {
   return (h < 4 ? h + 24 : h) * 60 + +m[2];  // 凌晨 4 点前算前一天的深夜（和服务器 04:00 换日一致）
 }
 function ckRankSort(data) {
-  const tlog = data.today_log || {}, dueMap = data.due_map || {};
+  const tlog = data.today_log || {}, dueMap = data.due_map || {}, off = data.off_today || [];
   const rank = it => {
     const times = Array.isArray(it.times) && it.times.length ? it.times : (it.slots || []);
     if (it.enabled === false) return [4, 0];
     if (it.active_today === false) return [3, 0];
-    const open = times.filter(tm => !tlog[`${it.id}|${tm}`]);
-    if (!open.length) return [2, 0];
+    const open = times.filter(tm => !tlog[`${it.id}|${tm}`] && !off.includes(`${it.id}|${tm}`));
+    if (!open.length) return [times.some(tm => tlog[`${it.id}|${tm}`]) ? 2 : 3, 0];
     const due = open.filter(tm => dueMap[`${it.id}|${tm}`]);
     return due.length ? [0, Math.min(...due.map(ckMinOf))] : [1, Math.min(...open.map(ckMinOf))];
   };
@@ -8157,6 +8167,7 @@ function renderCheckinListHtml(data) {
   }
   const tlog = data.today_log || {};
   const dueMap = data.due_map || {};
+  const offToday = data.off_today || [];   // [Claude r108] 今天才设、设的时候已经过点的：今天不响，以前也写「待响铃」
   const nowMs = Date.now();
   return visible.map(it => {
     const delArm = !!(ckDelArmed && ckDelArmed.id === it.id && nowMs < ckDelArmed.until);
@@ -8180,8 +8191,9 @@ function renderCheckinListHtml(data) {
       if (dBadge !== '每天') metaParts.push(dBadge);
     }
     const swTxt = en ? '响铃中' : (it.course_done ? `再吃${it.days || 3}天` : '已暂停');
+    const nameW = [...String(it.title || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.56), 0);   // 药名要看得全：这一行放不下就自己占一行
     return `<div class="ck-card${isEd ? ' editing' : ''}${en ? '' : ' off'}">
-      <div class="ck-hd">
+      <div class="ck-hd${nameW > 9.5 ? ' long xlong' : (nameW > 7 ? ' long' : '')}">
         <span class="ck-who-pill${ckWhoCls(who, members)}">${esc(who)}</span>
         <span class="ck-title">${esc(it.title)}</span>
         <span class="ck-note-pill">${esc(metaParts.join(' · '))}</span>
@@ -8206,7 +8218,7 @@ function renderCheckinListHtml(data) {
             return `<button type="button" class="ck-punch later" data-ckpunch="${esc(k)}"><b class="num">${esc(tm)}</b><span class="num">${esc(it.next_short || '待到日')}</span></button>`;
           }
           const isDue = !!dueMap[k];
-          return `<button type="button" class="ck-punch${isDue ? '' : ' later'}" data-ckpunch="${esc(k)}"><b class="num">${esc(tm)}</b><span>${isDue ? '到点待吃' : '待响铃'}</span></button>`;
+          return `<button type="button" class="ck-punch${isDue ? '' : ' later'}" data-ckpunch="${esc(k)}"><b class="num">${esc(tm)}</b><span>${isDue ? '到点待吃' : (offToday.includes(k) ? '今天已过' : '待响铃')}</span></button>`;
         }).join('')}
       </div>
     </div>`;
@@ -9598,7 +9610,7 @@ function renderCountdownPage() {
     const rLbl = it.kind === 'countup' ? (it.days >= 0 ? '已经' : '还有') : (isTd ? '' : (isPast ? '已过' : '还有'));
     const rNum = isTd ? '<b class="txt">今天</b>' : `<b class="num">${Math.abs(it.days)}<i>天</i></b>`;
     const subTxt = it.kind === 'countup' ? `${cdDateText(it.target_date)} 起`
-      : (it.kind === 'yearly_lunar' ? `每年${(it.lunar_str || '').replace(/^农历/, '')} · ${cdDateText(it.target_date, false, true)}`
+      : (it.kind === 'yearly_lunar' ? `${(it.rule_label || '每年').replace('农历', '')} · ${cdDateText(it.target_date, false, true)}`   // 腊月三十那年只有廿九，规则还是三十
         : (it.kind === 'yearly_solar' ? `每年 · ${cdDateText(it.target_date)}` : cdDateText(it.target_date)));
     return `<button class="cp-item${it.id === cdSelId ? ' sel' : ''}${isPast ? ' past' : ''}${isTd ? ' is-today' : ''}" data-id="${esc(it.id)}" data-cat="${esc(it.category || 'life')}" type="button">
       <div class="cp-i-l">

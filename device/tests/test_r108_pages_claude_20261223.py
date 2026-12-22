@@ -38,6 +38,7 @@ WEB2 = Path('/opt/thinksmart/client/current/web/v2')
 PATHS = {
     'home': ('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html'),
     'tools': ('/usr/local/share/thinksmart-home/study_tools.js', 'home/web/study_tools.js'),
+    'tools_css': ('/usr/local/share/thinksmart-home/study_tools.css', 'home/web/study_tools.css'),
     'gallery': ('/usr/local/share/thinksmart-home/gallery.js', 'home/web/gallery.js'),
     'buddy': ('/usr/local/share/thinksmart-home/buddy.js', 'home/web/buddy.js'),
     'tutor': ('/usr/local/share/thinksmart-tutor/index.html', 'tutor/web/index.html'),
@@ -138,6 +139,31 @@ class WeatherTests(Page):
         names = {n for n in re.findall(r'(?<![.\w$])([a-zA-Z_$][\w$]*)\(', src)} - known
         return ''.join(f"globalThis.{n} = globalThis.{n} || (() => '');\n" for n in sorted(names)) + src
 
+    def test_two_digits_below_zero_fit_the_header(self):
+        """-13° pushed its box under 「最高 / 最低」 on the landscape page; long names were cut although there was room."""
+        h = read('home')
+        for rule in ('.wp-now-l { display: flex; align-items: center; gap: 10px; flex: none; }', '.wp-temp.long { font-size: 76px; }',
+                     'flex: 1 1 0; min-width: 0; text-align: right; }', 'flex-wrap: wrap; gap: 2px 10px; max-width: 100%; }'):
+            self.assertIn(rule, h)
+        self.assertRegex(h, r'\.wp-hpop \{[^}]*max-width: 76px; overflow: hidden; text-overflow: ellipsis; \}')
+        part = between(h, "  const hiLo = [];", "  const idxs = ")
+        got = self.js("""
+          const out = {}, $ = id => id, setText = (id, t) => { out[id] = t; };
+          const run = (portrait, d0, n) => { const orientPortraitMql = { matches: portrait };
+        """ + part + """
+            return out.wpHiLo; };
+          globalThis.out = [run(false, { max: '-20', min: '-28' }, { feels: '-31' }), run(true, { max: '-20', min: '-28' }, { feels: '-31' }), run(false, {}, { feels: '-31' }), run(false, {}, {})];
+        """)
+        self.assertEqual(got, ['最高 -20° · 最低 -28°', '最高 -20° · 最低 -28° · 体感 -31°', '体感 -31°', '实时天气'])
+
+
+class SoundTests(Page):
+    def test_the_badge_of_the_second_layer_leaves_the_icon_free(self):
+        h = read('home')
+        self.assertIn('.ta-sc.lay svg { transform: translateX(-23px); }', h)
+        self.assertRegex(h, r'\.ta-sc\.lay::after \{ content: "叠加"; position: absolute; top: 15px; left: calc\(50% - 5px\);')
+        self.assertNotIn('.tp-amb .ta-sc.lay::after { top: 5px; right: 6px;', h)
+
 
 class AlarmTests(Page):
     def test_the_time_left_runs_by_itself(self):
@@ -164,8 +190,62 @@ class AlarmTests(Page):
           globalThis.out = [show([{ kind: 'alarm', type: '闹钟', label: '起床' }]), show([{ kind: 'alarm', type: '闹钟', label: '吃药提醒 · 甲 乙药' }, { kind: 'alarm', type: '闹钟', label: '吃药提醒 · 丙 丁药' }])];
         """)
         self.assertEqual(got[0], ['闹钟', '起床', 'none', '也可以喊「你好小智」停下', '再睡 10 分钟'])
-        self.assertEqual(got[1], ['吃药提醒', '甲 乙药\n丙 丁药', '', '也可以说「你好小智，药吃过了」', '再睡 10 分钟'])
+        self.assertEqual(got[1], ['吃药提醒', '甲 乙药\n丙 丁药', '', '也可以说「你好小智，药吃过了」', '10 分钟后再响'])
         self.assertIn('id="ringTaken"', read('html'))
+
+    def test_many_names_never_push_the_buttons_off_the_ringing_screen(self):
+        got = self.js("""
+          const E = {}, $ = id => E[id] = E[id] || { style: {}, cls: {}, classList: { toggle(c, on) { E[id].cls[c] = !!on; } } };
+          const ui = { alarms: {} };
+        """ + fn(read('app'), 'renderRing') + """
+          const show = names => { ui.alarms.ringing = { items: names.map(label => ({ kind: 'reminder', type: '提醒', label })) }; renderRing(); return [E.ringLabel.textContent.split('\\n').length, !!E.ringLabel.cls.many, !!E.ring.cls.full]; };
+          const long = '一'.repeat(60);
+          globalThis.out = [show([long]), show(['起床', '喝水']), show([long, long, long]), show(Array(10).fill('记得喝水')), E.ringLabel.textContent.split('\\n').pop()];
+        """)
+        self.assertEqual(got, [[1, False, False], [1, False, False], [3, True, True], [8, True, True], '还有 3 条'])
+        css = read('css')
+        self.assertIn('.ring > * { flex: none; } .ring > .ring-label { flex: 0 1 auto; min-height: 0; overflow: hidden; }', css)
+        self.assertIn('html:not(.ts-portrait) .ring.full .ring-bell { display: none; }', css)
+
+    def test_long_names_and_repeats_are_shown_in_full(self):
+        h = read('home')
+        got = self.js("""
+          let alDelArmed = null, alEditId = null; const alInTxt = () => '1 小时后', fmtAlRowHm = () => '07:00'; at('2026-12-23 06:00');
+        """ + fn(h, 'renderAlarmListHtml') + """
+          const html = renderAlarmListHtml({ items: [{ id: 1, kind: 'alarm', type: '闹钟', label: '起床', at: NOW / 1000 + 3600, repeat: '每周一、周二、周三、周四、周六、周日（下次明天）' }] });
+          globalThis.out = html.match(/al-sub num">([^<]*)</)[1];
+        """)
+        self.assertEqual(got, '每周一、二、三、四、六、日 · ')
+        self.assertRegex(h, r'\.al-lbl \{[^}]*-webkit-line-clamp: 3;')
+        self.assertNotRegex(h, r'\.al-sub \{[^}]*nowrap')
+        self.assertRegex(h, r'\.al-banner button \{[^}]*white-space: nowrap;')
+
+
+class MedicineTests(Page):
+    def test_a_time_that_was_over_when_it_was_set_does_not_wait_to_ring(self):
+        h = read('home')
+        got = self.js("""
+          const ckFamilyMembers = () => ['甲'], ckWhoCls = () => '', ckCycText = () => '每天'; let ckFilterWho = '', ckDelArmed = null, ckUndoArmed = null, ckEditId = null, ckOrder = null;
+          at('2026-12-23 09:00');
+        """ + '\n'.join(fn(h, n) for n in ('ckMinOf', 'ckRankSort', 'ckOrderedItems', 'renderCheckinListHtml')) + """
+          const it = (id, ...times) => ({ id, title: id, who: '甲', cyc: 'daily', day_badge: '每天', active_today: true, enabled: true, times });
+          const d = { items: [it('tomorrow', '07:00', '08:00'), it('done', '08:50'), it('new', '08:00', '20:00'), it('due', '09:00')], today_log: { 'done|08:50': '08:51' },
+            due_map: { 'due|09:00': true }, off_today: ['tomorrow|07:00', 'tomorrow|08:00', 'new|08:00'] };
+          globalThis.out = [ckRankSort(d).map(x => x.id), [...renderCheckinListHtml({ ...d, items: d.items.slice(2) }).matchAll(/<b class="num">([0-9:]+)<\\/b><span>(.*?)<\\/span>/g)].map(m => m[1] + m[2])];
+        """)
+        self.assertEqual(got, [['due', 'new', 'done', 'tomorrow'], ['09:00到点待吃', '08:00今天已过', '20:00待响铃']])
+
+    def test_the_whole_name_of_a_medicine_can_be_read(self):
+        h = read('home')
+        got = self.js("""
+          const ckFamilyMembers = () => ['甲'], ckWhoCls = () => '', ckCycText = () => '每天'; let ckFilterWho = '', ckDelArmed = null, ckUndoArmed = null, ckEditId = null, ckOrder = null;
+          at('2026-12-23 09:00');
+        """ + '\n'.join(fn(h, n) for n in ('ckMinOf', 'ckRankSort', 'ckOrderedItems', 'renderCheckinListHtml')) + """
+          const head = title => renderCheckinListHtml({ items: [{ id: title, title, who: '甲', cyc: 'daily', day_badge: '每天', active_today: true, enabled: true, times: ['20:00'] }], today_log: {} }).match(/class="(ck-hd[^"]*)"/)[1];
+          globalThis.out = ['维生素', '甲乙丙丁戊己庚辛', '甲乙丙丁戊己庚辛壬癸', 'Vitamin D3'].map(head);
+        """)
+        self.assertEqual(got, ['ck-hd', 'ck-hd long', 'ck-hd long xlong', 'ck-hd'])
+        self.assertIn('.ck-hd.xlong .ck-title { order: 1; flex: 1 0 100%; max-width: none; white-space: normal; }', h)
 
 
 class MessageTests(Page):
@@ -218,6 +298,12 @@ class CountdownTests(Page):
         self.assertIn("if (fromToday) switchCalendar('lunar'); else refreshEditorUi();", h)
         self.assertIn("sub.length > 3 ? ' cd-n4' : ''", h)
 
+    def test_the_list_shows_the_rule_of_a_lunar_day(self):
+        """The 30th of the last month falls on the 29th in a short year: the list says what was set."""
+        h = read('home')
+        got = self.js('const it = { rule_label: \'农历腊月三十\' }, no = {};\nconst f = it => ' + re.search(r"\$\{(\(it\.rule_label \|\| '每年'\)\.replace\('农历', ''\))\} · ", h).group(1) + ';\nglobalThis.out = [f(it), f(no)];')
+        self.assertEqual(got, ['腊月三十', '每年'])
+
 
 class TimetableTests(Page):
     KID = "const kid = { has_sat: false, periods: 7, grid: { 6: [] } };"
@@ -252,6 +338,17 @@ class DictionaryTests(Page):
           globalThis.out = [verbForms(iv, 'v'), verbForms(iv, 'pt'), verbForms(rd, 'v'), verbForms(rd, 'pp')];
         """)
         self.assertEqual(got, [['learn'], ['learned', 'learnt'], ['read'], ['red']])                                   # read, read: said like red
+
+    def test_the_end_of_a_long_phrase_is_seen_while_typing(self):
+        t = read('tools')
+        got = self.js("const stTool = { q: 'look forward to doing' };\n" + fn(t, 'dictTail', '  ') + """
+          const box = () => { const b = { tail: null, scrollLeft: 5, scrollWidth: 300, classList: { toggle(c, on) { b.tail = on; } } }; return b; };
+          const a = box(), b = box(), c = box(); dictTail(a, true); dictTail(b, false); stTool.q = ''; dictTail(c, true);
+          globalThis.out = [a, b, c].map(x => [x.tail, x.scrollLeft]);
+        """)
+        self.assertEqual(got, [[True, 300], [False, 0], [False, 0]])
+        self.assertIn("qt.classList.toggle('ph', !stTool.q); dictTail(qt, true); }", fn(t, 'dictKeyCore', '  '))
+        self.assertIn('.dc-qtxt.tail { text-overflow: clip; }', read('tools_css'))
 
 
 class CalculatorTests(Page):
@@ -332,6 +429,15 @@ class WorldClockTests(Page):
         srv = ast.literal_eval(re.search(r'_DEFAULT_WC_CITIES = (\[.*?\])', read('service'), re.S).group(1))
         self.assertEqual(page, srv)
 
+    def test_a_long_weather_name_stays_off_the_time(self):
+        """「雷阵雨伴有冰雹 −20° / −28°」 lay on the big time with 7 cities and more; now the line breaks and the name stays whole."""
+        css = read('tools_css')
+        for w in ('wl', 'wp'):
+            self.assertRegex(css, r'\.%s-c \.wc-wx-l \{ flex-flow: row wrap; justify-content: flex-end; height: 20px; overflow: hidden; \}' % w)
+            self.assertRegex(css, r'\.h12 \.%s-c \.wc-wx \{ max-width: 1[24]\dpx; \}' % w)
+        for w in ('wl-4', 'wp-2', 'wp-6'):
+            self.assertRegex(css, r'\.%s \.wc-wx-l \{ flex-flow: row wrap;' % w)
+
 
 class TideTests(Page):
     zone = 'America/Toronto'
@@ -351,6 +457,17 @@ class TideTests(Page):
           globalThis.out = [a, b, c, d];
         """)
         self.assertEqual(got, [['2026-12-23', '07'], '2026-12-22', [False, '2026-12-25'], [True, '2026-12-24', None, 0]])
+
+    def test_the_right_column_fits_with_the_font_of_the_screens(self):
+        """Noto on the screens draws lines 2 px taller: the last card of the landscape column was cut off."""
+        css, t = read('tools_css'), read('tools')
+        for name in ('.td-now-rate', '.td-ext-l', '.td-now-next', '.td-side .tl-hint', '.td-sec-hd', '.td-apill', '.td-moon-lbl', '.td-wx-row', '.td-wx-meta'):
+            self.assertRegex(css, re.escape(name) + r'(, [^{}]*)? \{ line-height: 2[24]px; \}', name)
+        self.assertIn('.td-now-line { display: flex; flex-wrap: wrap;', css)
+        self.assertRegex(t, r'<div class="td-now-line">\s*<div class="td-now-rate num" id="tdNowRate">.*\s*<div class="td-now-next num" id="tdNowNext">')
+
+    def test_all_seven_days_stay_in_sight_with_many_stations(self):
+        self.assertRegex(read('tools_css'), r'\.td-days \{[^{}]*flex: none; max-width: 100%;')
 
 
 class SettingsTests(Page):

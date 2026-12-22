@@ -682,7 +682,7 @@
     if (fromJump) {
       stTool.q = word;
       const qt = $('dcQTxt');
-      if (qt) { qt.textContent = word; qt.classList.remove('ph'); }
+      if (qt) { qt.textContent = word; qt.classList.remove('ph'); dictTail(qt, false); }
       syncInpClearBtn();
     }
     const loc = localEntry(word.toLowerCase());
@@ -694,6 +694,11 @@
     renderDictBankBar();
     renderDictSugs();
     triggerOnlineLookup(word, true, fromJump);
+  }
+
+  function dictTail(qt, typing) {   // 正在输的词组比框长时要看得见末尾；点进来的词从开头看
+    qt.classList.toggle('tail', typing && !!stTool.q);
+    qt.scrollLeft = typing && stTool.q ? qt.scrollWidth : 0;
   }
 
   function syncInpClearBtn() {
@@ -988,7 +993,7 @@
     else if (k === ' ' && (!stTool.q || stTool.q.endsWith(' '))) return;
     else if (stTool.q.length + k.length <= 36) { stTool.q += k; stTool.typos = []; }
     const qt = $('dcQTxt');
-    if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); }
+    if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); dictTail(qt, true); }
     syncInpClearBtn();
     renderDictBankBar();
     const loc = offlineMatches(stTool.q);
@@ -1197,7 +1202,7 @@
           if (prev) {
             stTool.q = prev.w || '';
             const qt = $('dcQTxt');
-            if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); }
+            if (qt) { qt.textContent = stTool.q || dcPh(); qt.classList.toggle('ph', !stTool.q); dictTail(qt, false); }
             syncInpClearBtn();
             renderDictBankBar();
             setCurWord(prev, false);
@@ -4041,8 +4046,10 @@
               <span class="td-now-hm num" id="tdNowHm">${esc(tdFmtMin(curM))}</span>
               <span class="td-now-h num" id="tdNowH">${curEv.h.toFixed(2)}米</span>
             </div>
-            <div class="td-now-rate num" id="tdNowRate">${esc(meta.dir)} ${rSign}${curEv.rate.toFixed(2)}m/h</div>
-            <div class="td-now-next num" id="tdNowNext">${esc(tdNextTideText(d.table, curM))}</div>
+            <div class="td-now-line">
+              <div class="td-now-rate num" id="tdNowRate">${esc(meta.dir)} ${rSign}${curEv.rate.toFixed(2)}m/h</div>
+              <div class="td-now-next num" id="tdNowNext">${esc(tdNextTideText(d.table, curM))}</div>
+            </div>
             <div class="td-now-tags">
               <span class="td-act-pill ${isForage ? meta.forageCls : meta.act.cls}" id="tdActPill">${esc(isForage ? meta.forage : meta.act.lbl)}</span>
               <span class="td-act-pill" id="tdForagePill">${esc(isForage ? meta.act.lbl : meta.forage)}</span>

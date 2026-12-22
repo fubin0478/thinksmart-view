@@ -457,6 +457,8 @@ html.ts-portrait .city-results { grid-template-columns: repeat(2, 1fr); }
 .ring { position: fixed; z-index: 35; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--bg); }
 html.ts-light .ring { background: linear-gradient(150deg, #dbe3de 0%, var(--bg) 38%, #e6dccd 100%); }
 .ringing .ring { display: flex; }
+.ring > * { flex: none; } .ring > .ring-label { flex: 0 1 auto; min-height: 0; overflow: hidden; }   /* 名字再长也不把「停止」挤出屏幕 */
+html:not(.ts-portrait) .ring.full .ring-bell { display: none; }
 .ring-bell { width: 108px; height: 108px; padding: 22px; border-radius: 36px; color: var(--fo-ink); background: var(--fo-soft); }
 .ring-bell path { transform-origin: 12px 4px; animation: ring-bell 1.2s ease-in-out infinite; }
 @keyframes ring-bell { 0%, 50%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(12deg); } 20%, 40% { transform: rotate(-12deg); } }
