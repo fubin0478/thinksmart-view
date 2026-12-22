@@ -967,7 +967,31 @@ input.sw:disabled { opacity: .45; cursor: default; }
 .ic-detail-fold > summary::-webkit-details-marker { display: none; }
 .ic-detail-fold .plg-list { margin-top: 8px; max-height: 320px; overflow-y: auto; }
 
-details.nas-fold > summary .nas-sum-r { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+/* NAS、飞牛、共享文件夹：一行一种，点开填写，右边是开关 */
+.nas-src + .nas-src { border-top: 1px solid var(--line); }
+.nas-row { display: flex; align-items: center; gap: 14px; }
+.nas-open { flex: 1; min-width: 0; min-height: 70px; padding: 10px 0; display: flex; align-items: center; gap: 12px; border: none; border-radius: 14px; background: none; color: var(--text); text-align: left; }
+.nas-src.on .fmt { background: var(--acc-soft); color: var(--acc-ink); }
+.nas-open .nas-st.ok { color: var(--ok-ink); }
+.nas-open .nas-st.warn { color: var(--warn-ink); }
+.nas-open .nas-st.bad { color: var(--bad-ink); }
+.nas-open .more { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); }
+.nas-open .more em { font-style: normal; }
+.nas-open .more svg.i { color: var(--dim); transition: transform .2s; }
+.nas-open[aria-expanded="true"] .more svg.i { transform: rotate(90deg); }
+.nas-form { padding: 0 0 18px 56px; }
+.nas-form .cfg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 4px; }
+.nas-form .wide { grid-column: 1 / -1; }
+.nas-form .btn.ghost { margin-left: auto; }
+.nas-form .btn.ghost.armed { background: var(--danger); color: var(--on-fill); }
+.nas-pane { margin-top: 12px; }
+.nas-pane > .note { margin-bottom: 4px; }
+@media (max-width: 599px) {
+  .nas-form { padding-left: 0; }
+  .nas-form .cfg-grid { grid-template-columns: minmax(0, 1fr); }
+  .nas-open .more em { display: none; }
+  #libTabs button { padding: 0 6px; flex: 1 1 auto; white-space: nowrap; }
+}
 
 @media (max-width: 599px) {
   .save-bar { padding: 10px; }
@@ -1021,7 +1045,8 @@ button.chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 @media (max-width: 359px) { .tab { font-size: 13px; } }
 .btn:active:not(:disabled), .ibtn:active:not(:disabled), .wan-btn:active:not(:disabled), .tab:active, .nav-i:active, .v-card:active, button.chip:active, .chip button:active,
 .seg button:active:not(:disabled), .menu button:active:not(:disabled), .folder-list button:active,
-.sec-eye:active, details.cfg-adv > summary:active, details.trash > summary:active { transform: scale(.96); }
+details.cfg-adv > summary:active, details.trash > summary:active { transform: scale(.96); }
+.sec-eye:active { transform: translateY(-50%) scale(.96); }      /* 它靠 translateY 居中：按下时丢了这一半，按钮会跳开，点上半边就没反应 */
 
 /* ===== 2026-11-30 Claude 第四轮：手机上标题旁的副标题放不下（「大屏和小智都…」被省略号截掉），窄屏只留标题，
    下面一排板块已经标明在哪；电脑上侧栏底部不再重复右上角那三个按钮（外网 / 深浅色 / 账号） ===== */
@@ -1244,6 +1269,9 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3.5l1.9 5.1 5.1 1.9-5.1 1.9L11 17.5l-1.9-5.1L4 10.5l5.1-1.9z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="i-nas" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7.5 7.2h.01M7.5 16.8h.01M12 7.2h4.5M12 16.8h4.5"/></symbol>
+  <symbol id="i-fnos" viewBox="0 0 24 24"><path d="M6.5 18.5h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.7 9a3.8 3.8 0 0 0-1.2 9.5z"/><path d="M10.8 11.8v4.2M10.8 11.8l3.6-.8v3.6"/><circle cx="9.6" cy="16" r="1.2"/><circle cx="13.2" cy="14.7" r="1.2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h3.8l1.8 2h7.4a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 16.5v3M7.5 19.5h9"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.2 18.5h9.6a3.9 3.9 0 0 0 .7-7.8 5.8 5.8 0 0 0-11.2 1.5 3.2 3.2 0 0 0 .9 6.3z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4L3.5 19h17L12 4z"/><path d="M12 10v4"/><circle cx="12" cy="16.5" r="1" fill="currentColor" stroke="none"/></symbol>
@@ -1862,9 +1890,10 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 
       <!-- 本地歌曲 -->
       <section class="view" data-view="songs" hidden>
-        <div class="card" id="qqAuthCard" hidden style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <span id="qqAuthTxt" class="small"></span>
+        <div class="card" id="qqAuthCard" hidden style="padding:10px 14px;display:flex;align-items:center;gap:10px">
+          <b style="white-space:nowrap">QQ 音乐</b>
           <span id="qqAuthPill" class="pill"></span>
+          <button class="btn sm" type="button" id="qqAuthGo" style="margin-left:auto">去登录</button>
         </div>
         <div class="card" id="npCard" hidden>
           <div class="np">
@@ -1898,30 +1927,38 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <div class="seg big" id="libTabs" role="tablist">
               <button type="button" data-tab="local" class="on" role="tab">本机<b id="cntLocal"></b></button>
               <button type="button" data-tab="usb" role="tab">U 盘<b id="cntUsb"></b></button>
+              <button type="button" data-tab="nas" role="tab">NAS、飞牛<b id="cntNas"></b></button>
             </div>
             <div class="lib-acts" id="libActs"></div>
           </div>
-          <div class="space-line" id="libSpace"></div>
-          <div class="bar space-bar" id="libBarBox"><i id="libBar"></i></div>
-          <div class="lib-hint" id="libHint"></div>
-          <div class="drop" id="drop">也可以把歌或整个文件夹拖到这里</div>
-          <div class="lib-tools">
-            <label class="search"><svg class="i s"><use href="#i-search"/></svg><input class="inp" type="search" id="libQ" placeholder="搜歌名" enterkeyhint="search"></label>
-            <select class="sel" id="libSort" aria-label="排序">
-              <option value="name">按名称</option>
-              <option value="new">最近添加</option>
-              <option value="big">文件大小</option>
-            </select>
-            <button class="btn" type="button" id="selToggle"><svg class="i s"><use href="#i-check"/></svg>选择</button>
+          <div class="nas-pane" id="nasPane" hidden>
+            <p class="lead">打开后，在大屏音乐页的「本地曲库」里听。三种可以同时开。</p>
+            <div class="note warn act" id="nasErr" hidden><span id="nasErrTxt"></span><button class="btn sm" type="button" id="btnNasRetry">再试一次</button></div>
+            <div id="nasList"></div>
           </div>
-          <div class="list" id="libList"></div>
-          <div class="selbar" id="selBar" hidden>
-            <div class="sel-info"><b id="selCount">已选 0 首</b><span id="selSize">点歌名勾选</span></div>
-            <button class="btn sm" type="button" id="selAll">全选</button>
-            <button class="btn sm" type="button" id="selPlay"><svg class="i s"><use href="#i-screen"/></svg>大屏播放</button>
-            <button class="btn sm tint" type="button" id="selImport"><svg class="i s"><use href="#i-download"/></svg>导入本机</button>
-            <button class="btn sm bad" type="button" id="selDel"><svg class="i s"><use href="#i-trash"/></svg>删除</button>
-            <button class="btn sm ghost" type="button" id="selDone">完成</button>
+          <div id="libFiles">
+            <div class="space-line" id="libSpace"></div>
+            <div class="bar space-bar" id="libBarBox"><i id="libBar"></i></div>
+            <div class="lib-hint" id="libHint"></div>
+            <div class="drop" id="drop">也可以把歌或整个文件夹拖到这里</div>
+            <div class="lib-tools">
+              <label class="search"><svg class="i s"><use href="#i-search"/></svg><input class="inp" type="search" id="libQ" placeholder="搜歌名" enterkeyhint="search"></label>
+              <select class="sel" id="libSort" aria-label="排序">
+                <option value="name">按名称</option>
+                <option value="new">最近添加</option>
+                <option value="big">文件大小</option>
+              </select>
+              <button class="btn" type="button" id="selToggle"><svg class="i s"><use href="#i-check"/></svg>选择</button>
+            </div>
+            <div class="list" id="libList"></div>
+            <div class="selbar" id="selBar" hidden>
+              <div class="sel-info"><b id="selCount">已选 0 首</b><span id="selSize">点歌名勾选</span></div>
+              <button class="btn sm" type="button" id="selAll">全选</button>
+              <button class="btn sm" type="button" id="selPlay"><svg class="i s"><use href="#i-screen"/></svg>大屏播放</button>
+              <button class="btn sm tint" type="button" id="selImport"><svg class="i s"><use href="#i-download"/></svg>导入本机</button>
+              <button class="btn sm bad" type="button" id="selDel"><svg class="i s"><use href="#i-trash"/></svg>删除</button>
+              <button class="btn sm ghost" type="button" id="selDone">完成</button>
+            </div>
           </div>
           <input type="file" id="fileInp" multiple accept="audio/*,.mp3,.flac,.wav,.m4a,.aac,.ogg,.opus,.wma" hidden>
           <input type="file" id="dirInp" multiple webkitdirectory hidden>
@@ -3074,84 +3111,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </details>
               </div>
 
-              <div class="card">
-                <div class="card-hd">
-                  <h2>家里的音乐</h2>
-                </div>
-                <details class="cfg-adv nas-fold" id="qqSubBox" data-save="nas_subsonic">
-                  <summary><span>NAS 音乐（Navidrome 等）</span><span class="nas-sum-r"><span class="pill" id="subStatePill"><i></i>未开启</span></span></summary>
-                  <div class="note" id="subStateNote">支持 Navidrome、Gonic、Jellyfin 这类 OpenSubsonic 服务。</div>
-                  <div class="sw-list">
-                    <label class="sw-row"><span>开启</span><input class="sw" type="checkbox" id="subEnabled"></label>
-                    <label class="sw-row" id="subRawWrap"><span>播放原始无损文件</span><input class="sw" type="checkbox" id="subRawStream" checked></label>
-                  </div>
-                  <div class="cfg-grid">
-                    <label class="field">服务器地址
-                      <input class="inp" type="text" id="subUrl" placeholder="http://" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">显示的名字
-                      <input class="inp" type="text" id="subName" placeholder="NAS音乐" maxlength="32" value="NAS音乐" autocomplete="off">
-                    </label>
-                    <label class="field">用户名
-                      <input class="inp" type="text" id="subUser" placeholder="服务器上的用户名" maxlength="128" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">密码（留空不变）
-                      <input class="inp" type="password" id="subPass" placeholder="输入密码或留空不变" maxlength="128" autocomplete="new-password">
-                    </label>
-                  </div>
-                  <div class="act-bar">
-                    <button class="btn sm tint" type="button" id="btnTestSubsonic"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
-                  </div>
-                </details>
-                <details class="cfg-adv nas-fold" id="qqFnBox" data-save="nas_fnmusic">
-                  <summary><span>飞牛音乐（fnOS）</span><span class="nas-sum-r"><span class="pill" id="fnStatePill"><i></i>未开启</span></span></summary>
-                  <div class="note" id="fnStateNote">连接飞牛 NAS 上的「飞牛音乐」，有歌单和歌词。</div>
-                  <div class="sw-list">
-                    <label class="sw-row"><span>开启</span><input class="sw" type="checkbox" id="fnEnabled"></label>
-                  </div>
-                  <div class="cfg-grid">
-                    <label class="field">服务器地址
-                      <input class="inp" type="text" id="fnUrl" placeholder="http://" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">显示的名字
-                      <input class="inp" type="text" id="fnName" placeholder="飞牛音乐" maxlength="32" value="飞牛音乐" autocomplete="off">
-                    </label>
-                    <label class="field">用户名
-                      <input class="inp" type="text" id="fnUser" placeholder="飞牛 fnOS 用户名" maxlength="128" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">密码（留空不变）
-                      <input class="inp" type="password" id="fnPass" placeholder="输入密码或留空不变" maxlength="128" autocomplete="new-password">
-                    </label>
-                  </div>
-                  <div class="act-bar">
-                    <button class="btn sm tint" type="button" id="btnTestFnmusic"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
-                  </div>
-                </details>
-                <details class="cfg-adv nas-fold" id="qqSmbBox" data-save="nas_smb">
-                  <summary><span>SMB 共享文件夹</span><span class="nas-sum-r"><span class="pill" id="smbStatePill"><i></i>未开启</span></span></summary>
-                  <div class="note" id="smbStateNote">直接播放局域网共享文件夹里的歌。</div>
-                  <div class="sw-list">
-                    <label class="sw-row"><span>开启</span><input class="sw" type="checkbox" id="smbEnabled"></label>
-                  </div>
-                  <div class="cfg-grid">
-                    <label class="field">共享地址
-                      <input class="inp" type="text" id="smbUrl" placeholder="smb://" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">显示的名字
-                      <input class="inp" type="text" id="smbName" placeholder="SMB共享" maxlength="32" value="SMB共享" autocomplete="off">
-                    </label>
-                    <label class="field">用户名（匿名留空）
-                      <input class="inp" type="text" id="smbUser" placeholder="可选" maxlength="128" autocomplete="off" spellcheck="false">
-                    </label>
-                    <label class="field">密码（匿名留空）
-                      <input class="inp" type="password" id="smbPass" placeholder="可选" maxlength="128" autocomplete="new-password">
-                    </label>
-                  </div>
-                  <div class="act-bar">
-                    <button class="btn sm tint" type="button" id="btnTestSmb"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
-                  </div>
-                </details>
-              </div>
+              <div class="note act"><span>NAS、飞牛在「本地歌曲」里设置</span><button class="btn sm" type="button" id="btnGoNas">去设置</button></div>
             </div>
 
             <!-- 学习陪伴 -->
@@ -4078,6 +4038,7 @@ function show(id) {
   if (prev && prev !== id) {
     leaveView(prev); window.scrollTo(0, 0);
     if (prev === 'cfg' && cfgDirty.size) toast(`设置里「${cfgDirtyNames()}」改了还没保存，回去还在`, '回去保存', () => go('cfg-' + cfgDirtyPage()), 6000);
+    if (prev === 'songs' && nasUi.dirty.size) toast('「NAS、飞牛」里改了还没保存，回去还在', '回去保存', () => { pickLibTab('nas'); go('songs'); }, 6000);
     if (prev === 'themes' && _themeHasUnsaved()) toast('主题商店里的底栏按钮顺序改了还没保存，回去还在', '回去保存', () => go('themes'), 6000);
     if (prev === 'muse' && _musePolicyDirty) toast('Muse 的「权限」改了还没保存，回去还在', '回去保存', () => { switchMuseSub('policy'); go('muse'); }, 6000);
     else if (prev === 'photos' && _pfDisplayDirty) toast('相框的「播放」改了还没保存，回去还在', '回去保存', () => { go('photos'); $('pfSubTabs').querySelector('[data-pftab="display"]').click(); }, 6000);
@@ -4102,7 +4063,7 @@ function enterView(id) {
     loadMuse(!!_museData);
   }
   if (id === 'remote-mic') remoteUI.refresh();
-  if (id === 'songs') { loadSongs(); loadNowPlaying(); }
+  if (id === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
   if (id === 'themes') { loadThemes(false); }
   if (id === 'photos') { loadPhotos(false); pfImmichLoad(true); }
   if (id === 'cfg') { loadSettings(); openCfgPage(cfgUi.page, true); }
@@ -4122,7 +4083,7 @@ function leaveView(id) {
   if (id === 'themes' && typeof _tsCancelDrag === 'function') _tsCancelDrag();
   if (id === 'photos') { stopPfNasPoll(); stopPfImmichPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; }
   if (id === 'cfg') leaveCfgPage(cfgUi.page);
-  if (id === 'songs') stopPreview();
+  if (id === 'songs') { stopPreview(); hideNasPass(); }
 }
 function syncTopbar() {
   const h = $('topbar').getBoundingClientRect().height;
@@ -4246,14 +4207,29 @@ function renderSongs() {
   if (lib.sel.size) { const valid = new Set(tabFiles(lib.tab).map(keyOf)); for (const k of [...lib.sel]) if (!valid.has(k)) lib.sel.delete(k); }
   $('cntLocal').textContent = String(tabFiles('local').length);
   $('cntUsb').textContent = usbOk ? String(tabFiles('usb').length) : '没插';
+  syncLibTab();
+  if (lib.tab !== 'nas') { renderLibHead(); renderLib(); }
+  renderTrash();
+}
+/* 本机、U 盘两格列歌，「NAS、飞牛」那一格放连接设置 */
+function syncLibTab() {
+  const nas = lib.tab === 'nas';
   $('libTabs').querySelectorAll('button').forEach(b => {
     const on = b.dataset.tab === lib.tab;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
   });
-  renderLibHead();
-  renderLib();
-  renderTrash();
+  $('libFiles').hidden = $('libActs').hidden = nas;
+  $('nasPane').hidden = !nas;
+}
+function pickLibTab(tab) {
+  lib.tab = tab;
+  lib.sel.clear();
+  lib.selecting = false;
+  stopPreview();
+  syncLibTab();
+  renderSongs();
+  nasCheckLive();
 }
 function renderLibHead() {
   const j = songsCache, r = j.roots;
@@ -4303,7 +4279,7 @@ function renderLib() {
   if (!fs.length) {
     let h;
     if (lib.q.trim() && all.length) h = `没有找到「${esc(lib.q.trim())}」`;
-    else if (lib.tab === 'local') h = '本机还没有歌。<br>点「上传歌曲」，或者到「U 盘」里导入。';
+    else if (lib.tab === 'local') h = '本机还没有歌。<br>点「上传歌曲」，或者到「U 盘」里导入。<br>歌在 NAS 上的，到「NAS、飞牛」里连上就能听。';
     else if (songsCache.roots.usb && songsCache.roots.usb.ok) h = 'U 盘里没有能播的歌（MP3、FLAC、WAV、M4A 这些）。';
     else h = 'U 盘没插。<br>插到大屏上，这里就会列出里面的歌。';
     $('libList').innerHTML = `<div class="empty">${h}</div>`;
@@ -4354,11 +4330,7 @@ $('libTabs').addEventListener('click', e => {
   const b = e.target.closest('[data-tab]');
   if (!b || b.dataset.tab === lib.tab) return;
   if (b.dataset.tab === 'usb' && !(songsCache && songsCache.roots.usb && songsCache.roots.usb.ok)) { toast('U 盘没插：插到设备上以后这里就能看到 U 盘里的歌'); return; }
-  lib.tab = b.dataset.tab;
-  lib.sel.clear();
-  lib.selecting = false;
-  stopPreview();
-  renderSongs();
+  pickLibTab(b.dataset.tab);
 });
 
 /* 选择模式：点歌名勾选，可以全选；下面一条操作栏一直跟着 */
@@ -4611,7 +4583,7 @@ async function restoreSongs(ids) {
 }
 function renderTrash() {
   const t = songsCache.trash || [];
-  $('trashBox').hidden = !t.length;
+  $('trashBox').hidden = !t.length || lib.tab === 'nas';
   $('trashCount').textContent = t.length ? `${t.length} 首` : '';
   $('trashList').innerHTML = t.map(x => `<div class="row"><div class="fmt">${esc((x.name.split('.').pop() || '').toUpperCase())}</div>
     <div class="row-t"><b>${esc(stripExt(x.name))}</b><span>${esc((x.root === 'usb' ? 'U 盘' : '本机') + ' · ' + fmtSize(x.size) + ' · ' + ago(x.at) + '删除 · 还留 ' + x.days_left + ' 天')}</span></div>
@@ -4885,6 +4857,259 @@ $('queue').addEventListener('click', e => {
 });
 window.addEventListener('beforeunload', e => { if (queue.some(q => q.state === 'up' || q.state === 'wait')) { e.preventDefault(); e.returnValue = ''; } });
 
+/* ---------------- NAS、飞牛、共享文件夹 ---------------- */
+// 2026-12-22 Claude（r103）：从「设置 → 音乐」搬到「本地歌曲」，用法和大屏上那一页一样：一行一种，点开填写，右边是开关。
+// 各存各的，不走设置的保存栏；只发改过的项，密码没重填就不发，由大屏接着用存好的那个。
+const NAS_SRC = {
+  subsonic: { name: 'NAS音乐', what: 'Navidrome 等音乐服务器', ic: 'nas', head: 'http://', eg: '例如 http://192.168.1.10:4533', userPh: '服务器上的用户名', passPh: '登录密码' },
+  fnmusic: { name: '飞牛音乐', what: '飞牛 NAS 自带的「音乐」', ic: 'fnos', head: 'http://', eg: '例如 http://192.168.1.10:5666', userPh: '飞牛用户名', passPh: '飞牛密码',
+    tip: '平时用 NAS 账号授权登录飞牛音乐的，要先在飞牛音乐里给这个账号设一个音乐密码。' },
+  smb: { name: 'SMB共享', what: 'NAS 或电脑上的共享文件夹', ic: 'share', head: 'smb://', eg: '例如 smb://192.168.1.10/music，最后是共享文件夹名', userPh: '没有就留空', passPh: '没有就留空' },
+};
+const nasUi = { map: null, err: '', seq: 0, open: new Set(), dirty: new Set(), busy: {}, msg: {}, live: {} };   // map：大屏存着的；live：最近一次连它的结果
+const nasSaved = k => (nasUi.map && nasUi.map[k]) || {};
+const nasIn = (what, k) => $(`nas${what}-${k}`);
+const nasErrOf = e => {
+  const t = String((e && (e.error || e.message)) || '没有回应，检查一下地址和密码');
+  return /大屏音乐服务/.test(t) ? '大屏的音乐服务没有回应，过一会儿再试' : t.replace(/^无法连接(?:服务器|飞牛音乐)[：:]\s*/, '');
+};
+
+/* 地址栏先填好开头（http:// 或 smb://），只剩开头算没填；整条地址接在开头后面时以后面的为准 */
+function adminNasUrl(raw) {
+  const v = String(raw || '').trim().replace(/^(?:(?:https?|smb|cifs):[\/\\]*)+(?=(?:https?|smb|cifs):[\/\\]{2})/i, '');
+  return /^(?:https?|smb|cifs):[\/\\]*$/i.test(v) ? '' : v;
+}
+function nasUrlShown(k, raw) {
+  const v = adminNasUrl(raw), head = NAS_SRC[k].head;
+  return !v ? head : /^[a-z]+:[\/\\]{2}/i.test(v) ? v : head + v.replace(/^[\/\\]+/, '');
+}
+/* 现在填的：change 是和存着的不一样的项，miss 是还缺哪一格 */
+function nasForm(k) {
+  const m = NAS_SRC[k], s = nasSaved(k), raw = nasIn('Raw', k), password = nasIn('Pass', k).value;
+  const now = { url: adminNasUrl(nasUrlShown(k, nasIn('Url', k).value)), username: nasIn('User', k).value.trim(), name: nasIn('Name', k).value.trim() || m.name };
+  const was = { url: s.url || '', username: s.username || '', name: s.name || m.name };
+  if (raw) { now.raw_stream = raw.checked; was.raw_stream = s.raw_stream !== false; }
+  const change = {};
+  for (const i in now) if (now[i] !== was[i]) change[i] = now[i];
+  if (password) change.password = password;
+  const keepPw = !!s.has_password && !('url' in change) && !('username' in change);
+  const miss = !now.url ? 'Url' : k === 'smb' ? '' : !now.username ? 'User' : !password && !keepPw ? 'Pass' : '';
+  return { url: now.url, username: now.username, password, change, keepPw, miss, dirty: Object.keys(change).length > 0 };
+}
+function fillNas(k) {
+  const m = NAS_SRC[k], s = nasSaved(k);
+  for (const [what, v] of [['Url', s.url || m.head], ['User', s.username || ''], ['Pass', ''], ['Name', s.name || m.name]]) if (nasIn(what, k).value !== v) nasIn(what, k).value = v;
+  if (nasIn('Raw', k)) nasIn('Raw', k).checked = s.raw_stream !== false;
+  nasUi.dirty.delete(k);
+}
+function buildNas() {
+  const box = (k, what, label, hint, attrs, cls) => `<label class="field${cls || ''}">${label}${hint ? `（${hint}）` : ''}<input class="inp" id="nas${what}-${k}" spellcheck="false" autocapitalize="off" autocorrect="off" ${attrs}></label>`;
+  $('nasList').innerHTML = Object.entries(NAS_SRC).map(([k, m]) => `<div class="nas-src" data-src="${k}">
+    <div class="nas-row">
+      <button type="button" class="nas-open" data-nas="open" aria-expanded="false" aria-controls="nasForm-${k}">
+        <span class="fmt">${ico(m.ic)}</span>
+        <span class="row-t"><b>${m.name}</b><span class="nas-st"></span></span>
+        <span class="more"><em>设置</em>${ico('chev', 's')}</span>
+      </button>
+      <input class="sw" type="checkbox" id="nasSw-${k}" aria-label="打开${m.name}">
+    </div>
+    <div class="nas-form" id="nasForm-${k}" hidden>
+      <div class="cfg-grid">
+        ${box(k, 'Url', '服务器地址', m.eg, 'type="text" inputmode="url" maxlength="300" autocomplete="off"', ' wide')}
+        ${box(k, 'User', '用户名', '', `type="text" maxlength="128" autocomplete="off" placeholder="${m.userPh}"`)}
+        <div class="field"><label class="f-t" for="nasPass-${k}"><span class="f-l">密码</span></label><div class="sec-wrap"><input class="inp" type="password" id="nasPass-${k}" maxlength="256" autocomplete="new-password" spellcheck="false"><button class="sec-eye" type="button" data-nas="eye" aria-label="显示或隐藏密码">${ico('eye', 's')}</button></div></div>
+        ${box(k, 'Name', '曲库里显示的名字', '', `type="text" maxlength="32" autocomplete="off" placeholder="${m.name}"`)}
+      </div>
+      ${m.tip ? `<p class="lead">${m.tip}</p>` : ''}
+      ${k === 'subsonic' ? `<div class="sw-list"><label class="sw-row"><span>原样播放无损<small>FLAC、WAV 不让服务器转码，音质最好</small></span><input class="sw" type="checkbox" id="nasRaw-${k}"></label></div>` : ''}
+      <div class="act-bar">
+        <button class="btn solid" type="button" data-nas="save"></button>
+        <button class="btn" type="button" data-nas="test">测试连接</button>
+        <button class="btn ghost" type="button" data-nas="clear" hidden>清除这项设置</button>
+      </div>
+      <span class="test-msg line" role="status"></span>
+    </div>
+  </div>`).join('');
+}
+function renderNas() {
+  const all = Object.keys(NAS_SRC), saved = all.map(nasSaved), forms = {};
+  for (const k of all) { forms[k] = nasForm(k); if (nasUi.map && forms[k].dirty) nasUi.dirty.add(k); else nasUi.dirty.delete(k); }
+  const lost = k => !!(nasSaved(k).active && nasUi.live[k] && nasUi.live[k].ok === false);
+  $('cntNas').textContent = nasUi.dirty.size ? '没保存' : !nasUi.map ? '' : all.some(lost) ? '连不上' : saved.some(s => s.active) ? '已打开' : saved.some(s => s.url) ? '没打开' : '没设置';
+  $('nasErr').hidden = !nasUi.err;
+  $('nasErrTxt').textContent = nasUi.err;
+  $('nasList').hidden = !nasUi.map;
+  if (!nasUi.map) return;
+  for (const k of all) {
+    const m = NAS_SRC[k], s = nasSaved(k), f = forms[k], busy = nasUi.busy[k] || '', lv = nasUi.live[k] || {}, open = nasUi.open.has(k);
+    const bad = lost(k), ok = !!(s.active && lv.ok), as = s.name && s.name !== m.name ? `，显示为「${s.name}」` : '';
+    const [kind, line] = busy ? ['', busy === 'test' ? '正在连接…' : '正在保存…']
+      : f.dirty ? ['warn', '改了还没保存']
+      : bad ? ['bad', '已打开，现在连不上']
+      : ok ? ['ok', '连接正常' + as]
+      : ['', s.active ? '已打开' + as : s.configured ? '填好了，没打开' : m.what];
+    const [mk, mt] = nasUi.msg[k] || (f.dirty ? ['', ''] : bad ? ['bad', lv.error] : ok && lv.detail ? ['ok', `连接正常 · ${lv.detail}`] : ['', '']);
+    const box = $('nasList').querySelector(`[data-src="${k}"]`), q = sel => box.querySelector(sel), sw = nasIn('Sw', k), save = q('[data-nas="save"]');
+    box.classList.toggle('on', !!s.active);
+    q('.nas-st').className = 'nas-st ' + kind;
+    q('.nas-st').textContent = line;
+    q('.nas-open').setAttribute('aria-expanded', String(open));
+    q('.more em').textContent = open ? '收起' : '设置';
+    nasIn('Form', k).hidden = !open;
+    nasIn('Form', k).inert = !!busy;      // 存和测试的时候先别改，免得刚打的字被冲掉
+    nasIn('Pass', k).placeholder = f.keepPw ? '已保存，不改就留空' : m.passPh;
+    if (!busy) sw.checked = !!s.enabled;
+    sw.disabled = !!busy;
+    save.textContent = busy === 'save' ? '正在保存…' : bad && !f.dirty ? '重新连接' : s.active ? '保存' : '保存并打开';
+    save.disabled = !!busy || (s.active && !f.dirty && !bad);
+    q('[data-nas="test"]').disabled = !!busy;
+    q('[data-nas="clear"]').hidden = !(s.url || s.username || s.has_password);
+    q('.test-msg').className = 'test-msg line ' + mk;
+    q('.test-msg').textContent = mt;
+  }
+}
+async function loadNas() {
+  const gen = _authGen, seq = ++nasUi.seq;
+  let map = null, err = '';
+  try { map = (await api('api/qqmusic/subsonic')).nas_sources || {}; } catch (e) { err = nasErrOf(e); }
+  if (gen !== _authGen || seq !== nasUi.seq) return;
+  nasUi.err = err;
+  if (map) {
+    nasUi.map = map;
+    for (const k in NAS_SRC) if (!nasUi.dirty.has(k) && !nasUi.busy[k]) fillNas(k);      // 正在填的不冲掉
+  }
+  renderNas();
+  nasCheckLive();
+}
+/* 打开着的曲库各问一次通不通：说的是现在的情况，不是上次保存时的；一分钟内不重复问 */
+function nasCheckLive() {
+  if (cur !== 'songs' || lib.tab !== 'nas' || document.hidden) return;
+  for (const k in NAS_SRC) {
+    const was = nasUi.live[k];
+    if (!nasSaved(k).active || nasUi.busy[k] || nasUi.dirty.has(k) || (was && Date.now() - was.at < 60000)) continue;
+    const mark = nasUi.live[k] = { ...was, at: Date.now() };
+    const done = r => { if (nasUi.live[k] === mark) { nasUi.live[k] = { ...r, at: Date.now() }; renderNas(); } };
+    api('api/qqmusic/subsonic', { method: 'POST', json: { action: 'test', source: k } })
+      .then(j => done({ ok: true, detail: j.detail || '' }), e => { if (e.status === 400) done({ ok: false, error: nasErrOf(e) }); });
+  }
+}
+async function nasPost(k, action, body) {
+  const gen = _authGen;
+  nasUi.seq++;                                     // 路上还有旧的读取结果的话，不要了
+  nasUi.busy[k] = action;
+  delete nasUi.msg[k];
+  renderNas();
+  let r;
+  try { r = await api('api/qqmusic/subsonic', { method: 'POST', json: { action, source: k, ...body } }); }
+  catch (e) { r = { ok: false, error: nasErrOf(e), lost: e.status !== 400 }; }
+  if (gen !== _authGen) return null;
+  delete nasUi.busy[k];
+  if (action === 'save' && r.nas_sources) nasUi.map = r.nas_sources;
+  else if (action === 'save' && r.lost) loadNas();      // 不知道存上没有：再读一遍
+  return r;
+}
+/* 还缺哪一格：展开、说清楚、光标放过去 */
+function nasMissing(k, miss) {
+  if (!miss) return false;
+  nasUi.open.add(k);
+  nasUi.msg[k] = ['bad', miss === 'Url' ? '还没填服务器地址' : miss === 'User' ? '还没填用户名' : nasSaved(k).has_password ? '改了地址或用户名，密码要重新填一次' : '还没填密码'];
+  renderNas();
+  nasIn(miss, k).focus();
+  return true;
+}
+async function nasSave(k) {
+  if (nasUi.busy[k]) return;
+  const f = nasForm(k), was = nasSaved(k).active;
+  if (nasMissing(k, f.miss)) return;
+  const j = await nasPost(k, 'save', { ...f.change, enabled: true, test: true });
+  if (!j) return;
+  if (j.ok) {
+    fillNas(k);
+    const t = j.test, name = nasSaved(k).name;
+    if (t) nasUi.live[k] = { ok: !!t.ok, detail: t.detail || '', error: nasErrOf(t), at: Date.now() }; else delete nasUi.live[k];
+    if (t && !t.ok) { nasUi.msg[k] = ['bad', `保存了，但连不上：${nasErrOf(t)}`]; nasUi.open.add(k); }
+    else toast(was ? `${name}已保存` : `${name}已打开，在大屏音乐页的「本地曲库」里听`);
+  } else { nasUi.msg[k] = ['bad', j.error]; nasUi.open.add(k); }
+  renderNas();
+}
+async function nasTest(k) {
+  if (nasUi.busy[k]) return;
+  const f = nasForm(k);
+  if (nasMissing(k, f.miss)) return;
+  const j = await nasPost(k, 'test', { url: f.url, username: f.username, ...(f.password ? { password: f.password } : {}) });
+  if (!j) return;
+  if (!f.dirty) fillNas(k);
+  const using = nasSaved(k).active && !f.dirty;
+  if (using && !j.lost) nasUi.live[k] = { ok: !!j.ok, detail: j.detail || '', error: nasErrOf(j), at: Date.now() };
+  nasUi.msg[k] = j.ok ? ['ok', '能连上' + (j.detail ? ` · ${j.detail}` : '') + (using ? '' : '，记得保存')] : ['bad', j.lost ? j.error : `没连上：${j.error}`];
+  renderNas();
+}
+async function nasOff(k) {      // 只关掉，填的内容和没保存的改动都不动
+  const edited = nasForm(k).dirty, j = await nasPost(k, 'save', { enabled: false });
+  if (!j) return;
+  if (!edited) fillNas(k);
+  if (j.ok) { delete nasUi.live[k]; toast(`${nasSaved(k).name}已关闭，填的内容还留着`); }
+  else { nasUi.msg[k] = ['bad', j.error]; nasUi.open.add(k); }
+  renderNas();
+}
+async function nasClear(k) {
+  if (nasUi.busy[k]) return;
+  const j = await nasPost(k, 'save', { enabled: false, url: '', username: '', clear_password: true, name: NAS_SRC[k].name, raw_stream: true });
+  if (!j) return;
+  if (j.ok) { delete nasUi.live[k]; fillNas(k); toast(`${NAS_SRC[k].name}的设置已清除`); }
+  else nasUi.msg[k] = ['bad', j.error];
+  renderNas();
+}
+function hideNasPass() { for (const k in NAS_SRC) nasIn('Pass', k).type = 'password'; }
+function resetNas() {           // 退出登录：什么都不留
+  Object.assign(nasUi, { map: null, err: '', seq: nasUi.seq + 1, busy: {}, msg: {}, live: {} });
+  nasUi.open.clear();
+  for (const k in NAS_SRC) fillNas(k);
+  hideNasPass();
+  renderNas();
+}
+buildNas();
+(() => {
+  const list = $('nasList'), keyOf = el => { const b = el && el.closest ? el.closest('.nas-src') : null; return b ? b.dataset.src : ''; };
+  list.addEventListener('click', e => {
+    const b = e.target.closest('[data-nas]'), k = keyOf(b);
+    if (!k) return;
+    const act = b.dataset.nas;
+    if (act === 'open') { if (!nasUi.open.delete(k)) nasUi.open.add(k); renderNas(); }
+    else if (act === 'eye') nasIn('Pass', k).type = nasIn('Pass', k).type === 'password' ? 'text' : 'password';
+    else if (act === 'save') nasSave(k);
+    else if (act === 'test') nasTest(k);
+    else if (act === 'clear') armTap(b, '再点一次，清除', () => nasClear(k));
+  });
+  list.addEventListener('change', e => {
+    const k = keyOf(e.target);
+    if (k && e.target === nasIn('Sw', k)) e.target.checked ? nasSave(k) : nasOff(k);
+  });
+  list.addEventListener('input', e => {
+    const k = keyOf(e.target);
+    if (!k || e.target === nasIn('Sw', k)) return;
+    delete nasUi.msg[k];
+    renderNas();
+  });
+  list.addEventListener('focusin', e => {      // 只有开头时，光标放到开头后面接着输
+    const k = keyOf(e.target), u = e.target;
+    if (k && u === nasIn('Url', k)) requestAnimationFrame(() => { if (!adminNasUrl(u.value)) u.setSelectionRange(u.value.length, u.value.length); });
+  });
+  list.addEventListener('focusout', e => { const k = keyOf(e.target); if (k && e.target === nasIn('Url', k)) e.target.value = nasUrlShown(k, e.target.value); });
+  list.addEventListener('keydown', e => {
+    const k = keyOf(e.target);
+    if (e.key !== 'Enter' || e.isComposing || !k || !e.target.matches('.inp')) return;
+    e.preventDefault();
+    const miss = nasForm(k).miss, next = miss && nasIn(miss, k);
+    if (next && next !== e.target) { next.focus(); return; }      // 还有没填的：跳到那一格
+    e.target.blur();
+    nasSave(k);
+  });
+})();
+$('btnNasRetry').addEventListener('click', loadNas);
+$('btnGoNas').addEventListener('click', () => { pickLibTab('nas'); go('songs'); });
+$('qqAuthGo').addEventListener('click', () => go('cfg-music'));      // 扫码登录在「设置 → 音乐」
+
 /* 大屏正在播放 */
 let npState = null;
 async function loadNowPlaying() {
@@ -4893,19 +5118,15 @@ async function loadNowPlaying() {
     npState = j;
     const lh = j.login_health && typeof j.login_health === 'object' ? j.login_health : null;
     if (lh && lh.state && lh.state !== 'ok') {
-      let cls = 'pill', pTxt = '没登录', msg = 'QQ 音乐没登录，到大屏的音乐页扫码就行';
-      if (lh.state === 'expired') {
-        cls = 'pill bad'; pTxt = '已过期';
-        msg = 'QQ 音乐登录过期了，到大屏音乐页的「账号信息」重新扫码';
-      } else if (lh.state === 'soon') {
-        cls = 'pill warn'; pTxt = '快到期了';
-        msg = lh.deadline_text
-          ? `QQ 音乐登录 ${lh.deadline_text}到期（还有 ${lh.days_left} 天），到大屏音乐页的「账号信息」重新扫码`
-          : 'QQ 音乐登录快到期了，到大屏音乐页的「账号信息」重新扫码';
+      let cls = 'pill', pTxt = '没登录';
+      if (lh.state === 'expired') { cls = 'pill bad'; pTxt = '登录过期了'; }
+      else if (lh.state === 'soon') {
+        cls = 'pill warn';
+        pTxt = !lh.deadline_text ? '登录快到期了' : lh.days_left > 0 ? `还有 ${lh.days_left} 天到期` : '登录今天到期';
       }
       $('qqAuthPill').className = cls;
       $('qqAuthPill').innerHTML = `<i></i>${esc(pTxt)}`;
-      $('qqAuthTxt').textContent = msg;
+      $('qqAuthGo').textContent = pTxt === '没登录' ? '去登录' : '重新登录';
       $('qqAuthCard').hidden = false;
     } else {
       $('qqAuthCard').hidden = true;
@@ -5896,7 +6117,6 @@ function syncCfgDirty() {
   for (const g of Object.keys(cfgDirtyPages)) if (!cfgDirty.has(g)) delete cfgDirtyPages[g];
   const pages = dirtyCfgPages();
   document.querySelectorAll('#cfgList [data-cpage]').forEach(b => b.classList.toggle('dirty', pages.some(p => p.id === b.dataset.cpage)));
-  document.querySelectorAll('.nas-fold').forEach(b => b.classList.toggle('dirty', cfgDirty.has(b.dataset.save)));
   document.querySelectorAll('[data-go="cfg"] .dot').forEach(d => { d.classList.add('warn'); d.hidden = !cfgDirty.size; });
   $('cfgSaveBar').hidden = !cfgDirty.size;
   if (!cfgDirty.has('failover')) $('foSkipNote').hidden = true;
@@ -5943,7 +6163,7 @@ function touchCfg(el) {
     touchCfg(b);
   }, true);
 })();
-window.addEventListener('beforeunload', e => { if (loggedIn && (cfgDirty.size || _musePolicyDirty || mfaDirty() || _pfDisplayDirty)) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (loggedIn && (cfgDirty.size || nasUi.dirty.size || _musePolicyDirty || mfaDirty() || _pfDisplayDirty)) { e.preventDefault(); e.returnValue = ''; } });
 
 function saveLlmDraft() {
   if (!cfgState || !cfgState.llm || !cfgUi.vendor) return;
@@ -7142,10 +7362,6 @@ function renderSettings(j, keep) {
     $('qqWakeEn').checked = qq.wake !== false;
     $('qqWakeTime').value = qq.wake_time || '06:30';
   }
-  const nasMap = (qq.nas_sources && typeof qq.nas_sources === 'object')
-    ? qq.nas_sources
-    : { subsonic: qq.subsonic || {} };
-  renderAdminAllNas(nasMap, keep);
   $('btnQqLogout').hidden = !(qq.online && (qq.logged_in || qq.login_expired || qq.public_only));
   if (!qq.online) {
     qp.className = 'pill warn'; qp.innerHTML = '<i></i>没有回应';
@@ -7490,7 +7706,6 @@ const buildQqPayload = () => ({
   wake: $('qqWakeEn').checked,
   wake_time: $('qqWakeTime').value || '06:30',
 });
-const buildNasPayload = src => () => _nasPayload(src, { action: 'save', test: $(ADMIN_NAS_SPECS[src].en).checked });
 async function saveMemory() {
   try {
     const j = await api('api/settings/memory', {
@@ -7518,9 +7733,6 @@ const CFG_SAVE = [
   { g: 'device', path: 'api/settings/device', build: buildDevicePayload, page: 'screen' },
   { g: 'nezha', path: 'api/settings/extra', build: buildNezhaPayload, page: 'monitor' },
   { g: 'qqmusic', path: 'api/settings/extra', build: buildQqPayload, page: 'music' },
-  { g: 'nas_subsonic', path: 'api/qqmusic/subsonic', build: buildNasPayload('subsonic'), page: 'music' },
-  { g: 'nas_fnmusic', path: 'api/qqmusic/subsonic', build: buildNasPayload('fnmusic'), page: 'music' },
-  { g: 'nas_smb', path: 'api/qqmusic/subsonic', build: buildNasPayload('smb'), page: 'music' },
   { g: 'failover', run: () => saveFailover(true), page: 'backup-line' },
 ];
 async function saveCfg() {
@@ -7537,8 +7749,6 @@ async function saveCfg() {
         const j = it.run ? await it.run() : await api(it.path, { method: 'POST', json: it.build(), timeout: 25000 });
         cfgDirty.delete(it.g);
         if (j.llm || j.voice) applySettings(j);
-        const nas = ADMIN_NAS_SPECS[j.source];
-        if (nas && j.note) $(nas.note).textContent = j.note;
         last = j;
       } catch (e) {
         syncCfgDirty();
@@ -7862,139 +8072,6 @@ $('btnApplyTz').addEventListener('click', async e => {
     btn.disabled = false;
   }
 });
-
-// 2026-12-10 Claude：地址栏先填好开头（http:// 或 smb://），只剩开头算没填；整条地址接在开头后面时以后面的为准
-const ADMIN_NAS_SPECS = {
-  subsonic: {
-    grp: 'nas_subsonic', head: 'http://', defName: 'NAS音乐', en: 'subEnabled', raw: 'subRawStream', name: 'subName', url: 'subUrl',
-    user: 'subUser', pass: 'subPass', pill: 'subStatePill', note: 'subStateNote',
-    testBtn: 'btnTestSubsonic', passPh: '输入登录密码',
-    defNote: '支持 Navidrome、Gonic、Jellyfin 这类 OpenSubsonic 服务。',
-  },
-  fnmusic: {
-    grp: 'nas_fnmusic', head: 'http://', defName: '飞牛音乐', en: 'fnEnabled', raw: '', name: 'fnName', url: 'fnUrl',
-    user: 'fnUser', pass: 'fnPass', pill: 'fnStatePill', note: 'fnStateNote',
-    testBtn: 'btnTestFnmusic', passPh: '输入飞牛登录密码',
-    defNote: '连接飞牛 NAS 上的「飞牛音乐」，有歌单和歌词。',
-  },
-  smb: {
-    grp: 'nas_smb', head: 'smb://', defName: 'SMB共享', en: 'smbEnabled', raw: '', name: 'smbName', url: 'smbUrl',
-    user: 'smbUser', pass: 'smbPass', pill: 'smbStatePill', note: 'smbStateNote',
-    testBtn: 'btnTestSmb', passPh: '可选，匿名共享可留空',
-    defNote: '直接播放局域网共享文件夹里的歌。',
-  },
-};
-
-function adminNasUrl(raw) {
-  const v = String(raw || '').trim().replace(/^(?:(?:https?|smb|cifs):[\/\\]*)+(?=(?:https?|smb|cifs):[\/\\]{2})/i, '');
-  return /^(?:https?|smb|cifs):[\/\\]*$/i.test(v) ? '' : v;
-}
-
-function syncAdminNasPwPh(src) {
-  const sp = ADMIN_NAS_SPECS[src];
-  if (!sp || !$(sp.pass)) return;
-  const curUrl = adminNasUrl($(sp.url) ? $(sp.url).value : '');
-  const curUser = ($(sp.user) ? $(sp.user).value : '').trim();
-  const sv = (cfgUi.nasSaved && cfgUi.nasSaved[src]) || { url: '', user: '', hasPw: false };
-  const canKeepPw = !!(sv.hasPw && curUrl === sv.url && curUser === sv.user);
-  $(sp.pass).placeholder = canKeepPw ? '已保存（留空不变，输入则更新）' : sp.passPh;
-}
-
-function renderAdminAllNas(nasMap, fillInputs) {
-  cfgUi.nasSaved = cfgUi.nasSaved || {};
-  const shouldFill = src => (fillInputs instanceof Set) ? !fillInputs.has(ADMIN_NAS_SPECS[src].grp) : !!fillInputs;
-  for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
-    const info = (nasMap && nasMap[src]) || {};
-    const doFill = shouldFill(src);
-    if (doFill) {
-      cfgUi.nasSaved[src] = {
-        url: String(info.url || '').trim(),
-        user: String(info.username || '').trim(),
-        hasPw: !!info.has_password,
-      };
-      if ($(sp.en)) $(sp.en).checked = !!info.enabled;
-      if (sp.raw && $(sp.raw)) $(sp.raw).checked = info.raw_stream !== false;
-      if ($(sp.url)) $(sp.url).value = info.url || sp.head;
-      if ($(sp.name)) $(sp.name).value = info.name || sp.defName;
-      if ($(sp.user)) $(sp.user).value = info.username || '';
-      if ($(sp.pass)) $(sp.pass).value = '';
-      syncAdminNasPwPh(src);
-    }
-    const pillEl = $(sp.pill);
-    if (pillEl) {
-      if (info.active && info.ok === false) {
-        pillEl.className = 'pill warn';
-        pillEl.innerHTML = '<i></i>连不上';
-      } else if (info.active) {
-        pillEl.className = 'pill ok';
-        pillEl.innerHTML = '<i></i>已开启';
-      } else if (info.configured) {
-        pillEl.className = 'pill';
-        pillEl.innerHTML = '<i></i>填好了，没开';
-      } else {
-        pillEl.className = 'pill';
-        pillEl.innerHTML = '<i></i>未开启';
-      }
-    }
-    if (doFill && $(sp.note)) {
-      if (info.active) {
-        $(sp.note).textContent = `大屏的「曲库」里能看到「${info.name || sp.defName}」。`;
-      } else if (info.configured) {
-        $(sp.note).textContent = '填好了，打开「开启」再保存就能用。';
-      } else {
-        $(sp.note).textContent = sp.defNote;
-      }
-    }
-  }
-}
-
-function _nasPayload(src, extra) {
-  const sp = ADMIN_NAS_SPECS[src];
-  const out = {
-    source: src,
-    protocol: src,
-    enabled: !!($(sp.en) && $(sp.en).checked),
-    raw_stream: sp.raw && $(sp.raw) ? !!$(sp.raw).checked : true,
-    url: adminNasUrl($(sp.url).value),
-    name: $(sp.name).value.trim() || sp.defName,
-    username: $(sp.user).value.trim(),
-    ...(extra || {}),
-  };
-  const pw = $(sp.pass).value;
-  if (pw) out.password = pw;
-  return out;
-}
-
-for (const [src, sp] of Object.entries(ADMIN_NAS_SPECS)) {
-  for (const fieldId of [sp.url, sp.user]) {
-    if ($(fieldId)) $(fieldId).addEventListener('input', () => syncAdminNasPwPh(src));
-  }
-  if ($(sp.url)) $(sp.url).addEventListener('blur', e => {
-    const v = adminNasUrl(e.target.value);
-    e.target.value = !v ? sp.head : /^[a-z]+:[\/\\]{2}/i.test(v) ? v : sp.head + v.replace(/^[\/\\]+/, '');
-    syncAdminNasPwPh(src);
-  });
-  if ($(sp.testBtn)) {
-    $(sp.testBtn).addEventListener('click', async e => {
-      const btn = e.currentTarget;
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '测试中…';
-      try {
-        const j = await api('api/qqmusic/subsonic', { method: 'POST', json: _nasPayload(src, { action: 'test' }), timeout: 15000 });
-        const ver = j.server_version ? `（${j.server_type || sp.defName} ${j.server_version}）` : '';
-        if ($(sp.note)) $(sp.note).textContent = `连上了${ver}。`;
-        toast(`${j.server_type || sp.defName} 连接成功${ver}`);
-      } catch (err) {
-        if ($(sp.note)) $(sp.note).textContent = `没连上：${err.message}`;
-        toast(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    });
-  }
-}
 
 async function startQqQrLogin(mode) {
   stopQqQrPoll();
@@ -8970,7 +9047,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (loggedIn) {
     if (cur === 'muse') { loadMuse(true); }
-    else if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
+    else if (cur === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
     else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); pfImmichLoad(true); }
     else if (cur === 'themes') { if (!_themeHasUnsaved()) loadThemes(true); }
     else if (cur === 'cfg') {
@@ -8982,7 +9059,7 @@ document.addEventListener('visibilitychange', () => {
 });
 $('refreshBtn').addEventListener('click', () => {
   if (cur === 'muse') refreshMuseWithGuard();
-  else if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
+  else if (cur === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
   else if (cur === 'themes') loadThemes(false);
   else if (cur === 'photos') { loadPhotos(false); pfImmichLoad(true); }
   else if (cur === 'cfg') refreshCfg();
@@ -9010,6 +9087,7 @@ function teardownBg() {
   syncTimers();
   clashLeave();
   stopPreview();
+  resetNas();
   stopOtaPoll();
   stopCallLearnPoll();
   stopQqQrPoll();

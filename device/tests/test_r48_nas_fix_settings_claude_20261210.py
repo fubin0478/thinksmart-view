@@ -333,7 +333,7 @@ class Pages(unittest.TestCase):
 
     def test_admin_console_has_the_same_starts(self):
         a = ADMIN.read_text('utf-8')
-        self.assertEqual(re.findall(r"head: '(\S+?)', defName: '(\S+?)'", a), [('http://', 'NAS音乐'), ('http://', '飞牛音乐'), ('smb://', 'SMB共享')])
+        self.assertEqual(re.findall(r"(?m)^  \w+: \{ name: '(\S+?)',.*? head: '(\S+?)'", a), [('NAS音乐', 'http://'), ('飞牛音乐', 'http://'), ('SMB共享', 'smb://')])
         i = a.index('function adminNasUrl(raw) {')
         got = self.js(a[i:a.index('\n}\n', i) + 3], "['http://','smb://','http://http://a:1','smb://10.0.0.2/m'].map(adminNasUrl)")
         self.assertEqual(got, ['', '', 'http://a:1', 'smb://10.0.0.2/m'])

@@ -148,10 +148,10 @@ Recording is blocked during calls and when the hardware microphone is off. If a 
 
 ## Connecting your music library
 
-Enter it on the screen under **设置 → 音乐** (Settings → Music) or in the web admin. All three can be on at the same time:
+Enter it in the web admin under **本地歌曲 → NAS、飞牛** (Local songs → NAS, fnOS), or on the screen under **设置 → 音乐** (Settings → Music). All three can be on at the same time:
 
 - **NAS** (OpenSubsonic / Navidrome / Gonic): an address like `http://192.168.1.10:4533`
-- **fnOS Music** (飞牛音乐): an address like `http://192.168.1.10:5666`, with your fnOS account
+- **fnOS Music** (飞牛音乐): an address like `http://192.168.1.10:5666`, with your fnOS account. If you normally sign in to it through your NAS account, first set a music password for that account in fnOS Music
 - **SMB share**: an address like `smb://192.168.1.10/music`; shares without a password need no account
 
 You can rename each library. fnOS Music support is new; if it does not connect, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).

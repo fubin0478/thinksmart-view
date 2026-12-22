@@ -828,7 +828,7 @@ class FrontendMultiSourceMarkersTests(unittest.TestCase):
         if not adm_html.is_file():
             adm_html = REPO_DEVICE / 'admin' / 'web' / 'index.html'
         adm_txt = adm_html.read_text('utf-8')
-        for marker in ('id="qqSubBox"', 'id="qqFnBox"', 'id="qqSmbBox"', 'ADMIN_NAS_SPECS', 'syncAdminNasPwPh', 'renderAdminAllNas'):
+        for marker in ('data-tab="nas"', 'id="nasPane"', 'NAS_SRC', 'adminNasUrl', 'nasForm', 'renderNas', 'loadNas'):
             self.assertIn(marker, adm_txt, f'admin html missing {marker}')
 
 

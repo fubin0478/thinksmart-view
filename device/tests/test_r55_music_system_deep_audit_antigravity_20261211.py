@@ -782,9 +782,9 @@ class BridgeAndFrontendAuditTests(unittest.TestCase):
         self.assertIn('opts.readOnly', set_js)
         self.assertIn('toggleOffOnly', set_js)
 
-        for grp, src in (('nas_subsonic', 'subsonic'), ('nas_fnmusic', 'fnmusic'), ('nas_smb', 'smb')):   # 三种 NAS 各存各的
-            self.assertIn(f'data-save="{grp}"', adm_html)
-            self.assertIn(f"{{ g: '{grp}', path: 'api/qqmusic/subsonic', build: buildNasPayload('{src}'), page: 'music' }}", adm_html)
+        for src in ('subsonic', 'fnmusic', 'smb'):   # 三种 NAS 各存各的，r103 起在「本地歌曲 → NAS、飞牛」（怎么存见 test_r103）
+            self.assertRegex(adm_html, rf"(?m)^  {src}: \{{ name: '")
+        self.assertIn('api/qqmusic/subsonic', adm_html)
         self.assertIn('touchCfg(clr);', adm_html)
         self.assertIn('cfgUi.qqQrSeq', adm_html)
 

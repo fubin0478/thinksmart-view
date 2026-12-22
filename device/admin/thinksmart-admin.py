@@ -4765,7 +4765,6 @@ class Admin:
             subsonic=rj.get('subsonic'),
             nas_sources=rj.get('nas_sources'),
             test=t_res,
-            **(await self._full_settings()),
         )
 
     async def music_status(self, _request):
