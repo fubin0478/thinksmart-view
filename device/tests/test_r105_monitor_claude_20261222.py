@@ -339,6 +339,27 @@ class Phone(unittest.TestCase):
         st, out = ops.format_monitor_nodes({'connected': False, 'monitor_source': 'kuma', 'nezha_configured': False, 'servers': []}, kuma={'rows': [{'name': '博客', 'status': 0, 'ping': 12}], 'stale': False})
         self.assertEqual((st, out['services']), (200, [{'name': '博客', 'status': 'down', 'ping_ms': 12}]))
 
+    def test_muse_can_compare_every_server(self):
+        """「哪台延迟最低」 was answered from the first four servers only."""
+        state = {'servers': [{'id': i, 'name': f'{i}号机', 'alive': i != 9} for i in range(1, 11)],
+                 'isp_map': {str(i): {'联通': {'ms': 100.0 + i, 'loss': 0.0, 'status': 'ok', 'stale': False}} for i in range(1, 11)}}
+        _, out = ops.format_monitor_nodes(state)
+        self.assertEqual(out['nodes'][9]['latency_now'], {'联通': {'ms': 110.0, 'loss_pct': 0.0, 'status': 'ok'}})
+        self.assertNotIn('latency_now', out['nodes'][8], '离线的没有现在的延迟')
+        self.assertNotIn('latency', out)
+        full = {str(i): {'carriers': [{'name': '北京联通', 'latest_ms': 100 + i}]} for i in range(1, 9)}
+        _, out = ops.format_monitor_nodes(state, latency_data=full)
+        self.assertEqual(len(out['latency']), 8)
+        self.assertIn('统计：10号机。', out['latency_note'])
+        _, out = ops.format_monitor_nodes(state, latency_data={**full, '10': full['1']})
+        self.assertNotIn('latency_note', out)
+
+    def test_a_broken_service_is_never_the_one_left_out(self):
+        rows = [{'name': f'服务{i}', 'status': 0 if i == 90 else 1} for i in range(100)]
+        _, out = ops.format_monitor_nodes({'nezha_configured': False, 'servers': []}, kuma={'rows': rows, 'stale': False})
+        self.assertEqual((len(out['services']), out['services'][0]['name'], out['services'][1]['name']), (64, '服务90', '服务0'))
+        self.assertIn('共 100 项服务', out['services_note'])
+
     def test_the_assistant_knows_the_names(self):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / 'servers.json'

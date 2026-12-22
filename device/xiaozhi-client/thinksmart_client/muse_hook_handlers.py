@@ -4015,7 +4015,8 @@ def register_hook_routes(
             st_k, kuma_j = await _local_http(_monitor_base(), '/api/kuma', timeout_s=3.0)
             kuma = kuma_j if st_k == 200 and isinstance(kuma_j, dict) else {'rows': [], 'stale': True}
         lat_map: dict[str, object] = {}
-        if act == 'detail' or bool(b.get('include_latency')):
+        want_lat = act == 'detail' or bool(b.get('include_latency'))
+        if want_lat:
             raw_srvs = state_j.get('servers') if isinstance(state_j.get('servers'), list) else []
             nf_l = node_f.lower()
             target_ids: list[int] = []
@@ -4029,7 +4030,7 @@ def register_hook_routes(
                 if nf_l and nf_l != str(sid).lower() and nf_l not in sname.lower():
                     continue
                 target_ids.append(sid)
-                if len(target_ids) >= 4:
+                if len(target_ids) >= 8:
                     break
             if target_ids:
                 lat_res = await asyncio.gather(*[
@@ -4048,7 +4049,7 @@ def register_hook_routes(
             state_j,
             kuma=kuma,
             voice_summary=vs_txt,
-            latency_data=lat_map or None,
+            latency_data=lat_map if want_lat else None,
             action=act,
             node_filter=node_f,
         )

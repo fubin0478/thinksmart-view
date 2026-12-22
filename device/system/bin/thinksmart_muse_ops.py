@@ -3309,6 +3309,7 @@ def _latency_lines(raw: object) -> list[dict[str, object]]:
 def _monitor_services(kuma: dict[str, object] | None) -> dict[str, object]:
     """Uptime Kuma's services as plain rows."""
     rows = [r for r in (kuma.get('rows') if isinstance(kuma, dict) else None) or [] if isinstance(r, dict)]
+    rows.sort(key=lambda r: r.get('status') == 1)   # trouble first: a long list is cut at the end
     words = {0: 'down', 1: 'up', 2: 'pending', 3: 'maintenance'}
     out: dict[str, object] = {'services': [{
         'name': str(r.get('name') or ''),
@@ -3318,6 +3319,8 @@ def _monitor_services(kuma: dict[str, object] | None) -> dict[str, object]:
     } for r in rows[:64]]}
     if kuma.get('stale') or not rows:
         out['services_note'] = '服务监控暂时没有最新数据' + (f"（{kuma['error']}）" if kuma.get('error') else '')
+    elif len(rows) > 64:
+        out['services_note'] = f'共 {len(rows)} 项服务，有问题的排在前面，这里只列了 64 项'
     return out
 
 
@@ -3369,6 +3372,7 @@ def format_monitor_nodes(
     notes: list[str] = []
     age, gap = state_data.get('age'), state_data.get('panel_gap')
     since = state_data.get('offline_since') if isinstance(state_data.get('offline_since'), dict) else {}
+    lines_now = state_data.get('isp_map') if isinstance(state_data.get('isp_map'), dict) else {}
     if not state_data.get('connected', True):
         notes.append('监控面板暂时连不上' + (f'，下面是 {max(1, round(age / 60))} 分钟前的数据' if isinstance(age, (int, float)) and age >= 60 else ''))
     if isinstance(gap, dict) and gap.get('count'):
@@ -3421,6 +3425,10 @@ def format_monitor_nodes(
             item['quota'] = quota
         if s.get('auto_renewal') is True:
             item['auto_renewal'] = True
+        now = lines_now.get(str(sid))
+        if alive is True and isinstance(now, dict):
+            item['latency_now'] = {str(k): {'ms': v.get('ms'), 'loss_pct': v.get('loss'), 'status': v.get('status')}
+                                   for k, v in now.items() if isinstance(v, dict)}
         off_at = _safe_num(since.get(str(sid)), 0.0)
         if alive is False and off_at > 0:
             item['offline_since'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(off_at))
@@ -3452,12 +3460,16 @@ def format_monitor_nodes(
         out['note'] = '；'.join(notes)
     if isinstance(kuma, dict):
         out.update(_monitor_services(kuma))
-    if isinstance(latency_data, dict) and latency_data:
+    if isinstance(latency_data, dict):
         names = {str(s.get('id')): str(s.get('name') or '') for s in servers}
         out['latency'] = {
             sid: {'node': names.get(sid, ''), 'lines': _latency_lines(d.get('carriers')), 'updated_at': d.get('updated_at')}
             for sid, d in latency_data.items() if isinstance(d, dict)
         }
+        left = [str(n['name']) for n in nodes_out if n['alive'] is True and str(n['id']) not in out['latency']]
+        if left:
+            out['latency_note'] = (f"这几台没有带 6 小时和 24 小时的统计：{'、'.join(left[:12])}{' 等' if len(left) > 12 else ''}。"
+                                   '每台现在的延迟都在 latency_now 里，要看统计请带上 node 单独查')
     return 200, out
 
 
