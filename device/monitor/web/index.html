@@ -1929,7 +1929,7 @@ function create(s){
 }
 
 // Kuma uses its own revision. Never block or retry a Nezha refresh on its behalf.
-const km={mode:'nezha',shown:false,page:0,auto:true,timer:0,request:null,rev:'',wanted:'',data:null};
+const km={mode:'nezha',shown:false,page:0,auto:true,timer:0,request:null,rev:'',wanted:'',data:null,retryAt:0};
 const kmLabels=['异常','正常','检测中','维护','未知'];
 function kmNode(parent,tag,cls,value){
   const el=document.createElement(tag);
@@ -1962,9 +1962,10 @@ function kmTile(parent,row,old){
     row.cert==null?'—':row.cert<0?'已过期':row.cert===0?'今天到期':Math.floor(row.cert)+' 天');
 }
 function kmRotate(){
-  clearTimeout(km.timer);km.timer=0;
-  if(km.shown&&km.auto&&pageActive()&&km.data?.rows.length>8)
-    km.timer=setTimeout(()=>kmStep(1),15000);
+  if(!km.shown||!km.auto||!pageActive()||!(km.data?.rows.length>8)){
+    clearTimeout(km.timer);km.timer=0;return;
+  }
+  if(!km.timer)km.timer=setTimeout(()=>kmStep(1),15000);
 }
 function kmPaint(){
   const d=km.data,rows=d?.rows||[],pages=Math.max(1,Math.ceil(rows.length/8));
@@ -1986,6 +1987,7 @@ function kmPaint(){
   kmRotate();
 }
 function kmStep(dir){
+  clearTimeout(km.timer);km.timer=0;
   const pages=Math.max(1,Math.ceil((km.data?.rows.length||0)/8));
   km.page=(km.page+dir+pages)%pages;kmPaint();
 }
@@ -1995,28 +1997,33 @@ function kmFail(reason){
   if(km.shown)kmPaint();
 }
 async function kmFetch(){
-  if(!km.shown||!pageActive()||km.request||!km.wanted||km.rev===km.wanted)return;
+  if(!km.shown||!pageActive()||km.request||!km.wanted||km.rev===km.wanted||monoNow()<km.retryAt)return;
   const req=km.request=new AbortController(),timer=setTimeout(()=>req.abort(),5000);
   try{
     const r=await fetch('/api/kuma',{cache:'no-store',signal:req.signal});
     if(!r.ok)throw Error();
     const data=await r.json();
-    if(km.request!==req||!Array.isArray(data.rows))return;
+    if(km.request!==req)return;
+    if(!Array.isArray(data.rows))throw Error();
     if(data.rev!==km.wanted)return;
     km.rev=data.rev;km.data=data;kmPaint();
-  }catch(e){if(km.request===req)kmFail('读取服务状态失败')}
+  }catch(e){
+    if(km.request===req){km.retryAt=monoNow()+6000;kmFail('读取服务状态失败')}
+  }
   finally{clearTimeout(timer);if(km.request===req)km.request=null}
 }
 function kmStop(){
-  clearTimeout(km.timer);km.request?.abort();km.request=null;
+  clearTimeout(km.timer);km.timer=0;km.retryAt=0;km.request?.abort();km.request=null;
 }
 function kmShow(on){
+  const wasShown=km.shown;
   km.shown=on;kmStop();closeModals();
   document.body.classList.toggle('km-active',on);
   $('kmPanel').hidden=$('kmSummary').hidden=!on;
   $('kmSwitch').textContent=on?'哪吒 ›':'服务 ›';
   $('kmSwitch').classList.toggle('km-alert',!!lastData?.kuma_down&&!on);
   if(on){kmPaint();kmFetch()}
+  else if(km.mode==='both'&&wasShown){stateEtag='';tick()}
 }
 function kmSync(d){
   const mode=d.monitor_source||'nezha',rev=d.kuma_rev||'';
@@ -2026,6 +2033,7 @@ function kmSync(d){
   if(reset){
     kmStop();km.rev='';km.data=null;km.page=0;
   }
+  if(km.wanted!==rev)km.retryAt=0;
   km.mode=mode;km.wanted=rev;
   if(changed){
     document.body.classList.toggle('km-dual',mode==='both');
@@ -2033,7 +2041,7 @@ function kmSync(d){
     kmShow(mode==='kuma');
   }else if(reset&&km.shown)kmPaint();
   $('kmSwitch').classList.toggle('km-alert',!!d.kuma_down&&!km.shown);
-  if(!rev&&mode!=='nezha')kmFail('请在后台配置 Uptime Kuma');
+  if(!rev&&mode!=='nezha'&&!km.data?.stale)kmFail('请在后台配置 Uptime Kuma');
   else kmFetch();
 }
 $('kmPrev').onclick=()=>kmStep(-1);
@@ -2356,7 +2364,8 @@ async function tick(){
   const controller=new AbortController();request=controller;
   const deadline=setTimeout(()=>controller.abort(),8000);
   try{
-    const r=await fetch('/api/state',{cache:'no-store',headers:stateEtag?{'If-None-Match':stateEtag}:undefined,signal:controller.signal});
+    const path=km.shown?'/api/state?view=kuma':'/api/state';
+    const r=await fetch(path,{cache:'no-store',headers:stateEtag?{'If-None-Match':stateEtag}:undefined,signal:controller.signal});
     if(r.status===304){
       if(km.shown)kmFetch();
       if(graceShown&&monoNow()>=wakeGraceUntil&&lastData)render(lastData);
@@ -2368,6 +2377,10 @@ async function tick(){
     }
     if(!r.ok)throw new Error();
     const data=await r.json();
+    if(data?.kuma_only_view){
+      if(km.shown)kmSync(data);
+      lastNeedFast=false;clearTimeout(fastRetryT);return;
+    }
     if(!data||!Array.isArray(data.servers))throw new Error();
     const et=r.headers.get('ETag');if(et)stateEtag=et;
     kmSync(data);

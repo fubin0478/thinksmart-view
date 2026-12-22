@@ -7384,6 +7384,8 @@ function renderSettings(j, keep) {
   $('nzSrvPill').className = 'pill ' + (ex.nezha_servers ? 'ok' : '');
   $('nzSrvPill').innerHTML = `<i></i>${ex.nezha_servers ? ex.nezha_servers + ' 台服务器' : '还没连上'}`;
   if (!keep.has('nezha')) {
+  if ($('kmUrl').value !== (ex.kuma_url || '') || $('kmKind').value !== (ex.kuma_kind || 'public')
+      || $('monSource').value !== (ex.monitor_source || 'nezha') || $('kmKey').value) clearKumaTest();
   $('monSource').value = ex.monitor_source || 'nezha';
   $('kmKind').value = ex.kuma_kind || 'public';
   $('kmUrl').value = ex.kuma_url || '';
@@ -7769,19 +7771,26 @@ $('kmKind').addEventListener('change', () => {
   syncMonitorForm();
 });
 $('kmUrl').addEventListener('input', () => { $('kmKey').value = ''; });
-for (const id of ['kmUrl','kmKind','kmKey','monSource']) $(id).addEventListener('input', () => {
+let kmFormRevision = 0;
+function clearKumaTest() {
+  kmFormRevision++;
   setTestMsg('resTestKuma', '', '');
-});
+}
+for (const id of ['kmUrl','kmKind','kmKey','monSource']) $(id).addEventListener('input', clearKumaTest);
 function kumaPayload() {
   return { kuma_kind: $('kmKind').value, kuma_url: $('kmUrl').value.trim(),
     kuma_key: $('kmKind').value === 'metrics' ? $('kmKey').value.trim() : '' };
 }
 function buildNezhaPayload() {
   const mode = $('monSource').value;
-  const edited = ['nzHost','nzProxy'].some(id => $(id).dataset.original !== $(id).value);
-  return {monitor_source: mode, ...(mode !== 'kuma' && edited ? {
-    nezha_host: $('nzHost').value.trim(), nezha_proxy: $('nzProxy').value.trim()
-  } : {}), ...(mode === 'nezha' ? {forget_kuma: $('kmForget').checked} : kumaPayload())};
+  const payload = {monitor_source: mode,
+    ...(mode === 'nezha' ? {forget_kuma: $('kmForget').checked} : kumaPayload())};
+  if (mode !== 'kuma') {
+    for (const [id, key] of [['nzHost','nezha_host'],['nzProxy','nezha_proxy']]) {
+      if ($(id).dataset.original !== $(id).value) payload[key] = $(id).value.trim();
+    }
+  }
+  return payload;
 }
 const buildQqPayload = () => ({
   action: 'qq_quality',
@@ -8706,9 +8715,19 @@ if ($('btnTestStudyCloud')) $('btnTestStudyCloud').addEventListener('click', e =
   cloud_llm_entry: $('stCloudLlmEntry') ? $('stCloudLlmEntry').value : '',
 }, 36000));
 
-$('btnTestKuma').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestKuma', {
-  kind: 'kuma', ...kumaPayload(),
-}));
+$('btnTestKuma').addEventListener('click', async e => {
+  const b = e.currentTarget, gen = _authGen, rev = kmFormRevision;
+  b.disabled = true;
+  setTestMsg('resTestKuma', '正在测试…', '');
+  try {
+    const j = await api('api/settings/test', { method: 'POST', json: { kind: 'kuma', ...kumaPayload() }, timeout: 16000 });
+    if (gen === _authGen && loggedIn && rev === kmFormRevision) setTestMsg('resTestKuma', '✓ ' + j.message, 'ok');
+  } catch (err) {
+    if (gen === _authGen && loggedIn && rev === kmFormRevision) setTestMsg('resTestKuma', '✕ ' + err.message, 'bad');
+  } finally {
+    b.disabled = false;
+  }
+});
 
 $('btnTestNezha').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
   kind: 'nezha',

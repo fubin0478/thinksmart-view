@@ -1859,9 +1859,14 @@ class Monitor:
             self._kuma.task.cancel()
             self._kuma = None
         if isinstance(cfg, dict):
-            from thinksmart_kuma import Feed
+            try:
+                from thinksmart_kuma import Feed
+                feed = Feed(cfg, self._override_cfg_path.with_name('kuma-history.gz'))
+            except (ImportError, TypeError, ValueError, RecursionError):
+                # A partial update or unreadable Kuma config must not block Nezha.
+                return
             self._kuma_generation += 1
-            self._kuma = Feed(cfg, self._override_cfg_path.with_name('kuma-history.gz'))
+            self._kuma = feed
             self._kuma.task = asyncio.create_task(self._kuma.run(self._runtime_override))
 
     def _kuma_revision(self):
@@ -1886,11 +1891,16 @@ class Monitor:
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             if sig != self._override_sig:
                 sig, loaded = _read_regular_json(p, max_bytes=16384)
+                if not isinstance(loaded, dict):
+                    raise ValueError()
                 self._override_sig = sig
-                self._override_cfg = loaded if isinstance(loaded, dict) else {}
-        except (OSError, ValueError):
+                self._override_cfg = loaded
+        except FileNotFoundError:
             self._override_sig = None
             self._override_cfg = {}
+        except (OSError, ValueError, RecursionError):
+            # A damaged file must not implicitly switch a running monitor to another source.
+            pass
         self._sync_kuma()
         raw_prx = self._override_cfg.get('nezha_proxy')
         eff = (
@@ -2954,6 +2964,13 @@ class Monitor:
         now_s = time.time()
         ui_fresh = bool(self.open_ui_seq > 0 and now_m - self._open_ui_mono < 15.0)
 
+        kuma_state = {}
+        if self._kuma:
+            feed = self._kuma
+            # Service IDs only. A missing/paused heartbeat cannot prove recovery.
+            current = {} if feed.view()['stale'] else {r['id']: r['status'] for r in feed.rows}
+            kuma_state = {'kuma_instance': str(self._kuma_generation), 'kuma_status': current}
+
         def _out(text: str, amber: bool, bad: bool, *, offline_names: list[str] | None = None, alert_kind: str = 'none', probe_fresh: bool = False):
             return {
                 'ok': True,
@@ -2966,6 +2983,7 @@ class Monitor:
                 'offline_names': offline_names or [],
                 'alert_kind': alert_kind,
                 'probe_fresh': bool(probe_fresh),
+                **kuma_state,
             }
 
         def kuma_badge():
@@ -2974,9 +2992,9 @@ class Monitor:
                 return _out('待更新', True, False, alert_kind='kuma')
             if feed.down:
                 return _out(f'{feed.down}异常', False, True, alert_kind='kuma', probe_fresh=True)
-            if feed.view()['notice']:
+            if feed.recovered and feed.view()['notice'] and not feed.uncertain:
                 return _out('已恢复', False, False, alert_kind='kuma', probe_fresh=True)
-            return _out('', False, False, probe_fresh=bool(feed.updated))
+            return _out('', False, False, alert_kind='kuma', probe_fresh=bool(feed.updated and not feed.uncertain))
 
         if self._source() == 'kuma':
             return kuma_badge()
@@ -3423,12 +3441,24 @@ class Monitor:
             return web.json_response(dict(rev=self._kuma_revision(), **self._kuma.view()),
                                      headers={'Cache-Control': 'no-store'})
 
+        def kuma_status():
+            result = dict(monitor_source=self._source(), kuma_rev=self._kuma_revision())
+            if self._kuma and not self._kuma.view()['stale']:
+                result['kuma_down'] = self._kuma.down
+            return result
+
         async def state(request):
+            # While the services page is visible, do not block on Nezha's first
+            # frame or keep waking its latency and traffic probes. Other Nezha
+            # viewers retain their own leases and the normal state ETag.
+            if request.query.get('view') == 'kuma':
+                self._runtime_override()
+                if self._source() != 'nezha':
+                    return web.json_response(dict(kuma_only_view=True, **kuma_status()),
+                                             headers={'Cache-Control': 'no-store'})
             snap = await self._wake_and_snapshot()
             if self._source() != 'nezha':
-                snap.update(monitor_source=self._source(), kuma_rev=self._kuma_revision())
-                if self._kuma and not self._kuma.view()['stale']:
-                    snap['kuma_down'] = self._kuma.down
+                snap.update(kuma_status())
             tr = snap['traffic']
             links_sig = tuple((l['id'], l['status'], l['detail']) for l in snap['local_links'])
             umap_sig = tuple(sorted((k, v.get('ms'), v.get('status')) for k, v in snap['unicom_map'].items()))

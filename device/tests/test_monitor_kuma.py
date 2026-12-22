@@ -99,7 +99,81 @@ class Parsing(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
 
+    def test_frozen_public_heartbeats_do_not_count_as_available(self):
+        readings = [{'time': f'2026-12-01 00:0{i}:00.000', 'status': 1, 'ping': 8} for i in range(3)]
+        with patch.object(km.time, 'time', return_value=1796084100):
+            row = km.parse_public(GROUPS, {'heartbeatList': {'1': readings}})[0]
+        self.assertEqual((row['status'], row['ping']), (4, None))
+
+    def test_public_latest_only_and_duplicates(self):
+        limited = dict(GROUPS, config={'showOnlyLastHeartbeat': True})
+        row = km.parse_public(limited, HEART)[0]
+        self.assertEqual(row['beats'], '1')
+
+    def test_gap_keeps_statistics_but_not_false_recovery(self):
+        f = km.Feed(CFG, None)
+        def frame(*states):
+            return km.parse_metrics('\n'.join('monitor_status{monitor_id="%d"} %s' % (i, s)
+                                             for i, s in enumerate(states) if s is not None))
+        f.record(frame(1, 1), 0)
+        f.record(frame(0, 1), 60)
+        f.record(frame(None, 1), 120)
+        f.record(frame(3, 1), 180)
+        self.assertEqual(f.rows[0]['week_samples'], 2)
+        self.assertEqual(f.rows[0]['beats'], '10-3')
+        self.assertFalse(f.notice)
+        f.record(frame(1, 1), 240)
+        self.assertIn('已恢复', f.notice)
+
+    def test_same_minute_recheck_and_unknown(self):
+        mon = MOD.Monitor('/nonexistent', auto_discover=True)
+        mon._override_cfg = {'monitor_source': 'kuma'}
+        f = mon._kuma = km.Feed(CFG, None)
+        with patch.object(km.time, 'time', return_value=181):
+            def check(state, now):
+                f.record(km.parse_metrics('monitor_status{monitor_id="1"} '+str(state)), now)
+                return mon.compute_badge()
+            check(1, 60)
+            self.assertTrue(check(0, 120)['bad'])
+            self.assertNotEqual(check(2, 130)['text'], '已恢复')
+            self.assertFalse(f.view()['notice'])
+            self.assertEqual(check(1, 140)['text'], '已恢复')
+            self.assertEqual(f.rows[0]['week_samples'], 2)
+            self.assertFalse(check(3, 180)['bad'])
+            self.assertNotEqual(mon.compute_badge()['text'], '已恢复')
+
+    def test_metrics_tags_cannot_overwrite_status(self):
+        data = 'monitor_status{monitor_id="1",monitor_name="A"} 1\nmonitor_uptime_ratio{monitor_id="1",window="monitor_status"} 0'
+        self.assertEqual(km.parse_metrics(data)[0]['status'], 1)
+
+    def test_non_string_credentials_rejected(self):
+        for secret in (True, ['invalid'], {'bad': 'value'}):
+            with self.assertRaises(km.KumaError):
+                km.configure({'kind': 'metrics', 'url': 'https://example.org', 'key': secret})
+
+
 class Settings(base.Base):
+    async def test_kuma_only_does_not_replace_broken_or_oversized_config(self):
+        await self.login()
+        file = self.tmp/'mon-state/config.json'
+        opts = dict(monitor_source='kuma', kuma_kind='public', kuma_url=CFG['url'])
+        for original in ['{"nezha_host":', '[]', json.dumps({'reserved': 'x'*16350})]:
+            file.write_text(original)
+            r = await self.client.post('/admin/api/settings/extra', json=opts, headers=self.hdr())
+            self.assertTrue(400 <= r.status < 500)
+            self.assertEqual(file.read_text(), original)
+
+    async def test_independent_keys_and_proxy(self):
+        await self.login()
+        file = self.tmp/'mon-state/config.json'
+        old = {'nezha_proxy': 'http://proxy.example.org:3128', 'nezha_host': 'https://panel.example.org'}
+        file.write_text(json.dumps(old))
+        opts = dict(monitor_source='both', kuma_kind='public', kuma_url=CFG['url'])
+        await self.post(dict(opts, nezha_host='https://updated.example.org'))
+        self.assertEqual(json.loads(file.read_bytes())['nezha_proxy'], old['nezha_proxy'])
+        await self.post(dict(opts, monitor_source='kuma', nezha_host='https://invalid host'))
+        self.assertEqual(json.loads(file.read_bytes())['nezha_host'], 'https://updated.example.org')
+
     async def post(self, data, status=200, url='extra'):
         r = await self.client.post('/admin/api/settings/'+url, json=data, headers=self.hdr())
         self.assertEqual(r.status, status, await r.text())
@@ -133,6 +207,38 @@ class Settings(base.Base):
             result = await self.post(data, url='test')
         self.assertIn('2 个服务', result['message'])
         self.assertFalse((self.tmp/'mon-state/config.json').exists())
+
+
+class Alerts(unittest.IsolatedAsyncioTestCase):
+    async def test_muse_waits_for_failed_service_to_recover(self):
+        sys.path.insert(0, str(DEV/'xiaozhi-client'))
+        try:
+            from thinksmart_client import muse_proactive as mp
+        finally:
+            sys.path.pop(0)
+        reporter = mp.MuseProactiveReporter(None, monitor_url='http://example.org')
+        reporter._policy_cfg = lambda: {'enabled': True, 'server_offline': True}
+        reporter._can_push = lambda *a, **kw: True
+        reporter._mark_sent = lambda *a: None
+        badge = {'ok': True, 'bad': True, 'text': '1异常', 'alert_kind': 'kuma', 'kuma_instance': 'demo',
+                 'kuma_status': {'1': 0}, 'offline_names': []}
+        reporter._fetch_json = AsyncMock(return_value=badge)
+        push = AsyncMock(return_value=(200, {}))
+        with patch.object(mp.plugins, 'is_plugin_enabled', return_value=True), patch.object(mp.muse_api, 'push_report', push):
+            self.assertEqual(await reporter.check_monitor_alert(None), 1)
+            badge.update(bad=False)
+            for states in ({}, {'1': 3}, {'2': 1}, {'1': 2}):
+                badge['kuma_status'] = states
+                self.assertEqual(await reporter.check_monitor_alert(None), 0)
+            # A second service can go down while the first disappears. The
+            # number shown in the badge stays unchanged in that case.
+            badge.update(bad=True, kuma_status={'2': 0})
+            self.assertEqual(await reporter.check_monitor_alert(None), 0)
+            badge.update(bad=False, kuma_status={'1': 1})
+            self.assertEqual(await reporter.check_monitor_alert(None), 0)
+            badge['kuma_status'] = {'1': 1, '2': 1}
+            self.assertEqual(await reporter.check_monitor_alert(None), 1)
+            self.assertEqual(push.await_count, 2)
 
 
 class Network(unittest.IsolatedAsyncioTestCase):
@@ -175,6 +281,48 @@ class Network(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mon._ws_upstream_and_origin()[0], 'wss://example.org/api/v1/ws/server')
             self.assertIsNone(mon._kuma)
             fetch.assert_not_awaited()
+
+    async def test_dual_failure_keeps_nezha_state_and_alarm(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(km, 'fetch', new=AsyncMock(side_effect=km.KumaError('timeout'))):
+            mon = MOD.Monitor(d, state_dir=d, auto_discover=True)
+            path = Path(d)/'config.json'
+            original = dict(nezha_host='https://example.org', nezha_proxy='')
+            path.write_text(json.dumps(original))
+            with patch.object(mon, 'consume', new=AsyncMock()), patch.object(mon, '_wake_and_snapshot', new=AsyncMock()) as wake:
+                async with TestClient(TestServer(mon.app())) as client:
+                    mon._override_checked = 0
+                    mon._runtime_override()
+                    gen = mon._host_gen, mon._upstream_gen
+                    mon.servers = [dict(name='test', id=1, alive=False)]
+                    mon.received_at = MOD.time.monotonic()
+                    mon.traffic = dict(used_bytes=123)
+                    mon.speed_hist = {1: [123]}
+                    path.write_text(json.dumps(dict(original, monitor_source='both', kuma=CFG)))
+                    mon._override_checked = 0
+                    view = await (await client.get('/api/state?view=kuma')).json()
+                    self.assertTrue(view['kuma_only_view'])
+                    self.assertEqual(view['monitor_source'], 'both')
+                    wake.assert_not_awaited()
+                    task = mon._kuma.task
+                    for _ in range(100):
+                        if mon._kuma.rev:
+                            break
+                        await asyncio.sleep(.01)
+                    path.write_text('{bad')
+                    mon._override_checked = 0
+                    self.assertTrue((await (await client.get('/api/kuma')).json())['stale'])
+                    self.assertEqual(mon._kuma.error, 'timeout')
+                    badge = await (await client.get('/api/badge')).json()
+                    self.assertEqual(badge['offline_names'], ['test'])
+                    self.assertEqual(badge['text'], '1离线')
+                    path.write_text(json.dumps(original))
+                    mon._override_checked = 0
+                    self.assertEqual((await client.get('/api/kuma')).status, 404)
+                    self.assertTrue(task.cancelled())
+                    self.assertEqual((mon._host_gen, mon._upstream_gen), gen)
+                    self.assertEqual(mon.traffic, dict(used_bytes=123))
+                    self.assertEqual(mon.speed_hist, {1: [123]})
+                    self.assertEqual(mon.servers[0]['name'], 'test')
 
     async def test_reload_and_tombstone(self):
         with tempfile.TemporaryDirectory() as d, patch.object(km, 'fetch', new=AsyncMock(return_value=km.parse_metrics(METRICS))) as fetch:

@@ -2264,6 +2264,26 @@ def _check_ip_target(ip, eff_port: int, label: str = '接口地址', allow_local
     return ip
 
 
+def _monitor_config_for_write():
+    # Keep existing, possibly user-managed Nezha fields on a failed read.
+    try:
+        path = MONITOR_STATE / 'config.json'
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise OSError()
+        with path.open('rb') as fh:
+            raw = fh.read(16385)
+        if len(raw) > 16384:
+            raise ValueError()
+        cfg = json.loads(raw)
+        if not isinstance(cfg, dict):
+            raise ValueError()
+        return cfg
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        raise ApiError('无法读取已有监控配置，已保留原文件，请先检查配置', 409) from None
+
+
 def _monitor_public_settings(cfg):
     kuma = cfg.get('kuma')
     if not isinstance(kuma, dict):
@@ -8629,11 +8649,15 @@ class Admin:
         source = d.get('monitor_source')
         if source is not None and source not in ('nezha', 'kuma', 'both'):
             raise ApiError('请选择监控数据源')
-        raw_host = str(d.get('nezha_host') or '').strip().rstrip('/')
+        edit_host = source != 'kuma' and 'nezha_host' in d
+        edit_proxy = source != 'kuma' and 'nezha_proxy' in d
+        if source is None and not (edit_host or edit_proxy):
+            raise ApiError('请指定要修改的监控设置')
+        raw_host = str(d.get('nezha_host') or '').strip().rstrip('/') if edit_host else ''
         if raw_host and not raw_host.startswith(('http://', 'https://')):
             raw_host = 'https://' + raw_host
         nz_host = check_safe_url(raw_host, '哪吒监控面板地址', allow_empty=True)
-        nz_prx = str(d.get('nezha_proxy') or '').strip()
+        nz_prx = str(d.get('nezha_proxy') or '').strip() if edit_proxy else ''
         if nz_prx.lower().startswith(('socks5://', 'socks5h://')):
             # thinksmart-monitor 使用原生 aiohttp（仅支持 HTTP 代理协议；Clash 7890 为 HTTP+SOCKS 混合端口）
             nz_prx = 'http://' + nz_prx.split('://', 1)[1]
@@ -8642,18 +8666,19 @@ class Admin:
 
         def _write():
             with self.cfg_lock:
-                mcfg = read_json(MONITOR_STATE / 'config.json', {})
-                if not isinstance(mcfg, dict):
-                    mcfg = {}
+                mcfg = _monitor_config_for_write()
                 if source is not None:
                     if source in ('kuma', 'both'):
                         mcfg['kuma'] = _kuma_settings(d, mcfg)
                     elif d.get('forget_kuma') is True:
                         mcfg.pop('kuma', None)
                     mcfg['monitor_source'] = source
-                if source != 'kuma' and (source is None or 'nezha_host' in d):
+                if edit_host:
                     mcfg['nezha_host'] = nz_host or DEFAULT_NEZHA_HOST
+                if edit_proxy:
                     mcfg['nezha_proxy'] = nz_prx
+                if len(json.dumps(mcfg, ensure_ascii=False).encode()) > 16384:
+                    raise ApiError('监控配置过大，已保留原配置')
                 write_private_json(MONITOR_STATE / 'config.json', mcfg)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)

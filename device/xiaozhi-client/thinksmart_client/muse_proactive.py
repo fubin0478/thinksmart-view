@@ -66,6 +66,7 @@ class MuseProactiveReporter:
         self._sent_keys: dict[str, float] = {}
         self._last_push_mono = 0.0
         self._monitor_bad = False
+        self._kuma_alarm = None
         self._monitor_last_txt = ''
         self._light_hits = 0
         self._sess: aiohttp.ClientSession | None = None
@@ -309,6 +310,27 @@ class MuseProactiveReporter:
             return 0
         bad = bool(badge.get('bad'))
         txt = str(badge.get('text') or '').strip()
+        instance = badge.get('kuma_instance')
+        states = badge.get('kuma_status') or {}
+        if self._kuma_alarm and self._kuma_alarm[0] != instance:
+            # Disabling Kuma or switching endpoints does not resolve an incident.
+            self._kuma_alarm = None
+            self._monitor_bad = False
+            self._monitor_last_txt = ''
+        failed = set()
+        if bad and badge.get('alert_kind') == 'kuma' and instance:
+            failed = {k for k, v in states.items() if v == 0}
+            if self._kuma_alarm:
+                # The count can stay the same while different services fail.
+                # Do not lose pending IDs when the notification is throttled.
+                pending = self._kuma_alarm[1]
+                if pending:
+                    failed.update(k for k in pending if states.get(k) != 1)
+                # If churn exceeds one full dashboard, suppress the all-clear
+                # instead of keeping an unbounded set of deleted services.
+                if not pending or len(failed) > 128:
+                    failed.clear()
+                self._kuma_alarm = (instance, failed)
         if bad:
             if not self._monitor_bad or (txt and txt != self._monitor_last_txt):
                 dedup = f'mon_bad:{txt}'
@@ -330,23 +352,35 @@ class MuseProactiveReporter:
                     detail = '（探针数据暂未刷新）'
                 else:
                     detail = ''
-                msg = f"服务器监控告警：{txt or '发现异常'}{detail}"
+                label = 'Kuma 服务' if alert_kind == 'kuma' else '服务器监控'
+                msg = f"{label}告警：{txt or '发现异常'}{detail}"
                 st, _ = await muse_api.push_report(self.client, msg, category='monitor_alert', source='device')
                 if st == 200:
                     self._mark_sent(dedup)
                     self._monitor_bad = True
                     self._monitor_last_txt = txt
+                    self._kuma_alarm = None
+                    if alert_kind == 'kuma' and instance:
+                        self._kuma_alarm = (instance, failed)
                     return 1
             return 0
         if self._monitor_bad:
+            if self._kuma_alarm:
+                failed = self._kuma_alarm[1]
+                if not failed or not all(states.get(k) == 1 for k in failed):
+                    return 0
+            elif badge.get('alert_kind') == 'kuma' and not badge.get('probe_fresh'):
+                return 0
             dedup = 'mon_recover'
             if not self._can_push(dedup, cooldown_s=60.0, urgent=True):
                 return 0
-            st, _ = await muse_api.push_report(self.client, '服务器监控已恢复正常。', category='monitor_recover', source='device')
+            recovery = '此前异常的 Kuma 服务已恢复。' if self._kuma_alarm else '服务器监控已恢复正常。'
+            st, _ = await muse_api.push_report(self.client, recovery, category='monitor_recover', source='device')
             if st == 200:
                 self._mark_sent(dedup)
                 self._monitor_bad = False
                 self._monitor_last_txt = ''
+                self._kuma_alarm = None
                 return 1
         return 0
 

@@ -120,7 +120,7 @@ Go to **Settings → Server monitoring** in the web admin. Existing installation
 
 The display supports up to 128 monitors, eight per page. Pages rotate every 15 seconds. Tap the page number to pause or resume. The last 36 checks run from left to right. Green means up, red down, amber pending and blue maintenance. Outages and recoveries appear on screen. A failed connection to Kuma dims the last readings and marks them stale.
 
-The display normally samples once per minute. It uses upstream 24-hour and 7-day availability if provided. Otherwise, it shows the local sample duration next to the window and counts only up and down samples. History is saved about every 15 minutes, so a restart can lose recent samples. A dash means latency or certificate data is unavailable.
+The display normally samples once per minute. When public heartbeat timestamps are available to estimate the interval, a monitor becomes unknown after the longer of five minutes or three times the longest recent interval plus 90 seconds. It uses upstream 24-hour and 7-day availability if provided. Otherwise, it shows the local sample duration next to the window and counts only up and down samples. History is saved about every 15 minutes, so a restart can lose recent samples. A dash means latency or certificate data is unavailable.
 
 ## Switch the desktop theme
 

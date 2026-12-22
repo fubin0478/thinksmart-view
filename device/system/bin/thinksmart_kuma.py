@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime as dt
 import gzip
 import hashlib
 import ipaddress
@@ -45,7 +46,9 @@ class _Resolver(aiohttp.resolver.ThreadedResolver):
 def configure(data, old=None):
     """Normalise one source. A stored key may only be reused at the same endpoint."""
     kind = data.get('kind')
-    raw = str(data.get('url') or '').strip().rstrip('/')
+    if not isinstance(data.get('url'), str):
+        raise KumaError('请填写 Uptime Kuma 地址')
+    raw = data['url'].strip().rstrip('/')
     if kind not in ('public', 'metrics') or not raw or len(raw) > 512:
         raise KumaError('请填写 Uptime Kuma 地址并选择接入方式')
     if re.search(r'[\s\\?#%\x00-\x1f]', raw) or '..' in raw.split('/'):
@@ -77,7 +80,10 @@ def configure(data, old=None):
     if re.search(r'/status/[^/]+$', clean):
         raise KumaError('请使用 Kuma 站点地址，删除末尾的 /status/页面标识')
     clean = clean.removesuffix('/metrics').rstrip('/')
-    secret = str(data.get('key') or '').strip()
+    supplied = data.get('key')
+    if supplied is not None and not isinstance(supplied, str):
+        raise KumaError('API Key 格式不正确')
+    secret = (supplied or '').strip()
     if not secret and isinstance(old, dict) and old.get('kind') == kind and old.get('url') == clean:
         secret = old.get('key') or ''
     if not isinstance(secret, str) or not re.fullmatch(r'[!-~]{1,512}', secret):
@@ -101,10 +107,35 @@ def _status(value):
 
 
 def _row(uid, name, state, ping, cert, day, week, beats=''):
-    return dict(id=uid, name=' '.join(str(name or '未命名服务').split())[:80],
+    title = name if isinstance(name, str) else ''
+    title = ' '.join(title[:256].split())[:80].encode('utf-8', 'replace').decode()
+    return dict(id=uid, name=title or '未命名服务',
                 status=state, ping=_num(ping) if state == 1 else None,
                 cert=_num(cert, -100000, 100000), day=_num(day, 0, 1),
                 week=_num(week, 0, 1), beats=beats)
+
+
+def _expired(points, now):
+    # Kuma sends UTC timestamps but no public monitor interval. Only infer
+    # staleness from a measured cadence, allowing for the heartbeat page cache.
+    if len(points) < 2:
+        return False
+    times = []
+    for point in points[-6:]:
+        try:
+            stamp = dt.datetime.fromisoformat(point['time'])
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=dt.timezone.utc)
+            times.append(stamp.timestamp())
+        except (KeyError, ValueError, TypeError, OSError, OverflowError):
+            return False
+    interval = max(b-a for a, b in zip(times, times[1:]))
+    return interval > 0 and now - times[-1] > max(300, interval*3 + 90)
+
+
+def _check_count(rows):
+    if len(rows) > LIMIT:
+        raise KumaError(f'监控项超过 {LIMIT} 个，请用状态页分组后接入')
 
 
 def parse_public(meta, data):
@@ -115,23 +146,31 @@ def parse_public(meta, data):
     if not isinstance(groups, list) or not isinstance(beats, dict) or not isinstance(ratios, dict):
         raise KumaError('未读到状态页分组或心跳')
     rows = {}
+    now = time.time()
+    last_only = bool((meta.get('config') or {}).get('showOnlyLastHeartbeat'))
     for group in groups:
         if not isinstance(group, dict):
             continue
         for m in group.get('monitorList') or []:
-            if not isinstance(m, dict) or not str(m.get('id')).isdigit():
+            if not isinstance(m, dict) or not re.fullmatch(r'[0-9]{1,18}', str(m.get('id'))):
                 continue
             uid = str(m['id'])
-            points = [b for b in (beats.get(uid) or [])[-36:] if isinstance(b, dict)]
+            if uid in rows:
+                continue
+            values = beats.get(uid)
+            points = [b for b in values[-36:] if isinstance(b, dict)] if isinstance(values, list) else []
             last = points[-1] if points else {}
-            rows[uid] = _row(uid, m.get('name'), _status(last.get('status')), last.get('ping'),
+            state = 4 if _expired(points, now) else _status(last.get('status'))
+            visible = points[-1:] if last_only else points
+            rows[uid] = _row(uid, m.get('name'), state, last.get('ping'),
                              m.get('certExpiryDaysRemaining'), ratios.get(uid+'_24'),
-                             ratios.get(uid+'_168'), ''.join(str(_status(b.get('status'))) for b in points))
+                             ratios.get(uid+'_168'), ''.join(str(_status(b.get('status'))) for b in visible))
+            _check_count(rows)
     return list(rows.values())
 
 
 _METRIC = re.compile(r'^(monitor_status|monitor_response_time|monitor_cert_days_remaining|monitor_uptime_ratio)\{(.*)\}\s+(\S+)')
-_LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
+_LABEL = re.compile(r'(?:^|,)\s*(\w+)="((?:[^"\\]|\\.)*)"')
 
 
 def parse_metrics(raw):
@@ -149,12 +188,17 @@ def parse_metrics(raw):
             identity = [fields.get(k, '') for k in ('monitor_name', 'monitor_type', 'monitor_url',
                                                        'monitor_hostname', 'monitor_port')]
             uid = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
-        row = rows.setdefault(uid, {'name': fields.get('monitor_name')})
+        row = rows.setdefault(uid, {})
+        _check_count(rows)
+        if fields.get('monitor_name'):
+            row['name'] = fields['monitor_name']
         if metric == 'monitor_uptime_ratio':
-            row[fields.get('window', '')] = value
+            window = fields.get('window')
+            if window in ('1d', '24h', '7d', '168h'):
+                row[window] = value
         else:
             row[metric] = value
-    return [_row(uid, r['name'], _status(r['monitor_status']), r.get('monitor_response_time'),
+    return [_row(uid, r.get('name'), _status(r['monitor_status']), r.get('monitor_response_time'),
                  r.get('monitor_cert_days_remaining'), r.get('1d', r.get('24h')), r.get('7d', r.get('168h')))
             for uid, r in rows.items() if 'monitor_status' in r]
 
@@ -195,8 +239,6 @@ async def fetch(cfg):
                 rows = await asyncio.to_thread(parse_metrics, raw)
         if not rows:
             raise KumaError('未找到监控项，请检查接入方式及状态页分组')
-        if len(rows) > LIMIT:
-            raise KumaError(f'监控项超过 {LIMIT} 个，请用状态页分组后接入')
         return rows
     except KumaError:
         raise
@@ -246,11 +288,15 @@ class Feed:
         self.updated = 0
         self.notice = ''
         self.notice_until = 0
+        self._transitions = {}
+        self._notice_states = {}
+        self.recovered = False
+        self.uncertain = True
         self.task = None
 
-    def record(self, rows, now):
-        minute = int(now // 60)
-        samples, down, up = {}, [], []
+    def record(self, rows, now, *, sample_minute=None):
+        minute = int(now // 60) if sample_minute is None else sample_minute
+        samples, down, up, states = {}, [], [], {}
         for row in rows:
             uid = row['id']
             old = self.samples.get(uid)
@@ -260,11 +306,19 @@ class Feed:
                 gap = minute-old[0]
                 history = (old[1] + '-'*(gap-1)) if gap else old[1][:-1]
             state = str(row['status'])
+            states[uid] = state
+            # A second reading can land in the same minute. Replace the minute
+            # for statistics but compare alerts against the last actual reading.
             previous = history[-15:].rstrip('234-')[-1:]
+            transition = self._transitions.get(uid)
+            if transition and 0 <= minute-transition[0] <= 15:
+                previous = transition[1]
+            if state in ('0', '1'):
+                self._transitions[uid] = (minute, state)
             if previous == '0' and state == '1':
-                up.append(row['name'])
+                up.append(uid)
             elif previous == '1' and state == '0':
-                down.append(row['name'])
+                down.append(uid)
             history = (history + state)[-WEEK:]
             samples[uid] = [minute, history]
             if not row['beats']:
@@ -276,18 +330,35 @@ class Feed:
                     count = good + segment.count('0')
                     row[field+'_samples'] = count
                     row[field] = good/count if count else None
+        # A missing metric does not invalidate the previous week's observations.
+        # Keep bounded history, but never expose removed services or count gaps.
+        for uid, old in self.samples.items():
+            if len(samples) >= LIMIT:
+                break
+            if (uid not in samples and isinstance(old, list) and len(old) == 2
+                    and type(old[0]) is int and 0 <= minute-old[0] < WEEK
+                    and isinstance(old[1], str) and len(old[1]) <= WEEK):
+                samples[uid] = old
+        self._transitions = {k: v for k, v in self._transitions.items() if k in samples}
         if down or up:
-            def describe(names, label):
-                return names[0] + (f'等 {len(names)} 项' if len(names) > 1 else '') + label
-            self.notice = ' · '.join(describe(names, suffix) for names, suffix in
-                                     ((down, '异常'), (up, '已恢复')) if names)
+            titles = {r['id']: r['name'] for r in rows}
+            def describe(ids, label):
+                return titles[ids[0]] + (f'等 {len(ids)} 项' if len(ids) > 1 else '') + label
+            self.notice = ' · '.join(describe(ids, suffix) for ids, suffix in
+                                     ((down, '异常'), (up, '已恢复')) if ids)
+            self._notice_states = {uid: states[uid] for uid in down + up}
             self.notice_until = now + 180
+        elif any(states.get(k) != v for k, v in self._notice_states.items()):
+            self.notice = ''
+            self._notice_states.clear()
         self.down = sum(r['status'] == 0 for r in rows)
+        self.uncertain = not rows or any(r['status'] not in (0, 1) for r in rows)
+        self.recovered = bool(self._notice_states and '1' in self._notice_states.values())
         self.samples, self.rows, self.updated, self.error = samples, rows, now, ''
 
     def view(self):
         now = time.time()
-        stale = bool(self.error or self.updated and now-self.updated > 150)
+        stale = bool(self.error or self.updated and not -5 <= now-self.updated <= 150)
         return dict(rows=self.rows, updated=self.updated, stale=stale, error=self.error,
                     notice=self.notice if not stale and now < self.notice_until else '')
 
@@ -302,8 +373,11 @@ class Feed:
             reload_config()
             started = time.monotonic()
             try:
+                # Attribute a reading to its scheduled minute, not the moment
+                # a variable network delay happens to end.
+                minute = int(time.time() // 60)
                 rows = await fetch(self.cfg)
-                self.record(rows, int(time.time()))
+                self.record(rows, int(time.time()), sample_minute=minute)
                 failures = 0
             except Exception as exc:
                 self.error = str(exc) if isinstance(exc, KumaError) else 'Kuma 同步失败'
