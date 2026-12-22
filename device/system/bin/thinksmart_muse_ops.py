@@ -2621,7 +2621,7 @@ async def capture_mic_audio(
                                 if isinstance(d, dict) and d.get('type') == 'status':
                                     status.update(d)
                                     if status.get('hw_mic_muted'):
-                                        return 409, {'ok': False, 'hw_mic_muted': True, 'error': '机身顶部硬件麦克风静音开关已打开，请拨回后再收音'}
+                                        return 409, {'ok': False, 'hw_mic_muted': True, 'error': '机身上的麦克风开关关着，请拨回来再收音'}
                         elif msg.type == aiohttp.WSMsgType.BINARY and msg.data[:1] == b'\x02':
                             if len(msg.data) > 1:
                                 if audio_started == 0.0:
@@ -2637,7 +2637,7 @@ async def capture_mic_audio(
         return 503, {'ok': False, 'error': f'无法连接本机麦克风收音服务: {type(exc).__name__}'}
 
     if status.get('hw_mic_muted'):
-        return 409, {'ok': False, 'hw_mic_muted': True, 'error': '机身顶部硬件麦克风静音开关已打开，请拨回后再收音'}
+        return 409, {'ok': False, 'hw_mic_muted': True, 'error': '机身上的麦克风开关关着，请拨回来再收音'}
     raw_pcm = b''.join(pcm_chunks)
     if len(raw_pcm) < 640:
         return 502, {'ok': False, 'error': '未采集到麦克风音频，请稍后重试'}

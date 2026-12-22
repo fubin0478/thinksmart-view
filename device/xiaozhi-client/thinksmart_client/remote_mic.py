@@ -481,7 +481,7 @@ class RemoteMic:
                 return
             if not self.mic_allowed():
                 self.tell('通话中，遥控器语音暂时不可用' if getattr(self.client.keys, 'mic_on', False)
-                          else '麦克风已关，拨开机身侧面的开关就能说话')
+                          else '麦克风已关，拨回机身上的麦克风开关就能说话')
                 return
             if action == 'muse' and not self.client._muse_plugin_enabled():
                 self.tell('请先开启 Muse 插件')

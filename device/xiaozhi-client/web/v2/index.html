@@ -184,6 +184,10 @@
             <div class="net-wifi-list" id="netWifiList"><div class="w-empty">正在搜索附近的 Wi-Fi…</div></div>
           </div>
         </div>
+        <div id="admAddr" hidden>
+          <div class="grp">网页后台<small>大模型、语音、歌曲和备份，在手机或电脑上改</small></div>
+          <div class="box pad"><div class="qr"><div class="code" id="admCode"></div><p>手机连着同一个 Wi-Fi，扫一扫就能打开<b id="admUrl"></b><span>电脑上把这个地址打进浏览器</span></p></div></div>
+        </div>
       </section>
 
       <section class="sec" data-sec="voice">
@@ -191,7 +195,7 @@
         <div class="box">
           <button class="rw tap" id="setModel"><div class="lb"><b>回答用的模型</b></div><span class="val"><b id="setModelName">—</b><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
           <button class="rw tap" id="openChatSecBtn" type="button"><div class="lb"><b>近期对话记录</b><span>按模型查看问答记录，或直接打字/说话</span></div><span class="val">去对话<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
-          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>浏览器打开设备内网地址 :18091/admin/ 配置</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
+          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>用手机或电脑打开网页后台来改</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div id="voiceBody"><div class="loading">正在读取…</div></div>
         <div class="grp">清除</div>
@@ -444,10 +448,11 @@
   <div class="ring-label" id="ringLabel"></div>
   <div class="ring-note" id="ringNote"></div>
   <div class="ring-btns">
+    <button class="ring-stop" id="ringTaken" style="display:none">吃过了，打勾</button>
     <button class="ring-stop" id="ringStop">停止</button>
     <button class="ring-snooze" id="ringSnooze">再睡 10 分钟</button>
   </div>
-  <p class="ring-hint">也可以喊「你好小智」停下</p>
+  <p class="ring-hint" id="ringHint">也可以喊「你好小智」停下</p>
 </div>
 <div class="power-off" id="powerOff"><b id="powerOffTitle">正在关机</b><span id="powerOffSub">屏幕变黑后等 10 秒再拔掉电源</span></div>
 <div class="toast" id="toast"></div>

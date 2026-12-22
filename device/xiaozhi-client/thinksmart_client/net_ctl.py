@@ -416,9 +416,11 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
             _nmcli('connection', 'modify', 'uuid', saved, 'remove', '802-11-wireless-security')
     except (OSError, subprocess.SubprocessError):
         pass
-    if previous and (previous != saved or password or hidden):
+    back = bool(previous and (previous != saved or password or hidden))
+    if back:
         _reconnect_later(previous, my_gen)
-    return {'ok': False, 'reason': reason, 'detail': err.splitlines()[-1][:120] if err else ''}
+    # back：正在后台连回原来的网络（之前没连着就没有「原来的」），页面照实说
+    return {'ok': False, 'reason': reason, 'detail': err.splitlines()[-1][:120] if err else '', 'back': back}
 
 
 def wifi_forget_sync(msg: dict) -> dict:

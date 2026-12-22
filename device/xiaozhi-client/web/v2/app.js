@@ -565,11 +565,12 @@ function svSetting() {
   return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
 }
 let _lastSvSig = '';
+const svPhotosOn = () => window.__tsPlugins?.photos !== false, svMuseOn = () => window.__tsPlugins?.muse !== false;
+// 存着的样式要是属于关掉的插件，实际用的是翻页时钟；高亮的那一格和「预览」都按这个来
+const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') ? 'flip' : s.style);
 function renderScreensaver() {
   const s = svSetting();
-  const photosOn = !(window.__tsPlugins && window.__tsPlugins.photos === false);
-  const museOn = window.__tsPlugins?.muse !== false;
-  const effStyle = (!photosOn && s.style === 'photo') || (!museOn && s.style === 'muse') ? 'flip' : s.style;
+  const photosOn = svPhotosOn(), museOn = svMuseOn(), effStyle = svStyleNow(s);
   const sig = `${s.enabled?1:0}|${s.minutes}|${effStyle}|${s.night_skip?1:0}|${photosOn?1:0}|${museOn?1:0}`;
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
@@ -637,9 +638,7 @@ $('svPreviewBtn').addEventListener('click', async () => {
   blurSheetInput();
   if (svSaveProm) { try { await svSaveProm; } catch (e) {} }
   if (!svSetting().enabled) return;
-  const s0 = svSetting();
-  const photosOn = !(window.__tsPlugins && window.__tsPlugins.photos === false);
-  const style = (!photosOn && s0.style === 'photo') ? 'flip' : s0.style;
+  const style = svStyleNow(svSetting());
   const request = ++svPreviewRequest;
   const revision = screenRevision;
   const phase = ui.status.screen_phase;
@@ -745,19 +744,21 @@ function slider(id, numId, get, send, onVal) {
     if (wait === 0 && !busy) fire();
     else timer = setTimeout(fire, wait || 50);
   }
-  bindSmartSlider(el, v => {
-    edit = v;
-    el.value = v;
-    render();
-    pump(v);
-  }, v => {
+  const commit = v => {
     clearTimeout(timer);
     queued = null;
     edit = v;
     el.value = v;
     render();
-    Promise.resolve(send(v)).then(() => { if (edit === v) edit = null; render(); });
-  });
+    return Promise.resolve(send(v)).then(r => { if (edit === v) edit = null; render(); return r; });
+  };
+  bindSmartSlider(el, v => {
+    edit = v;
+    el.value = v;
+    render();
+    pump(v);
+  }, commit);
+  render.set = commit;   // 旁边的快捷档位也走这里：没保存上，滑条会自己回到原来的位置
   return render;
 }
 async function postJson(path, body) {
@@ -783,12 +784,7 @@ const renderVol = slider('volRange', 'volNum', () => ui.status.volume,
 $('volPresets').addEventListener('click', async e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-vol]');
   if (!b) return;
-  const lv = Number(b.dataset.vol);
-  $('volRange').value = lv;
-  $('volNum').textContent = lv + '%';
-  setBarPos($('volRange'), lv);
-  syncVolPresets(lv);
-  const r = await postJson('/api/volume', { volume: lv });
+  const r = await renderVol.set(Number(b.dataset.vol));
   if (r && r.ok !== false) {
     try { window.dispatchEvent(new CustomEvent('ts-settings-save', { detail: 'ok' })); } catch (err) {}
   }
@@ -816,14 +812,28 @@ function renderRing() {
   const r = ui.alarms.ringing;
   if (!r) return;
   const items = r.items || [];
-  $('ringKind').textContent = [...new Set(items.map(v => v.type))].join('、') || '闹钟';
-  $('ringLabel').textContent = items.map(v => v.label).filter(Boolean).join('、');
+  // 吃药提醒：说清楚是谁的什么药，「吃过了」一下就停铃又打勾，不用再去翻页面
+  const isMed = v => String(v.label || '').startsWith('吃药提醒 · '), med = items.some(isMed);
+  $('ringKind').textContent = [...new Set(items.map(v => isMed(v) ? '吃药提醒' : v.type))].join('、') || '闹钟';
+  const names = items.map(v => isMed(v) ? v.label.slice(7) : v.label).filter(Boolean);
+  $('ringLabel').textContent = names.join(med ? '\n' : '、');   // 几种药一起到点：一种一行，不会看串
+  $('ringLabel').classList.toggle('many', med && names.length > 2);
   $('ringNote').textContent = (r.notes || []).join('；');
+  $('ringTaken').style.display = med ? '' : 'none';
+  $('ringStop').classList.toggle('sub', med);
+  $('ringSnooze').textContent = items.some(v => v.kind !== 'alarm') ? '10 分钟后再响' : '再睡 10 分钟';
+  $('ringHint').textContent = med ? '也可以说「你好小智，药吃过了」' : '也可以喊「你好小智」停下';
 }
 $('openChatSecBtn').addEventListener('click', () => showSection('chat'));
-$('openNetSecBtn').addEventListener('click', () => showSection('net'));
-$('openBackupHintBtn').addEventListener('click', () => showSection('net'));
+$('openNetSecBtn').addEventListener('click', showAdminAddr);
+$('openBackupHintBtn').addEventListener('click', showAdminAddr);
 $('ringStop').addEventListener('click', () => post('/api/alarms/stop'));
+$('ringTaken').addEventListener('click', () => {
+  const b = $('ringTaken');
+  if (b.disabled) return;
+  b.disabled = true;
+  postJson('/api/alarms/taken').then(r => { if (r.ok) toast(`已打勾：${(r.punched || []).join('、')}`); }).finally(() => { b.disabled = false; });
+});
 $('ringSnooze').addEventListener('click', () => {
   postJson('/api/alarms/snooze').then(r => { if (r.ok) toast('好的，10 分钟后再叫你'); });   // postJson shows the error
 });
@@ -884,10 +894,27 @@ async function renderIp() {
   let ip = null;
   try { ip = (await (await fetch('/api/network')).json()).ip; } catch (e) { /* shown as not connected */ }
   const url = ip ? `http://${ip}:18091/admin/` : '';
+  $('admUrl').textContent = url;
+  $('admAddr').hidden = !url;
   if (ip && (!wifiDetail || !wifiDetail.ip) && $('netMetaIp') && !$('netCurMeta')?.hidden) {
     $('netMetaIp').textContent = ip;
   }
   try { window.dispatchEvent(new CustomEvent('ts-admin-url', { detail: url })); } catch (e) { /* no settings.js */ }
+}
+// 「看地址」：到「网络」页最下面的「网页后台」。上面的 Wi-Fi 列表还在一条条出来，跟着它往下走一小会儿，手一碰就停
+async function showAdminAddr() {
+  showSection('net');
+  const panel = $('settingsPanel'), until = Date.now() + 6000;
+  let touched = false;
+  const stop = () => { touched = true; };
+  panel.addEventListener('pointerdown', stop, { capture: true, once: true });
+  await renderIp();
+  if ($('admAddr').hidden) toast('现在没有联网，先在下面连上 Wi-Fi，就有地址了');
+  else while (!touched && setSection === 'net' && $('settings').classList.contains('on') && Date.now() < until) {
+    panel.scrollTop = panel.scrollHeight;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  panel.removeEventListener('pointerdown', stop, { capture: true });
 }
 // section: 'display', 'alarm', ... opens there; true: from the top (the home dock, a page's header button)
 let setSection = 'display';
@@ -921,7 +948,7 @@ function showSection(name) {
     else if (Date.now() - wifiLastScanAt > 45000) wifiScan();
     else renderNets();
   }
-  if (name === 'chat') scrollDown(true);
+  if (name === 'chat') { refreshDays(); scrollDown(true); }
   try { window.dispatchEvent(new CustomEvent('ts-settings-section', { detail: name })); } catch (e) { /* no settings.js */ }
 }
 function openSettingsSheet(section) {
@@ -1319,11 +1346,11 @@ async function wifiConnect() {
     }, 1500);
     return;
   }
-  // whatever went wrong (the shell already went back to the previous network), let the user type a password next
+  // whatever went wrong, let the user type a password next (`back`: the client is rejoining the previous network by itself)
   if (t.secure) t.mode = 'type';
   if (r.reason === 'password') wifi.pw = '';
-  wifiMsg(usingSaved && r.reason === 'password' ? '保存的密码已失效，请重新输入'
-    : WIFI_REASONS[r.reason] || ('连接失败' + (r.detail ? '：' + r.detail : '')) + '，已连回原来的网络', 'bad');
+  wifiMsg((usingSaved && r.reason === 'password' ? '保存的密码已失效，请重新输入'
+    : WIFI_REASONS[r.reason] || ('连接失败' + (r.detail ? '：' + r.detail : ''))) + (r.back ? '。正在连回原来的网络' : ''), 'bad');
   renderJoin();
   wifiFocus();
 }
@@ -2039,6 +2066,7 @@ function renderPower() {
   $('powerBtn').classList.toggle('armed', Date.now() - powerArmed < 5000);
 }
 $('powerBtn').addEventListener('click', async () => {
+  if (window.__tsOtaBusy) return toast('正在装更新，等它装完再关机', 'error');
   if (Date.now() - powerArmed > 5000) {
     powerArmed = Date.now();
     renderPower();
@@ -2173,8 +2201,13 @@ const dayKey = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-$
 function dayEl(t) {
   const el = document.createElement('div');
   el.className = 'day';
+  el.dataset.t = t;
   el.textContent = dayText(t);
   return el;
+}
+// 这一页一开就是好几天：昨天写上的「今天」要改成「昨天」。新的一天有话时、打开「对话」时重写一遍
+function refreshDays() {
+  for (const el of $('messages').querySelectorAll('.day')) el.textContent = dayText(+el.dataset.t);
 }
 
 let liveMsgEl = null;
@@ -2215,7 +2248,7 @@ function upsertMessage(m) {
     }
   } else {
     const last = ui.thread.messages[ui.thread.messages.length - 1];
-    if (m.time && (!last || !last.time || dayKey(last.time) !== dayKey(m.time))) box.insertBefore(dayEl(m.time), $('pending'));
+    if (m.time && (!last || !last.time || dayKey(last.time) !== dayKey(m.time))) { refreshDays(); box.insertBefore(dayEl(m.time), $('pending')); }
     ui.thread.messages.push(m);
     const end = chatOn() && (box.scrollHeight - box.scrollTop - box.clientHeight < 260);
     box.insertBefore(msgEl(m), $('pending'));

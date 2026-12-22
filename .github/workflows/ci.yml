@@ -67,6 +67,9 @@ jobs:
             device.tests.test_r105_monitor_claude_20261222 \
             device.tests.test_r106_xiaozhi_claude_20261222 \
             device.tests.test_r107_music_claude_20261222 \
+            device.tests.test_r108_modules_claude_20261223 \
+            device.tests.test_r108_pages_claude_20261223 \
+            device.tests.test_r108_voice_claude_20261223 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \

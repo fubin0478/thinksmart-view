@@ -467,7 +467,7 @@ class MuseVoiceManager:
             if not bool(getattr(getattr(c, 'keys', None), 'mic_on', True)):
                 if callable(getattr(c, 'mic_off_toast', None)):
                     c.mic_off_toast()
-                return 409, {'ok': False, 'error': '麦克风已关，请拨开机身侧面开关后再通话', 'mic_on': False}
+                return 409, {'ok': False, 'error': '麦克风已关，拨回机身上的麦克风开关再通话', 'mic_on': False}
             if self.active:
                 return 200, {'ok': True, 'already_active': True, 'voice_call': self.snapshot()}
 

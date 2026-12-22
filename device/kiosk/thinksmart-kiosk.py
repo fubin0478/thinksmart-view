@@ -485,9 +485,11 @@ def _wifi_connect_locked(msg, progress):
             nmcli('connection', 'modify', 'uuid', saved, 'remove', '802-11-wireless-security')
     except (OSError, subprocess.SubprocessError):
         pass
-    if previous and (previous != saved or password or msg.get('hidden')):
+    back = bool(previous and (previous != saved or password or msg.get('hidden')))
+    if back:
         reconnect_later(previous)
-    return {'ok': False, 'reason': reason, 'detail': err.splitlines()[-1][:120] if err else ''}
+    # back: the previous network is being brought back in the background (nothing to go back to when offline)
+    return {'ok': False, 'reason': reason, 'detail': err.splitlines()[-1][:120] if err else '', 'back': back}
 
 
 def wifi_forget(msg, _progress):

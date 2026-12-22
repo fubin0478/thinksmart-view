@@ -58,15 +58,24 @@
 
   const failedPart = {};
   const loadReq = {};
+  const partReady = part => (part === 'assistant' ? !!(D.assistant && D.voice) : D[part] != null);
+  // 那边的服务正在重启、还没起来：这一栏开着就隔 4 秒再读一次（最多一分多钟），好了自己出来，不用退出去再进
+  let retryT = 0, retryN = 0;
+  function retryPart(part) {
+    clearTimeout(retryT);
+    if (partReady(part)) { retryN = 0; return; }
+    if (PART[cur] !== part || retryN >= 20 || document.hidden || !$('settings').classList.contains('on')) return;
+    retryT = setTimeout(() => { if (PART[cur] === part && $('settings').classList.contains('on')) { retryN++; load(part, true); } }, 4000);
+  }
   async function load(part, force) {
-    const partReady = part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null);
-    if (!force && loadedAt[part] && Date.now() - loadedAt[part] < 45000 && partReady) return;
+    if (!force && loadedAt[part] && Date.now() - loadedAt[part] < 45000 && partReady(part)) return;
     if (!force && loadReq[part]) return loadReq[part];
     const req = (async () => {
       try {
         const j = await api('/api/settings?part=' + part);
-        if (j.ok) { take(j); if (part === 'assistant' ? (D.assistant && D.voice) : (D[part] != null)) loadedAt[part] = Date.now(); delete failedPart[part]; } else if (!(part in loadedAt)) { D[part === 'assistant' ? 'assistant' : part] = null; failedPart[part] = true; }
+        if (j.ok) { take(j); if (partReady(part)) { loadedAt[part] = Date.now(); delete failedPart[part]; } else failedPart[part] = true; } else if (!(part in loadedAt)) { D[part === 'assistant' ? 'assistant' : part] = null; failedPart[part] = true; }
         paint();
+        retryPart(part);
       } finally {
         if (loadReq[part] === req) delete loadReq[part];
       }
@@ -140,7 +149,7 @@
   const box = inner => `<div class="box">${inner}</div>`;
   const adv = (key, title, summary, inner) => `<button type="button" class="adv-toggle" data-c="adv" data-v="${key}" aria-expanded="${!!advOpen[key]}"><span>${esc(title)}<small>${esc(summary)}</small></span>${chev(!!advOpen[key])}</button><div class="adv-body${advOpen[key] ? ' open' : ''}">${inner}</div>`;
   const put = (id, html) => { const el = $(id); if (el && el.__html !== html) { el.__html = html; el.innerHTML = html; } };
-  const down = what => `<div class="loading">${esc(what)}没有响应，过一会儿再打开</div>`;
+  const down = what => `<div class="loading">${esc(what)}没有响应，恢复后会自动显示</div>`;
 
   /* ---- 小智 ---- */
   const THR_LO = .10, THR_HI = .60;
@@ -517,7 +526,7 @@
         const curV = edgeList.find(x => x.value === ev) || edgeList[0];
         const curVSub = curV ? (curV.group === '普通话' ? curV.gender + '声 · ' + String(curV.style || '').split(/[，、]/)[0] : curV.group) : '';
         tb += `<button type="button" class="rw tap" data-c="adv" data-v="edgeVoices" aria-expanded="${!!advOpen.edgeVoices}"><div class="lb"><b>选择音色</b><span>点开可换普通话、粤语或方言</span></div><span class="val"><b>${esc(curV ? curV.name : ev)}</b>${curVSub ? ' · ' + esc(curVSub) : ''}${chev(!!advOpen.edgeVoices)}</span></button>`
-          + `<div class="adv-body${advOpen.edgeVoices ? ' open' : ''}"><div class="rw col"><div class="opts">${edgeList.map(x => `<button type="button" class="${x.value === ev ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="edge_voice" data-v="${esc(x.value)}">${esc(x.name)}<small>${esc(x.group === '普通话' ? x.gender + '声 · ' + String(x.style || '').split(/[，、]/)[0] : x.group)}</small></button>`).join('')}</div></div></div>`
+          + `<div class="adv-body${advOpen.edgeVoices ? ' open' : ''}"><div class="rw col"><div class="opts voices">${edgeList.map(x => `<button type="button" class="${x.value === ev ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="edge_voice" data-v="${esc(x.value)}">${esc(x.name)}<small>${esc(x.group === '普通话' ? x.gender + '声 · ' + String(x.style || '').split(/[，、]/)[0] : x.group)}</small></button>`).join('')}</div></div></div>`
           + row('语速', '', step('assistant', 'edge_rate', t.edge.rate, -50, 50, 5, x => (x > 0 ? '+' : '') + x + '%'))
           + row('音调', '', step('assistant', 'edge_pitch', t.edge.pitch, -50, 50, 5, x => (x > 0 ? '+' : '') + x))
           + row('说话音量', '', step('assistant', 'edge_volume', t.edge.volume, -50, 100, 10, x => (x > 0 ? '+' : '') + x + '%'));
@@ -529,7 +538,7 @@
         + row('每次带上最近几句', '越多越连贯，也越慢', step('assistant', 'max_messages', v.history.max_messages, 2, 40, 2, x => x + ' 句'), histOn ? '' : 'off')
         + row('总结成长期记忆', '更早的对话自动浓缩', sw('assistant', 'summary', v.history.summary, '总结成长期记忆'), histOn ? '' : 'off')
         + row('叫名字换模型', '说出模型名就换它来答', sw('assistant', 'call_names', v.call_names, '叫名字换模型')));
-    } else h += `<p class="note">语音网关正在启动，音色和记忆过一会儿再看。</p>`;
+    } else h += `<p class="note">语音网关还没有响应，音色和记忆恢复后会自动显示。</p>`;
     put('wkVoiceRestHost', h);
     const r = $('thrRange');
     if (r && !r.__bound) {
@@ -671,7 +680,7 @@
     if (h0 === null) {
       msgEl.hidden = false;
       bodyEl.hidden = true;
-      put('wxStateMsg', (loadedAt.home || failedPart.home) ? '主页服务没有响应，过一会儿再打开' : '正在读取…');
+      put('wxStateMsg', (loadedAt.home || failedPart.home) ? '主页服务没有响应，恢复后会自动显示' : '正在读取…');
       return;
     }
     msgEl.hidden = true;
@@ -1274,6 +1283,7 @@
     const chk = otaState.check || null;
     const bks = Array.isArray(otaState.backups) ? otaState.backups : [];
     const busy = !!(otaState.busy || otaBusy);
+    window.__tsOtaBusy = !!otaState.busy;
     const ver = fmtVer(inst.version);
     window.__tsOtaVersion = ver;
     if ($('updSub')) $('updSub').textContent = `版本 ${ver}`;
@@ -1296,7 +1306,7 @@
     const autoOn = !!cfg.auto_update;
     const mirrorOn = !!cfg.mirror;
     const mirrorHint = mirrorOn && cfg.mirror !== 'auto' ? esc(cfg.mirror) : '第三方镜像';
-    host.innerHTML = `<div class="rw${busy ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
+    host.innerHTML = `<div class="rw${busy || showNotes ? ' col' : ''}"><div class="lb"><b>在线更新（稳定版）</b><span>${esc(subTxt)}</span>${showBar}${showNotes}</div>`
       + `<div class="ota-acts"><button type="button" class="bt" data-c="ota-check" ${busy ? 'disabled' : ''}>${otaBusy && otaAction === 'check' ? '检查中…' : '检查更新'}</button>${applyBtn}${rbBtn}</div></div>`
       + `<div class="rw"><div class="lb"><b>凌晨空闲自动更新</b><span>03:30 后检查，播放、通话或专注时跳过，安装异常自动回滚</span></div>`
       + `<button type="button" class="switch" role="switch" aria-checked="${autoOn ? 'true' : 'false'}" aria-label="凌晨空闲自动更新" data-c="ota-auto" data-next="${autoOn ? '0' : '1'}" ${busy ? 'disabled' : ''}><i></i></button></div>`
@@ -1458,6 +1468,7 @@
   /* ---- 打开 / 换栏：读这一栏要的 ---- */
   addEventListener('ts-settings-section', e => {
     cur = e.detail;
+    retryN = 0;
     if (cur !== 'voice') stopWakeTest(true);
     if (cur === 'plugins') loadPlugins(false);
     else {
@@ -1556,7 +1567,8 @@
     if (!b || b.disabled) return false;
     const { p, k } = b.dataset;
     const lo = +b.dataset.lo, hi = +b.dataset.hi, d = +b.dataset.d, now = +val(p, k, +b.dataset.now);
-    const next = Math.max(lo, Math.min(hi, Math.round((now + d) * 100) / 100));
+    // 网页后台能存比这里更大的数：往回点一格就是一格，不一下子跳到这里的上限
+    const to = Math.round((now + d) * 100) / 100, next = d > 0 ? Math.max(now, Math.min(hi, to)) : Math.min(now, Math.max(lo, to));
     if (next === now) return false;
     change(p, { [k]: next }, p === 'assistant' ? 900 : 500);
     return true;
@@ -1663,7 +1675,7 @@
       blurSheetInput();
       clearCitySearch('extra');
       if (chosenId) {
-        const nextIds = Object.assign({}, curIds, { [chosen]: chosenId });
+        const nextIds = Object.assign({}, curIds, val('home', 'extra_city_ids', {}), { [chosen]: chosenId });
         change('home', { extra_cities: ex, extra_city_ids: nextIds });
       } else {
         change('home', { extra_cities: ex });
@@ -1817,6 +1829,7 @@
   // 重启：点两下
   const armed = new WeakMap();
   for (const b of document.querySelectorAll('#settingsPanel [data-act]')) b.addEventListener('click', async () => {
+    if (window.__tsOtaBusy) return toast('正在装更新，等它装完再重启', 'error');
     if (!(armed.get(b) > Date.now())) {
       armed.set(b, Date.now() + 5000); b.textContent = '确认重启'; b.classList.add('armed');
       return setTimeout(() => { if (!(armed.get(b) > Date.now())) { b.textContent = '重启'; b.classList.remove('armed'); } }, 5100);
@@ -1826,6 +1839,34 @@
     toast(j.ok ? j.note : (j.error || '没能重启'), j.ok ? '' : 'error');
     setTimeout(() => { b.disabled = false; }, 8000);
   });
+
+  /* ---- 网页后台的二维码（「网络」页最下面；地址由 app.js 给，二维码程序用到了才读） ---- */
+  let qrUrl = null, qrWant = '', qrTag = null;
+  function drawAdminQr() {
+    if (qrUrl === qrWant) return;
+    const box = $('admCode');
+    box.hidden = true;
+    if (!qrWant) { qrUrl = ''; return; }
+    if (typeof window.qrcode !== 'function') {
+      if (!qrTag) {
+        qrTag = document.createElement('script');
+        qrTag.src = '/qrcode.js';
+        qrTag.onload = drawAdminQr;
+        qrTag.onerror = () => { qrTag.remove(); qrTag = null; };   // 只有地址也能用；下次打开再试
+        document.head.appendChild(qrTag);
+      }
+      return;
+    }
+    try {
+      const q = window.qrcode(0, 'M');
+      q.addData(qrWant);
+      q.make();
+      box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      box.hidden = false;
+      qrUrl = qrWant;
+    } catch (e) { qrUrl = null; }
+  }
+  addEventListener('ts-admin-url', e => { qrWant = String(e.detail || ''); drawAdminQr(); });
 
   /* ---- 全栏设置静默常驻预热 ---- */
   let prewarmed = false;
