@@ -159,6 +159,7 @@ The display normally samples once per minute. When public heartbeat timestamps a
 Open **主题商店** (Theme store) in the web admin and tap a theme to see it in landscape, portrait, dark and light. Tap **换上这个主题** (Use this theme) and the screen changes within a few seconds, without a restart.
 
 - **经典桌面** (Classic): time, weather, calendar, music and the dock on one page
+- **窗景** (Vista): a quiet landscape photo fills the screen, with the time and weather written on it and everything else on frosted glass. The photo changes with the weather and the time of day, with separate sets for dark and light. Tap the date for the calendar and the weather for the full forecast. Alarms and messages, the toolbox, music, AI tutor, servers, settings and ringing alarms take on the same look; the photo frame, screensaver, phone pages and web admin stay as they are
 - **画报** (Gallery): photos fill the screen, and one tap brings up the calendar, music and dock. The photos come from the digital photo frame; without any, you see landscapes that follow the weather
 - **小伙伴** (Buddy): a little ball that lives on a black screen. Its eyes open wide when you call XiaoZhi, and its mouth moves as it answers
 - **光谱** (Spectrum): a ring of light moves with the song that is playing. Tap the ring to listen full screen, or swipe on it: left and right to change songs, up and down for the volume. Tap the song title for lyrics, the time for a desk clock, or the top right corner for all apps

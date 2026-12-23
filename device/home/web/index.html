@@ -2650,6 +2650,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 }
 </style>
 <link rel="stylesheet" href="/spectrum.css">
+<link rel="stylesheet" href="/vista.css">
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
@@ -3263,6 +3264,7 @@ function refreshHomeThemes() {
   if (typeof tsGalleryOnState === 'function') tsGalleryOnState();
   if (typeof tsBuddyOnState === 'function') tsBuddyOnState();
   if (typeof tsSpectrumOnState === 'function') tsSpectrumOnState();
+  if (typeof tsVistaOnState === 'function') tsVistaOnState();
 }
 function tickClock() {
   const d = new Date(), hh = pad(d.getHours()), mm = pad(d.getMinutes()), t = $('time');
@@ -3327,7 +3329,8 @@ function cellsHtml(j) {
   return j.month.days.map(c => {
     const cds = Array.isArray(c.cd) && c.cd.length ? c.cd : null;
     const m0 = cds ? cds[0] : null;
-    const sub = m0 ? (cds.length > 1 ? `${m0.title.slice(0, 3)}+` : m0.title.slice(0, 4)) : c.label;
+    const room = homeThemeState.active === 'vista' ? 5 : 4;   // 窗景的月历格子大，名字多写一个字
+    const sub = m0 ? (cds.length > 1 ? `${m0.title.slice(0, room - 1)}+` : m0.title.slice(0, room)) : c.label;
     const cls = ['cd', c.inMonth ? '' : 'out', c.weekend ? 'we' : '', c.today ? 'today' : '', c.kind ? 'k-' + c.kind : '', c.hol ? 'h-' + c.hol : '', m0 ? `has-cd cd-${m0.category || 'life'}${sub.length > 3 ? ' cd-n4' : ''}` : ''].filter(Boolean).join(' ');
     const dotHtml = m0 ? `<u class="cd-dot${cds.length > 1 ? ' multi' : ''}"></u>` : '';
     return `<div class="${cls}" data-date="${esc(c.date || '')}"${m0 ? ` data-cdid="${esc(m0.id)}"` : ''}>${dotHtml}${c.hol ? `<i>${c.hol === 'work' ? '班' : '休'}</i>` : ''}<b>${c.d}</b><small>${esc(sub)}</small></div>`;
@@ -3385,7 +3388,9 @@ function upWhen(at) {
 function upItems() {
   const now = Date.now() / 1000, t0 = new Date(); t0.setHours(23, 59, 59, 0);
   const eod = n => t0.getTime() / 1000 + n * 86400, out = [], timed = [], wa = wxAlert();
-  if (wa) out.push({ k: 'wxa', go: 'weather', at: 0, title: `${wa.type || '气象'}预警`, sub: `${({ red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' })[wa.color] || '生效中'}${wa.n > 1 ? `等 ${wa.n} 条` : ' · 点开看'}` });
+  // 窗景：预警写在照片上的天气下面、右边卡片已经是这个倒数日时，「接下来」不再重复一遍
+  const vista = homeThemeState.active === 'vista', spot = vista && $('side').classList.contains('st-cd') ? ($('side').querySelector('.s-cd-l b') || {}).textContent : '';
+  if (wa && !vista) out.push({ k: 'wxa', go: 'weather', at: 0, title: `${wa.type || '气象'}预警`, sub: `${({ red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' })[wa.color] || '生效中'}${wa.n > 1 ? `等 ${wa.n} 条` : ' · 点开看'}` });
   for (const a of (pluginOn('alarms') && st && Array.isArray(st.alarms) ? st.alarms : [])) if (a && a.at > now) timed.push({ k: a.kind === 'reminder' ? 'remind' : 'alarm', go: 'alarms', at: a.at, title: a.label || a.type || '闹钟', sub: upWhen(a.at) });
   const chkU = (pluginOn('checkins') && st && st.checkins) || null;
   if (chkU && Number(chkU.pending) > 0) {
@@ -3400,7 +3405,7 @@ function upItems() {
   timed.sort((x, y) => x.at - y.at);
   out.push(...timed.slice(0, 2));
   const cds = (pluginOn('countdown') && st && st.countdowns) || {};
-  for (const c of [cds.top, cds.next]) if (c && c.kind !== 'countup' && c.days >= 0 && c.days <= 400 && out.length < 4) out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
+  for (const c of [cds.top, cds.next]) if (c && !(spot && c.title === spot) && c.kind !== 'countup' && c.days >= 0 && c.days <= 400 && out.length < 4) out.push({ k: 'cd', go: 'cd', at: eod(c.days), title: c.title || '倒数日', sub: upDays(c.days) });
   for (const x of upComing.slice().sort((p, q) => p.days - q.days)) {
     if (out.length >= 4) break;
     out.push({ k: x.kind, go: x.date, at: eod(x.days), title: x.kind === 'off' && x.len > 1 ? `${x.name} ${x.len} 天假` : x.name, sub: upDays(x.days) });
@@ -3412,7 +3417,7 @@ orientPortraitMql.addEventListener('change', () => { upSig = ''; renderUpNext();
 function renderUpNext() {
   const box = $('upNext');
   if (!box) return;
-  if (!orientPortraitMql.matches && upSig !== '') return;
+  if (!orientPortraitMql.matches && upSig !== '' && homeThemeState.active !== 'vista') return;   // 横屏只有窗景会显示「接下来」
   const items = upItems(), sig = JSON.stringify(items.map(x => [x.k, x.go, x.title, x.sub]));
   if (sig === upSig) return;
   upSig = sig;
@@ -3426,6 +3431,7 @@ $('upNext').onclick = e => {
   if (go === 'alarms' || go === 'messages' || go === 'checkins') return openMessages(go);
   if (go === 'cd') return openCountdownPage();
   if (go === 'weather') return openWxAlert();
+  if (typeof tsVistaOpenCalendar === 'function') tsVistaOpenCalendar();
   const p = go.split('-').map(Number), diff = (p[0] * 12 + p[1]) - (calView.y * 12 + calView.m);
   if (p.length === 3 && diff) calGo(diff > 0 ? 1 : -1, { y: p[0], m: p[1] }, 260);
 };
@@ -4239,7 +4245,8 @@ function applyHomeTheme(t) {
   lastHomeThemeSig = sig;
   homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };
   document.documentElement.dataset.homeTheme = active;
-  post({ cmd:'homeTheme', spectrum:active === 'spectrum' });
+  post({ cmd:'homeTheme', spectrum:active === 'spectrum', vista:active === 'vista' });
+  if (lastCover === '') $('mCover').src = cover0();
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
   if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.enabled));
@@ -4646,7 +4653,9 @@ const ambMeta = id => AMB_LIST.find(x => x.id === id) || null;
 const COVER0_L = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23dcdad2'/><path d='M41 65V37l24-5v28' fill='none' stroke='%23858a92' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/><circle cx='35' cy='65' r='6' fill='none' stroke='%23858a92' stroke-width='3.5'/><circle cx='59' cy='60' r='6' fill='none' stroke='%23858a92' stroke-width='3.5'/></svg>";
 const AMB_COVER_L = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23c7dfda'/><path d='M24 58c8-10 18-10 26 0s18 10 26 0M24 42c8-10 18-10 26 0s18 10 26 0' fill='none' stroke='%230b6864' stroke-width='4' stroke-linecap='round'/></svg>";
 const isLight = () => document.documentElement.getAttribute('data-theme') === 'light';
-const cover0 = () => isLight() ? COVER0_L : COVER0;
+// 窗景：没有封面时不垫色块，只留音符
+const COVER0_V = COVER0.replace('%2324314d', 'none').replaceAll('%238a96ad', '%23d3d9e7'), COVER0_VL = COVER0.replace('%2324314d', 'none').replaceAll('%238a96ad', '%23435260');
+const cover0 = () => homeThemeState.active === 'vista' ? (isLight() ? COVER0_VL : COVER0_V) : isLight() ? COVER0_L : COVER0;
 const ambCover = () => isLight() ? AMB_COVER_L : AMB_COVER;
 // 深色 / 浅色: chosen in the brightness panel; the overlay sends it, this page keeps a copy for a flash-free start
 function applyTheme(t) {
@@ -4823,7 +4832,7 @@ function paintHomeLyric(overrideSec = null) {
 function classicMusicVisible() {
   if (!visible || document.hidden) return false;
   const cl = document.documentElement.classList;
-  return (homeThemeState.active === 'classic' || cl.contains('gal-ui') || cl.contains('bd-ui'))
+  return (homeThemeState.active === 'classic' || homeThemeState.active === 'vista' || cl.contains('gal-ui') || cl.contains('bd-ui'))
     && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen()
     && !marketFrame && !(typeof pfOpen === 'function' && pfOpen());
 }
@@ -9355,6 +9364,7 @@ window.addEventListener('message', e => {
   if (marketFrame && (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.photoCmd)) closeMarket();
   if (d.goHome) {
     if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
+    if (typeof tsVistaGoHome === 'function') tsVistaGoHome();
     if ($('modal').classList.contains('show')) closeModal();
     if (tlOpen()) closeToolPage();
     if (wpOpen()) closeWeatherPage();
@@ -9691,7 +9701,7 @@ function renderCountdownPage() {
     let numBlock;
     if (cur.kind === 'countup') {
       numBlock = cur.days >= 0
-        ? `<span>已累计</span><b class="num">${cur.days}</b><span>天</span>`
+        ? `<span>已累计</span><b class="num${cur.days > 999 ? ' long' : ''}">${cur.days}</b><span>天</span>`
         : `<span>距离开始</span><b class="num">${Math.abs(cur.days)}</b><span>天</span>`;
     } else if (isTd) {
       numBlock = `<b class="txt">就是今天</b>`;
@@ -12870,6 +12880,7 @@ function handlePhotoStateSync(p) {
   });
 })();
 </script>
+<script src="/vista.js"></script>
 <script src="/spectrum.js"></script>
 <script src="/gallery.js"></script>
 <script src="/buddy.js"></script>

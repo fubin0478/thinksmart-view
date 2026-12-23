@@ -636,7 +636,200 @@ html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+
 html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+2){background:#a278f9}
 html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+3){background:#f789be}
 html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background:var(--sp-glass);border-color:var(--line);border-radius:24px}
+/* >>> vista */
+/* ===== 窗景（2026-12-23 Claude r116）=====
+   设置、对话、响铃、胶囊、卡片和提示。底图和主页同一套，在主页服务的 /vista/ 里：设置只留照片的颜色和光，只有响铃用清楚的照片。
+   规矩：选中 = 实心，其余是字；一页一个实心按钮；列表用细线分行，不再框里套框。别的主题不带 data-vista，碰不到这些规则。 */
+@font-face{font-family:"TS Vista";src:url(data:font/ttf;base64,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) format("truetype");font-display:block}
+@font-face{font-family:"TS Vista T";src:url(data:font/ttf;base64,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) format("truetype");font-display:block}
+html[data-vista]:root{
+  --vq:url("http://127.0.0.1:8095/vista/q-mist-l.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/dawn-l.webp?v=1224a");--vz:url("http://127.0.0.1:8095/vista/peak-l.webp?v=1224a");
+  --bg:#10131f;--card:rgba(16,19,33,.34);--ctl:rgba(255,255,255,.13);--ctl2:rgba(255,255,255,.2);--inset:rgba(255,255,255,.08);--line:rgba(255,255,255,.17);--hair:transparent;
+  --t1:#fff;--t2:#e4e8f2;--t3:#d3d9e7;
+  --xz:#fff;--xz-soft:rgba(255,255,255,.18);--xz-ink:#fff;--mu:#fff;--mu-soft:rgba(255,255,255,.18);--mu-ink:#fff;--fo:#fff;--fo-soft:rgba(255,255,255,.18);--fo-ink:#fff;
+  --ms:rgba(255,212,138,.5);--ms-soft:rgba(255,212,138,.2);--ms-ink:#ffd48a;--sv:#fff;--sv-soft:rgba(255,255,255,.18);--sv-ink:#fff;--vi-soft:rgba(255,255,255,.18);--vi-ink:#fff;--gr-soft:rgba(255,255,255,.18);--gr-ink:#fff;
+  --ok:#a4ecc9;--warn:#ffd48a;--bad:#ffb0a4;--bad-soft:rgba(255,160,148,.22);--bad-ink:#ffc4bb;
+  --sel:#fff;--sel-soft:#fff;--sel-ink:#161a28;--solid:#fff;--solid-ink:#161a28;--fill:rgba(255,255,255,.44);--knob:#fff;
+  --shade:rgba(8,10,18,.62);--shadow:0 18px 48px rgba(4,6,14,.46);--toast-bg:#f4f6fb;--toast-fg:#161a28;--isl-line:rgba(255,255,255,.2);
+  --vs-on:#fff;--vs-onk:#161a28;--vs-solid:#1f2539;--vs-pill:rgba(16,19,33,.5);--vs-edge:inset 0 0 0 1px rgba(255,255,255,.13),inset 0 1px 0 rgba(255,255,255,.22);
+}
+html[data-vista].ts-light:root{
+  --vq:url("http://127.0.0.1:8095/vista/q-lsnow-l.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/ldawn-l.webp?v=1224a");
+  --bg:#f1f4f8;--card:rgba(255,255,255,.62);--ctl:rgba(18,33,47,.08);--ctl2:rgba(18,33,47,.14);--inset:rgba(18,33,47,.05);--line:rgba(18,33,47,.15);
+  --t1:#12212f;--t2:#31414f;--t3:#435260;
+  --xz:#12212f;--xz-soft:rgba(18,33,47,.1);--xz-ink:#12212f;--mu:#12212f;--mu-soft:rgba(18,33,47,.1);--mu-ink:#12212f;--fo:#12212f;--fo-soft:rgba(18,33,47,.1);--fo-ink:#12212f;
+  --ms:rgba(125,67,0,.4);--ms-soft:rgba(125,67,0,.12);--ms-ink:#7d4300;--sv:#12212f;--sv-soft:rgba(18,33,47,.1);--sv-ink:#12212f;--vi-soft:rgba(18,33,47,.1);--vi-ink:#12212f;--gr-soft:rgba(18,33,47,.1);--gr-ink:#12212f;
+  --ok:#075c40;--warn:#7d4300;--bad:#a81e16;--bad-soft:rgba(168,30,22,.12);--bad-ink:#a81e16;
+  --sel:#12212f;--sel-soft:#12212f;--sel-ink:#fff;--solid:#12212f;--solid-ink:#fff;--fill:rgba(18,33,47,.24);--knob:#12212f;
+  --shade:rgba(28,42,56,.42);--shadow:0 16px 40px rgba(24,38,54,.24);--toast-bg:#12212f;--toast-fg:#fff;--isl-line:rgba(18,33,47,.14);
+  --vs-on:#12212f;--vs-onk:#fff;--vs-solid:#f7f9fc;--vs-pill:rgba(255,255,255,.72);--vs-edge:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 1px 0 rgba(255,255,255,.9);
+}
+html[data-vista].ts-portrait:root{--vq:url("http://127.0.0.1:8095/vista/q-mist-p.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/dawn-p.webp?v=1224a");--vz:url("http://127.0.0.1:8095/vista/peak-p.webp?v=1224a")}
+html[data-vista].ts-portrait.ts-light:root{--vq:url("http://127.0.0.1:8095/vista/q-lsnow-p.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/ldawn-p.webp?v=1224a")}
+html[data-vista],html[data-vista] body,html[data-vista].ts-light body{background:var(--bg)}
+html[data-vista] body :is(.sheet,.app){background:var(--bg) var(--vq) center/cover no-repeat}
+html[data-vista] :is(#tsHomeLayer,#tsHomeLayer iframe,#tsSubLayer,#tsSubLayer iframe,#tsSubErr,#tsSubLoading){background:var(--bg)}
+html[data-vista] :is(#tsSubLoading,#tsSubErr,#tsSubErr p){color:var(--t1)}
+html[data-vista] #tsSubLoading i{background:var(--vs-on)}
+html[data-vista] #tsSubErr button{background:var(--vs-on);color:var(--vs-onk);border:0;border-radius:27px}
+
+/* 设置：左边一条，右边一块块玻璃 */
+html[data-vista] body :is(.back,.close){border-radius:28px;background:var(--card);box-shadow:var(--vs-edge)}
+html[data-vista] .sheet-clock{font:400 44px/44px "TS Vista"}
+html[data-vista] .set-nav{gap:2px;padding:8px;border-radius:30px;background:var(--card);box-shadow:var(--vs-edge)}
+html[data-vista] .set-nav button{height:60px;padding:0 14px;border-radius:30px;font-size:22px;color:var(--t1)}
+html[data-vista] .set-nav button i{width:32px;height:32px;background:none;color:inherit}
+html[data-vista] .set-nav svg{width:26px;height:26px}
+html[data-vista] .set-nav button.on{background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
+html[data-vista] .set-sep{display:none}
+html[data-vista].ts-portrait .set-nav button{height:74px;padding:0 10px}
+html[data-vista] body :is(.box,.fact,.chat,.card,.w-net,.w-field,.w-info-box,.w-auth-toggle){background:var(--card);box-shadow:var(--vs-edge)}
+html[data-vista] body :is(.box,.chat){border-radius:30px}
+html[data-vista] .grp{color:var(--t1)}
+html[data-vista] :is(.grp small,.note,.rw .lb span){color:var(--t2)}
+html[data-vista] .fact b{font-size:22px}
+
+/* 选项：一条底，选中的那颗是实心的 */
+html[data-vista][data-vista] body .seg{border-radius:28px;background:var(--ctl);box-shadow:none}
+html[data-vista] body .seg button{border-radius:24px;color:var(--t1);font-weight:400}
+html[data-vista] body .opts{gap:4px;padding:4px;border-radius:30px;background:var(--ctl)}
+html[data-vista][data-vista] body .opts button:not(#vs-){border-radius:26px;background:none;box-shadow:none;color:var(--t1);font-weight:400}
+html[data-vista][data-vista] body :is(.seg,.opts) button.on:not(#vs-){background:var(--vs-on);color:var(--vs-onk);box-shadow:none;font-weight:700}
+html[data-vista] #svStyleSeg.with-market{border-radius:28px}
+html[data-vista] body :is(.bt,.say,.step button,.w-eye,.sub-eye,.nas-set,.plg-grp-btn,.model-pill,.w-pw-clear){border-radius:28px}
+html[data-vista][data-vista] body :is(.bt:not(.solid):not(.danger):not(.armed),.step button,.w-eye,.sub-eye,.nas-set,.plg-grp-btn):not(#vs-){background:var(--ctl);box-shadow:none}
+html[data-vista] .bt.solid{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] .bt.danger{background:none;color:var(--bad-ink);box-shadow:inset 0 0 0 1px var(--bad-ink)}
+html[data-vista] .switch,html[data-vista].ts-light .switch{background:var(--ctl2);box-shadow:none}
+html[data-vista] .switch[aria-checked="true"],html[data-vista].ts-light .switch[aria-checked="true"]{background:var(--vs-on)}
+html[data-vista] .switch[aria-checked="true"] i{background:var(--vs-onk)}
+html[data-vista] .bar input::-webkit-slider-runnable-track{border-radius:28px;background:linear-gradient(90deg,var(--fill) 0 var(--pos,50%),var(--ctl) var(--pos,50%) 100%)}
+html[data-vista] .step.big b{font:400 44px/44px "TS Vista","Noto Sans CJK SC"}
+html[data-vista] :is(.lux,.net-badge,.plg-grp-cnt,.plg-grp-cnt.all,.lux.auto,.net-badge.on){background:var(--ctl);color:var(--t1)}
+html[data-vista] :is(.al i,.nas-ico,.net-cur-ico){border-radius:50%;background:var(--ctl);color:var(--t1)}
+html[data-vista] :is(.fact b.ok,.al-text .live,.sub-msg.ok,.wk-msg.ok,.wk-test-msg.ok,.w-msg.ok){color:var(--ok)}
+html[data-vista] .wk-msg.warn{color:var(--warn)}
+html[data-vista] .add{border:0;border-radius:30px;background:var(--ctl);color:var(--t1)}
+html[data-vista] .add.on{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] :is(.net-meta-item,.w-info-item){padding-left:0;padding-right:0;border-radius:0;background:none;box-shadow:inset 0 1px 0 var(--line)}
+html[data-vista] body :is(.net-wifi-list,.w-nets){gap:0 28px}
+html[data-vista] body .w-net{height:70px;padding:0 6px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--line)}
+html[data-vista] body .w-nets{align-content:start;padding:6px 22px;border-radius:30px;background:var(--card);box-shadow:var(--vs-edge)}
+html[data-vista] body .w-net.cur{padding:0 20px;border-radius:35px;background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
+html[data-vista] .w-net.cur :is(.name,.meta,.w-lock){color:var(--vs-onk)}
+html[data-vista] .w-net:not(.cur) :is(.meta,.w-lock){color:var(--t2)}
+html[data-vista] .w-net.cur .bars i{background:rgba(120,130,150,.4)}
+html[data-vista] .w-net.cur .bars i.lit{background:var(--vs-onk)}
+html[data-vista] :is(.w-field,.w-auth-toggle){border-radius:30px}
+html[data-vista] .w-field:focus-within{box-shadow:inset 0 0 0 2px var(--vs-on)}
+html[data-vista] :is(.sub-inp,.city-search input,.chat-send input){border-radius:28px;background:var(--ctl);box-shadow:none}
+html[data-vista] :is(.sub-inp,.city-search input,.chat-send input):focus{box-shadow:inset 0 0 0 2px var(--vs-on);background:var(--ctl)}
+html[data-vista] :is(.w-field input,.sub-inp,.city-search input,.chat-send input)::placeholder{color:var(--t3);opacity:1}
+html[data-vista] .w-presets button{border-radius:24px;background:var(--ctl);box-shadow:none}
+html[data-vista] .w-presets button.on{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] :is(.city-hit,.wk-chip-wrap,.wk-char){border-radius:24px;background:var(--ctl);box-shadow:none}
+html[data-vista] :is(.city-hit.on,.wk-chip-wrap.on){background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
+html[data-vista] .wk-chip{color:var(--t1)}
+html[data-vista] :is(.wk-chip.on,.wk-chip.on small,.city-hit.on small,.wk-chip-wrap.on .wk-del:not(.armed)){color:var(--vs-onk)}
+html[data-vista] .city-hit.armed{background:var(--bad-soft);color:var(--bad-ink);box-shadow:inset 0 0 0 1px var(--bad-ink)}
+html[data-vista] .city-tag{border-radius:24px;background:var(--ctl2);color:var(--t1);box-shadow:none}
+html[data-vista] .city-tag.armed{background:var(--bad-soft);color:var(--bad-ink);box-shadow:inset 0 0 0 1px var(--bad-ink)}
+html[data-vista] :is(.wk-char.poly,.wk-char.poly small){background:var(--ctl2);color:var(--t1);box-shadow:none}
+html[data-vista] .wk-char.poly small{background:none}
+html[data-vista] .wk-test-msg.on{color:var(--t1)}
+html[data-vista] :is(.wk-rules,.plg-core,.ota-notes){border-radius:20px;background:var(--inset);box-shadow:none}
+html[data-vista] .save-pill,html[data-vista] .save-pill.busy{background:var(--ctl2);color:var(--t1)}
+html[data-vista] .card{border-radius:30px}
+html[data-vista] .card.on{background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
+html[data-vista] .card.on :is(b,small,small.co,.badge){color:var(--vs-onk)}
+html[data-vista] .card .badge{box-shadow:inset 0 0 0 2px currentColor}
+html[data-vista] .base-dock button{border-radius:32px;box-shadow:var(--vs-edge)}
+html[data-vista] .base-dock button i{background:none;color:var(--t1)}
+html[data-vista] .base-time{font:400 220px/190px "TS Vista";letter-spacing:0}
+
+/* 对话 */
+html[data-vista] .chat-send{background:none}
+html[data-vista] .model-pill{background:var(--ctl)}
+html[data-vista] .say{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] .say.live{background:var(--ctl2);color:var(--t1);box-shadow:inset 0 0 0 2px var(--vs-on)}
+html[data-vista] .say.off{background:var(--ctl);color:var(--t2)}
+html[data-vista] .msg.user{border-radius:28px 28px 10px 28px;background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] .msg.user .ts{color:var(--vs-onk);opacity:.72}
+html[data-vista] .pending.user{border-radius:28px 28px 10px 28px;background:var(--ctl2);color:var(--t1);box-shadow:none}
+html[data-vista] .wave b,html[data-vista] .dots i{background:var(--t1)}
+html[data-vista] .msg.bot.live .tile{box-shadow:0 0 0 3px var(--ctl2)}
+html[data-vista] .chip{border-radius:34px}
+html[data-vista] .chip i{border-radius:50%;background:none;color:var(--t1)}
+
+/* 响铃：清楚的照片，先说什么事，再是大时间 */
+html[data-vista] .ring,html[data-vista].ts-light .ring{gap:0;background:var(--bg) var(--vr) center/cover no-repeat}
+html[data-vista] .ring-bell{display:none}
+html[data-vista] .ring-kind{order:1;margin:0;font-size:24px;line-height:36px;color:var(--t1)}
+html[data-vista] .ring-label{order:2;font-size:44px;line-height:60px}
+html[data-vista] .ring-label.many{font-size:28px;line-height:40px}
+html[data-vista] .ring-time{order:3;margin:20px 0 4px;font:400 268px/220px "TS Vista";letter-spacing:0}
+html[data-vista] .ring.full .ring-time{margin:14px 0 0;font-size:150px;line-height:124px}
+html[data-vista] .ring-note{order:4;margin-top:16px;font-size:20px;color:var(--t1)}
+html[data-vista] .ring-btns{order:5;margin-top:44px;gap:18px}
+html[data-vista] .ring.full .ring-btns{margin-top:24px}
+html[data-vista] .ring-hint{order:6;margin-top:28px;padding:0 24px;border-radius:24px;background:var(--vs-pill);line-height:46px;color:var(--t1)}
+html[data-vista] .ring-btns button{height:92px;border-radius:46px}
+html[data-vista].ts-portrait .ring-btns{width:640px}
+html[data-vista].ts-portrait .ring-btns button{flex:1 1 0;min-width:0;padding:0 12px}
+html[data-vista].ts-portrait #ringTaken{flex:1 0 100%}
+html[data-vista] .ring-btns .ring-stop{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] .ring-btns :is(.ring-snooze,.ring-stop.sub){background:var(--vs-solid);color:var(--t1);box-shadow:var(--vs-edge)}
+
+/* 关机、重启：压得很暗的照片，一个图标一句话。照片没来得及读出来，下面还有设置页正在用的那张 */
+html[data-vista] .power-off{gap:0;background:linear-gradient(rgba(5,7,12,.8),rgba(5,7,12,.8)),var(--vz) center/cover no-repeat,#10131f var(--vq) center/cover no-repeat;color:#dde2ec}
+html[data-vista] .power-off::before{content:"";width:60px;height:60px;margin-bottom:30px;border:5px solid #fff;border-top-color:transparent;border-radius:50%;background:linear-gradient(#fff,#fff) 50% 0/5px 32px no-repeat border-box}
+html[data-vista] .power-off b{line-height:56px;color:#fff}
+html[data-vista] .power-off span{margin-top:10px;line-height:32px}
+
+/* 盖在别的页面上的：胶囊、答案、提示、新留言、Muse 的动作、音量条。底是实的，后面是什么都看得清 */
+html[data-vista] body :is(#tsVoiceCard,#tsVoicePill,#tsNotice,#tsMsgCard,#tsMuseActCard,.hud){border:0;background:var(--vs-solid);color:var(--t1);box-shadow:0 0 0 1px var(--isl-line),var(--shadow)}
+html[data-vista] body :is(#tsVoiceCard,#tsMsgCard){border-radius:34px}
+html[data-vista] #tsMuseActCard{--mc-bg:var(--vs-solid);--mc-fg:var(--t1);--mc-sub:var(--t2);--mc-in:var(--ctl);--mc-ac:var(--t1);--mc-soft:var(--ctl)}
+html[data-vista] #tsMuseActCard .tma-btn{border-radius:28px}
+html[data-vista] #tsMuseActCard .tma-btn.primary{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] :is(.vp-orb u,[data-st] .vp-orb u){background:var(--vs-on)}
+html[data-vista] .vp-orb i{background:var(--vs-onk)}
+html[data-vista] :is(.vp-wave b,[data-st] .vp-wave b,.vp-dots b,[data-st] .vp-dots b){background:var(--t1)}
+html[data-vista].ts-light :is(.vp-wave b,[data-st] .vp-wave b,.vp-dots b,[data-st] .vp-dots b){background:var(--t1)}
+html[data-vista] :is(.vp-btn,.vp-btn.vp-stop){background:var(--ctl);color:var(--t1);box-shadow:none}
+html[data-vista] #tsNotice .ni{background:none;color:var(--t1)}
+html[data-vista] #tsNotice button{background:var(--ctl);box-shadow:none}
+html[data-vista] #tsVoiceCard .vc-chips button{background:var(--ctl);box-shadow:none}
+html[data-vista] #tsVoiceCard .vc-left{background:var(--vs-on)}
+html[data-vista] #tsMsgCard .tm-h{color:var(--t2)}
+html[data-vista] #tsMsgCard button{border-radius:33px;background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] #tsMsgCard button.sec{background:var(--ctl);color:var(--t1);box-shadow:none}
+html[data-vista] .hud{border-radius:36px}
+html[data-vista] .hud-num{width:72px;font:400 44px/44px "TS Vista"}
+
+/* 做完一件事的小卡片：不再套框，数字用细的 */
+html[data-vista] #tsVoiceCard .rc{padding:16px 8px 0;border-radius:0;background:none;box-shadow:inset 0 1px 0 var(--line)}
+html[data-vista] .msg-rich .rc{border-radius:26px;background:var(--inset);box-shadow:none}
+html[data-vista] .rc .ri{border-radius:50%;background:var(--ctl);color:var(--t1)}
+html[data-vista] .rc .cv{background:var(--ctl);color:var(--t1)}
+html[data-vista] .rc .rb,html[data-vista] .msg-rich .rc .rb{border-radius:25px;background:var(--ctl);box-shadow:none}
+html[data-vista] .rc .rb.arm{background:var(--bad-soft);box-shadow:inset 0 0 0 1px var(--bad-ink)}
+html[data-vista] .rc .rk,html[data-vista] .msg-rich .rc .rk{background:var(--ctl);box-shadow:none}
+html[data-vista] .rc .rk.go,html[data-vista] .msg-rich .rc .rk.go{background:var(--vs-on);color:var(--vs-onk)}
+html[data-vista] .rc .big{font:400 72px/64px "TS Vista","Noto Sans CJK SC";letter-spacing:0}
+html[data-vista] .rc .wx-t{font:400 84px/70px "TS Vista";letter-spacing:0}
+html[data-vista] .msg-rich .rc .wx-t{font-size:62px;line-height:52px}
+html[data-vista] .rc .wx-d div,html[data-vista] .msg-rich .rc .wx-d div{border-radius:24px;background:none;box-shadow:none}
+html[data-vista] .rc .wx-d div.on,html[data-vista] .msg-rich .rc .wx-d div.on{background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
+html[data-vista] .rc .wx-d .on :is(small,b,b i){color:var(--vs-onk)}
+html[data-vista] .rc .nodes div,html[data-vista] .msg-rich .rc .nodes div{padding:0 4px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--line)}
+html[data-vista] .rc.nw .lst i{border-radius:50%;background:var(--ctl);color:var(--t1)}
+html[data-vista] .rc .pb i{background:var(--vs-on)}
+html[data-vista] .rc .tag.ok{color:var(--ok)}
+/* <<< vista */
   `;
+  // 窗景这一段是给小智这一页写的；单独打开的音乐页、服务器页有自己的窗景样式，不要混进来
+  if (!isXZ) style.textContent = style.textContent.split('/* >>> vista */')[0] + style.textContent.split('/* <<< vista */')[1];
   document.head.appendChild(style);
 
   /* ---------------- unified settings trigger (legacy standalone /display iframe retired) ---------------- */
@@ -1933,8 +2126,9 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
   const autoTheme = () => { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(), r = sunMin ? sunMin.rise : 420, s = sunMin ? sunMin.set : 1080; return m >= r && m < s ? 'light' : 'dark'; };
   if (themeMode === 'auto') { uiTheme = autoTheme(); try { localStorage.setItem(THEME_KEY, uiTheme); } catch (e) {} }
   root.classList.toggle('ts-light', uiTheme === 'light');
-  let spectrum = false;
-  const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum }, origin); } catch (e) {} };
+  let spectrum = false, vista = false;   // 光谱、窗景：主页告诉这一层，这一层再告诉其他页面
+  if (isXZ) try { vista = localStorage.getItem('ts.look') === 'vista'; root.toggleAttribute('data-vista', vista); } catch (e) {}   // 主页还没打开时先按上次的样子
+  const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum, vista }, origin); } catch (e) {} };
   function broadcastTheme() {
     sendTheme(frame.contentWindow, HOME, 'home');
     for (const v of subEntries.values()) sendTheme(v.frame.contentWindow, v.origin, 'sub');
@@ -2164,9 +2358,11 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     if (!d || d.ts !== 'home') return;
     if (d.ready) { homeOk = true; lastHomeVis = null; if (typeof window.__tsSaverHold === 'function') window.__tsSaverHold({}); noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
     if (d.cmd === 'homeTheme' && typeof d.spectrum === 'boolean') {
-      if (spectrum !== d.spectrum) {
-        spectrum = d.spectrum;
+      if (spectrum !== d.spectrum || vista !== !!d.vista) {
+        spectrum = d.spectrum; vista = !!d.vista;
+        try { localStorage.setItem('ts.look', vista ? 'vista' : ''); } catch (e) {}
         root.toggleAttribute('data-spectrum', spectrum);
+        root.toggleAttribute('data-vista', vista);
         broadcastTheme();
       }
       return;

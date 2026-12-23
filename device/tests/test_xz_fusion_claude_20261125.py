@@ -139,7 +139,9 @@ class CapsuleTests(unittest.TestCase):
         self.assertEqual(fn.count('.test(q'), 1)
 
     def test_opaque_surfaces_and_class_names(self):
-        css = self.js[self.js.index('2026-11-25 Claude：灵动胶囊'):self.js.index('  `;\n  document.head.appendChild(style);')]
+        a = self.js.index('2026-11-25 Claude：灵动胶囊')
+        css = self.js[a:self.js.index('\n  `;\n', a)]
+        self.assertIn('  document.head.appendChild(style);', self.js[a + len(css):][:400])
         self.assertNotIn('backdrop', css)
         self.assertEqual(re.findall(r'\d+\.\d+px', css), [])
         self.assertLessEqual(set(re.findall(r'font-weight:(\w+)', css)), {'400', '700'})

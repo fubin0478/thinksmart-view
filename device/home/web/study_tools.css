@@ -956,6 +956,7 @@ html[data-theme="light"] .td-canvas-wrap {
 .td-now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .td-now-hm { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--t1); }
 .td-now-h { font-size: 40px; line-height: 44px; font-weight: 700; color: var(--td); }
+.td-now-h i { font-style: normal; }
 .td-now-rate { font-size: 18px; font-weight: 700; color: var(--t2); }
 .td-now-next { font-size: 16px; font-weight: 700; color: var(--td-ink); }
 .td-now-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

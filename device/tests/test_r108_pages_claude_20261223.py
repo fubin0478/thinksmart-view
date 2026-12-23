@@ -120,17 +120,20 @@ class WeatherTests(Page):
         for theme in ('gallery', 'buddy'):
             self.assertIn('openWxAlert()', read(theme), theme)
         got = self.js("""
-          let lastWeatherBase = { alert: { short: '暴雪红色预警', type: '暴雪', color: 'red', n: 1 } }, off = new Set();
+          let lastWeatherBase = { alert: { short: '暴雪红色预警', type: '暴雪', color: 'red', n: 1 } }, off = new Set(), homeThemeState = { active: 'classic' };
+          const $ = () => ({ classList: { contains: () => false } });
           const st = { alarms: [{ kind: 'alarm', label: '起床', at: 0 }], messages: { recent: [] } }, upComing = [], upDays = n => `${n} 天后`, pluginOn = k => !off.has(k);
           const fmtAt = () => '', upWhen = () => '';
         """ + line(h, 'const wxAlert = ') + '\n' + self.calls(fn(h, 'upItems')) + """
           at('2026-12-24 06:00'); st.alarms[0].at = NOW / 1000 + 3600;
           const a = upItems().map(x => [x.k, x.go, x.title]); off.add('weather'); const b = upItems().map(x => x.k);
-          globalThis.out = [a, b];
+          off.clear(); homeThemeState.active = 'vista';
+          globalThis.out = [a, b, upItems().map(x => x.k)];
         """)
         self.assertEqual(got[0][0], ['wxa', 'weather', '暴雪预警'])
         self.assertEqual([x[0] for x in got[0]], ['wxa', 'alarm'])
         self.assertEqual(got[1], ['alarm'])
+        self.assertEqual(got[2], ['alarm'], '窗景把预警写在照片上的天气下面，「接下来」不再重复')
 
     @staticmethod
     def calls(src):

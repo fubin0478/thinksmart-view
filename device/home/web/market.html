@@ -114,6 +114,56 @@ body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin}#states{dis
 .filters button{font-size:2.32vmin}.quote{grid-template-columns:minmax(0,1fr) 8vmin 14vmin}
 
 }
+/* >>> vista */
+/* 窗景（2026-12-23 Claude r116）：底是风景照片的颜色和光，已经虚化好，不在大屏上现算；内容放在磨砂玻璃上，选中的是一颗实心按钮，列表用细线分开。只在这套主题开着时生效 */
+html.vista {
+  --vs-1: #ffffff; --vs-2: #e4e8f2; --vs-3: #d3d9e7; --vs-4: #bcc4d6;
+  --vs-card: rgba(16, 19, 33, .34); --vs-ctl: rgba(255, 255, 255, .13); --vs-ctl2: rgba(255, 255, 255, .20); --vs-in: rgba(255, 255, 255, .08); --vs-line: rgba(255, 255, 255, .17);
+  --vs-on: #ffffff; --vs-onk: #161a28; --vs-solid: #1f2539; --vs-shade: rgba(8, 10, 18, .62);
+  --vs-ok: #a4ecc9; --vs-warn: #ffd48a; --vs-bad: #ffb0a4; --vs-heart: #ff8fa5; --vs-dot: #7fe3b4;
+  --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .13), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+html.vista.light {
+  --vs-1: #12212f; --vs-2: #31414f; --vs-3: #435260; --vs-4: #596776;
+  --vs-card: rgba(255, 255, 255, .62); --vs-ctl: rgba(18, 33, 47, .08); --vs-ctl2: rgba(18, 33, 47, .14); --vs-in: rgba(18, 33, 47, .05); --vs-line: rgba(18, 33, 47, .15);
+  --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc; --vs-shade: rgba(28, 42, 56, .42);
+  --vs-ok: #075c40; --vs-warn: #7d4300; --vs-bad: #a81e16; --vs-heart: #c2334d; --vs-dot: #17a673;
+  --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+html.vista body { background: #1b2032 url(/vista/q-wet-l.webp) 0 0 / 100% 100% no-repeat; }
+html.vista.light body { background: #f1f4f8 url(/vista/q-lcloudy-l.webp) 0 0 / 100% 100% no-repeat; }
+@media (orientation: portrait) {
+  html.vista body { background-image: url(/vista/q-wet-p.webp); }
+  html.vista.light body { background-image: url(/vista/q-lcloudy-p.webp); }
+}
+@font-face { font-family: "TS Vista"; src: url(/vista/num.ttf) format("truetype"); font-display: block; unicode-range: U+0020, U+0025, U+002B-002E, U+0030-003A, U+00B0, U+2212; }
+html.vista:root { --card: var(--vs-card); --edge: var(--vs-line); --grid: rgba(255, 255, 255, .11); --fg: var(--vs-1); --soft: var(--vs-3); --accent: var(--vs-1); --fill: var(--vs-ctl); --press: var(--vs-ctl2); --mid: rgba(255, 255, 255, .13); --red: #ff9d92; --green: #6fe3bd; --redmark: #ff8478; --greenmark: #3fd3a5; --redheat: #a8464a; --greenheat: #177a66; --ma1: #ffc56a; --ma2: #8fc4ff; --ma3: #d3d9e7; }
+html.vista.light:root { --grid: rgba(18, 33, 47, .09); --mid: rgba(18, 33, 47, .08); --red: #ab1f1b; --green: #00604b; --redmark: #c23a33; --greenmark: #0a7d64; --redheat: #efa099; --greenheat: #7fd2bd; --ma1: #8a5600; --ma2: #1d5fb4; --ma3: #596776; }
+
+html.vista :is(#back, #rotate) { border-radius: 99px; box-shadow: var(--vs-edge); color: var(--vs-1); font-weight: 700; }
+html.vista #tabs { padding: 0; border-radius: 99px; box-shadow: var(--vs-edge); }
+html.vista :is(#tabs, #periods, .filters) button { border-radius: 99px; color: var(--vs-2); }
+html.vista :is(#tabs, #periods, .filters) [aria-pressed=true] { background: var(--vs-on); color: var(--vs-onk); }
+html.vista #tabs button { padding: 0 2.6vmin; }
+html.vista :is(#periods, .filters) { gap: 0; padding: 0; border-radius: 99px; background: var(--vs-ctl); }
+html.vista #clock { font-size: 3.6vmin; }
+
+html.vista article { border: 0; border-radius: 3.6vmin; box-shadow: var(--vs-edge); }
+html.vista #price { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; letter-spacing: 0; }
+html.vista .track i { background: var(--vs-1); border: 0; }
+html.vista #tip { background: var(--vs-solid); border: 0; box-shadow: var(--vs-edge); }
+html.vista #plot .tag text { fill: var(--vs-onk); }
+html.vista #cross i { border-color: var(--vs-solid); }
+
+/* 列表：一根细线分开，选中的一行垫一层 */
+html.vista .quote { border-radius: 2.4vmin; }
+html.vista .quote[aria-pressed=true]:before { display: none; }
+html.vista .quote:not([aria-pressed=true]) { box-shadow: 0 1px 0 var(--vs-line); border-radius: 0; }
+html.vista .row, html.vista .row:nth-child(even), html.vista .row:nth-child(4n+3), html.vista .row:nth-child(4n+4) { background: none; border-radius: 0; box-shadow: 0 1px 0 var(--vs-line); }
+html.vista .row[aria-pressed=true] { background: var(--vs-ctl); }
+html.vista .row .track i { background: var(--vs-3); }
+html.vista #cells button { border-radius: 1.6vmin; }
+/* <<< vista */
 </style>
 </head>
 <body>
@@ -1239,10 +1289,11 @@ addEventListener('resize',()=>{
 });
 if(!saver&&parent!==window){try{
  const sync=()=>{
-  const light=parent.document.documentElement.dataset.theme==='light';
-  if(root.classList.contains('light')!==light){root.classList.toggle('light',light);graph()}
+  const {theme,homeTheme}=parent.document.documentElement.dataset, light=theme==='light', vista=homeTheme==='vista';
+  if(root.classList.contains('light')===light&&root.classList.contains('vista')===vista)return;
+  root.classList.toggle('light',light);root.classList.toggle('vista',vista);sizeKey='';if(feed)fitPrice();graph();
  };
- sync();new MutationObserver(sync).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+ sync();new MutationObserver(sync).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme','data-home-theme']});
 }catch(_){}
 }
 clock();show('watch');

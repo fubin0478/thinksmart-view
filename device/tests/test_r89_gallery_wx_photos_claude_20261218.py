@@ -170,8 +170,8 @@ class GalleryWxPhotoTests(unittest.TestCase):
         for bad in ('../gallery', 'clear-day.webp', 'CLEAR-day', 'clear', 'clear-day/x', 'clear_day', 'a-b', '.clear-day'):
             self.assertIsNone(rx.fullmatch(bad), bad)
         handler = src.split('async def get_wx_photo(request):', 1)[1].split('\n    csp = (', 1)[0]
-        for must in ("path = SHARE / 'wx' / f'{name}.webp'", 'st = path.lstat()', 'stat.S_ISREG(st.st_mode)',
-                     "content_type='image/webp'", "'Cache-Control': 'public, max-age=604800'", 'etag_matches('):
+        for must in ("cached_asset(request, SHARE / 'wx' / f'{name}.webp', 'image/webp')", 'st = path.lstat()', 'stat.S_ISREG(st.st_mode)',
+                     'content_type=ctype', "'Cache-Control': 'public, max-age=604800'", 'etag_matches('):
             self.assertIn(must, handler, must)
 
     @unittest.skipIf(IS_REPO, '只在设备上：问一下正在跑的主页服务')

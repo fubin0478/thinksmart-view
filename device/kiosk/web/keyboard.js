@@ -82,6 +82,11 @@
           background: var(--k-bg); box-shadow: 0 0 0 1px var(--k-line); user-select: none; -webkit-user-select: none; }
   html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f6f2ea; --k-line: #d6cdbf; --k-key: #e8e1d5; --k-fn: #dbd3c6; --k-hit: #cfc5b4;
           --k-t: #18191b; --k-t2: #46484d; --k-on: #d5dae8; --k-on-ink: #2f3f69; --k-on-ring: #3b4c77; --k-go: #3b4c77; --k-go-ink: #faf8f4; }
+  /* 2026-12-23 Claude：窗景主题的键盘（主页用 data-home-theme，其余页面用 data-vista；浅色两种写法都认） */
+  html[data-vista] .tskb, html[data-home-theme="vista"] .tskb { --k-bg: #1f2539; --k-line: rgba(255, 255, 255, .18); --k-key: rgba(255, 255, 255, .13); --k-fn: rgba(255, 255, 255, .07); --k-hit: rgba(255, 255, 255, .32);
+          --k-t: #ffffff; --k-t2: #e4e8f2; --k-on: rgba(255, 255, 255, .24); --k-on-ink: #ffffff; --k-on-ring: rgba(255, 255, 255, .6); --k-go: #ffffff; --k-go-ink: #161a28; }
+  html[data-vista].ts-light .tskb, html[data-vista][data-theme="light"] .tskb, html[data-home-theme="vista"][data-theme="light"] .tskb { --k-bg: #f7f9fc; --k-line: rgba(18, 33, 47, .16); --k-key: rgba(18, 33, 47, .08);
+          --k-fn: rgba(18, 33, 47, .13); --k-hit: rgba(18, 33, 47, .26); --k-t: #12212f; --k-t2: #31414f; --k-on: rgba(18, 33, 47, .16); --k-on-ink: #12212f; --k-on-ring: rgba(18, 33, 47, .5); --k-go: #12212f; --k-go-ink: #ffffff; }
   .tskb-row { display: flex; flex-shrink: 0; gap: 8px; justify-content: center; touch-action: none; }
   .tskb-key { box-sizing: border-box; flex: 1 1 0; max-width: 112px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
               color: var(--k-t); font-family: "Noto Sans CJK SC", sans-serif; font-size: 26px; line-height: 32px; font-weight: 400;

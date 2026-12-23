@@ -5830,14 +5830,25 @@ def make_app(inbox=None, countdowns=None):
         name = request.match_info.get('name', '')
         if not wx_photo_re.fullmatch(name):
             raise web.HTTPNotFound()
-        path = SHARE / 'wx' / f'{name}.webp'
+        return await cached_asset(request, SHARE / 'wx' / f'{name}.webp', 'image/webp')
+
+    # 2026-12-23 Claude r116：窗景主题的照片、磨砂版、整页底和数字字体（SHARE/vista，出处在同目录 CREDITS.md）
+    vista_re = re.compile(r'(?:q-)?[a-z]{3,8}-[lp](?:-g)?\.webp|num(?:-t)?\.ttf')
+
+    async def get_vista_asset(request):
+        name = request.match_info.get('name', '')
+        if not vista_re.fullmatch(name):
+            raise web.HTTPNotFound()
+        return await cached_asset(request, SHARE / 'vista' / name, 'font/ttf' if name.endswith('.ttf') else 'image/webp')
+
+    async def cached_asset(request, path, ctype):
         try:
             st = path.lstat()
             if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
                 raise OSError()
         except OSError:
             raise web.HTTPNotFound()
-        etag = f'"wx-{st.st_mtime_ns:x}-{st.st_size:x}"'
+        etag = f'"{path.parent.name}-{st.st_mtime_ns:x}-{st.st_size:x}"'
         headers = {'ETag': etag, 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff'}
         if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=headers)
@@ -5845,7 +5856,7 @@ def make_app(inbox=None, countdowns=None):
             data = await asyncio.get_running_loop().run_in_executor(_IO_POOL, path.read_bytes)
         except OSError:
             raise web.HTTPNotFound()
-        return web.Response(body=data, content_type='image/webp', headers=headers)
+        return web.Response(body=data, content_type=ctype, headers=headers)
 
     csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; media-src 'self'; "
            "img-src 'self' data: http://127.0.0.1:8091 http://localhost:8091 https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn; connect-src 'self' http://127.0.0.1:8091 http://localhost:8091; "
@@ -8841,6 +8852,9 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/spectrum.css', static_file('spectrum.css', 'text/css'))
     app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))   # 2026-12-17 Claude r85: 小伙伴主题
     app.router.add_get('/wx/{name}.webp', get_wx_photo)   # 2026-12-18 Claude r89: 画报主题的天气照片
+    app.router.add_get('/vista.js', static_file('vista.js', 'application/javascript'))   # 2026-12-23 Claude r116: 窗景主题
+    app.router.add_get('/vista.css', static_file('vista.css', 'text/css'))
+    app.router.add_get('/vista/{name}', get_vista_asset)
     app.router.add_get('/qrcode.js', get_qrcode_js)
     app.router.add_get('/muse-avatar.jpg', static_file('muse-avatar.jpg', 'image/jpeg'))
     app.router.add_get('/study_data.json', static_file('study_data.json', 'application/json'))

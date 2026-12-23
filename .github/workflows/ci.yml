@@ -76,6 +76,7 @@ jobs:
             device.tests.test_r112_sleep_sounds_claude_20261223 \
             device.tests.test_market_board \
             device.tests.test_r114_family_list_claude_20261223 \
+            device.tests.test_r117_vista_theme_claude_20261224 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \

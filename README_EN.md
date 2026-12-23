@@ -143,16 +143,17 @@ When 状态 (Status) shows 已连上 (connected), you are done. To use "你好�
 
 ## Theme store
 
-Four desktop themes. Switch with one click in the 「主题商店」 (theme store) of the web admin; it takes a few seconds and needs no restart.
+Five desktop themes. Switch with one click in the 「主题商店」 (theme store) of the web admin; it takes a few seconds and needs no restart.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/theme-store-dark.webp">
-    <img src="docs/images/theme-store-light.webp" alt="The theme store in the web admin: Classic, Gallery and Buddy in landscape and portrait on a computer, and the Spectrum page with its 换上这个主题 (use this theme) button on a phone" width="100%">
+    <img src="docs/images/theme-store-light.webp" alt="The theme store in the web admin: Classic, Vista and Gallery in landscape and portrait on a computer, and the Vista page with its 换上这个主题 (use this theme) button on a phone" width="100%">
   </picture>
 </p>
 
 - **Classic**: time, weather, calendar, music and the dock on one page
+- **Vista**: a quiet landscape photo fills the screen and changes with the weather and the time of day. The weather, music, tutor and settings pages take on the same look
 - **Gallery**: photos fill the screen, and a tap brings up the calendar, music and dock. With no photos, it shows scenery that follows the weather
 - **Buddy**: a little animated ball called 「球球」 (Qiuqiu) opens its eyes wide to listen when you call Xiaozhi and moves its mouth as it answers
 - **Spectrum**: a ring of light that moves with the song. Tap the ring for full-screen listening, swipe left or right to change songs, and up or down for volume
@@ -193,7 +194,7 @@ Time, weather, calendar, the current song and family messages, all on one page. 
   </picture>
 </p>
 
-- Want a different look? The [theme store](#theme-store) also has Gallery, Buddy and Spectrum
+- Want a different look? The [theme store](#theme-store) also has Vista, Gallery, Buddy and Spectrum
 
 ### Music
 

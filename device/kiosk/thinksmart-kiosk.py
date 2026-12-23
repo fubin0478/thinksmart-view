@@ -1581,10 +1581,11 @@ def main():
 
     def show_welcome(st=None):
         try:
-            from thinksmart_themes import spectrum_active
-            spectrum = int(spectrum_active())
+            from thinksmart_themes import page_look
+            look = page_look()
         except ImportError:
-            spectrum = 0
+            look = ''
+        spectrum, vista = int(look == 'spectrum'), int(look == 'vista')
         state['reload_seq'] += 1
         state['waiting'] = False
         stop_wait_timer()
@@ -1594,7 +1595,7 @@ def main():
         ensure_retry_timer()
         if st is None:
             fast_st = {
-                'spectrum': spectrum,
+                'spectrum': spectrum, 'vista': vista,
                 'ip': '', 'usb': '', 'host': _HOSTNAME, 'ssid': '',
                 'orient': read_orient(), 'target': url,
                 'tries': state['tries'], 'help': conf.get('HELP_URL', ''),
@@ -1615,7 +1616,7 @@ def main():
             threading.Thread(target=_fill_welcome, daemon=True).start()
         else:
             sync_user_scripts()
-            view.load_uri('file://' + WELCOME + '?' + urllib.parse.urlencode(dict(st, spectrum=spectrum)))
+            view.load_uri('file://' + WELCOME + '?' + urllib.parse.urlencode(dict(st, spectrum=spectrum, vista=vista)))
 
     def _wait_tick():
         if not state['waiting'] or state['welcome']:

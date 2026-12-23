@@ -2618,7 +2618,11 @@
   const WC_MAP_PAL = {
     dark: { sea: [[10, 16, 30], [22, 50, 76]], land: [[58, 74, 108], [244, 205, 118]], line: 'rgba(180,191,212,.8)', pin: '#84eefb', ring: '#0a101c' },
     light: { sea: [[150, 165, 194], [222, 236, 240]], land: [[78, 94, 132], [190, 132, 34]], line: 'rgba(40,44,52,.65)', pin: '#085c69', ring: '#ffffff' },
+    // 窗景：不要蓝，海和卡片一个调子，只有白天的陆地是暖色
+    vdark: { sea: [[24, 29, 46], [40, 47, 68]], land: [[86, 98, 128], [255, 212, 138]], line: 'rgba(214,220,234,.8)', pin: '#ffffff', ring: '#161a28' },
+    vlight: { sea: [[204, 212, 222], [238, 242, 247]], land: [[128, 142, 160], [201, 132, 30]], line: 'rgba(40,52,64,.65)', pin: '#12212f', ring: '#ffffff' },
   };
+  const wcMapLook = light => (document.documentElement.dataset.homeTheme === 'vista' ? 'v' : '') + (light ? 'light' : 'dark');
   let wcMapImg = null, wcPins = [];
 
   function wcMapXy(ll, W) {
@@ -2668,10 +2672,10 @@
 
   // 全是黑夜、全是白天的两张底图先画好留着：拖滑块时只算哪里是白天，把白天那张按深浅叠上去（一个个点重画要三百多毫秒）
   function wcMapLayers(cell, light) {
-    const { w, h, rows } = WC_LAND, W = cell * w, H = cell * h, sig = `${cell}|${light}`;
+    const { w, h, rows } = WC_LAND, W = cell * w, H = cell * h, sig = `${cell}|${wcMapLook(light)}`;
     if (wcMapImg && wcMapImg.sig === sig) return wcMapImg;
     const mk = (a, b) => { const c = document.createElement('canvas'); c.width = a; c.height = b; return c; };
-    const land = mk(w, h), lg = land.getContext('2d'), px = lg.createImageData(w, h), pal = light ? WC_MAP_PAL.light : WC_MAP_PAL.dark;
+    const land = mk(w, h), lg = land.getContext('2d'), px = lg.createImageData(w, h), pal = WC_MAP_PAL[wcMapLook(light)];
     for (let i = 0; i < w * h; i++) px.data[i * 4 + 3] = parseInt(rows[i >> 2], 16) >> (3 - (i & 3)) & 1 ? 255 : 0;
     lg.putImageData(px, 0, 0);
     const paint = k => {
@@ -2694,7 +2698,7 @@
     if (!cv || !cv.clientWidth) return;
     const { w, h, lon, lat, step } = WC_LAND, cell = Math.max(1, Math.floor(cv.clientWidth / w)), W = cell * w, H = cell * h;
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    const light = document.documentElement.dataset.theme === 'light', pal = light ? WC_MAP_PAL.light : WC_MAP_PAL.dark;
+    const light = document.documentElement.dataset.theme === 'light', pal = WC_MAP_PAL[wcMapLook(light)];
     const { night, day, mix, mask } = wcMapLayers(cell, light);
     const sun = wcSunPos(ms), R = Math.PI / 180, sd = Math.sin(sun.dec * R), cd = Math.cos(sun.dec * R);
     const cosH = [], sg = mask.getContext('2d'), img = sg.createImageData(w, h);
@@ -3830,7 +3834,7 @@
     const hFull = `${hStr}米`;
     if (last.hTxt !== hFull) {
       last.hTxt = hFull;
-      if (rt.nowH) rt.nowH.textContent = hFull;
+      if (rt.nowH) rt.nowH.innerHTML = `${hStr}<i>米</i>`;
     }
 
     const ar = Math.abs(curEv.rate);
@@ -4071,7 +4075,7 @@
           <section class="tl-card td-now-card">
             <div class="td-now-top">
               <span class="td-now-hm num" id="tdNowHm">${esc(tdFmtMin(curM))}</span>
-              <span class="td-now-h num" id="tdNowH">${curEv.h.toFixed(2)}米</span>
+              <span class="td-now-h num" id="tdNowH">${curEv.h.toFixed(2)}<i>米</i></span>
             </div>
             <div class="td-now-line">
               <div class="td-now-rate num" id="tdNowRate">${esc(meta.dir)} ${rSign}${curEv.rate.toFixed(2)}m/h</div>

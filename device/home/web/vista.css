@@ -1,0 +1,641 @@
+/* 窗景 · ThinkSmart View（2026-12-23 Claude r116）
+   规矩：一页只有一个最大的数字或一句话直接写在照片上，其余都放在磨砂玻璃上；内容多的页面只留照片的颜色和光，不放清楚的照片。
+   照片和磨砂版都是做好的图片（web/vista/），不在大屏上现算模糊。只用 400/700 字重和整数 px；所有规则都带 [data-home-theme="vista"]，别的主题碰不到。 */
+@font-face { font-family: "TS Vista"; src: url("/vista/num.ttf") format("truetype"); font-display: block; }
+@font-face { font-family: "TS Vista T"; src: url("/vista/num-t.ttf") format("truetype"); font-display: block; }
+
+/* ===== 颜色 ===== */
+html[data-home-theme="vista"] {
+  --bg: #10131f; --card: rgba(16, 19, 33, .34); --ctl: rgba(255, 255, 255, .13); --ctl2: rgba(255, 255, 255, .20); --inset: rgba(255, 255, 255, .08);
+  --line: rgba(255, 255, 255, .17); --line2: rgba(255, 255, 255, .34);
+  --t1: #ffffff; --t2: #e4e8f2; --t3: #d3d9e7; --t4: #bcc4d6;
+  --xz: #ffffff; --mu: #ffffff; --fo: #ffffff; --ms: #ffffff; --sv: #ffffff; --today: #ffffff;
+  --ok: #a4ecc9; --warn: #ffd48a; --bad: #ffb0a4;
+  --mu-soft: rgba(255, 255, 255, .22); --mu-ink: #ffffff; --mu-line: rgba(255, 255, 255, .6); --mu-line-dim: rgba(255, 255, 255, .3);
+  --sv-soft: rgba(255, 255, 255, .22); --sv-ink: #ffffff; --fo-soft: rgba(255, 255, 255, .22); --fo-ink: #ffffff; --ms-soft: rgba(255, 255, 255, .22); --ms-ink: #ffffff;
+  --info: #cfe6ff; --info-soft: rgba(255, 255, 255, .16); --fest-soft: rgba(255, 212, 138, .22); --fest-ink: #ffd48a; --off-soft: rgba(164, 236, 201, .16); --wkend: #ffd48a;
+  --bad-ink: #ffb9ae; --bad-line: rgba(255, 176, 164, .55); --amb-art: rgba(255, 255, 255, .14);
+  --shade: rgba(8, 10, 18, .62); --run-bg: transparent; --toast-bg: #f4f6fb; --toast-fg: #161a28;
+  --aq1-bg: rgba(164, 236, 201, .20); --aq1-fg: #b9f2d6; --aq2-bg: rgba(255, 212, 138, .20); --aq2-fg: #ffdda3; --aq3-bg: rgba(255, 190, 130, .24); --aq3-fg: #ffd0a4;
+  --aq4-bg: rgba(255, 160, 148, .26); --aq4-fg: #ffc4bb; --aq5-bg: rgba(255, 150, 190, .26); --aq5-fg: #ffc7df; --aq6-bg: rgba(255, 150, 190, .30); --aq6-fg: #ffc7df;
+  /* 窗景自己的 */
+  --vs-on: #ffffff; --vs-onk: #161a28;                         /* 一页一个实心按钮 */
+  --vs-solid: #1b2032;                                        /* 弹窗的底，不透出后面的字 */
+  --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .13), inset 0 1px 0 rgba(255, 255, 255, .22);
+  --vs-hs: 0 2px 14px rgba(6, 8, 18, .46);
+}
+html[data-home-theme="vista"][data-theme="light"] {
+  --bg: #f1f4f8; --card: rgba(255, 255, 255, .62); --ctl: rgba(18, 33, 47, .08); --ctl2: rgba(18, 33, 47, .14); --inset: rgba(18, 33, 47, .05);
+  --line: rgba(18, 33, 47, .15); --line2: rgba(18, 33, 47, .32);
+  --t1: #12212f; --t2: #31414f; --t3: #435260; --t4: #596776;
+  --xz: #12212f; --mu: #12212f; --fo: #12212f; --ms: #12212f; --sv: #12212f; --today: #12212f;
+  --ok: #075c40; --warn: #7d4300; --bad: #a81e16;
+  --mu-soft: rgba(18, 33, 47, .12); --mu-ink: #12212f; --mu-line: rgba(18, 33, 47, .55); --mu-line-dim: rgba(18, 33, 47, .25);
+  --sv-soft: rgba(18, 33, 47, .12); --sv-ink: #12212f; --fo-soft: rgba(18, 33, 47, .12); --fo-ink: #12212f; --ms-soft: rgba(18, 33, 47, .12); --ms-ink: #12212f;
+  --info: #0f4a78; --info-soft: rgba(18, 33, 47, .08); --fest-soft: rgba(125, 67, 0, .12); --fest-ink: #7d4300; --off-soft: rgba(7, 92, 64, .10); --wkend: #7d4300;
+  --bad-ink: #a81e16; --bad-line: rgba(168, 30, 22, .45); --amb-art: rgba(18, 33, 47, .10);
+  --shade: rgba(28, 42, 56, .42); --run-bg: transparent; --toast-bg: #12212f; --toast-fg: #ffffff;
+  --aq1-bg: rgba(7, 92, 64, .13); --aq1-fg: #075c40; --aq2-bg: rgba(125, 67, 0, .13); --aq2-fg: #7d4300; --aq3-bg: rgba(150, 60, 0, .14); --aq3-fg: #8a3a00;
+  --aq4-bg: rgba(168, 30, 22, .13); --aq4-fg: #a81e16; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
+  --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc;
+  --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
+  --vs-hs: 0 1px 12px rgba(255, 255, 255, .6);
+}
+html[data-home-theme="vista"] body, html[data-home-theme="vista"][data-theme="light"] body { background: var(--bg); }
+
+/* ===== 主页 ===== */
+#tsVista { display: none; }
+html[data-home-theme="vista"] #tsVista { display: block; }
+html[data-home-theme="vista"] .wrap { display: block; padding: 0; }
+html[data-home-theme="vista"] .wrap > .top, html[data-home-theme="vista"] .wrap > .mid { display: contents; }
+html[data-home-theme="vista"] #clockCard { display: none; }
+#tsVista .vs-bg { position: absolute; inset: 0; background: var(--bg); overflow: hidden; }
+#tsVista .vs-ph { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+#tsVista .vs-ph.in { opacity: 1; transition: opacity .8s ease; }
+.vs-i { width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; }
+
+/* 玻璃：同一张照片的磨砂版，按自己的位置取那一块。--x --y 是左上角 */
+html[data-home-theme="vista"] .vs-g, html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html[data-home-theme="vista"] #musicCard, html[data-home-theme="vista"] #calCard, html[data-home-theme="vista"] #dock {
+  background-color: var(--vs-solid); background-image: var(--vs-glass, none); background-repeat: no-repeat; background-size: 1280px 800px; background-position: calc(-1 * var(--x, 0px)) calc(-1 * var(--y, 0px)); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html[data-home-theme="vista"] #musicCard, html[data-home-theme="vista"] #calCard, html[data-home-theme="vista"] #dock, #tsVista .vs-days {
+  position: absolute; left: var(--x); top: var(--y); border-radius: 32px; border: 0; margin: 0; }
+
+/* 照片上的字。时钟上面留 76px：小智在听时胶囊（顶上 16–76）正好落在这里，不压数字 */
+#tsVista .vs-top { position: absolute; left: 52px; top: 74px; display: flex; flex-direction: column; align-items: flex-start; color: var(--t1); }
+#tsVista .vs-top button { text-align: left; white-space: nowrap; }
+#tsVista .vs-time { font: 400 258px/206px "TS Vista"; height: 206px; margin-left: -2px; }
+#tsVista .vs-date { display: flex; align-items: center; height: 60px; margin-top: 6px; font-size: 24px; text-shadow: var(--vs-hs); }
+#tsVista .vs-date b { font-size: 34px; font-weight: 700; }
+#tsVista .vs-date span { margin-left: 18px; }
+#tsVista .vs-chip { display: inline-flex; align-items: center; gap: 7px; height: 44px; margin-left: 18px; padding: 0 16px 0 13px; border-radius: 22px; background: var(--ctl2); font-size: 19px; font-style: normal; font-weight: 700; text-shadow: none; }
+#tsVista .vs-chip svg { width: 22px; height: 22px; stroke-width: 2.1; }
+#tsVista .vs-wx { display: flex; align-items: center; gap: 14px; height: 60px; font-size: 26px; text-shadow: var(--vs-hs); }
+#tsVista .vs-wx svg { width: 42px; height: 42px; }
+#tsVista .vs-wx b { font-size: 34px; }
+#tsVista .vs-wx i { width: 2px; height: 24px; border-radius: 1px; background: currentColor; opacity: .45; }
+#tsVista .vs-alert { display: flex; align-items: center; gap: 12px; height: 56px; margin-top: 12px; padding: 0 24px 0 20px; border-radius: 28px; font-size: 21px; font-weight: 700; --x: 52px; --y: 424px; }
+#tsVista .vs-cred { position: absolute; left: 54px; top: 484px; font-size: 16px; line-height: 24px; color: var(--t1); text-shadow: var(--vs-hs); white-space: nowrap; }
+
+/* 横屏 */
+html[data-home-theme="vista"] #upNext { --x: 824px; --y: 32px; width: 424px; height: 236px; display: grid; grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); padding: 6px 8px; overflow: hidden; }
+html[data-home-theme="vista"] #side { --x: 824px; --y: 284px; width: 424px; height: 232px; padding: 14px 20px 18px; }
+html[data-home-theme="vista"] #musicCard { --x: 32px; --y: 532px; width: 612px; height: 124px; padding: 0 20px 0 16px; gap: 20px; }
+html[data-home-theme="vista"] #dock { --x: 32px; --y: 676px; width: 1216px; height: 100px; padding: 0 18px; gap: 0; }
+#tsVista .vs-days { --x: 660px; --y: 532px; width: 588px; height: 124px; padding: 0 12px; }
+html[data-home-theme="vista"][data-vs-up="0"] #upNext { display: none; }
+html[data-home-theme="vista"][data-vs-up="0"] #side { --y: 32px; height: 484px; }
+html[data-home-theme="vista"][data-vs-up="1"] #upNext { height: 92px; }
+html[data-home-theme="vista"][data-vs-up="1"] #side { --y: 140px; height: 376px; }
+html[data-home-theme="vista"][data-vs-up="2"] #upNext { height: 164px; }
+html[data-home-theme="vista"][data-vs-up="2"] #side { --y: 212px; height: 304px; }
+html[data-home-theme="vista"].vs-nowx #musicCard { width: 1216px; }
+html[data-home-theme="vista"].vs-nowx #tsVista .vs-days, html[data-home-theme="vista"].vs-nowx #tsVista .vs-wx, html[data-home-theme="vista"].vs-nocal #tsVista .vs-chip { display: none; }
+
+/* 接下来 */
+html[data-home-theme="vista"] #upNext .un { padding: 0 14px; gap: 16px; }
+html[data-home-theme="vista"] #upNext .un + .un::before { left: 14px; right: 14px; top: 0; bottom: auto; width: auto; height: 1px; }
+html[data-home-theme="vista"] #upNext .un-i { width: 48px; height: 48px; border-radius: 50%; background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] #upNext .un-i.wxa { background: var(--aq4-bg); color: var(--aq4-fg); }
+html[data-home-theme="vista"] #upNext .un-i svg { width: 25px; height: 25px; }
+html[data-home-theme="vista"] #upNext .un-t { flex: 1; display: flex; align-items: baseline; gap: 14px; }
+html[data-home-theme="vista"] #upNext .un-t b { flex: 1; min-width: 0; font-size: 23px; line-height: 32px; }
+html[data-home-theme="vista"] #upNext .un-t small { flex: none; font-size: 19px; line-height: 28px; color: var(--t2); }
+
+/* 正在发生的事 */
+html[data-home-theme="vista"] #side { color: var(--t1); }
+html[data-home-theme="vista"] .s-head > svg { display: none; }
+html[data-home-theme="vista"] .s-head b { font-size: 21px; }
+html[data-home-theme="vista"] .s-meta { font-size: 17px; }
+html[data-home-theme="vista"] .s-btn { height: 54px; border-radius: 27px; }
+html[data-home-theme="vista"] .s-btn.y, html[data-home-theme="vista"] .s-btn.play, html[data-home-theme="vista"] .s-btn.playing { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] #side .ring circle[stroke="#1a2438"] { stroke: var(--line); }
+html[data-home-theme="vista"] #side .ring #sideRingArc { stroke: var(--vs-on); }
+
+html[data-home-theme="vista"] .s-med-bar { border-radius: 23px; background: var(--ctl); box-shadow: none; color: var(--t1); padding: 0 16px 0 14px; }
+html[data-home-theme="vista"] .s-med-bar svg { color: currentColor; }
+html[data-home-theme="vista"] .s-med-bar em, html[data-home-theme="vista"] .s-med-bar .s-med-w { display: none; }
+html[data-home-theme="vista"] .s-med-bar .s-med-n { display: inline; }
+@media (orientation: landscape) {
+  html[data-home-theme="vista"] #side.has-med { padding: 12px 18px 16px; }
+  html[data-home-theme="vista"] #side.has-med .s-head { height: 36px; }
+  html[data-home-theme="vista"] #side.has-med .msg-single { max-height: 62px; margin: 2px 0 6px; font-size: 22px; line-height: 31px; -webkit-line-clamp: 2; }
+  html[data-home-theme="vista"] #side.has-med .s-med-bar { height: 40px; margin-bottom: 8px; }
+}
+html[data-home-theme="vista"] .s-med-bar.pend { background: var(--fest-soft); color: var(--warn); }
+
+/* 音乐 */
+html[data-home-theme="vista"] #musicCard .m-art, html[data-home-theme="vista"] #musicCard .m-cover { width: 92px; height: 92px; border-radius: 22px; }
+html[data-home-theme="vista"] #musicCard .m-art { background: var(--ctl); }
+html[data-home-theme="vista"] #musicCard .m-cover { background: none; }
+html[data-home-theme="vista"] #musicCard .m-title { font-size: 25px; line-height: 34px; }
+html[data-home-theme="vista"] #musicCard .m-artist-in, html[data-home-theme="vista"] #musicCard .m-lyric2, html[data-home-theme="vista"] #musicCard .m-qgrid, html[data-home-theme="vista"] #musicCard .m-prog > .num { display: none; }
+html[data-home-theme="vista"] #musicCard .m-title-row { flex-direction: row; }
+html[data-home-theme="vista"] #musicCard .m-lyrics { min-height: 30px; margin-top: 0; }
+html[data-home-theme="vista"] #musicCard .m-lyric { font-size: 20px !important; line-height: 30px; font-weight: 400; color: var(--t2); }
+html[data-home-theme="vista"] #musicCard .m-prog { margin-top: 2px; }
+html[data-home-theme="vista"] #musicCard .m-bar { height: 30px; margin: -4px 0 -10px; }
+html[data-home-theme="vista"] #musicCard .m-rail { height: 6px; }
+html[data-home-theme="vista"] #musicCard .m-thumb { width: 14px; height: 14px; margin-left: -7px; border: 0; background: var(--vs-on); }
+html[data-home-theme="vista"] #musicCard .m-side { width: auto; }
+html[data-home-theme="vista"] #musicCard .m-ctrls { gap: 14px; }
+html[data-home-theme="vista"] #musicCard .m-btn { width: 56px; height: 56px; }
+html[data-home-theme="vista"] #musicCard .m-btn.main { width: 76px; height: 76px; background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] #musicCard .m-btn.main svg { width: 34px; height: 34px; }
+
+/* 五天预报 */
+#tsVista .vs-days { display: flex; align-items: center; }
+#tsVista .vs-days button { flex: 1 1 0; min-width: 0; height: 108px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 24px; font-size: 19px; line-height: 28px; color: var(--t2); white-space: nowrap; }
+#tsVista .vs-days button:active { background: var(--ctl); }
+#tsVista .vs-days small { font-size: 18px; line-height: 24px; }
+#tsVista .vs-days svg { width: 34px; height: 34px; color: var(--t1); }
+#tsVista .vs-days b { color: var(--t1); }
+
+/* 底栏：一排放不下时排成两排，列数由 vista.js 按按钮个数给 */
+html[data-home-theme="vista"] #dock#dock { display: grid; grid-auto-flow: row; grid-template-columns: repeat(var(--vs-cols, 10), minmax(0, 1fr)); grid-template-rows: none; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); align-items: stretch; }
+html[data-home-theme="vista"] #dock#dock .dock-sep { display: none; }
+html[data-home-theme="vista"] #dock#dock .app, html[data-home-theme="vista"] #dock#dock .qk { grid-area: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; width: auto; height: auto; min-width: 0; max-width: none; margin: 0; padding: 0; gap: 5px; border: 0; border-radius: 22px; background: none; box-shadow: none; color: var(--t1); overflow: visible; }
+html[data-home-theme="vista"] #dock#dock .app:active, html[data-home-theme="vista"] #dock#dock .qk:active { background: var(--ctl); }
+html[data-home-theme="vista"] #dock#dock .app .ai { width: 38px; height: 38px; border-radius: 11px; background: none !important; box-shadow: none; color: var(--t1) !important; }
+html[data-home-theme="vista"] #dock#dock .app .ai svg, html[data-home-theme="vista"] #dock#dock .qk > svg { width: 33px; height: 33px; stroke-width: 1.8; color: var(--t1); }
+html[data-home-theme="vista"] #dock#dock .app[data-app="muse"] .ai { background: #ffffff !important; }
+html[data-home-theme="vista"] #dock#dock .app .an, html[data-home-theme="vista"] #dock#dock .qk b { max-width: 100%; font-size: 18px; line-height: 24px; font-weight: 400; letter-spacing: 0; overflow: visible; }
+html[data-home-theme="vista"] #dock#dock .qk small { display: none; }
+html[data-home-theme="vista"] #dock#dock .app.live .an, html[data-home-theme="vista"] #dock#dock .qk.on b { font-weight: 700; }
+html[data-home-theme="vista"] #dock#dock .app .ab { top: 6px; right: auto; left: 50%; margin: 0 0 0 12px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; font-size: 15px; line-height: 24px; background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] #dock#dock .app .ab.amber { background: var(--warn); color: var(--vs-solid); }
+html[data-home-theme="vista"] #dock#dock .app .ab.bad { background: var(--bad); color: var(--vs-solid); }
+
+/* 点日期打开的月历 */
+html[data-home-theme="vista"] #calCard { display: none; }
+#tsVista .vs-cal { display: none; }
+html[data-home-theme="vista"][data-vs-pane="cal"] #calCard { display: flex; --x: 452px; --y: 32px; width: 796px; height: 624px; padding: 20px 24px 16px; }
+html[data-home-theme="vista"][data-vs-pane="cal"] #upNext, html[data-home-theme="vista"][data-vs-pane="cal"] #side, html[data-home-theme="vista"][data-vs-pane="cal"] #musicCard, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-days, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-top, html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cred { display: none; }
+html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cal { display: flex; flex-direction: column; align-items: flex-start; position: absolute; left: 54px; top: 44px; width: 380px; height: 612px; color: var(--t1); font-size: 24px; line-height: 34px; text-shadow: var(--vs-hs); }
+#tsVista .vs-cal .vs-w { font-size: 26px; }
+#tsVista .vs-cal .vs-n { font: 400 250px/216px "TS Vista"; margin: 6px 0 6px -2px; text-shadow: none; }
+#tsVista .vs-cal .vs-c { white-space: pre-line; }
+#tsVista .vs-btns { display: flex; gap: 12px; margin-top: auto; }
+#tsVista .vs-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 60px; padding: 0 28px; border-radius: 30px; font-size: 21px; font-weight: 700; text-shadow: none; --x: 210px; --y: 596px; }
+#tsVista .vs-b.on { background: var(--vs-on); color: var(--vs-onk); padding-left: 20px; }
+html[data-home-theme="vista"] .cal-head { height: 48px; }
+html[data-home-theme="vista"] .cal-head b { font-size: 28px; }
+html[data-home-theme="vista"] .cal-now, html[data-home-theme="vista"] .cal-arw { border-radius: 24px; }
+html[data-home-theme="vista"] .cal-week { font-size: 18px; line-height: 26px; }
+html[data-home-theme="vista"] .cd { border-radius: 20px; }
+html[data-home-theme="vista"] .cd b { font-size: 27px; line-height: 32px; }
+html[data-home-theme="vista"] .cd small, html[data-home-theme="vista"] .cd.has-cd small { font-size: 17px; line-height: 22px; letter-spacing: 0; }
+html[data-home-theme="vista"] .cd i { top: 6px; right: 9px; font-size: 15px; }
+html[data-home-theme="vista"] .cd.today { background: var(--vs-on); }
+html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.today small, html[data-home-theme="vista"] .cd.today i { color: var(--vs-onk) !important; }
+
+/* 竖屏 */
+@media (orientation: portrait) {
+  html[data-home-theme="vista"] .vs-g, html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html[data-home-theme="vista"] #musicCard, html[data-home-theme="vista"] #calCard, html[data-home-theme="vista"] #dock { background-size: 800px 1280px; }
+  #tsVista .vs-top { left: 44px; top: 78px; }
+  #tsVista .vs-time { font-size: 278px; line-height: 206px; height: 206px; }
+  #tsVista .vs-date { font-size: 25px; height: 54px; margin-top: 8px; }
+  #tsVista .vs-date b { font-size: 36px; }
+  #tsVista .vs-wx { font-size: 27px; height: 52px; }
+  #tsVista .vs-wx b { font-size: 36px; }
+  #tsVista .vs-alert { margin-top: 0; --x: 44px; --y: 398px; }
+  #tsVista .vs-cred { left: auto; right: 34px; top: 424px; }
+  #tsVista .vs-days { --x: 28px; --y: 460px; width: 744px; height: 132px; }
+  #tsVista .vs-days button { height: 116px; font-size: 20px; }
+  #tsVista .vs-days small { font-size: 19px; }
+  #tsVista .vs-days svg { width: 38px; height: 38px; }
+  html[data-home-theme="vista"] #upNext { --x: 28px; --y: 608px; width: 364px; height: 304px; padding: 6px; }
+  html[data-home-theme="vista"] #upNext .un { padding: 0 12px; gap: 14px; }
+  html[data-home-theme="vista"] #upNext .un-t { display: block; }
+  html[data-home-theme="vista"] #upNext .un-t b { font-size: 21px; line-height: 28px; }
+  html[data-home-theme="vista"] #upNext .un-t small { font-size: 18px; line-height: 24px; }
+  html[data-home-theme="vista"] #side, html[data-home-theme="vista"] body.dock-one #side { --x: 408px; --y: 608px; width: 364px; height: 304px; padding: 12px 18px 18px; }
+  html[data-home-theme="vista"] #musicCard { --x: 28px; --y: 928px; width: 744px; height: 116px; }
+  html[data-home-theme="vista"] #dock#dock { --x: 28px; --y: 1060px; width: 744px; height: 192px; padding: 8px 10px; gap: 0; }
+  html[data-home-theme="vista"][data-vs-up="0"] #side, html[data-home-theme="vista"][data-vs-up="0"] body.dock-one #side { --x: 28px; --y: 608px; width: 744px; height: 304px; }
+  html[data-home-theme="vista"][data-vs-up="1"] #upNext, html[data-home-theme="vista"][data-vs-up="2"] #upNext { height: 304px; }
+  html[data-home-theme="vista"][data-vs-up="1"] #side, html[data-home-theme="vista"][data-vs-up="2"] #side { --y: 608px; height: 304px; }
+  /* 底栏只有一排时，省下的高度给中间两块 */
+  html[data-home-theme="vista"][data-vs-dock="1"] #dock#dock { --y: 1152px; height: 100px; }
+  html[data-home-theme="vista"][data-vs-dock="1"] #musicCard { --y: 1020px; }
+  html[data-home-theme="vista"][data-vs-dock="1"] #upNext, html[data-home-theme="vista"][data-vs-dock="1"] #side, html[data-home-theme="vista"][data-vs-dock="1"] body.dock-one #side { height: 396px; }
+  html[data-home-theme="vista"].vs-nowx #musicCard { width: 744px; }
+  /* 计时、专注、睡眠：圆环放左边，字在右边，按钮占一整行 */
+  html[data-home-theme="vista"] #side .focus-box { display: grid; grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr auto; column-gap: 18px; row-gap: 2px; align-items: center; }
+  html[data-home-theme="vista"] #side .f-info { display: contents; text-align: left; }
+  html[data-home-theme="vista"] #side .ring, html[data-home-theme="vista"] #side .ring svg { width: 128px; height: 128px; margin: 0; }
+  html[data-home-theme="vista"] #side .ring { grid-row: 1 / 5; }
+  html[data-home-theme="vista"] #side .f-info .fl { grid-row: 2; font-size: 23px; line-height: 32px; text-align: left; }
+  html[data-home-theme="vista"] #side .f-info .fs { grid-row: 3; align-self: start; display: block; max-height: 50px; font-size: 17px; line-height: 25px; text-align: left; white-space: normal; }
+  html[data-home-theme="vista"] #side .f-btns { grid-row: 5; grid-column: 1 / -1; margin-top: 10px; }
+    html[data-home-theme="vista"].vs-nowx #upNext { --y: 460px; height: 452px; }
+  html[data-home-theme="vista"].vs-nowx #side, html[data-home-theme="vista"].vs-nowx body.dock-one #side { --y: 460px; height: 452px; }
+  html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] #upNext, html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] #side, html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] body.dock-one #side { height: 544px; }
+  html[data-home-theme="vista"][data-vs-pane="cal"] #calCard, html[data-home-theme="vista"][data-vs-pane="cal"] body.dock-one #calCard { --x: 28px; --y: 356px; width: 744px; height: 688px; padding: 18px 20px 14px; }
+  html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cal { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 30px; align-content: start; left: 44px; top: 44px; width: 716px; height: auto; }
+  #tsVista .vs-cal .vs-n { grid-row: 1 / span 4; font-size: 216px; line-height: 190px; margin: 0; }
+  #tsVista .vs-cal .vs-w { font-size: 34px; line-height: 46px; font-weight: 700; margin-top: 18px; }
+  #tsVista .vs-btns { grid-column: 1 / -1; margin-top: 22px; }
+  html[data-home-theme="vista"] body.dock-one .cal-head { height: 50px; }
+  html[data-home-theme="vista"] body.dock-one .cal-head b { font-size: 29px; }
+  html[data-home-theme="vista"] body.dock-one .cal-week { font-size: 19px; line-height: 30px; font-weight: 400; }
+  html[data-home-theme="vista"] body.dock-one .cd b { font-size: 28px; line-height: 34px; }
+  html[data-home-theme="vista"] body.dock-one .cd small, html[data-home-theme="vista"] body.dock-one .cd.has-cd small, html[data-home-theme="vista"] body.dock-one .cd.has-cd.cd-n4 small { font-size: 18px; line-height: 24px; letter-spacing: 0; }
+  html[data-home-theme="vista"] body.dock-one .cd i { top: 7px; right: 9px; }
+}
+
+/* ========================================================================================
+   其余页面。一页一张自己的虚化照片：只有颜色和光，看不出树和石头，字压在上面不乱。
+   倒数日和计时进行中只有一个大数字，才放清楚的照片；天气页跟主页用同一张。
+   ======================================================================================== */
+html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-l.webp?v=1224a"); --pg-time: url("/vista/q-sea-l.webp?v=1224a"); --pg-tool: url("/vista/q-mist-l.webp?v=1224a"); --pg-muse: url("/vista/q-night-l.webp?v=1224a"); --pg-days: url("/vista/dawn-l.webp?v=1224a"); --pg-days-g: url("/vista/dawn-l-g.webp?v=1224a"); --pg-run: url("/vista/sea-l.webp?v=1224a"); --pg-run-g: url("/vista/sea-l-g.webp?v=1224a"); }
+html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-l.webp?v=1224a"); --pg-time: url("/vista/q-lfog-l.webp?v=1224a"); --pg-tool: url("/vista/q-lsnow-l.webp?v=1224a"); --pg-muse: url("/vista/q-lwinter-l.webp?v=1224a"); --pg-days: url("/vista/ldawn-l.webp?v=1224a"); --pg-days-g: url("/vista/ldawn-l-g.webp?v=1224a"); --pg-run: url("/vista/lfog-l.webp?v=1224a"); --pg-run-g: url("/vista/lfog-l-g.webp?v=1224a"); }
+@media (orientation: portrait) {
+  html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-p.webp?v=1224a"); --pg-time: url("/vista/q-sea-p.webp?v=1224a"); --pg-tool: url("/vista/q-mist-p.webp?v=1224a"); --pg-muse: url("/vista/q-night-p.webp?v=1224a"); --pg-days: url("/vista/dawn-p.webp?v=1224a"); --pg-days-g: url("/vista/dawn-p-g.webp?v=1224a"); --pg-run: url("/vista/sea-p.webp?v=1224a"); --pg-run-g: url("/vista/sea-p-g.webp?v=1224a"); }
+  html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-p.webp?v=1224a"); --pg-time: url("/vista/q-lfog-p.webp?v=1224a"); --pg-tool: url("/vista/q-lsnow-p.webp?v=1224a"); --pg-muse: url("/vista/q-lwinter-p.webp?v=1224a"); --pg-days: url("/vista/ldawn-p.webp?v=1224a"); --pg-days-g: url("/vista/ldawn-p-g.webp?v=1224a"); --pg-run: url("/vista/lfog-p.webp?v=1224a"); --pg-run-g: url("/vista/lfog-p-g.webp?v=1224a"); }
+}
+html[data-home-theme="vista"] :is(.wpage, .cpage, .tpage, .tool-page, .mpage, .modal.msg-page) { background-color: var(--bg); background-repeat: no-repeat; background-size: cover; background-position: 0 0; }
+html[data-home-theme="vista"] .wpage { background-image: var(--vs-photo, none); }
+html[data-home-theme="vista"] .cpage { background-image: var(--pg-days); }
+html[data-home-theme="vista"] .modal.msg-page { background-image: var(--pg-msg); }
+html[data-home-theme="vista"] .tpage { background-image: var(--pg-time); }
+html[data-home-theme="vista"] .tpage[data-view="run"] { background-image: var(--pg-run); }
+html[data-home-theme="vista"][data-home-theme] .tp-run { background: none; }
+html[data-home-theme="vista"] .tpage[data-view="night"] { background: #000; }
+html[data-home-theme="vista"] .tool-page { background-image: var(--pg-tool); }
+html[data-home-theme="vista"] .mpage { background-image: var(--pg-muse); }
+
+/* 卡片：一层玻璃，圆角统一 28 */
+html[data-home-theme="vista"] :is(.tp-card, .wp-card, .cp-hero, .cp-list-wrap, .cp-empty, .al-left, .al-right, .mlist, .msg-compose, .family-editor, .tl-card) { background: var(--card); border: 0; border-radius: 28px; box-shadow: var(--vs-edge); }
+/* 顶栏：标签放在一条药丸里，选中的那个是实心的；全页只有它和主按钮是实心 */
+html[data-home-theme="vista"] :is(.tp-home, .cp-clean, .wp-ref) { border: 0; border-radius: 28px; background: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] :is(.tp-mode, .mp-tabs, .cp-tabs, .wp-cities) { padding: 5px; gap: 2px; border: 0; border-radius: 28px; background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] :is(.tp-md, .mp-tab, .cp-tab, .wp-ctab) { height: 46px; border: 0; border-radius: 23px; color: var(--t2); box-shadow: none; }
+html[data-home-theme="vista"] .tl-tabs { overflow: hidden; }
+/* 括号里最后那个 #vs- 不存在，只为让这条规则压过原来按 id 写的选中样式 */
+html[data-home-theme="vista"][data-home-theme] :is(.tp-md, .mp-tab, .cp-tab, .wp-ctab, .tp-tab, .tp-opt, .ta-sc, .sp-sc, .sp-layer, .sp-try, .chip, .al-chip, .al-tone, .ck-wf-b, .ck-qchip, .ck-cmode, .ck-cq, .ck-ttab, .ck-hm-q, .who-b, .cde-seg button, .cde-cat, .cde-gbtn, .cde-subbtn, .amb-card, .amb-rec, .amb-lay, .tl-subpill, .tl-tag, .tl-seg-b, .dc-bank-tab, .dc-tts-btn, .dc-sent-spk, .ipa-cell, .ipa-play-btn, .ipa-wbtn, .iv-spk, .vc-btn, .sc-brush, .td-day, .wc-chip, #vs-).on {
+  background: var(--vs-on); border-color: transparent; color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] :is(.mp-tab, .cp-tab, .wp-ctab, .ta-sc, .sp-sc, .amb-card, .amb-rec, .amb-lay, .ck-ttab, .tl-subpill, .tl-seg-b, .dc-tts-btn, .dc-sent-spk, .ipa-cell, .ipa-play-btn, .ipa-wbtn, .iv-spk, .vc-btn, .td-day, #vs-).on :is(svg, em:not(.unr), b, small, span) { color: inherit; }
+html[data-home-theme="vista"] :is(.mp-tab, .cp-tab).on em:not(.unr) { background: none; padding: 0; min-width: 0; }
+html[data-home-theme="vista"] .mp-tab em:not(.unr) { background: none; padding: 0; min-width: 0; }
+/* 没选中的按钮：淡淡一层，不描边 */
+html[data-home-theme="vista"] :is(.tp-tab, .tp-opt, .chip, .al-chip, .al-tone, .ck-qchip, .ck-cmode, .ck-cq, .ck-ttab, .ck-hm-q, .ck-cpm, .cde-q, .cde-cat, .cde-rel, .cde-clr, .who-b, .reply-q, .reply-home, .btn, .cp-act, .sp-try, .sp-layer, .sp-lay2, .ta-sleep, .ta-play.stop, .al-del, .al-ed, .ck-act-b, .ck-del, .ck-sw-b, .tr-btn, .tr-mini):not(.on) { border-color: transparent; background-color: var(--ctl); box-shadow: none; color: var(--t1); }
+html[data-home-theme="vista"] :is(.tp-tab, .tp-opt, .chip, .btn, .al-chip, .al-tone, .ck-qchip, .cde-cat, .cde-clr, .cde-q, .who-b, .reply-q, .reply-home, .reply-mic, .cp-act, .cp-add, .cp-clean, .tp-go, .ta-play, .ta-sleep, .al-add-btn, .al-del, .al-ed, .ck-act-b, .ck-del, .ck-sw-b, .ck-cancel-btn, .sp-try, .sp-layer, .sp-lay2, .tr-btn, .tr-mini, .s-btn, .al-banner button) { border-radius: 999px; }
+html[data-home-theme="vista"] :is(.tp-pm, .al-pm, .ck-pm, .ck-cpm, .sp-pm, .cde-step) { border-radius: 50%; background: var(--ctl); }
+html[data-home-theme="vista"] .modal h3 > button { border-radius: 50%; background: var(--ctl); }
+/* 同一排里只能选一个的，合成一条：没选中的只是字，选中的是实心药丸 */
+html[data-home-theme="vista"] :is(.tp-tabs, .tp-presets, .tp-row > div, .al-qmins, .al-chip-row, .al-tones, .ck-fchips, .ck-cmodes, .ck-cqs, .ck-ttabs, .ck-hm-qs, .who-bar, .sp-dur, #spFade) { gap: 0; border-radius: 30px; background: var(--ctl); }
+html[data-home-theme="vista"][data-home-theme] :is(.tp-tabs .tp-tab, .tp-presets .tp-opt, .tp-row .tp-opt, .al-qmins .al-chip, .al-chip-row .al-chip, .al-tones .al-tone, .ck-fchips .ck-qchip, .ck-cmodes .ck-cmode, .ck-cqs .ck-cq, .ck-ttabs .ck-ttab, .ck-hm-qs .ck-hm-q, .who-bar .who-b, .sp-dur .tp-opt, #spFade .tp-opt):not(.on) { background: none; }
+/* 每页一个主按钮 */
+html[data-home-theme="vista"][data-home-theme] :is(.tp-go, .cp-add, .al-add-btn, .reply-mic:not(.rec), .btn.primary, .btn.sky, .btn.green, .al-banner button.pri, .tp-run[data-kind="done"] #trStop, .v-play-btn.pri) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] .ta-play:not(.stop) { background: var(--ctl2); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"] :is(.cp-act.del, .tr-btn.stop, .s-btn.stop, .btn.danger):not(.sure) { background-color: var(--ctl); box-shadow: none; border-color: transparent; color: var(--bad-ink); }
+/* 小标签：同一种淡底，只有要紧的带颜色 */
+html[data-home-theme="vista"] :is(.cp-pill, .ck-who-pill, .ck-note-pill, .al-tag, .cp-i-pin, .m-who) { background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] :is(.switch) { background: var(--line2); }
+html[data-home-theme="vista"] .switch.on { background: var(--vs-on); }
+html[data-home-theme="vista"] .switch::after { background: #ffffff; }
+html[data-home-theme="vista"] .switch.on::after { background: var(--vs-onk); }
+/* 弹窗：底是实的，后面的字不会透上来 */
+html[data-home-theme="vista"] .modal:not(.msg-page) { background: var(--vs-solid); border: 0; border-radius: 32px; box-shadow: var(--vs-edge), 0 24px 60px rgba(4, 6, 14, .42); }
+html[data-home-theme="vista"] .toast { border-radius: 28px; }
+
+/* 细笔大数字：一页只有一个最大的 */
+html[data-home-theme="vista"] :is(.tp-val b, .tp-swhero b, .tr-in strong, .nt-clock, .cp-h-num b.num, .wp-temp, .wc-time, .td-now b.num, .fx-big) { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; letter-spacing: 0; }
+
+/* ----- 专注、睡眠 ----- */
+html[data-home-theme="vista"] .tp-val b { font-size: 190px; line-height: 150px; }
+html[data-home-theme="vista"] .tp-swhero b { font-size: 176px; line-height: 160px; }
+html[data-home-theme="vista"] :is(.amb-card, .amb-rec) { border-color: transparent; background: var(--ctl); border-radius: 22px; }
+html[data-home-theme="vista"] :is(.ta-sc, .sp-sc) { border-color: transparent; background: none; border-radius: 22px; }
+html[data-home-theme="vista"] :is(.ta-sc, .sp-sc).pick:not(.on) { background: var(--ctl2); box-shadow: inset 0 0 0 2px var(--line2); }
+html[data-home-theme="vista"] :is(.ta-sc, .sp-sc) svg { color: var(--t1); }
+html[data-home-theme="vista"] .ta-pill { border: 0; background: var(--ctl); color: var(--t2); }
+html[data-home-theme="vista"] :is(.tp-study, .tp-study-live, .ta-adv, .ta-auto, .sp-wake, .sp-mix) { background: none; border-radius: 0; padding-left: 0; padding-right: 0; box-shadow: none; }
+html[data-home-theme="vista"] .tr-ring circle:first-child { stroke: var(--line); stroke-width: 12; }
+html[data-home-theme="vista"] .tr-ring #trArc { stroke: var(--vs-on); stroke-width: 12; }
+html[data-home-theme="vista"] .tp-run[data-kind="done"] .tr-ring #trArc { stroke: var(--warn); }
+html[data-home-theme="vista"] .tp-run .tr-in b { color: var(--t1); }
+html[data-home-theme="vista"] .tr-in strong { font-size: 168px; line-height: 140px; }
+html[data-home-theme="vista"] .tr-in strong.long { font-size: 128px; }
+html[data-home-theme="vista"] .tr-in strong.xlong { font-size: 104px; }
+html[data-home-theme="vista"] .tr-clock { color: var(--t1); }
+html[data-home-theme="vista"] .tr-info { gap: 0; padding: 0 22px; border-radius: 28px; background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .tr-row { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+html[data-home-theme="vista"] .tr-row + .tr-row { border-top: 1px solid var(--line); }
+html[data-home-theme="vista"] .tr-row > b { font-size: 22px; }
+html[data-home-theme="vista"] .tr-btn { background: var(--card); box-shadow: var(--vs-edge); }
+
+/* ----- 倒数日：最近的一个直接写在照片上 ----- */
+html[data-home-theme="vista"] .cpage { --vs-glass: var(--pg-days-g); }
+html[data-home-theme="vista"] .cpage .cp-hero { background: none; box-shadow: none; border: 0; padding: 22px 20px 10px 36px; contain: none; }
+html[data-home-theme="vista"] .cpage .cp-hero :is(.cp-h-title, .cp-h-num, .cp-prog-top, .cp-h-meta) { text-shadow: var(--vs-hs); color: var(--t1); }
+html[data-home-theme="vista"] .cpage .cp-h-title { font-size: 42px; line-height: 58px; }
+html[data-home-theme="vista"] .cpage .cp-h-num { flex-wrap: wrap; gap: 0 10px; }
+html[data-home-theme="vista"] .cpage .cp-h-num span:first-child { flex: 0 0 100%; }
+html[data-home-theme="vista"] .cpage .cp-h-num span { color: var(--t1); }
+html[data-home-theme="vista"] .cpage .cp-h-num b { color: var(--t1); }
+html[data-home-theme="vista"] .cpage .cp-h-num b.num { font-size: 250px; line-height: 190px; margin: 0 -8px 0 -8px; text-shadow: none; }
+html[data-home-theme="vista"] .cpage .cp-h-num b.num.long { font-size: 168px; line-height: 140px; }
+html[data-home-theme="vista"] .cpage .cp-prog-bar { height: 6px; }
+html[data-home-theme="vista"] .cpage .cp-prog-fill { background: var(--vs-on); }
+html[data-home-theme="vista"] .cpage .cp-h-meta { background: none; padding: 0; box-shadow: none; }
+html[data-home-theme="vista"] .cpage .cp-h-meta div { justify-content: flex-start; gap: 14px; }
+html[data-home-theme="vista"] .cpage .cp-act, html[data-home-theme="vista"] .cpage .cp-act.on { border-color: transparent; background-color: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .cpage .cp-act.del:not(.sure) { color: var(--bad-ink); }
+html[data-home-theme="vista"] .cpage .cp-list-wrap { --x: 504px; --y: 92px; padding: 10px; background: var(--vs-solid) var(--vs-glass, none) calc(-1 * var(--x)) calc(-1 * var(--y)) / 1280px 800px no-repeat; }
+html[data-home-theme="vista"] .cpage .cp-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+html[data-home-theme="vista"] .cpage .cp-item { position: relative; height: 94px; padding: 0 20px; border: 0; border-radius: 22px; background: none; }
+html[data-home-theme="vista"] .cpage .cp-item + .cp-item::before { content: ""; position: absolute; left: 20px; right: 20px; top: 0; height: 1px; background: var(--line); }
+html[data-home-theme="vista"] .cpage .cp-item.sel { background: var(--ctl); }
+html[data-home-theme="vista"] .cpage .cp-item.sel::before, html[data-home-theme="vista"] .cpage .cp-item.sel + .cp-item::before { display: none; }
+html[data-home-theme="vista"] .cpage .cp-i-dot { display: none; }
+html[data-home-theme="vista"] .cpage .cp-i-r b { color: var(--t1); }
+
+/* ----- 闹钟、留言、吃药 ----- */
+html[data-home-theme="vista"] :is(.al-tpl, .ck-cust-bar, .ck-inp, .msg-editor, .cde-qbox, .cde-col, .cde-prev, .cde-seg, .amb-layer-box) { background: var(--inset); box-shadow: none; border-color: transparent; }
+/* 一行就是一行，不再一层层套框：行和行之间一根细线 */
+html[data-home-theme="vista"] :is(.al-row, .ck-card, .ck-stat, .al-pick, .al-sound, .ck-time-box) { background: none; border-radius: 0; box-shadow: none; }
+html[data-home-theme="vista"] :is(.al-row, .ck-card) { padding-left: 6px; padding-right: 6px; }
+html[data-home-theme="vista"] :is(.al-row + .al-row, .ck-card, .al-sound) { border-top: 1px solid var(--line); }
+html[data-home-theme="vista"] :is(.al-list, .ck-list) { gap: 0; }
+html[data-home-theme="vista"] .ck-stat { padding-left: 6px; padding-right: 6px; }
+html[data-home-theme="vista"] :is(.al-pick, .al-sound, .ck-time-box) { padding-left: 0; padding-right: 0; }
+html[data-home-theme="vista"] .al-row.editing, html[data-home-theme="vista"] .ck-card.editing { box-shadow: none; background: var(--ctl); border-radius: 22px; }
+html[data-home-theme="vista"] .mlist .msg.msg { background: none; border: 0; border-radius: 0; padding: 18px 8px; }
+html[data-home-theme="vista"] .mlist .msg + .msg { border-top: 1px solid var(--line); }
+html[data-home-theme="vista"] .mlist { gap: 0; }
+html[data-home-theme="vista"] .mlist .msg .ack { border-radius: 999px; background: var(--ctl); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] .mlist .msg.unread .ack { background: var(--ctl2); }
+html[data-home-theme="vista"] .mlist .msg p { font-size: 25px; }
+html[data-home-theme="vista"] .al-tpl em { border-radius: 19px; background: var(--ctl2); color: var(--t1); }
+html[data-home-theme="vista"] .al-time { font-size: 44px; line-height: 50px; min-width: 124px; }
+html[data-home-theme="vista"] .ck-punch.ck-punch { background: var(--ctl); box-shadow: none; }
+html[data-home-theme="vista"] .ck-punch:not(.later):not(.paused):not(.done) span { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .ck-punch.done b { color: var(--t1); }
+html[data-home-theme="vista"] .ck-punch.done span { background: var(--aq1-bg); color: var(--ok); }
+html[data-home-theme="vista"] .al-banner { border: 0; background: var(--fest-soft); }
+html[data-home-theme="vista"] .al-banner b { color: var(--warn); }
+
+/* ----- 天气：照片跟主页同一张。温度直接写在照片上，右边八项一列，下面四样（24 小时、7 天、空气、穿衣出行）点标签换着看 ----- */
+html[data-home-theme="vista"] .wpage .wp-grid { display: block; overflow: visible; }
+html[data-home-theme="vista"] .wpage .wp-col { display: contents; }
+html[data-home-theme="vista"] .wpage .wp-hero { background: none; box-shadow: none; padding: 0; height: 0; contain: none; display: block; }
+html[data-home-theme="vista"] .wpage .wp-now { position: absolute; left: 50px; top: 104px; width: 780px; height: 200px; justify-content: flex-start; gap: 26px; color: var(--t1); }
+html[data-home-theme="vista"] .wpage .wp-now-l { gap: 0; }
+html[data-home-theme="vista"] .wpage .wp-ico { display: none; }
+html[data-home-theme="vista"] .wpage .wp-temp.wp-temp { font-size: 264px; line-height: 200px; height: 200px; letter-spacing: 0; }
+html[data-home-theme="vista"] .wpage .wp-now-r { align-items: flex-start; align-self: flex-end; text-align: left; gap: 8px; padding-bottom: 2px; text-shadow: var(--vs-hs); }
+html[data-home-theme="vista"] .wpage .wp-cond-row { justify-content: flex-start; gap: 4px 16px; }
+html[data-home-theme="vista"] .wpage .wp-cond-row > b { font-size: 38px; line-height: 50px; }
+html[data-home-theme="vista"] .wpage .wp-hilo { font-size: 23px; line-height: 32px; color: var(--t1); }
+html[data-home-theme="vista"] .wpage :is(.wp-stats, .wp-hcard, .wp-dcard, .wp-air, .wp-life) { position: absolute; left: var(--x); top: var(--y); margin: 0; border-radius: 32px; box-shadow: var(--vs-edge); background: var(--vs-solid) var(--vs-glass, none) calc(-1 * var(--x)) calc(-1 * var(--y)) / 1280px 800px no-repeat; }
+html[data-home-theme="vista"] .wpage .wp-stats { --x: 860px; --y: 92px; width: 388px; height: 352px; padding: 8px 24px; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: 0; }
+html[data-home-theme="vista"] .wpage .wp-st { height: auto; padding: 0; border-radius: 0; background: none; flex-direction: row; align-items: center; }
+html[data-home-theme="vista"] .wpage .wp-st + .wp-st { border-top: 1px solid var(--line); }
+html[data-home-theme="vista"] .wpage .wp-st span { font-size: 19px; line-height: 28px; color: var(--t2); }
+html[data-home-theme="vista"] .wpage .wp-st b { font-size: 21px; line-height: 30px; }
+html[data-home-theme="vista"] .wpage :is(.wp-hcard, .wp-dcard, .wp-air, .wp-life) { --x: 32px; --y: 460px; width: 1216px; height: 308px; padding: 76px 24px 18px; display: none; }
+html[data-home-theme="vista"] .wpage[data-vs-tab="h"] .wp-hcard, html[data-home-theme="vista"] .wpage[data-vs-tab="d"] .wp-dcard, html[data-home-theme="vista"] .wpage[data-vs-tab="a"] .wp-air, html[data-home-theme="vista"] .wpage[data-vs-tab="l"] .wp-life { display: flex; }
+html[data-home-theme="vista"] .vs-wxtabs { position: absolute; left: 46px; top: 474px; z-index: 2; display: flex; gap: 4px; }
+.vs-wxtabs { display: none; }
+.vs-wxtabs button { height: 48px; padding: 0 22px; border-radius: 24px; font-size: 21px; color: var(--t2); white-space: nowrap; }
+.vs-wxtabs button.on { background: var(--vs-on); color: var(--vs-onk); font-weight: 700; }
+html[data-home-theme="vista"] .wpage :is(.wp-hcard, .wp-dcard, .wp-air) .wp-sec-h { position: absolute; right: 28px; top: 14px; height: 48px; max-width: 640px; }
+html[data-home-theme="vista"] .wpage .wp-sec-h > b { display: none; }
+html[data-home-theme="vista"] .wpage .wp-hint { font-size: 18px; color: var(--t2); }
+html[data-home-theme="vista"] .wpage .wp-hscroll { background: none; }
+html[data-home-theme="vista"] .wpage .wp-htrack { height: 196px; }
+html[data-home-theme="vista"] .wpage .wp-hhm { font-size: 18px; line-height: 24px; color: var(--t2); }
+html[data-home-theme="vista"] .wpage .wp-hpop { font-size: 15px; height: 20px; line-height: 20px; }
+html[data-home-theme="vista"] .wpage .wp-hpop.wet { color: var(--info); }
+html[data-home-theme="vista"] .wpage .wp-hwind { font-size: 15px; line-height: 20px; color: var(--t3); }
+html[data-home-theme="vista"] .wpage .wp-hsvg { top: 88px; }
+html[data-home-theme="vista"] .wpage .wp-hline { stroke: var(--vs-on); }
+html[data-home-theme="vista"] .wpage .wp-hdot { fill: var(--vs-on); stroke: var(--vs-on); stroke-width: 0; }
+html[data-home-theme="vista"] .wpage .wp-days7 { flex: 1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+html[data-home-theme="vista"] .wpage .wp-drow { height: auto; padding: 14px 8px 16px; border-radius: 24px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 4px; }
+html[data-home-theme="vista"] .wpage .wp-drow.on { background: var(--ctl); box-shadow: none; }
+html[data-home-theme="vista"] .wpage .wp-dday { gap: 6px; }
+html[data-home-theme="vista"] .wpage .wp-dday b { font-size: 19px; }
+html[data-home-theme="vista"] .wpage .wp-dwx { flex-direction: column; gap: 4px; max-width: 100%; }
+html[data-home-theme="vista"] .wpage .wp-dwx svg { width: 42px; height: 42px; }
+html[data-home-theme="vista"] .wpage .wp-dwx span { max-width: 100%; font-size: 18px; line-height: 26px; }
+html[data-home-theme="vista"] .wpage .wp-dwind { display: none; }
+html[data-home-theme="vista"] .wpage .wp-drange { width: 100%; gap: 8px; justify-content: center; }
+html[data-home-theme="vista"] .wpage :is(.wp-dmin, .wp-dmax) { width: auto; font-size: 20px; }
+html[data-home-theme="vista"] .wpage .wp-dbar { flex: 0 1 44px; min-width: 24px; height: 6px; background: var(--line); }
+html[data-home-theme="vista"] .wpage .wp-ddot { display: none; }
+html[data-home-theme="vista"] .wpage .wp-adv { font-size: 20px; line-height: 30px; color: var(--t1); }
+html[data-home-theme="vista"] .wpage .wp-pols { gap: 10px; }
+html[data-home-theme="vista"] .wpage .wp-pol { height: 124px; border-radius: 24px; background: var(--inset); gap: 4px; }
+html[data-home-theme="vista"] .wpage .wp-pol span { font-size: 18px; line-height: 26px; font-weight: 400; }
+html[data-home-theme="vista"] .wpage .wp-pol b { font-size: 34px; line-height: 42px; }
+html[data-home-theme="vista"] .wpage .wp-pol small { font-size: 15px; line-height: 20px; }
+html[data-home-theme="vista"] .wpage .wp-astro { flex: none; height: 44px; min-height: 0; padding: 0 6px; background: none; font-size: 20px; color: var(--t1); flex-wrap: nowrap; }
+html[data-home-theme="vista"] .wpage .wp-idxs { flex: 1; gap: 10px; }
+html[data-home-theme="vista"] .wpage .wp-idx { height: auto; border-radius: 22px; padding: 0 22px; background: var(--inset); }
+html[data-home-theme="vista"] .wpage .wp-idx span { font-size: 19px; }
+html[data-home-theme="vista"] .wpage .wp-idx b { font-size: 21px; }
+@media (orientation: portrait) {
+  html[data-home-theme="vista"] .wpage .wp-now { left: 42px; top: 146px; width: 720px; }
+  html[data-home-theme="vista"] .wpage .wp-hilo { white-space: normal; }
+  html[data-home-theme="vista"] .wpage :is(.wp-stats, .wp-hcard, .wp-dcard, .wp-air, .wp-life) { background-size: 800px 1280px; }
+  html[data-home-theme="vista"] .wpage .wp-stats { --x: 28px; --y: 380px; width: 744px; height: 200px; padding: 8px 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
+  html[data-home-theme="vista"] .wpage .wp-st:nth-child(2) { border-top: 0; }
+  html[data-home-theme="vista"] .wpage .wp-hcard.wp-hcard { --x: 28px; --y: 596px; width: 744px; height: 236px; padding: 20px 20px 12px; display: flex; }
+  html[data-home-theme="vista"] .wpage .wp-hcard .wp-sec-h { display: none; }
+  html[data-home-theme="vista"] .wpage :is(.wp-dcard, .wp-air, .wp-life) { --x: 28px; --y: 848px; width: 744px; height: 404px; padding: 74px 20px 16px; }
+  html[data-home-theme="vista"] .wpage[data-vs-tab="h"] .wp-dcard { display: flex; }
+  html[data-home-theme="vista"] .vs-wxtabs { left: 42px; top: 862px; }
+  .vs-wxtabs button[data-t="h"] { display: none; }
+  html[data-home-theme="vista"] .wpage[data-vs-tab="h"] .vs-wxtabs button[data-t="d"] { background: var(--vs-on); color: var(--vs-onk); font-weight: 700; }
+  html[data-home-theme="vista"] .wpage :is(.wp-dcard, .wp-air) .wp-sec-h { max-width: 330px; }
+  html[data-home-theme="vista"] .wpage .wp-hint { max-width: 330px; font-size: 16px; line-height: 23px; text-align: right; white-space: normal; }
+  html[data-home-theme="vista"] .wpage .wp-days7 { display: flex; flex-direction: column; gap: 0; }
+  html[data-home-theme="vista"] .wpage .wp-drow { flex: 1; min-height: 0; flex-direction: row; padding: 0 14px; border-radius: 18px; display: grid; grid-template-columns: 128px 190px minmax(0, 1fr); }
+  html[data-home-theme="vista"] .wpage .wp-dwx { flex-direction: row; gap: 12px; }
+  html[data-home-theme="vista"] .wpage .wp-dwx svg { width: 34px; height: 34px; }
+  html[data-home-theme="vista"] .wpage .wp-drange { gap: 14px; }
+  html[data-home-theme="vista"] .wpage :is(.wp-dmin, .wp-dmax) { width: 48px; }
+  html[data-home-theme="vista"] .wpage .wp-dbar { flex: 1; }
+  html[data-home-theme="vista"] .wpage .wp-pols { flex: none; }
+  html[data-home-theme="vista"] .wpage .wp-pol { height: 108px; }
+  html[data-home-theme="vista"] .wpage .wp-idxs { grid-auto-rows: minmax(0, 1fr); }
+  html[data-home-theme="vista"] .cpage .cp-hero { padding: 10px 24px 6px; }
+  html[data-home-theme="vista"] .cpage .cp-list-wrap { --x: 16px; --y: 560px; background-size: 800px 1280px; }
+}
+
+/* ----- 工具箱 ----- */
+html[data-home-theme="vista"] { --wc: #ffffff; --wc-soft: rgba(255, 255, 255, .20); --wc-ink: #ffffff; --td: #ffffff; --td-soft: rgba(255, 255, 255, .16); --td-ink: #ffffff; --wc-day: #ffd48a; --wc-twi: rgba(255, 212, 138, .5); --wc-night: rgba(255, 255, 255, .20); }
+html[data-home-theme="vista"][data-theme="light"] { --wc: #12212f; --wc-soft: rgba(18, 33, 47, .14); --wc-ink: #12212f; --td: #12212f; --td-soft: rgba(18, 33, 47, .08); --td-ink: #12212f; --wc-day: #e39a2d; --wc-twi: rgba(227, 154, 45, .5); --wc-night: rgba(18, 33, 47, .16); }
+html[data-home-theme="vista"] .tl-subpill { height: 46px; padding: 0 20px; border-radius: 23px; background: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"][data-home-theme] :is(.tl-subpill, .tl-tag):is(.on, .sc-on, .fx-on, .wc-on, .td-on, #vs-) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"] :is(.tl-seg, .tl-tag, .dc-bank-tab, .dc-tts-btn, .dc-star-btn, .dc-wf, .dc-chip, .vc-btn, .ipa-play-btn.sub, .ipa-wbtn, .iv-spk, .dc-sent-spk, .td-src-tag, .wc-act-b, .sc-pal-btn, .sc-step, .dc-more, .dc-back-btn):not(.on):not(.wc-on):not(.sc-on):not(.pri) { background: var(--ctl); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"] :is(.dc-bank-tab, .dc-wf, .dc-chip, .ipa-play-btn, .ipa-wbtn, .iv-spk, .dc-sent-spk, .wc-act-b, .sc-pal-btn, .sc-step, .sc-step-b, .dc-more, .dc-back-btn, .dc-go-btn, .tl-retry, .td-src-tag, .iv-mask, .vc-blank) { border-radius: 999px; }
+html[data-home-theme="vista"] :is(.dc-tts-btn, .dc-star-btn, .vc-btn, .ipa-wbtn, .iv-spk, .dc-sent-spk):not(.on) svg { color: var(--t1); }
+html[data-home-theme="vista"] :is(.dc-inp-box, .sc-inp, .wc-search, .ck-inp, .ms-inp) { border-color: transparent; border-radius: 999px; background: var(--ctl); box-shadow: none; }
+html[data-home-theme="vista"] :is(.dc-go-btn, .tl-retry, .sc-pal-btn.pri, .dc-k.go, .ipa-play-btn:not(.sub)) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"] :is(.iv-mask, .vc-blank) { background: var(--ctl2); color: var(--t1); box-shadow: none; }
+/* 列表：一行一行，中间一根细线，不再每行一个框 */
+html[data-home-theme="vista"] :is(.dc-sug, .iv-row, .ipa-wrow, .td-ext-row, .td-apill, .dc-sent, .ct-item, .ct-ex, .sc-sum-bar, .td-sum-row) { border: 0; border-radius: 0; background: none; box-shadow: none; }
+html[data-home-theme="vista"] :is(.dc-sugs, .iv-table, .ipa-words) { gap: 0; }
+html[data-home-theme="vista"] :is(.dc-sug, .iv-row, .ipa-wrow) { border-bottom: 1px solid var(--line); }
+html[data-home-theme="vista"] .dc-sug.on { background: var(--ctl); border-radius: 18px; border-color: transparent; }
+html[data-home-theme="vista"] .iv-row.hd { position: static; background: none; }
+html[data-home-theme="vista"] .iv-f { color: var(--t1); }
+html[data-home-theme="vista"] .iv-zh small { color: var(--t2); }
+html[data-home-theme="vista"] :is(.dc-pos, .dc-exam, .ipa-badge, .iv-conf-card h4 em) { background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] .dc-hw { font-size: 46px; line-height: 54px; }
+html[data-home-theme="vista"] :is(.ipa-tip-box, .dc-disc) { padding-left: 0; padding-right: 0; background: none; }
+html[data-home-theme="vista"] .ipa-cell { background: none; box-shadow: none; border-radius: 18px; }
+html[data-home-theme="vista"] .dc-k { background: var(--ctl); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"] :is(.dc-k.wide, .dc-k.sfx) { background: var(--inset); color: var(--t1); }
+html[data-home-theme="vista"] .dc-k.tl-press { background: var(--vs-on); color: var(--vs-onk); }
+
+/* 计算器：数字直接写在上面，不再有黑色显示框；运算符是暖色字，全页只有「=」是实心 */
+html[data-home-theme="vista"] .calc-grid {
+  --c-bg: var(--card); --c-lcd-bg: transparent; --c-border: transparent; --c-shadow: var(--vs-edge); --c-tape-bg: var(--card); --c-item-bg: transparent; --c-item-act: var(--ctl); --c-ink: var(--t1); --c-sub: var(--t2); --c-chip-bg: var(--ctl);
+  --c-fn-bg: transparent; --c-fn-fg: var(--t1); --c-fn-ring: transparent; --c-fn-press: var(--ctl2); --c-fn-on-bg: var(--vs-on); --c-fn-on-fg: var(--vs-onk); --c-util-bg: var(--ctl); --c-util-fg: var(--t1); --c-util-ring: transparent; --c-util-press: var(--line2);
+  --c-num-bg: var(--ctl); --c-num-fg: var(--t1); --c-num-press: var(--line2); --c-num-ring: transparent; --c-op-bg: var(--ctl); --c-op-fg: var(--warn); --c-op-press: var(--line2); --c-op-wait-bg: var(--vs-on); --c-op-wait-fg: var(--vs-onk); --c-op-wait-ring: transparent;
+  --c-acc: var(--t1); --c-acc-fg: var(--warn); --c-acc-soft: var(--ctl); --c-err: var(--bad-ink); }
+html[data-home-theme="vista"] .calc-lcd { border: 0; }
+html[data-home-theme="vista"] .calc-res:not(.cres-err) { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; letter-spacing: 0; }
+html[data-home-theme="vista"] .calc-res:not(.cres-mid):not(.cres-sm):not(.cres-xs):not(.cres-err) { font-size: 92px; }
+html[data-home-theme="vista"] .calc-res.cres-mid { font-size: 68px; }
+html[data-home-theme="vista"] .calc-res.cres-sm { font-size: 50px; }
+html[data-home-theme="vista"] .calc-res.cres-xs { font-size: 38px; }
+html[data-home-theme="vista"] :is(.calc-main, .calc-tape) { border: 0; }
+html[data-home-theme="vista"] .ck { border-radius: 24px; }
+html[data-home-theme="vista"] .ck[data-ck="="] { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .calc-hist-btn.on { background: var(--ctl2); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"] .ct-r em { background: none; padding: 0; }
+html[data-home-theme="vista"] :is(.ct-item, .ct-ex) { padding-left: 4px; padding-right: 4px; border-bottom: 1px solid var(--line); }
+
+/* 课程表：课名一律一个颜色，前面一个小点认学科；要准备的那一天整列亮一点 */
+html[data-home-theme="vista"] .sc-row { gap: 0; }
+html[data-home-theme="vista"] .sc-tbl-wrap { gap: 0; }
+html[data-home-theme="vista"] .sc-row:not(.hd) + .sc-row:not(.hd) { box-shadow: 0 -1px 0 var(--line); }
+html[data-home-theme="vista"] :is(.sc-pno, .sc-dh) { background: none; box-shadow: none; color: var(--t2); }
+html[data-home-theme="vista"] .sc-pno b { font-weight: 400; font-size: 18px; color: var(--t2); }
+html[data-home-theme="vista"] .sc-dh.today:not(.tmr) { box-shadow: none; color: var(--t1); }
+html[data-home-theme="vista"] .sc-dh.tmr { border-radius: 18px 18px 0 0; background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] .sc-dh em, html[data-home-theme="vista"] .sc-dh.tmr em { background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] .sc-dh.tmr em { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .sc-cell.sc-cell { gap: 10px; border-radius: 0; background: none; color: var(--t1); box-shadow: none; font-size: 23px; }
+html[data-home-theme="vista"] .sc-cell.sc-cell.tmr { background: var(--ctl) !important; color: var(--t1) !important; box-shadow: none; }
+html[data-home-theme="vista"] .sc-cell.empty { color: var(--t3); font-size: 18px; }
+html[data-home-theme="vista"] .sc-cell:is(.s-cn, .s-ma, .s-en, .s-sci, .s-art)::before { content: ""; width: 9px; height: 9px; border-radius: 50%; flex: none; background: #ffa98c; }
+html[data-home-theme="vista"] .sc-cell.s-ma::before { background: #8fc1ff; }
+html[data-home-theme="vista"] .sc-cell.s-en::before { background: #7fe0c4; }
+html[data-home-theme="vista"] .sc-cell.s-sci::before { background: #c9b8ff; }
+html[data-home-theme="vista"] .sc-cell.s-art::before { background: #ffd48a; }
+html[data-home-theme="vista"][data-theme="light"] .sc-cell.s-cn::before { background: #c8502a; }
+html[data-home-theme="vista"][data-theme="light"] .sc-cell.s-ma::before { background: #2467b5; }
+html[data-home-theme="vista"][data-theme="light"] .sc-cell.s-en::before { background: #0e8468; }
+html[data-home-theme="vista"][data-theme="light"] .sc-cell.s-sci::before { background: #6a55c0; }
+html[data-home-theme="vista"][data-theme="light"] .sc-cell.s-art::before { background: #b06a00; }
+html[data-home-theme="vista"] .sc-cell.editable { border-radius: 14px; }
+html[data-home-theme="vista"] .sc-brush { border-radius: 14px; background: none; box-shadow: none; }
+html[data-home-theme="vista"] :is(.sc-sum-pill, .sc-gear-tag) { background: var(--ctl); color: var(--t1); box-shadow: none; }
+
+/* 汇率：正在输入的数最大 */
+html[data-home-theme="vista"] .fx-lcd { background: none; box-shadow: none; padding: 4px 8px; }
+html[data-home-theme="vista"] .fx-lcd span { color: var(--t2); }
+html[data-home-theme="vista"] .fx-lcd b:not(.m):not(.s) { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; font-size: 84px; line-height: 72px; }
+html[data-home-theme="vista"] .uc-k, html[data-home-theme="vista"] .uc-k.fn { border-radius: 24px; background: var(--ctl); color: var(--t1); box-shadow: none; }
+html[data-home-theme="vista"] .uc-k.fn { background: none; }
+html[data-home-theme="vista"] .uc-k.tl-press { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .fx-tip { padding: 0 4px; background: none; color: var(--t2); }
+html[data-home-theme="vista"] .fx-grid { gap: 0 24px; }
+html[data-home-theme="vista"] .fx-item { padding: 10px 14px; border-radius: 0; background: none; box-shadow: none; border-bottom: 1px solid var(--line); }
+html[data-home-theme="vista"][data-home-theme] .fx-item.on { border-radius: 20px; border-color: transparent; background: var(--ctl2); color: var(--t1); }
+html[data-home-theme="vista"] .fx-it-hd em { background: var(--vs-on); color: var(--vs-onk); }
+
+/* 世界时钟 */
+html[data-home-theme="vista"] .wc-card, html[data-home-theme="vista"] .wc-card.is-local, html[data-home-theme="vista"] .wc-card.day, html[data-home-theme="vista"] .wc-card.twi { background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .wc-hm { font-family: "TS Vista T", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; letter-spacing: 0; }
+html[data-home-theme="vista"] .wc-stat, html[data-home-theme="vista"] .wc-stat.mid, html[data-home-theme="vista"] .wc-stat.off { color: var(--t2); font-weight: 400; }
+html[data-home-theme="vista"] .wc-stat.ok { color: var(--ok); font-weight: 700; }
+html[data-home-theme="vista"] .wc-band { height: 8px; }
+html[data-home-theme="vista"] .wc-band i { top: -5px; width: 5px; height: 18px; box-shadow: none; }
+html[data-home-theme="vista"] .wc-slider::-webkit-slider-runnable-track { height: 6px; background: var(--line2); }
+html[data-home-theme="vista"] .wc-slider::-webkit-slider-thumb { width: 30px; height: 30px; margin-top: -12px; border: 0; background: var(--vs-on); }
+html[data-home-theme="vista"] :is(.wc-pin, .wc-pin.day, .wc-pin.twi, .wc-pin.is-local) { background: var(--vs-solid); box-shadow: none; border-radius: 999px; }
+html[data-home-theme="vista"] .wc-pin.is-local { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] :is(.wc-pick-item, .td-pick-item) { background: var(--inset); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] :is(.wc-pick-item, .td-pick-item).added { background: var(--ctl2); }
+
+/* 潮汐：一条白线，不再有蓝底 */
+html[data-home-theme="vista"] .td-day { border-radius: 23px; background: none; box-shadow: none; }
+html[data-home-theme="vista"] .td-days { padding: 0 4px; border-radius: 26px; background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .td-canvas-wrap, html[data-home-theme="vista"][data-theme="light"] .td-canvas-wrap { background: none; box-shadow: none; }
+html[data-home-theme="vista"] .td-svg path { stroke: var(--t1); }
+html[data-home-theme="vista"] .td-svg path[stroke="#3ddc97"] { stroke: var(--ok); }
+html[data-home-theme="vista"] .td-svg line { stroke: var(--line); }
+html[data-home-theme="vista"] .td-svg text { fill: var(--t2); }
+html[data-home-theme="vista"] .td-svg text[fill="#fde68a"] { fill: var(--warn); }
+html[data-home-theme="vista"] .td-svg text[fill="#ffffff"] { fill: var(--t1); }
+html[data-home-theme="vista"] .td-svg circle { fill: var(--t1); stroke: none; }
+html[data-home-theme="vista"] .td-cross-v { background: var(--line2); }
+html[data-home-theme="vista"] .td-cross-h { background: var(--line); }
+html[data-home-theme="vista"] .td-cross-dot { background: var(--warn); border-color: var(--vs-solid); }
+html[data-home-theme="vista"] .td-cross-top { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .td-cross-bot { background: var(--vs-solid); color: var(--t1); border-color: transparent; }
+html[data-home-theme="vista"] :is(.td-score-pill, .td-act-pill, .td-win-box):not(.warn) { background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] :is(.td-score-pill, .td-act-pill, .td-win-box).warn { background: var(--fest-soft); color: var(--warn); }
+html[data-home-theme="vista"] .td-now-h { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; font-size: 64px; }
+html[data-home-theme="vista"] .td-ext-tri.hi, html[data-home-theme="vista"] .td-ext-tri.lo { color: var(--t2); }
+html[data-home-theme="vista"] :is(.td-ext-row, .td-apill) { padding: 6px 2px; border-bottom: 1px solid var(--line); }
+html[data-home-theme="vista"] .td-tbl-grid, html[data-home-theme="vista"] .td-astro-pills { gap: 0 22px; }
+
+/* ----- Muse ----- */
+html[data-home-theme="vista"] .mpage { --muse: #ffffff; --muse2: #ffffff; --muse-soft: rgba(255, 255, 255, .20); --muse-ink: #ffffff; --muse-line: rgba(255, 255, 255, .4); --ms-glow: transparent; }
+html[data-home-theme="vista"][data-theme="light"] .mpage { background-color: var(--bg); --muse: #12212f; --muse2: #12212f; --muse-soft: rgba(18, 33, 47, .12); --muse-ink: #12212f; --muse-line: rgba(18, 33, 47, .35); --ms-glow: transparent; }
+html[data-home-theme="vista"] .mpage :is(.ms-side, .ms-foot, .ms-empty) { background: var(--card); border: 0; border-radius: 28px; box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .mpage :is(.ms-ref, .ms-call:not(.conn):not(.active)) { border: 0; border-radius: 999px; background: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .mpage .ms-orb-ring { border-width: 2px; }
+html[data-home-theme="vista"] .mpage .ms-relay-btn { background: none; border-radius: 22px; }
+html[data-home-theme="vista"] .mpage :is(.ms-q, .ms-sug, .ms-act-btn, .ms-cact-btn) { background: var(--ctl); color: var(--t1); border-radius: 999px; }
+html[data-home-theme="vista"] .mpage .ms-scene { border-radius: 24px; }
+html[data-home-theme="vista"] .mpage .ms-scene-seg { border-radius: 28px; }
+html[data-home-theme="vista"] .mpage .ms-scene.scene-on { background: var(--vs-on); box-shadow: none; }
+html[data-home-theme="vista"] .mpage .ms-scene.scene-on :is(b, small) { color: var(--vs-onk); }
+html[data-home-theme="vista"] .mpage .ms-item { border: 0; border-radius: 26px; background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .mpage .ms-item.user { background: var(--ctl2); }
+html[data-home-theme="vista"] .mpage .ms-item.user .ms-who { color: var(--t1); }
+html[data-home-theme="vista"] .mpage .ms-item.error { box-shadow: inset 0 0 0 2px var(--bad); }
+html[data-home-theme="vista"] .mpage .ms-badge:not(.urgent):not(.error):not(.notify):not(.alarm) { background: var(--ctl); color: var(--t1); }
+html[data-home-theme="vista"] .mpage :is(.ms-badge.notify, .ms-badge.alarm, .ms-dnd-pill, .ms-conn.warn) { background: var(--fest-soft); color: var(--warn); }
+html[data-home-theme="vista"] .mpage .ms-inp { height: 56px; border: 0; background: var(--ctl); }
+html[data-home-theme="vista"] .mpage :is(.ms-send, .ms-ptt) { border-radius: 999px; }
+html[data-home-theme="vista"] .mpage .ms-send:not(:disabled) { background: var(--ctl2); color: var(--t1); }
+html[data-home-theme="vista"] .mpage :is(.ms-ptt:not(.off):not(.rec), .ms-cact-btn.primary, .ms-new-pill) { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .mpage .ms-ptt.rec { background: var(--ok); color: var(--vs-solid); }
+html[data-home-theme="vista"] .ms-qr-card { background: var(--vs-solid); border: 0; border-radius: 32px; box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .ms-qr-close { border-radius: 999px; }
+
+/* ----- 睡眠那一半的选项也并成一条 ----- */
+html[data-home-theme="vista"] .wp-dbar i { background: var(--line2); }
+html[data-home-theme="vista"] .wpage .wp-drow.on .wp-dbar i { background: var(--vs-on); }
+
+/* ----- 零碎 ----- */
+html[data-home-theme="vista"] .td-now-h i { font-family: "TS Dot", "Noto Sans CJK SC", sans-serif; font-size: 20px; margin-left: 4px; }
+html[data-home-theme="vista"] .td-now-top { height: 52px; }
+html[data-home-theme="vista"] :is(.vol-range, #spGain, #ambLayerRange)::-webkit-slider-runnable-track, html[data-home-theme="vista"][data-theme="light"] :is(.vol-range, #spGain, #ambLayerRange)::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--vs-on) 0 var(--fill), var(--line2) var(--fill) 100%); }
+html[data-home-theme="vista"] .vol-range::-webkit-slider-thumb, html[data-home-theme="vista"][data-theme="light"] .vol-range::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -10px; border: 0; background: var(--vs-on); }
+html[data-home-theme="vista"] :is(.sp-sc, .ta-sc).lay, html[data-home-theme="vista"][data-theme="light"] :is(.sp-sc, .ta-sc).lay { border-color: transparent; background: var(--ctl); }
+html[data-home-theme="vista"] :is(.sp-sc, .ta-sc).lay svg, html[data-home-theme="vista"][data-theme="light"] :is(.sp-sc, .ta-sc).lay svg { color: var(--t1); }
+html[data-home-theme="vista"] .ta-sc.lay::after, html[data-home-theme="vista"][data-theme="light"] .ta-sc.lay::after, html[data-home-theme="vista"] .amb-card b i, html[data-home-theme="vista"][data-theme="light"] .amb-card b i { background: var(--ctl2); color: var(--t1); }
+
+/* 要再点一次才算数的（确认删除、确认结束）：换成实心的提醒色，和没点过的分得清 */
+html[data-home-theme="vista"][data-home-theme] :is(.al-del.armed, .ck-del.armed, .cp-clean.sure, .cp-act.del.sure, .tr-btn.stop.sure, .s-btn.stop.sure, .btn.danger.sure, #vs-) { background: var(--bad); border-color: transparent; color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] :is(.ms-call.conn, .ms-call.active) { background: var(--bad); border-color: transparent; color: var(--vs-onk); }
+html[data-home-theme="vista"][data-home-theme] :is(.ms-call.conn, .ms-call.active) svg.i { stroke: currentColor; fill: none; }
+/* 错过、正在响：一层淡淡的暖色，不描边 */
+html[data-home-theme="vista"][data-home-theme] .al-banner { border-radius: 28px; background: var(--aq2-bg); box-shadow: none; }
+html[data-home-theme="vista"] .al-banner b { color: var(--warn); }
+html[data-home-theme="vista"] .al-banner button:not(.pri) { background: var(--ctl); }
+/* 编辑成员、每次几点 */
+html[data-home-theme="vista"] .family-fields input { border: 0; border-radius: 27px; background: var(--ctl); padding: 0 22px; }
+html[data-home-theme="vista"] .family-actions button { border-radius: 27px; }
+html[data-home-theme="vista"] :is(.ck-ttab, .ck-hm-q) { border-radius: 24px; }

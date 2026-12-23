@@ -59,7 +59,7 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         'name': '画报',
         'en_name': 'Gallery',
         'version': '1.0',
-        'badge': '新主题',
+        'badge': '',
         'summary': '平时照片铺满屏幕，只留远处也看得清的大字时间、天气和「接下来」；点一下浮出日历、音乐、留言和底栏，8 秒没碰又收起。没有照片时换成跟着天气和早晚变化的「天气画报」，夜里 0:00–6:30 只剩一个暗暖色时钟。',
         'tags': ('照片铺满', '点一下展开', '天气画报', '夜里暗钟', '横竖屏自适应'),
         'preview_style': 'gallery',
@@ -79,7 +79,7 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         'name': '小伙伴',
         'en_name': 'Buddy',
         'version': '1.0',
-        'badge': '新主题',
+        'badge': '',
         'summary': '黑底中间住着会动的小球「球球」（和 ESP32 小智屏幕上那个一样）：平时东张西望、眨眨眼；叫小智时睁大眼睛听，想问题时头顶转一圈光环，回答时嘴巴跟着声音一张一合，说到好笑的会笑、被夸会冒爱心；放歌跟着摇，夜里 0:00–6:30 犯困。戳它会眨眼，连戳会害羞。左上角一直有时间和天气，点空白处浮出经典桌面，8 秒没碰又回到球球。',
         'tags': ('会动的球球', '跟着说话变表情', '戳一戳', '点一下展开', '横竖屏自适应'),
         'preview_style': 'buddy',
@@ -93,7 +93,7 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         'name': '光谱',
         'en_name': 'Spectrum',
         'version': '1.0',
-        'badge': '新主题',
+        'badge': '',
         'summary': '让桌面音响的光环跟着音乐起伏。点光环沉浸听歌，点歌名看逐句歌词，点时间变成桌钟。右上角打开全部应用。',
         'tags': ('实时频谱', '六套光色', '全屏歌词', '沉浸桌钟', '横竖屏自适应'),
         'preview_style': 'spectrum',
@@ -102,31 +102,50 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
                             for s in _SHARED_DOCK_SLOTS),
         'app_extras': ('weather', 'calendar'),
     },
+    {
+        # 2026-12-23 Claude r116: 第五套主题。换的是整台大屏的样子：主页（home/web/vista.js + vista.css）和每个页面自己的一段样式
+        'id': 'vista',
+        'name': '窗景',
+        'en_name': 'Vista',
+        'version': '1.0',
+        'badge': '新主题',
+        'summary': '一张安静的风景照铺满屏幕，时间和天气直接写在上面，其余内容放在磨砂玻璃上。照片跟着天气和早晚换，天气、日历、音乐、讲题、设置这些页面也一起换上。',
+        'tags': ('全部页面', '跟着天气换景', '磨砂玻璃', '深浅色双模式', '横竖屏自适应'),
+        'preview_style': 'vista',
+        'capabilities': {'dock_order': True},
+        'dock_slots': _SHARED_DOCK_SLOTS,
+    },
 )
 
 _THEME_MAP: dict[str, dict[str, Any]] = {t['id']: t for t in HOME_THEMES_CATALOG}
 
 
-_spectrum_cache = (0.0, False)
+_look_cache: tuple[float, str] = (0.0, '')
 
 
-def spectrum_active() -> bool:
-    """For standalone pages which do not receive the kiosk theme broadcast."""
-    global _spectrum_cache
+def page_look() -> str:
+    """The theme that restyles whole pages ('spectrum', 'vista') or ''. For standalone pages, which do not
+    receive the kiosk theme broadcast. One small file read, kept for 1.5 s."""
+    global _look_cache
     now = time.monotonic()
-    if now < _spectrum_cache[0]:
-        return _spectrum_cache[1]
-    active = False
+    if now < _look_cache[0]:
+        return _look_cache[1]
+    look = ''
     try:
         fd = os.open('/var/lib/thinksmart-home/config.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as cfg:
             if stat.S_ISREG(os.fstat(fd).st_mode):
                 raw = json.loads(cfg.read(1024 * 1024))
-                active = isinstance(raw, dict) and raw.get('active_theme') == 'spectrum'
+                look = raw.get('active_theme') if isinstance(raw, dict) else ''
     except (OSError, ValueError, RecursionError):
         pass
-    _spectrum_cache = now + 1.5, active
-    return active
+    look = look if look in ('spectrum', 'vista') else ''
+    _look_cache = now + 1.5, look
+    return look
+
+
+def spectrum_active() -> bool:
+    return page_look() == 'spectrum'
 
 
 def list_theme_ids() -> tuple[str, ...]:

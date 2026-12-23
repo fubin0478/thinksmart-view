@@ -63,8 +63,8 @@ async function openPage(browser, app, width, handle, framed = false) {
     }
     const file = url.pathname.split('/').pop() || 'index.html';
     const dir = file === 'qrcode.js' ? 'kiosk' : app;
-    const local = path.join(device, dir, 'web', url.pathname.startsWith('/wx/') ? 'wx' : '', file);
-    if (/^[\w.-]+\.(html|js|css|svg|json|png|webp)$/.test(file) && fs.existsSync(local)) {
+    const local = path.join(device, dir, 'web', (url.pathname.match(/^\/(wx|vista)\//) || [, ''])[1], file);
+    if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|ttf)$/.test(file) && fs.existsSync(local)) {
       return route.fulfill({ path: local });
     }
     const response = await handle(url.pathname, request);
@@ -308,6 +308,36 @@ async function checkHome(browser) {
   await nextFrame();
   assert.equal(await page.evaluate(() => tsGallery.state().photoShown || !!document.querySelector('.gal-img')), false);
   assert.doesNotMatch(await page.locator('#galCap').textContent(), /旧照片/);
+
+  // 窗景：照片、玻璃和数字字体都取得到；点日期换成日历，再点回来；竖屏底栏超过 6 个排两排；换走以后不留痕迹
+  await theme('vista');
+  await page.waitForFunction(() => document.querySelector('#tsVista .vs-ph.in'));
+  assert.equal(await page.locator('#tsVista .vs-time').textContent(), '08:26');
+  assert.match(await page.locator('#tsVista .vs-cred').textContent(), /摄影 .+，CC BY/);
+  assert.ok(await page.evaluate(async () => (await document.fonts.load('100px "TS Vista"', '08:26')).length));
+  await page.tap('#tsVista .vs-date');
+  await page.waitForFunction(() => document.documentElement.dataset.vsPane === 'cal' && $('calCard').getBoundingClientRect().height > 400);
+  await page.tap('#tsVista [data-vs=home]');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.vsPane), undefined);
+  const rows = () => page.evaluate(() => new Set([...$('dock').querySelectorAll('.app,.qk')].map(e => Math.round(e.getBoundingClientRect().top))).size);
+  assert.equal(await rows(), 1);
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await page.waitForFunction(() => /-p\.webp/.test(document.documentElement.style.getPropertyValue('--vs-photo')));
+  assert.equal(await rows(), 2);
+  const missing = await page.evaluate(async () => {
+    const css = getComputedStyle(document.documentElement), bad = [];
+    for (const k of ['photo', 'glass', 'pg-msg', 'pg-time', 'pg-tool', 'pg-muse', 'pg-days', 'pg-run']) {
+      const u = /url\(["']?([^"')]+)/.exec(css.getPropertyValue(k.startsWith('pg') ? '--' + k : '--vs-' + k));
+      if (!u || !(await fetch(u[1])).ok) bad.push(k);
+    }
+    return bad;
+  });
+  assert.deepEqual(missing, [], '每一页的底图都要取得到');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await theme('classic');
+  await nextFrame();
+  assert.ok(!await page.isVisible('#tsVista'));
+  assert.ok(await page.isVisible('#time'));
   assert.deepEqual(writes, [], '取消拖动和切换主题都不应向播放器发送指令');
   assert.deepEqual(errors, []);
   await page.close();
@@ -401,7 +431,8 @@ async function checkStore(browser, width) {
     return json(data);
   });
   await page.locator('[data-theme-card=spectrum]').waitFor();
-  assert.equal(await page.locator('[data-theme-card]').count(), 4);
+  assert.deepEqual(await page.locator('[data-theme-card]').evaluateAll(a => a.map(x => x.dataset.themeCard)),
+    ['classic', 'vista', 'gallery', 'buddy', 'spectrum'], '正在用的排第一，新主题排第二');
   await page.tap('button[data-theme-open=spectrum]');
   await page.tap('[data-ts-gview=clock]');
   assert.equal(await page.locator('#themeDockPreview[data-key=spectrum-1]').count(), 1);
@@ -418,6 +449,24 @@ async function checkStore(browser, width) {
   assert.equal(await page.locator('#themeDockPreview .ts-sp-grid span').count(), size - 1);
   await page.tap('[data-dock-hide=music]');
   await page.tap('#btnThemeBack');
+
+  // 窗景：图标按大屏的排法摆在玻璃上，竖屏超过 6 个两排，关到 6 个以内一排
+  await page.tap('button[data-theme-open=vista]');
+  await page.tap('[data-ts-orient=port]');
+  const tiles = () => page.locator('#themeDockPreview').evaluate(scr => {
+    const s = scr.getBoundingClientRect(), all = [...scr.querySelectorAll('.ts-vs-tile')].map(e => e.getBoundingClientRect());
+    return { n: all.length, rows: new Set(all.map(r => Math.round(r.top))).size, inside: all.every(r => r.left >= s.left && r.right <= s.right && r.bottom <= s.bottom) };
+  });
+  await page.waitForTimeout(400);
+  const full = await tiles();
+  assert.ok(full.n > 6 && full.rows === 2 && full.inside, JSON.stringify(full));
+  for (const id of ['photos', 'focus', 'server', 'tutor', 'muse', 'tools']) {
+    if (await page.locator('[data-dock-hide=' + id + '][aria-checked=true]').count()) await page.tap('[data-dock-hide=' + id + ']');
+  }
+  await page.waitForTimeout(400);
+  const few = await tiles();
+  assert.ok(few.n <= 6 && few.rows === 1 && few.inside, JSON.stringify(few));
+  await page.evaluate(() => closeThemeDetail(true));
   await page.tap('button[data-theme-open=gallery]');
   await page.tap('[data-dock-hide=music]');
   for (const selector of ['[data-ts-backdrop=weather]', '#btnThemeActivate', '#btnThemeDockSave']) {
@@ -440,6 +489,6 @@ async function checkStore(browser, width) {
     await checkHome(browser);
     await checkSpectrumLayer(browser);
     for (const width of [390, 1440]) await checkStore(browser, width);
-    console.log(engine, '四主题与商店回归通过');
+    console.log(engine, '五套主题与商店回归通过');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
