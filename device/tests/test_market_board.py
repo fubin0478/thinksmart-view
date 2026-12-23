@@ -46,7 +46,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.m.settings(dict(watch=bad))
         for arg in (dict(source='bad'), dict(source='ths'), dict(key='key\ninjection'),
-                    dict(primary='usBAD'), dict(rotate=True), dict(refresh=0), dict(color='bad')):
+                    dict(primary='usBAD'), dict(rotate=True), dict(refresh=5), dict(refresh=False), dict(color='bad')):
             with self.assertRaises(ValueError):
                 self.m.settings(arg)
         for c in ('sz000333', 'sh600036', 'hk01234', 'usMSFT'):
@@ -123,33 +123,41 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('ths', self.m.sources(self.a,'auto'))
 
     async def test_partial_failover(self):
-        b = self.board
+        b, asked = self.board, []
+        b.cfg = self.m.settings(dict(watch=[self.a.code, 'hkHSI']))
         async def bulk(src, group, assets):
-            if src=='qq':
-                return {self.a.code:self.quote(self.a)}
-            self.assertEqual([a.code for a in assets],['hkHSI'])
-            return {'hkHSI':dict(self.quote(assets[0]), source=src)}
-        b.bulk=bulk
-        data=await b.resolve([self.a, self.m.asset('hkHSI')])
-        self.assertEqual([q['source'] for q in data.values()],['qq','sina'])
+            asked.append((src, [a.code for a in assets]))
+            return {a.code: dict(self.quote(a), source=src) for a in assets if (src == 'qq') == (a.code == self.a.code)}
+        b.bulk = bulk
+        await b.refresh()
+        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('qq', False), ('sina', True)])
+        # One request for everything the first source knows, and only the missing one goes on to the next.
+        self.assertEqual(asked, [('qq', [self.a.code, 'hkHSI']), ('sina', ['hkHSI'])])
 
     async def test_refresh_cache_coalesces(self):
         b = self.board
-        b.resolve = AsyncMock(return_value={self.a.code:self.quote(self.a)})
+        b.cfg = self.m.settings(dict(watch=[self.a.code, 'hkHSI']))
+        async def bulk(src, group, assets):
+            await asyncio.sleep(.01)
+            return {self.a.code: self.quote(self.a)} if src == 'qq' else {}
+        b.bulk = AsyncMock(side_effect=bulk)
+        b.single = AsyncMock(return_value={})
         await asyncio.gather(*[b.refresh() for _ in range(5)])
-        self.assertEqual(b.resolve.await_count,1)
+        self.assertEqual([c.args[0] for c in b.bulk.await_args_list], ['qq', 'sina', 'east'])
         b.expiry.clear()
-        b.resolve.return_value={}
+        b.bulk = AsyncMock(return_value={})
         await b.refresh()
         self.assertEqual(b.items()[0]['status'],'缓存')
         self.assertNotIn('price',b.items()[1])
 
     async def test_late_refresh_cannot_restore_old_watchlist(self):
         b=self.board
-        async def delayed(_):
-            await b.save(dict(rev=0,watch=['usAAPL']))
-            return {self.a.code:self.quote(self.a)}
-        b.resolve=delayed
+        async def delayed(a):
+            if b.rev == 0:
+                await b.save(dict(rev=0,watch=['usAAPL']))
+            return self.quote(a)
+        b.cfg = self.m.settings(dict(watch=[self.a.code]))
+        b.quote=delayed
         await b.refresh()
         self.assertFalse(b.quotes)
         self.assertEqual(b.items()[0]['code'],'usAAPL')
@@ -227,7 +235,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b.cfg = self.m.settings(dict(watch=[self.a.code]))
         b.quotes[self.a.code] = dict(self.quote(self.a), ts=self.now-86400)
         b.series[(self.a.code, 'day')] = (time.monotonic()+600, [], 'qq', False)
-        b.resolve = AsyncMock(return_value={self.a.code: self.quote(self.a)})
+        b.quote = AsyncMock(return_value=self.quote(self.a))
         await b.refresh()
         self.assertFalse(b.series)
 
@@ -332,8 +340,14 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b.fetch = AsyncMock(side_effect=[json.dumps(bars), json.dumps(tick)])
         q = (await b.single('coinbase', a))[a.code]
         self.assertEqual((q['kind'], q['price'], q['prev']), ('快照', 43.2, 41))
+        # The daily bars are good for two minutes, the last trade is asked for every time.
+        b.fetch = AsyncMock(return_value=json.dumps(dict(tick, price='47')))
+        q = (await b.single('coinbase', a))[a.code]
+        self.assertEqual((q['price'], q['high'], q['prev'], b.fetch.await_count), (47, 47, 41, 1))
+        b.daily.clear()
         b.fetch = AsyncMock(side_effect=[json.dumps(bars), json.dumps(dict(tick, time='2001-01-01T00:00Z'))])
         self.assertEqual((await b.single('coinbase', a))[a.code]['kind'], '日线')
+        b.daily.clear()
         b.fetch = AsyncMock(return_value=json.dumps(bars[::2]))
         self.assertFalse(await b.single('coinbase', a))
 
@@ -341,11 +355,11 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b, a = self.board, self.a
         b.cfg = self.m.settings(dict(watch=[a.code]))
         b.quotes[a.code] = self.quote(a)
-        older = dict(self.quote(a, 40), source='sina', ts=self.now-60)
+        older = dict(self.quote(a, 40), source='sina', ts=self.now-61)
         b.bulk = AsyncMock(side_effect=[{}, {a.code: older}])
         b.single = AsyncMock(return_value={})
         await b.refresh()
-        self.assertEqual((b.items()[0]['price'], b.items()[0]['status']), (42, '缓存'))
+        self.assertEqual((b.items()[0]['price'], b.items()[0]['source']), (42, 'qq'))
         b.expiry.clear()
         b.bulk = AsyncMock(return_value={a.code: self.quote(a, 43)})
         await b.refresh()
@@ -366,19 +380,31 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(b.items()[0]['fallback'])
         self.assertEqual(b.items()[0]['source'], 'qq')
 
-    async def test_timeout_and_invalid_response_are_isolated(self):
-        b = self.board
-        gold = self.m.asset('XAU')
-        async def fetch(src, group, assets):
-            if src == 'sina':
+    async def test_silent_source_is_overtaken(self):
+        """Nobody waits for a server that does not answer: the next one is asked meanwhile, for the silent one only."""
+        b, a, gold = self.board, self.a, self.m.asset('XAU')
+        b.cfg = self.m.settings(dict(watch=[a.code, 'XAU', 'USDCNY']))
+        async def bulk(src, group, assets):
+            if src == 'qq':
                 await asyncio.sleep(5)
-            return {self.a.code: self.quote(self.a)}
-        b.bulk = fetch
-        with patch.object(self.m, 'REQUEST_BUDGET', .12):
-            found = await asyncio.wait_for(b.resolve([self.a, gold]), 1)
-        self.assertEqual(list(found), [self.a.code])
+            return {x.code: dict(self.quote(x), source=src) for x in assets}
+        b.bulk = bulk
+        with patch.dict(self.m.PATIENCE, qq=.15):
+            began = time.monotonic()
+            self.assertFalse(await b.refresh(patience=.08))             # the quick ones are not held up
+            self.assertEqual([q.get('source') for q in b.items()], [None, 'east', 'sina'])
+            self.assertLess(b.next_look(False), 1)
+            self.assertTrue(await b.refresh())
+            self.assertLess(time.monotonic()-began, 1)
+        self.assertEqual([(q['source'], q['fallback']) for q in b.items()], [('sina', True), ('east', False), ('sina', False)])
+
+    async def test_invalid_answers_are_isolated(self):
+        b = self.board
         b.bulk = AsyncMock(side_effect=[OSError(), {self.a.code: dict(self.quote(self.a), source='sina')}])
-        self.assertEqual((await b.resolve([self.a]))[self.a.code]['source'], 'sina')
+        self.assertEqual((await b.quote(self.a))['source'], 'sina')
+        b.bulk = AsyncMock(side_effect=ZeroDivisionError)                # a bug must not pass for an outage
+        with self.assertRaises(ZeroDivisionError):
+            await b.quote(self.a)
 
     async def test_cooldown_does_not_block_quote_service(self):
         b = self.board
@@ -392,16 +418,211 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('qt.gtimg.cn', b.cooldown)
         self.assertNotIn('qq', b.cooldown)
 
+    async def test_failures_cost_a_source_its_place(self):
+        b, order = self.board, []
+        async def tried():
+            order.clear()
+            async def ask(src):
+                order.append(src)
+                raise ValueError
+            await b.race(['qq', 'sina', 'east'], self.m.QUOTE_HOST.get, ask, lambda *_: False)
+            return order[0]
+        host = self.m.QUOTE_HOST['qq']
+        fail = lambda: b.judge_host(host, time.monotonic(), False)
+        fail()
+        self.assertEqual(await tried(), 'qq')                            # one hiccup changes nothing
+        fail()
+        self.assertEqual((await tried(), order[-1]), ('sina', 'qq'))     # still there as the last resort
+        rests = []
+        for _ in range(6):
+            fail()
+            rests.append(round(b.cooldown[host]-time.monotonic()))
+        self.assertEqual(rests, [30, 60, 120, 120, 120, 120])
+        together = time.monotonic() - 1
+        b.fails.clear()
+        fail()
+        b.judge_host(host, together, False)                              # sent before the failure was known
+        self.assertEqual(b.fails[host][0], 1)
+        b.judge_host(host, time.monotonic(), True)
+        self.assertNotIn(host, b.fails)
+        b.barred[host] = time.monotonic() + 600                          # refused: not even as the last resort
+        await tried()
+        self.assertEqual(order, ['sina', 'east'])
+
+    async def test_frozen_feed_is_replaced_and_asked_last(self):
+        """A feed that stands still looks healthy. During trading hours it is noticed after a minute and a half."""
+        b, a, asked = self.board, self.a, []
+        noon = dt.datetime(2026, 12, 23, 10, 30, tzinfo=self.m.CN).timestamp()
+        ages, row = dict(qq=100, sina=2), self.quote(a)
+        async def bulk(src, group, assets):
+            asked.append(src)
+            return {a.code: dict(row, source=src, ts=int(noon-ages[src]))} if src in ages else {}
+        b.bulk = bulk
+        with patch.object(self.m.time, 'time', lambda: noon):
+            self.assertEqual((await b.quote(a))['source'], 'sina')
+            b.quotes[a.code] = dict(row, source='sina', ts=int(noon-7))
+            asked.clear()
+            self.assertEqual((await b.quote(a))['source'], 'sina')
+            self.assertEqual(asked, ['sina'])                            # no detour over the frozen one
+            b.behind.clear()
+            asked.clear()
+            ages['qq'] = 3
+            q = await b.quote(a)
+            self.assertEqual((q['source'], q['fallback'], asked), ('qq', False, ['qq']))
+
+    async def test_holiday_is_settled_by_two_sources(self):
+        b, a, asked = self.board, self.m.asset('hkHSI'), []
+        row, clock = self.quote(a), lambda *t: dt.datetime(*t, tzinfo=self.m.CN).timestamp()
+        async def bulk(src, group, assets):
+            asked.append(src)
+            return {a.code: dict(row, source=src, ts=int(clock(2026, 12, 24, 12, 8))+(src == 'sina'))}
+        b.bulk = bulk
+        with patch.object(self.m.time, 'time', lambda: clock(2026, 12, 25, 10, 30)):
+            q = b.quotes[a.code] = await b.quote(a)
+            self.assertEqual((asked, q['source'], q['fallback']), (['qq', 'sina'], 'qq', False))
+            self.assertEqual(b.items([a.code])[0]['status'], '行情')      # closed, not delayed
+            await b.quote(a)
+            self.assertEqual(asked, ['qq', 'sina', 'qq'])
+            # The exchange itself knows about holidays, so there is no hurry either.
+            b.parts['states'] = (0, dict(at=clock(2026, 12, 25, 10, 29), markets={'港股': dict(text='休市', open=False)}), False)
+            self.assertFalse(b.live(a, clock(2026, 12, 25, 10, 30)))
+            b.parts['states'][1]['at'] = clock(2026, 12, 25, 9, 20)      # asked before the bell: says nothing about now
+            self.assertTrue(b.live(a, clock(2026, 12, 25, 9, 31)))
+
+    async def test_twin_servers_never_turn_back_time(self):
+        """Sina answers from several machines up to two minutes apart. That is no failure, and no reason to lose the percentage."""
+        b, gold = self.board, self.m.asset('XAU')
+        b.cfg = self.m.settings(dict(watch=['XAU'], source='sina'))
+        b.quotes['XAU'] = dict(self.quote(gold, 41), source='sina', ts=self.now-26, fallback=False)
+        b.bulk = AsyncMock(return_value={'XAU': dict(self.quote(gold, 40), source='sina', ts=self.now-111)})
+        b.single = AsyncMock(side_effect=AssertionError)
+        await b.refresh()
+        q = b.items()[0]
+        self.assertEqual((q['price'], q['prev'], q['status'], b.bulk.await_count), (41, 40, '行情', 1))
+
+    async def test_a_percentage_is_worth_a_few_minutes(self):
+        """One of Sina's machines is over five minutes late. A bare price from Gold API must not push it aside."""
+        b, gold, asked = self.board, self.m.asset('XAU'), []
+        row, now = self.quote(gold), time.time()
+        answers = dict(sina=dict(row, source='sina', ts=int(now-330)), goldapi=dict(row, source='goldapi', kind='仅现价', prev=None, high=None, low=None))
+        async def ask(src, a):
+            asked.append(src)
+            return answers.get(src)
+        b.ask = ask
+        q = await b.quote(gold)
+        self.assertEqual((q['source'], q['prev'], asked), ('sina', 40, ['east', 'sina', 'qq', 'goldapi']))
+        b.quotes['XAU'] = dict(row, source='east', ts=int(now-20), fallback=False)
+        self.assertEqual((await b.quote(gold))['source'], 'east')         # and the known one is newer still
+        answers['sina'] = None
+        self.assertIsNone(await b.quote(gold))
+        b.quotes['XAU']['ts'] -= 600
+        q = await b.quote(gold)                                          # better than nothing in the end
+        self.assertEqual((q['source'], q['kind'], q['prev']), ('goldapi', '仅现价', None))
+
+    async def test_only_a_daily_bar_left(self):
+        b, a = self.board, self.m.asset('USDCNY')
+        b.cfg = self.m.settings(dict(watch=['USDCNY']))
+        row = self.quote(a)
+        b.quotes['USDCNY'] = dict(row, source='sina', ts=self.now-90, fallback=False)
+        async def ask(src, a):
+            return dict(row, source=src, ts=self.now-7*3600, kind='日线') if src == 'yahoo' else None
+        b.ask = ask
+        await b.refresh()
+        self.assertEqual((b.items()[0]['source'], b.items()[0]['status']), ('sina', '缓存'))
+
+    def test_live_backups(self):
+        m = self.m
+        now = dt.datetime.now(m.CN).replace(microsecond=0)
+        rows = [dict(f13=100, f12='NDX', f14='纳斯达克', f2=42, f18=40, f15=44, f16=39, f17=41, f6='-', f9='-', f124=int(now.timestamp())),
+                dict(f13=106, f12='BABA', f14='阿里巴巴', f2=84.65, f18=84.72, f15=84.7, f16=82.74, f17=83.03, f6=649031616.0, f9=12.07, f124=int(now.timestamp())),
+                dict(f13=122, f12='XAU', f14='黄金', f2='-', f18=40, f15='-', f16='-', f17='-', f124=int(now.timestamp())), 'junk']
+        got = m.parse_batch('east', json.dumps(dict(data=dict(diff=rows))), [m.asset(c) for c in ('us.IXIC', 'usBABA', 'XAU', 'hkHSI')])
+        self.assertEqual(set(got), {'us.IXIC', 'usBABA'})
+        self.assertEqual((got['us.IXIC']['price'], got['us.IXIC']['prev'], got['us.IXIC']['more']), (42, 40, dict(open=41)))
+        self.assertEqual((got['usBABA']['secid'], got['usBABA']['more']['pe']), ('106.BABA', 12.07))
+        self.assertEqual(m.asset('usBABA').secids, ['105.BABA', '106.BABA', '107.BABA'])
+        t = now.strftime('%Y%m%d%H%M%S')
+        text = (f'v_fxJPYCNY="310~百日元~JPYCNY~4.1371~0~{t}~4.1430~4.1429~4.1466~4.1358~4.1374~4.1494";\n'
+                f'v_whUSDCNY="310~美元~EURCNY~6.7~0~{t}~6.7~6.7~6.8~6.6~6.7~6.7";\n'
+                f'v_hf_XAU="42,-0.02,42,42,44,39,{now:%H:%M:%S},40,41,0,0,0,{now:%Y-%m-%d},伦敦金";')
+        got = m.parse_batch('qq', text, [m.asset(c) for c in ('JPYCNY', 'USDCNY', 'XAU')])
+        self.assertEqual(set(got), {'JPYCNY', 'XAU'})                    # a row under the wrong name does not count
+        self.assertAlmostEqual(got['JPYCNY']['price'], .041371)
+        self.assertEqual((got['XAU']['price'], got['XAU']['prev'], got['XAU']['more']), (42, 40, dict(open=41)))
+        hk = lambda price, clock: f'HSI,恒生,41,40,44,39,{price},0,0,0,0,9,9,0,0,60,20,{now:%Y/%m/%d},{clock}'
+        text = f'var hq_str_rt_hkHSI="{hk(43, now.strftime("%H:%M:%S"))}";\nvar hq_str_hkHSI="{hk(42, now.strftime("%H:%M"))}";'
+        self.assertEqual(m.parse_batch('sina', text, [m.asset('hkHSI')])['hkHSI']['price'], 43)
+        self.assertEqual(m.parse_batch('sina', 'var hq_str_rt_hkHSI="FAILED";\n'+text.split('\n')[1], [m.asset('hkHSI')])['hkHSI']['price'], 42)
+        text = f'var hq_str_btc_btcbtcusd="{now:%H:%M:%S},0,0,40,0,41,44,39,42,比特币,1,{now:%Y-%m-%d},1,1,USD,,0";'
+        self.assertEqual({k: m.parse_batch('sina', text, [m.asset('BTC')])['BTC'][k] for k in ('price', 'prev', 'high', 'low')},
+                         dict(price=42, prev=40, high=44, low=39))
+
+    def test_suspended_share_and_opening_auction(self):
+        m, a = self.m, self.m.asset('sz000016')
+        def read(moment, code='sz000016', stamp_day='20261223'):
+            v = [''] * 88
+            v[1], v[2], v[3], v[4], v[5], v[30], v[33], v[34] = '甲', code[2:], '2.46', '2.46', '0.00', stamp_day+'090000', '0.00', '0.00'
+            with patch.object(m.time, 'time', lambda: dt.datetime(2026, 12, 23, *moment, tzinfo=m.CN).timestamp()):
+                return m.parse_batch('qq', f'v_{code}="{"~".join(v)}";', [m.asset(code)]).get(code)
+        q = read((14, 0))
+        self.assertEqual((q['kind'], q['price'], q['prev'], q['high'], q['low']), ('停牌', 2.46, 2.46, 2.46, 2.46))
+        self.assertFalse(m.stale(a, q, dt.datetime(2026, 12, 23, 14, 0, tzinfo=m.CN).timestamp()))
+        self.assertEqual(read((9, 10))['kind'], '未开盘')
+        self.assertEqual(read((9, 10), stamp_day='20261222')['kind'], '停牌')
+        self.assertEqual(read((9, 10), 'sh000001')['kind'], '未开盘')
+        self.assertIsNone(read((14, 0), 'sh000001'))                     # an index is never suspended
+
+    async def test_pace_follows_the_market(self):
+        b, m = self.board, self.m
+        self.assertEqual(b.cfg['refresh'], 0)
+        self.assertEqual([b.pace(m.asset(c), True) for c in ('sh000001', 'XAU', 'USDCNY', 'BTC')], [5, 10, 20, 10])
+        self.assertEqual(b.pace(self.a, False), 300)
+        b.cfg['refresh'] = 60
+        self.assertEqual((b.pace(self.a, True), b.pace(self.a, False)), (60, 300))
+        # The page looks again when something is due, but does not sleep through the opening bell.
+        clock = dt.datetime(2026, 12, 23, 12, 59, 45, tzinfo=m.CN).timestamp()
+        b.expiry = {c: time.monotonic()+290 for c in b.cfg['watch']}
+        with patch.object(m.time, 'time', lambda: clock-600):
+            self.assertEqual(b.next_look(), 60)
+        with patch.object(m.time, 'time', lambda: clock):
+            self.assertEqual(b.next_look(), 20)
+        self.assertLess(b.next_look(False), 1)
+
+    async def test_old_default_becomes_automatic(self):
+        """Thirty seconds was the default and the fastest choice. A file written now still suits the older version."""
+        path = self.dir/'market.json'
+        load_again = lambda: self.m.Board(None, self.dir, lambda p, obj: p.write_text(json.dumps(obj)), lambda: self.m.CN)
+        path.write_text(json.dumps(dict(rev=3, watch=['XAU'], refresh=30)))
+        b = load_again()
+        self.assertEqual((b.cfg['refresh'], b.cfg['watch'], b.rev), (0, ['XAU'], 3))
+        await b.save(dict(rev=3, watch=['XAU'], refresh=0))
+        self.assertEqual({k: json.loads(path.read_text())[k] for k in ('refresh', 'pace')}, dict(refresh=30, pace='auto'))
+        self.assertEqual(load_again().cfg['refresh'], 0)
+        await b.save(dict(rev=4, watch=['XAU'], refresh=30))
+        self.assertEqual(load_again().cfg['refresh'], 30)
+        path.write_text(json.dumps(dict(rev=3, watch=['XAU'], refresh=120)))
+        self.assertEqual(load_again().cfg['refresh'], 120)
+
+    async def test_us_share_charts_find_eastmoney(self):
+        b, a = self.board, self.m.asset('usBABA')
+        with self.assertRaises(ValueError):
+            b.listed(a)
+        b.quotes['usBABA'] = dict(self.quote(a), ticker='usBABA.N')
+        self.assertEqual(b.listed(a).east, '106.BABA')
+        b.quotes['usBABA'] = dict(self.quote(a), secid='107.BABA')
+        self.assertEqual(b.listed(a).east, '107.BABA')
+        self.assertIn('east', self.m.sources(a, 'auto', True))
+
     async def test_quote_recovery_refreshes_chart_without_discarding_fallback(self):
         b, a = self.board, self.a
         b.cfg = self.m.settings(dict(watch=[a.code]))
-        b.resolve = AsyncMock(return_value={a.code: dict(self.quote(a), source='sina')})
+        b.quote = AsyncMock(return_value=dict(self.quote(a), source='sina'))
         await b.refresh()
         d = dt.datetime.now(a.local).date().isoformat()
         bars = [(d+' 09:30', 41, 41, 41), (d+' 09:31', 42, 42, 42)]
         b.series[a.code, 'day'] = (time.monotonic()+120, bars, 'sina', False)
         b.expiry.clear()
-        b.resolve.return_value = {a.code: self.quote(a, 43)}
+        b.quote.return_value = self.quote(a, 43)
         await b.refresh()
         b.candles = AsyncMock(side_effect=ValueError)
         cached = await b.chart(a.code, 'day')
@@ -660,7 +881,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
             raise asyncio.TimeoutError
         with patch.object(b, 'fetch', fetch), patch.object(b, 'refresh', AsyncMock()) as refresh:
             r = await b.overview()
-            refresh.assert_awaited_with(self.m.OVERVIEW)
+            refresh.assert_awaited_with(self.m.OVERVIEW, 1.2)
             self.assertEqual(r['states']['markets'], {'A 股': dict(text='交易中', open=True), '港股': dict(text='已收盘', open=False),
                                                       '美股': dict(text='盘前交易', open=False)})
             self.assertEqual(r['states']['count'], [700, 50, 4400])
@@ -673,6 +894,28 @@ class Market(unittest.IsolatedAsyncioTestCase):
             r = await b.overview()
             self.assertTrue(r['breadth']['cached'] and r['sectors']['cached'])
             self.assertFalse(r['states']['cached'])
+            # Tencent's industries stay for ten minutes, then Eastmoney's take over.
+            east = lambda i: dict(f3=i, f14=f'行业{i}', f25=3, f62=4, f104=3, f105=5, f106=1, f109=1, f110=2, f128='乙', f136=5)
+            answers['clist/get'] = json.dumps(dict(data=dict(diff=[east(i) for i in range(12)])))
+            b.parts = {k: (0, *v[1:]) for k, v in b.parts.items()}
+            self.assertEqual((await b.overview())['sectors']['source'], 'qq')
+            b.parts = {k: (0, dict(v[1], at=0), v[2]) if v[1] else v for k, v in b.parts.items()}
+            r = (await b.overview())['sectors']
+            self.assertEqual((r['source'], r['cached'], r['rows'][0]['name'], r['rows'][0]['total']), ('east', False, '行业11', 9))
+
+    async def test_slow_block_does_not_hold_up_the_page(self):
+        b = self.board
+        async def slow():
+            await asyncio.sleep(.3)
+            return dict(at=time.time(), markets={}, count=None)
+        b.load_states = slow
+        old = dict(at=1, markets={'A 股': dict(text='交易中', open=True)}, count=None)
+        b.parts['states'] = (time.monotonic()-5, old, False)
+        began = time.monotonic()
+        self.assertEqual((await b.part('states', 60))['at'], 1)
+        self.assertLess(time.monotonic()-began, .1)
+        await b.flying['states']
+        self.assertNotEqual((await b.part('states', 60))['at'], 1)
 
     async def test_turnover_compares_the_same_minute(self):
         b = self.board
@@ -689,6 +932,14 @@ class Market(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((r['amount'], r['same'], r['done'], r['clock']), (1.3e12, 1e12, False, '10:30'))
             self.assertEqual([d[1] for d in r['days']], [1.6e12, 1.8e12])
             self.assertEqual((await b.load_turnover())['same'], 1e12)    # finished days are asked for once
+        # Without the days before, today's total still stands, and the history is tried again after a minute.
+        b.past = '', {}
+        b.expiry.clear()
+        with patch.object(b, 'fetch', AsyncMock(side_effect=ValueError)) as fetch:
+            r = await b.load_turnover()
+            self.assertEqual((r['amount'], r['same'], r['days']), (1.3e12, None, []))
+            await b.load_turnover()
+            self.assertEqual(fetch.await_count, 2)
         b.quotes['sz399001'] = dict(ts=today.timestamp()-86400, more=dict(amount=7e11))
         with self.assertRaises(ValueError):
             await b.load_turnover()

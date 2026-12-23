@@ -1370,15 +1370,15 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="card-hd"><h2>大屏显示</h2></div>
                 <label class="mk-field">默认周期<select class="sel" id="mkPeriod"><option value="day">分时</option><option value="5d">五日</option><option value="1mo">日K</option></select></label>
                 <label class="mk-field">主图轮播<select class="sel" id="mkRotate"><option value="0">关闭</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>
-                <label class="mk-field">刷新间隔<select class="sel" id="mkRefresh"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
+                <label class="mk-field">刷新间隔<select class="sel" id="mkRefresh"><option value="0">自动（开盘时约 5 秒）</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
                 <label class="mk-field">涨跌颜色<select class="sel" id="mkColor"><option value="red">红涨绿跌</option><option value="green">绿涨红跌</option></select></label>
                 <div class="card-hd"><h2>屏保</h2><button class="btn sm" id="mkSaver">设为屏保</button></div>
                 <div class="mk-hint" id="mkSaverInfo"></div>
               </div>
               <div class="card">
-                <div class="card-hd"><h2>数据来源</h2><button class="btn sm" id="mkTest">检测已保存的自选</button></div>
+                <div class="card-hd"><h2>数据来源</h2><button class="btn sm" id="mkTest">检测全部来源</button></div>
                 <label class="mk-field">优先来源<select class="sel" id="mkSource"></select></label>
-                <div class="mk-hint">自动模式优先用腾讯查股票、新浪查金银与汇率。缺失时按品种尝试其他来源。沪金走势优先查上海黄金交易所。现货金银可由 Gold API 补充现价，缺少前值时不算涨跌。数字货币使用 Coinbase 最新成交，时间与日线不符时显示日线。Yahoo 和东方财富报价取自日线。Yahoo 和 Coinbase 沿用已有的代理。行情可能延迟，检测会复用刷新周期内的报价。</div>
+                <div class="mk-hint">自动选择时，股票和指数先问腾讯，金银先问东方财富，汇率先问新浪，数字货币先问 Coinbase。哪家一秒没有回音、连不上或者价格停住不动，就马上换下一家，恢复后自动换回来。Yahoo 和 Coinbase 走已有的代理，Yahoo 只有日线。Gold API 只有现价，不算涨跌。行情可能延迟。</div>
                 <details id="mkAuth"><summary>同花顺 Financial-API（可选）</summary>
                   <p class="mk-hint">仅选择同花顺优先时使用，支持 A 股及指数快照。请通过安全连接填写本人的 API Key。密钥只保存在设备上，留空保留原值。</p>
                   <input type="password" id="mkKey" class="inp" aria-label="同花顺 API Key" autocomplete="new-password" maxlength="512">
@@ -10357,7 +10357,7 @@ const marketUI = (() => {
     $('mkSaver').textContent=on?'改为翻页时钟':'启用行情屏保';
     $('mkSaverInfo').textContent=(on?'正在使用行情屏保':'单独操作，立即切换屏保')+'。沿用系统等待时间'+(sv.minutes?'（'+sv.minutes+' 分钟）':'')+'和夜间设置。';
   }
-  function render(data){
+  function render(data,all=false){
     d=data;dirty=false;
     watch=[...d.config.watch];primary=d.config.primary;
     limit=d.watch_limit||6; // Older home services allow six.
@@ -10371,13 +10371,14 @@ const marketUI = (() => {
     $('mkSearch').value='';
     rows();saver();
     const recent=d.recent.map(q=>q.name+' · '+(q.source?d.sources[q.source]+(q.fallback?'（备用）':'')+' · '+q.status+' '+q.label:'暂无报价'));
-    const errors=Object.entries(d.diagnostics||{}).filter(([,x])=>x.status!=='已连接').map(([k,x])=>d.sources[k]+' · '+x.status);
-    $('mkResult').textContent=d.enabled&& (d.recent.some(q=>q.price)||errors.length)?[...recent,...errors].join('\n'):'';
+    const tried=Object.entries(d.diagnostics||{}).filter(([,x])=>all||x.status!=='已连接')
+      .map(([k,x])=>d.sources[k]+' · '+(x.status==='已连接'?'正常 · '+(x.ms<1000?x.ms+' 毫秒':(x.ms/1000).toFixed(1)+' 秒'):x.status));
+    $('mkResult').textContent=d.enabled&& (d.recent.some(q=>q.price)||tried.length)?[...tried,...(all&&recent.length?['']:[]),...recent].join('\n'):'';
   }
   async function run(action){
     if(busy)return;
     const rev=++gen;
-    busy=true;controls();note(action==='test'?'正在检查报价…':'正在处理…');
+    busy=true;controls();note(action==='test'?'正在逐个询问来源…':'正在处理…');
     try{
       let body;
       if(action==='toggle'){
@@ -10393,8 +10394,8 @@ const marketUI = (() => {
       const r=await api('api/market',body?{method:'POST',json:body,timeout:22000}:{noEtag:true});
       if(rev!==gen)return;
       if(action==='saver'){d.screensaver=r.screensaver;saver();note('屏保已切换');return}
-      render(r);
-      note(action==='save'?'已保存，大屏下次刷新生效':!d.enabled?'插件已关闭，可提前设置':action==='test'?'已检查报价，请查看来源':'插件已开启');
+      render(r,action==='test');
+      note(action==='save'?'已保存，大屏下次刷新生效':!d.enabled?'插件已关闭，可提前设置':action==='test'?'每个来源都问过一遍了':'插件已开启');
     }catch(e){if(rev===gen)note(e.message||'请求失败')}
     finally{if(rev===gen){busy=false;controls()}}
   }

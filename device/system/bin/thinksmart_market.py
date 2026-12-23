@@ -28,7 +28,20 @@ CHARTS = PERIODS + ('5m', *BARS)
 OVERVIEW = ('sh000001', 'sz399001', 'sz399006', 'sh000688', 'sh000300', 'hkHSI', 'hkHSTECH',
             'us.IXIC', 'us.INX', 'us.DJI', 'XAU', 'AU9999', 'USDCNY')
 # Leave time for the client (16 s) to render partial results and cached rows.
-REQUEST_BUDGET = 11.0
+REQUEST_BUDGET = 9.0
+# 0 follows the market: every few seconds while it trades, slower while it rests.
+REFRESH = (0, 30, 60, 120, 300)
+# How many seconds a source may stay silent before the next one is asked as well. The others get one second.
+PATIENCE = dict.fromkeys(('yahoo', 'coinbase', 'goldapi', 'sge'), 2.5)
+QUOTE_HOST = {'qq': 'qt.gtimg.cn', 'sina': 'hq.sinajs.cn', 'east': 'push2.eastmoney.com', 'ths': 'ths',
+              'yahoo': 'query1.finance.yahoo.com', 'coinbase': 'api.exchange.coinbase.com', 'sge': 'www.sge.com.cn',
+              'goldapi': 'api.gold-api.com'}
+# Minutes of the local day in which prices have to move. trading() adds the auctions around them.
+HOURS = {'A 股': ((570, 690), (780, 900)), '港股': ((570, 720), (780, 960)), '美股': ((570, 960),),
+         'AU9999': ((0, 150), (540, 690), (810, 930), (1200, 1440))}
+# After so many seconds of trading without a new price the next source is asked for a second opinion. Others: 300.
+QUIET = {'A 股': 180, '外汇': 900, '点': 90}
+BATCHED = 'qq', 'sina', 'east', 'ths'
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,18 @@ class Asset:
     @property
     def ths(self):
         return self.code[2:] + '.' + self.code[:2].upper()
+
+    @property
+    def qq(self):
+        return {'XAU': 'hf_XAU', 'XAG': 'hf_XAG', 'JPYCNY': 'fxJPYCNY'}.get(
+            self.code, 'wh'+self.code if self.group == '外汇' else self.code)
+
+    @property
+    def secids(self):
+        """Eastmoney's symbols. Which of the three US exchanges lists a share is only known from the answer."""
+        if self.east or self.group != '美股' or self.unit == '点':
+            return [self.east] if self.east else []
+        return [n+self.code[2:] for n in ('105.', '106.', '107.')]
 
     def info(self):
         return dict(code=self.code, name=self.name, group=self.group, unit=self.unit, digits=self.digits)
@@ -80,7 +105,8 @@ CATALOG = {v.code: v for v in (
     equity('sh000688', '科创50', True), equity('sh000016', '上证50', True),
     equity('hkHSI', '恒生指数', True, '100.HSI', '^HSI'),
     equity('hkHSTECH', '恒生科技', True, '124.HSTECH', '^HSTECH'),
-    equity('us.IXIC', '纳斯达克综合', True, '', '^IXIC'),
+    # Eastmoney calls the Nasdaq Composite NDX (its Nasdaq-100 is NDX100).
+    equity('us.IXIC', '纳斯达克综合', True, '100.NDX', '^IXIC'),
     equity('us.INX', '标普500', True, '100.SPX', '^GSPC'),
     equity('us.DJI', '道琼斯', True, '100.DJIA', '^DJI'),
     Asset('XAU', '现货黄金', '贵金属', '美元/盎司', 'hf_XAU', '122.XAU'),
@@ -93,8 +119,8 @@ CATALOG = {v.code: v for v in (
     equity('sh600519', '贵州茅台'), equity('sz000001', '平安银行'), equity('sz300750', '宁德时代'),
     equity('hk00700', '腾讯控股'), equity('hk09988', '阿里巴巴'),
     equity('usAAPL', '苹果'), equity('usNVDA', '英伟达'), equity('usTSLA', '特斯拉'),
-    Asset('BTC', '比特币', '数字货币', '美元', '', yahoo='BTC-USD'),
-    Asset('ETH', '以太坊', '数字货币', '美元', '', yahoo='ETH-USD'),
+    Asset('BTC', '比特币', '数字货币', '美元', 'btc_btcbtcusd', yahoo='BTC-USD'),
+    Asset('ETH', '以太坊', '数字货币', '美元', 'btc_btcethusd', yahoo='ETH-USD'),
 )}
 
 
@@ -117,7 +143,7 @@ def settings(raw, old=None):
     if len(set(codes)) != len(codes):
         raise ValueError('自选品种重复')
     out = {'watch': codes}
-    for k, allowed in [('primary', codes), ('source', [name for name in SOURCES if name not in ('coinbase', 'sge', 'goldapi')]), ('refresh', (30, 60, 120, 300)),
+    for k, allowed in [('primary', codes), ('source', [name for name in SOURCES if name not in ('coinbase', 'sge', 'goldapi')]), ('refresh', REFRESH),
                        ('rotate', (0, 15, 30, 60)), ('color', ('red', 'green')), ('period', PERIODS)]:
         v = raw.get(k, allowed[0])
         if type(v) is not type(allowed[0]) or v not in allowed:
@@ -242,6 +268,63 @@ def sina_us_time(fields):
     return int(quote_time.timestamp())
 
 
+def untraded(a, price, prev, ts):
+    """Before the opening bell and for a suspended share the sources only send the last close."""
+    now = dt.datetime.fromtimestamp(time.time(), a.local)
+    today = dt.datetime.fromtimestamp(ts, a.local).date() == now.date()
+    kind = '未开盘' if today and now.time() < dt.time(9, 35) else '停牌'
+    if a.group not in ('A 股', '港股') or (a.unit == '点' and kind == '停牌'):
+        raise ValueError
+    return (num(prev),)*4, kind
+
+
+def _blank(value):
+    return value in ('-', '', None) or float(value) == 0
+
+
+def read_quote(src, a, text):
+    """(values, time, name, kind, figures) of one symbol."""
+    if src == 'east':
+        ts, prices = int(text['f124']), [text[k] for k in ('f2', 'f18', 'f15', 'f16')]
+        kind = '行情'
+        if _blank(text['f15']) and _blank(text['f16']) and _blank(text['f17']):
+            prices, kind = untraded(a, prices[0], prices[1], ts)
+        more = dict(open=text.get('f17'))
+        if a.stock:
+            more.update(amount=text.get('f6'), turnover=text.get('f8'), ratio=text.get('f10'))
+            if a.unit != '点':
+                more.update(pe=text.get('f9'), pb=text.get('f23'), cap=text.get('f20'))
+        return prices, ts, text.get('f14', ''), kind, figures(**more)
+    v = text.split(',' if src == 'sina' or a.code in ('XAU', 'XAG') else '~')
+    if src == 'qq' and a.stock:
+        symbol = a.code[2:]
+        if v[2] != symbol and not (a.group == '美股' and v[2].startswith(symbol+'.')):
+            raise ValueError
+        ts, prices, kind = stamp(v[30], a.local), (v[3], v[4], v[33], v[34]), '行情'
+        if _blank(v[5]) and _blank(v[33]) and _blank(v[34]):
+            prices, kind = untraded(a, v[3], v[4], ts)
+        return prices, ts, v[1], kind, quote_figures(src, a, v)
+    if src == 'qq' and a.group == '外汇':
+        if v[2] != a.code:
+            raise ValueError
+        scale = 100 if a.code == 'JPYCNY' else 1   # quoted for 100 yen
+        price, prev, first, high, low = (float(v[i])/scale for i in (3, 6, 7, 8, 9))
+        return (price, prev, high, low), stamp(v[5], CN), '', '行情', figures(open=first)
+    if a.group == 'A 股':
+        return (v[3], v[2], v[4], v[5]), stamp(v[30]+' '+v[31], CN), v[0], '行情', quote_figures(src, a, v)
+    if a.group == '港股':
+        return (v[6], v[3], v[4], v[5]), stamp(v[17]+' '+v[18], HK), v[1], '行情', quote_figures(src, a, v)
+    if a.group == '美股':
+        return (v[1], v[26], v[6], v[7]), sina_us_time(v), v[0], '快照', quote_figures(src, a, v)
+    if a.group == '外汇':
+        return (v[8], v[3], v[6], v[7]), stamp(v[17]+' '+v[0], CN), '', '行情', quote_figures(src, a, v)
+    if a.group == '数字货币':
+        # The previous close is that of midnight UTC, as at Coinbase.
+        return (v[8], v[3], v[6], v[7]), stamp(v[11]+' '+v[0], CN), '', '行情', figures(open=v[5])
+    # Tencent passes on the same line for world metals.
+    return (v[0], v[7], v[4], v[5]), stamp(v[12]+' '+v[6], CN), '', '行情', quote_figures('sina', a, v)
+
+
 def parse_batch(src, payload, assets):
     """A bad, empty or reordered symbol must not affect its neighbours."""
     results = {}
@@ -251,48 +334,36 @@ def parse_batch(src, payload, assets):
             return {}
         block = data['data']
         rows = {i['thscode']: i for i in block['item'] if isinstance(i, dict) and isinstance(i.get('thscode'), str)}
+        for a in assets:
+            try:
+                v = rows[a.ths]
+                results[a.code] = snapshot(a, src, [v[k] for k in ('last_price', 'prev_price', 'high_price', 'low_price')],
+                                           int(block['timestamp']) // 1000, kind='快照')
+            except _BAD:
+                continue
+        return results
+    if src == 'east':
+        rows = {f"{r.get('f13')}.{r.get('f12')}": r for r in json.loads(payload)['data']['diff'] if isinstance(r, dict)}
     else:
         rows = dict(re.findall(r'(?:var hq_str_|v_)([a-zA-Z0-9_.]+)="([^"\n]+)"', payload))
     for a in assets:
-        try:
-            kind, name = '行情', ''
-            if src == 'ths':
-                v = rows[a.ths]
-                values = [v[k] for k in ('last_price', 'prev_price', 'high_price', 'low_price')]
-                ts, kind = int(block['timestamp']) // 1000, '快照'
-            elif src == 'qq':
-                v = rows[a.code].split('~')
-                symbol = a.code[2:]
-                if v[2] != symbol and not (a.group == '美股' and v[2].startswith(symbol+'.')):
-                    continue
-                name, ts = v[1], stamp(v[30], a.local)
-                values = v[3], v[4], v[33], v[34]
-            else:
-                v = rows[a.sina].split(',')
-                if a.group == 'A 股':
-                    name, ts = v[0], stamp(v[30]+' '+v[31], CN)
-                    values = v[3], v[2], v[4], v[5]
-                elif a.group == '港股':
-                    name, ts = v[1], stamp(v[17]+' '+v[18], HK)
-                    values = v[6], v[3], v[4], v[5]
-                elif a.group == '美股':
-                    name, ts = v[0], sina_us_time(v)
-                    values = v[1], v[26], v[6], v[7]
-                    kind = '快照'
-                elif a.group == '外汇':
-                    ts = stamp(v[17]+' '+v[0], CN)
-                    values = v[8], v[3], v[6], v[7]
-                else:
-                    ts = stamp(v[12]+' '+v[6], CN)
-                    values = v[0], v[7], v[4], v[5]
-            row = snapshot(a, src, values, ts, name, kind, quote_figures(src, a, v) if src != 'ths' else None)
-            if src == 'qq' and a.group == '美股' and a.unit != '点':
-                # Tencent's historical endpoint needs the exchange suffix.
-                if re.fullmatch(re.escape(a.code[2:])+r'\.(OQ|N|A)', v[2]):
-                    row['ticker'] = 'us'+v[2]
+        keys = a.secids if src == 'east' else [a.qq] if src == 'qq' else ['rt_'+a.sina, a.sina]
+        for key in keys:
+            if key not in rows:
+                continue
+            try:
+                values, ts, name, kind, more = read_quote(src, a, rows[key])
+                row = snapshot(a, src, values, ts, name, kind, more)
+            except _BAD:
+                continue
+            if a.group == '美股' and a.unit != '点':
+                if src == 'east':
+                    row['secid'] = key
+                elif src == 'qq' and re.fullmatch(re.escape(a.code[2:])+r'\.(OQ|N|A)', rows[key].split('~')[2]):
+                    # Tencent's historical endpoint needs the exchange suffix.
+                    row['ticker'] = 'us'+rows[key].split('~')[2]
             results[a.code] = row
-        except _BAD:
-            continue
+            break
     return results
 
 
@@ -342,9 +413,25 @@ def expected_day(a, now):
     return day
 
 
+def session_start(a, now):
+    """When the running session began, 0 for markets around the clock, None while prices need not move."""
+    if not trading(a, now):
+        return None
+    spans = HOURS.get(a.code) or HOURS.get(a.group)
+    if not spans:
+        return 0
+    t = dt.datetime.fromtimestamp(now, a.local)
+    m = t.hour*60 + t.minute
+    return next((int(now) - (m-s)*60 - t.second for s, e in spans if s <= m < e), None)
+
+
 def stale(a, row, now):
-    return (quote_day(a, row) < expected_day(a, now) or
-            (row['kind'] != '日线' and trading(a, now) and now - row['ts'] > 1800))
+    if quote_day(a, row) < expected_day(a, now):
+        return True
+    start = session_start(a, now)
+    # The night or the lunch break before the session does not count.
+    return (start is not None and row['kind'] in ('行情', '快照', '仅现价')
+            and now - max(row['ts'], start) > QUIET.get(a.unit, QUIET.get(a.group, 300)))
 
 
 def gold_closed(now):
@@ -361,7 +448,17 @@ def quote_order(a, row):
     return row['ts']
 
 
+def newest(a, rows):
+    """The latest of several rows. A minute more or less is no reason to leave the preferred source."""
+    best = rows[0]
+    for row in rows[1:]:
+        if quote_order(a, row) > quote_order(a, best) + 60:
+            best = row
+    return best
+
+
 def sources(a, pref, chart=False):
+    """Who is asked for an instrument, in this order."""
     if a.stock:
         ordered = ['qq', 'sina'] if not chart or a.group in ('A 股','美股') else ['qq']
         if a.code in ('usIXIC', 'usINX', 'usDJI') and 'sina' in ordered:
@@ -370,12 +467,15 @@ def sources(a, pref, chart=False):
         if not chart and pref == 'ths' and a.group == 'A 股':
             ordered.insert(0, 'ths')
     elif a.group == '数字货币':
-        ordered = ['coinbase']
+        ordered = ['coinbase'] if chart else ['coinbase', 'sina']
+    elif a.group == '外汇':
+        ordered = ['sina'] if chart else ['sina', 'qq']
+    elif chart:
+        ordered = ['sge'] if a.code == 'AU9999' else ['sina']
     else:
-        ordered = ['sina'] if not chart or a.group == '外汇' or a.code in ('XAU','XAG') else []
-    if a.code == 'AU9999':
-        ordered.append('sge')
-    if a.east:
+        # Eastmoney gives metals to the second. The others may be up to three minutes behind.
+        ordered = ['east', 'sina', 'sge' if a.code == 'AU9999' else 'qq']
+    if a.secids and 'east' not in ordered:
         ordered.append('east')
     if a.yahoo:
         ordered.append('yahoo')
@@ -388,6 +488,16 @@ def sources(a, pref, chart=False):
         ordered.remove(pref)
         ordered.insert(0, pref)
     return ordered
+
+
+def _host(url):
+    """The server behind a source, for the record of how it behaves."""
+    def host(src):
+        try:
+            return urlsplit(url(src)).hostname
+        except _BAD:
+            return ''
+    return host
 
 
 def _jsonp(raw):
@@ -767,14 +877,21 @@ class Board:
         self.write = write
         self.local_tz = local_tz
         self.save_lock = asyncio.Lock()
-        self.limit = asyncio.Semaphore(3)
+        # A silent server may hold its own three places, never those of the others.
+        self.limit = asyncio.Semaphore(8)
+        self.lanes = {}
+        self.fails = {}
         self.cooldown = {}
+        self.barred = {}
         self.diagnostics = {}
         self.parts = {}
         self.past = ('', {})
         try:
             saved = json.loads(self.path.read_text('utf-8')) if not self.path.is_symlink() else {}
             self.rev = int(saved.get('rev', 0))
+            if saved.get('refresh') == 30 and saved.get('pace') != 'fixed':
+                # 30 seconds used to be the default and the fastest choice. The automatic pace took its place.
+                saved['refresh'] = 0
             self.cfg = settings(saved)
         except (OSError, ValueError, TypeError, AttributeError):
             self.cfg, self.rev = settings({}), 0
@@ -786,7 +903,12 @@ class Board:
         self.session_state = {}
         self.series = {}
         self.locks = {}
-        self.batch_lock = asyncio.Lock()
+        self.flying = {}
+        self.batches = {}
+        self.behind = {}
+        self.settled = {}
+        self.missed = {}
+        self.daily = {}
 
     def public(self):
         return {k: v for k, v in self.cfg.items() if k != 'key'}
@@ -803,18 +925,34 @@ class Board:
             if 'watch' not in data or data.get('action') is not None:
                 raise ValueError('未收到自选列表')
             new = settings(data, self.cfg)
-            await asyncio.to_thread(self.write, self.path, dict(**new, rev=self.rev+1))
+            # An older version only knows fixed intervals, so the automatic pace is a second field beside 30.
+            await asyncio.to_thread(self.write, self.path, dict(new, rev=self.rev+1, refresh=new['refresh'] or 30,
+                                                                pace='fixed' if new['refresh'] else 'auto'))
             if new['key'] != self.cfg['key']:
-                self.cooldown.pop('ths', None)
+                self.barred.pop('ths', None)
             self.diagnostics.clear()
             self.cfg, self.rev = new, self.rev+1
             self.reset()
+
+    # ---- one request ----
+
+    def judge_host(self, host, started, good):
+        """Remember how a server behaves. One failure costs it nothing but its head start,
+        each further one in a row a longer rest."""
+        n, at = self.fails.get(host, (0, 0))
+        if good:
+            self.fails.pop(host, None)
+            self.cooldown.pop(host, None)
+        elif started >= at:   # requests that failed together count once
+            now = time.monotonic()
+            self.fails[host] = n+1, now
+            self.cooldown[host] = now + (min(120, 15 * 2**(n-1)) if n else 0)
 
     async def fetch(self, src, url, key=''):
         # A failed chart server must not silence the independent quote host.
         scope = 'ths' if src == 'ths' else urlsplit(url).hostname
         rev = self.rev
-        if max(self.cooldown.get(src, 0), self.cooldown.get(scope, 0)) > time.monotonic():
+        if self.barred.get(scope, 0) > time.monotonic():
             raise ValueError
         headers = {'User-Agent': 'Mozilla/5.0 (compatible; ThinkSmart/1.0)'}
         refs = {'sge': 'https://www.sge.com.cn/sjzx/mrhqsj', 'sina': 'https://finance.sina.com.cn/', 'qq': 'https://gu.qq.com/',
@@ -825,9 +963,9 @@ class Board:
             if not key or not url.startswith('https://fuyao.aicubes.cn/api/'):
                 raise ValueError
             headers['X-api-key'] = key
-        async with self.limit:
+        async with self.lanes.setdefault(scope, asyncio.Semaphore(3)), self.limit:
             started = time.monotonic()
-            if rev != self.rev or max(self.cooldown.get(src, 0), self.cooldown.get(scope, 0)) > started:
+            if rev != self.rev or self.barred.get(scope, 0) > started:
                 raise ValueError
             result = '连接失败'
             try:
@@ -837,12 +975,12 @@ class Board:
                     proxy = await asyncio.to_thread(self.local_proxy, url)
                 form = {'instid': 'Au99.99'} if src == 'sge' and url.endswith('/Dailyhq') else None
                 async with self.http.request('POST' if form else 'GET', url, data=form, headers=headers,
-                                             proxy=proxy, timeout=aiohttp.ClientTimeout(total=3.8),
+                                             proxy=proxy, timeout=aiohttp.ClientTimeout(total=3.8, sock_connect=2.0),
                                              allow_redirects=False) as r:
                     if r.status != 200:
                         result = 'HTTP '+str(r.status)
                         if rev == self.rev and r.status in (401, 403, 429):
-                            self.cooldown[scope] = started + 600
+                            self.barred[scope] = started + 600
                         raise ValueError
                     raw = bytearray()
                     async for part in r.content.iter_chunked(32768):
@@ -852,23 +990,60 @@ class Board:
                     result = '已连接'
                     return raw.decode('gb18030' if 'hq.sinajs.cn/' in url or 'qt.gtimg.cn/' in url else 'utf-8', 'replace')
             except (OSError, asyncio.TimeoutError, aiohttp.ClientError):
-                if rev == self.rev:
-                    self.cooldown[scope] = time.monotonic() + 45
                 raise ValueError from None
             finally:
                 if rev == self.rev:
-                    self.diagnostics[src] = dict(status=result, ms=round((time.monotonic()-started)*1000),
-                                                 at=int(time.time()))
+                    took = time.monotonic()-started
+                    # An answer that comes too late to be of use is no better than none.
+                    good = result == '已连接' and took <= PATIENCE.get(src, 1.0)
+                    if not good or scope != QUOTE_HOST.get(src) or src not in BATCHED:   # else bulk() reads it first
+                        self.judge_host(scope, started, good)
+                    self.diagnostics[src] = dict(status=result, ms=round(took*1000), at=int(time.time()))
+
+    async def race(self, names, host, ask, judge):
+        """Ask the sources in turn, but never let a silent one hold up the answer: the next is asked as soon as the
+        last has failed or its patience is over. ``judge`` decides whether an answer ends the search. Sources that
+        failed lately come last, and with a short head start when their rest is over."""
+        now = time.monotonic()
+        usable = [s for s in names if self.barred.get(host(s), 0) <= now]
+        waiting = sorted(usable, key=lambda s: self.cooldown.get(host(s), 0) > now)   # stable: keeps the order
+        running, end = {}, now + REQUEST_BUDGET
+        while waiting or running:
+            pause = end - time.monotonic()
+            if pause <= 0:
+                return
+            if waiting:
+                src = waiting.pop(0)
+                task = asyncio.ensure_future(ask(src))
+                task.add_done_callback(lambda t: t.cancelled() or t.exception())   # it may outlive the race
+                running[task] = src
+                pause = min(pause, .25 if self.fails.get(host(src)) else PATIENCE.get(src, 1.0))
+            done, _ = await asyncio.wait(running, timeout=pause, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                src = running.pop(task)
+                error = task.exception()
+                if error is None:
+                    if task.result() is not None and judge(src, task.result()):
+                        return
+                elif not isinstance(error, _BAD):
+                    raise error
+
+    # ---- quotes ----
 
     async def bulk(self, src, group, assets):
         if src == 'qq':
-            url = 'https://qt.gtimg.cn/q=' + ','.join(a.code for a in assets)
+            url = 'https://qt.gtimg.cn/q=' + ','.join(a.qq for a in assets)
         elif src == 'sina':
-            url = 'https://hq.sinajs.cn/list=' + ','.join(a.sina for a in assets)
+            # The plain Hong Kong symbols are a quarter of an hour late.
+            url = 'https://hq.sinajs.cn/list=' + ','.join(
+                ('rt_'+a.sina+',' if a.group == '港股' else '') + a.sina for a in assets)
+        elif src == 'east':
+            url = ('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f6,f8,f9,f10,f12,f13,f14,'
+                   'f15,f16,f17,f18,f20,f23,f124&secids=' + ','.join(s for a in assets for s in a.secids))
         else:
             kind = 'a-share-index' if group == '点' else 'a-share'
             url = 'https://fuyao.aicubes.cn/api/'+kind+'/prices/snapshot?thscodes='+','.join(a.ths for a in assets)
-        rev = self.rev
+        rev, started = self.rev, time.monotonic()
         try:
             payload = await self.fetch(src, url, self.cfg['key'] if src == 'ths' else '')
         except _BAD:
@@ -879,11 +1054,32 @@ class Board:
             data = parse_batch(src, payload, assets)
         except _BAD:
             data = {}
-        if not data and src in self.diagnostics:
-            self.diagnostics[src]['status'] = '未返回有效报价'
-            if src == 'ths':
-                self.diagnostics[src]['status'] = '没有有效快照，请核对密钥和账户权限'
+        if data or len(assets) > 1:   # one unknown symbol says nothing about the source
+            self.judge_host(QUOTE_HOST[src], started, bool(data) and time.monotonic()-started <= PATIENCE.get(src, 1.0))
+        if not data:
+            if src in self.diagnostics:
+                self.diagnostics[src]['status'] = '未返回有效报价'
+                if src == 'ths':
+                    self.diagnostics[src]['status'] = '没有有效快照，请核对密钥和账户权限'
         return data
+
+    async def ask(self, src, a):
+        """One row from one source. Questions to the same source in the same moment travel in one request."""
+        if src not in BATCHED:
+            return (await self.single(src, a)).get(a.code)
+        key = src, a.unit if src == 'ths' else ''
+        if key not in self.batches:
+            group = []
+            self.batches[key] = group, asyncio.ensure_future(self.send(key, group))
+        group, job = self.batches[key]
+        group.append(a)
+        return (await asyncio.shield(job)).get(a.code)
+
+    async def send(self, key, group):
+        await asyncio.sleep(.01)   # let the others get on board
+        if self.batches.get(key, (None,))[0] is group:
+            del self.batches[key]
+        return await self.bulk(*key, group)
 
     async def exchange(self, a):
         """Tencent's history needs the exchange suffix of a US share, e.g. usAAPL.OQ."""
@@ -898,15 +1094,26 @@ class Board:
             raise ValueError
         return replace(a, code=ticker)
 
+    def listed(self, a):
+        """Eastmoney's history needs the number of the exchange. A quote from either source tells it."""
+        q = self.quotes.get(a.code, {})
+        number = {'OQ': '105.', 'N': '106.', 'A': '107.'}.get(q.get('ticker', '').rpartition('.')[2])
+        secid = a.east or q.get('secid') or (number and number + a.code[2:])
+        if not secid:
+            raise ValueError
+        return replace(a, east=secid)
+
     async def candles(self, src, a, intra):
         if src == 'qq' and intra is not True:
             a = await self.exchange(a)
+        if src == 'east':
+            a = self.listed(a)
         raw = await self.fetch(src, history_url(src, a, intra))
         if src == 'sina' and a.group == '美股':
             # These bars only contain a wall clock. Anchor them to the verified US session,
             # rejecting the previous day's series during the open.
             q = self.quotes.get(a.code, {})
-            if q.get('source') not in ('qq', 'sina') or q.get('cached'):
+            if q.get('source') not in ('qq', 'sina', 'east') or q.get('cached'):
                 raise ValueError
             ref = dt.datetime.fromtimestamp(q['ts'], US)
             if ref.weekday() >= 5 or ref.time() < dt.time(9, 30):
@@ -940,7 +1147,10 @@ class Board:
                 row = dict(**a.info(), source=src, ts=int(tick.timestamp()), price=num(spot['price']),
                            prev=None, low=None, high=None, kind='仅现价')
                 return {a.code: row}
-            data = await self.candles(src, a, False)
+            until, data = self.daily.get(a.code, (0, None))
+            if src != 'coinbase' or time.monotonic() >= until:
+                data = await self.candles(src, a, False)
+                self.daily[a.code] = time.monotonic()+120, data
             day, p, h, l = data[-1]
             # A daily candle is not a tick. Never assign it the time of the HTTP request.
             ts = stamp(day+' 00:00', a.local)
@@ -953,53 +1163,81 @@ class Board:
                     trade = dt.datetime.fromisoformat(tick['time'].replace('Z', '+00:00'))
                     if (trade.tzinfo is not None and trade.astimezone(UTC).date().isoformat() == day
                             and abs(trade.timestamp()-time.time()) <= 300):
-                        row = snapshot(a, src, (tick['price'], prev, h, l), trade.timestamp(), kind='快照')
+                        p = num(tick['price'])
+                        row = snapshot(a, src, (p, prev, max(h, p), min(l, p)), trade.timestamp(), kind='快照')
                 except _BAD:
                     pass  # Preserve the explicitly labelled daily fallback.
             return {a.code: row}
         except _BAD:
             return {}
 
-    async def resolve(self, assets):
-        rev = self.rev
-        pending = {a.code: sources(a, self.cfg['source']) for a in assets}
-        primary = {code: pool[0] for code, pool in pending.items()}
-        deadline = time.monotonic() + REQUEST_BUDGET
-        found = {}
-        while any(pending.values()) and self.rev == rev:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            groups = {}
-            for a in assets:
-                pool = pending[a.code]
-                if pool:
-                    src = pool.pop(0)
-                    key = a.unit if src == 'ths' else '' if src in ('sina', 'qq') else a.code
-                    groups.setdefault((src, key), []).append(a)
-            calls = [self.bulk(s, k, group) if s in ('ths', 'sina', 'qq') else self.single(s, group[0])
-                     for (s, k), group in groups.items()]
-            # Independently bound each request, including time queued on the
-            # shared semaphore. A stalled market cannot discard other results.
-            batches = await asyncio.gather(*(asyncio.wait_for(call, min(remaining, 5.0))
-                                             for call in calls), return_exceptions=True)
-            for batch in batches:
-                if isinstance(batch, _BAD):
-                    continue
-                if isinstance(batch, BaseException):
-                    raise batch
-                for code, row in batch.items():
-                    a = asset(code)
-                    when = quote_order(a, row)
-                    old = self.quotes.get(code)
-                    if old and when < quote_order(a, old):
-                        continue
-                    if code in found and when <= quote_order(a, found[code]):
-                        continue
-                    found[code] = dict(row, fallback=row['source'] != primary[code])
-                    if not stale(a, row, time.time()):
-                        pending[code].clear()
-        return found
+    def lagging(self, a, row, now):
+        """Older than it should be, unless the sources have just agreed that nothing newer exists."""
+        ts, until = self.settled.get(a.code, (0, 0))
+        return stale(a, row, now) and not (row['ts'] <= ts+60 and time.monotonic() < until)
+
+    async def quote(self, a):
+        """The newest price of one instrument, or None when no source has one."""
+        names = sources(a, self.cfg['source'])
+        late = [s for s in names if self.behind.get((a.code, s), 0) > time.monotonic()]
+        seen, answer, old = [], None, self.quotes.get(a.code)
+
+        def judge(src, row):
+            nonlocal answer
+            now, clock = time.time(), time.monotonic()
+            if row.get('prev') is None and any(r and r.get('prev') and now - r['ts'] < 600 for r in (old, *seen)):
+                return False   # a bare price is worth less than one a few minutes older that has its percentage
+            seen.append(row)
+            if not self.lagging(a, row, now):
+                for other in seen[:-1]:
+                    # A feed that stands still looks healthy. Ask it last for a while.
+                    if quote_order(a, other) < quote_order(a, row) - 60:
+                        self.behind[a.code, other['source']] = clock + 120
+                answer = row
+                return True
+            day = max(quote_day(a, r) for r in seen)
+            if day < expected_day(a, now) and sum(quote_day(a, r) == day for r in seen) > 1:
+                # Two sources with the same last session: a holiday or a suspended share, not an outage.
+                answer = newest(a, seen)
+                start = session_start(a, now)
+                self.settled[a.code] = answer['ts'], clock + (60 if start and now - start < 900 else 600)
+                return True
+            return False
+
+        await self.race([s for s in names if s not in late] + late, QUOTE_HOST.get, lambda s: self.ask(s, a), judge)
+        if not seen:
+            return None
+        if answer is None:
+            answer = newest(a, seen)
+            if len(seen) > 1:   # everybody was asked and nobody has a newer trade
+                self.settled[a.code] = answer['ts'], time.monotonic() + 120
+        old = self.quotes.get(a.code)   # the newest by now
+        if old and quote_order(a, old) > quote_order(a, answer) + (60 if old['source'] != answer['source'] else 0):
+            # The servers of one source can lie a minute apart. Time never runs backwards on the screen.
+            # But if all that is left is a daily bar, the price on the screen is no longer looked after.
+            return dict(old, cached=answer['kind'] == '日线' != old['kind'])
+        return dict(answer, fallback=answer['source'] != names[0])
+
+    def live(self, a, now):
+        """Is this market trading now? The clock is a hint, the exchange has the last word: it knows holidays and half days."""
+        if not trading(a, now):
+            return False
+        _, data, cached = self.parts.get('states', (0, None, True))
+        start = session_start(a, now)
+        if not data or cached or not a.stock or start is None or not max(start+90, now-180) < data['at']:
+            return True
+        return data['markets'].get(a.group, {}).get('open', True)
+
+    def state(self, a, now):
+        return self.live(a, now), a.code == 'AU9999' and gold_closed(now)
+
+    def pace(self, a, live):
+        """Seconds until the next look. The automatic pace follows the market."""
+        fixed = self.cfg['refresh']
+        if not live:
+            return max(300, fixed)
+        # Currencies are published once or twice a minute.
+        return fixed or {'外汇': 20, '数字货币': 10, '贵金属': 10}.get(a.group, 5)
 
     def items(self, codes=None):
         result = []
@@ -1010,57 +1248,96 @@ class Board:
             if q:
                 ts = q['ts']
                 local = dt.datetime.fromtimestamp(ts, self.local_tz())
-                label = (dt.datetime.fromtimestamp(ts, a.local).strftime('%m-%d') if q['kind'] == '日线'
-                         else local.strftime('%m-%d %H:%M'))
+                there = dt.datetime.fromtimestamp(ts, a.local)
+                label = there.strftime('%m-%d') if q['kind'] == '日线' else local.strftime('%m-%d %H:%M')
                 status = ('缓存' if q.get('cached') else
-                          ('旧日线' if q['kind'] == '日线' else '延迟') if stale(a, q, now) else q['kind'])
-                result.append(dict(q, label=label, status=status, day=session_day(a, ts).isoformat()))
+                          ('旧日线' if q['kind'] == '日线' else '延迟') if self.lagging(a, q, now) else q['kind'])
+                result.append(dict(q, label=label, status=status, day=session_day(a, ts).isoformat(),
+                                   at=there.strftime('%Y-%m-%d %H:%M')))
             else:
                 result.append(a.info())
         return result
 
-    async def refresh(self, codes=None):
-        rev = self.rev
-        async with self.batch_lock:
+    async def refresh(self, codes=None, patience=None):
+        """Look up what is due. Each instrument is published on its own, and one that is already being looked up is not
+        asked for again. False means that some prices were still on their way when the patience was over."""
+        codes, now = codes or self.cfg['watch'], time.time()
+        for c in codes:
+            a = asset(c)
+            if c not in self.flying and (self.expiry.get(c, 0) <= time.monotonic() + .3 or
+                                         self.session_state.get(c) != self.state(a, now)):
+                self.flying[c] = asyncio.ensure_future(self.renew(a))
+        jobs = {self.flying[c] for c in codes if c in self.flying}
+        if not jobs:
+            return True
+        done, late = await asyncio.wait(jobs, timeout=patience)
+        for job in done:
+            job.result()
+        return not late
+
+    async def renew(self, a):
+        c, rev, flying = a.code, self.rev, self.flying
+        try:
+            state = self.state(a, time.time())
+            row = await self.quote(a)
             if rev != self.rev:
                 return
-            due = []
-            states = {}
-            now = time.time()
-            for c in codes or self.cfg['watch']:
-                a = asset(c)
-                states[c] = (trading(a, now), c == 'AU9999' and gold_closed(now))
-                if self.expiry.get(c, 0) <= time.monotonic() or self.session_state.get(c) != states[c]:
-                    due.append(a)
-            if not due:
-                return
-            fresh = await self.resolve(due)
-            if rev != self.rev:
-                return
-            for a in due:
-                c = a.code
-                prior = self.quotes.get(c)
-                changed_session = self.session_state.get(c) != states[c]
-                self.session_state[c] = states[c]
-                if c in fresh and (not prior or quote_day(a, prior) != quote_day(a, fresh[c])):
-                    for period in CHARTS:
-                        self.series.pop((c, period), None)
-                elif changed_session or (c in fresh and prior and fresh[c]['source'] != prior['source']):
-                    # On recovery or a session boundary recheck the chart now,
-                    # retaining the same day's bars if the feed is still down.
-                    for period in CHARTS:
-                        k = c, period
-                        if k in self.series:
-                            self.series[k] = (0, *self.series[k][1:])
-                if c in fresh:
-                    self.quotes[c] = fresh[c]
-                elif c in self.quotes:
-                    self.quotes[c]['cached'] = True
-                ttl = self.cfg['refresh']
-                if (c in fresh and not states[c][0] and not fresh[c].get('fallback')
-                        and not stale(a, fresh[c], time.time())):
-                    ttl = max(300, ttl)
-                self.expiry[c] = time.monotonic()+ttl
+            prior = self.quotes.get(c)
+            changed_session = self.session_state.get(c) != state
+            self.session_state[c] = state
+            if row and (not prior or quote_day(a, prior) != quote_day(a, row)):
+                for period in CHARTS:
+                    self.series.pop((c, period), None)
+            elif changed_session or (row and prior and row['source'] != prior['source']):
+                # On recovery or a session boundary recheck the chart now,
+                # retaining the same day's bars if the feed is still down.
+                for period in CHARTS:
+                    k = c, period
+                    if k in self.series:
+                        self.series[k] = (0, *self.series[k][1:])
+            ttl = self.pace(a, state[0])
+            if row:
+                self.missed.pop(c, None)
+                self.quotes[c] = row
+                if self.lagging(a, row, time.time()):
+                    ttl = min(300, max(30, self.cfg['refresh']))
+                elif row.get('fallback') and not state[0]:
+                    ttl = max(60, self.cfg['refresh'])
+            else:
+                if prior:
+                    prior['cached'] = True
+                # Nobody answered: most likely our own network. Look again soon.
+                n = self.missed[c] = self.missed.get(c, 0) + 1
+                ttl = min(ttl, 5 if n < 20 else 15)
+            # A common beat, so that instruments of one source keep sharing one request.
+            self.expiry[c] = round((time.monotonic()+ttl)/5)*5
+        finally:
+            flying.pop(c, None)
+
+    def next_look(self, done=True, codes=None):
+        """Seconds until the page should ask again."""
+        if not done:
+            return .3
+        codes, now = codes or self.cfg['watch'], time.time()
+        wait = min(self.expiry.get(c, 0) for c in codes) - time.monotonic()
+        # Do not sleep through the opening bell.
+        bell = next((k for k in (5, 10, 20, 40) if any(
+            trading(asset(c), now+k) != trading(asset(c), now) for c in codes)), 60)
+        return round(max(1, min(wait, bell)), 1)
+
+    async def check(self):
+        """Ask every source once, those that only stand by included, and then look up the watch list again."""
+        self.cooldown.clear()
+        self.fails.clear()
+        first = {}
+        for code in self.cfg['watch']:
+            for src in sources(asset(code), self.cfg['source']):
+                first.setdefault(src, asset(code))
+        await asyncio.gather(*(self.ask(src, a) for src, a in first.items()), return_exceptions=True)
+        self.expiry.clear()
+        await self.refresh()
+
+    # ---- charts ----
 
     async def chart(self, code, period):
         if code not in self.cfg['watch'] and code not in OVERVIEW or period not in CHARTS:
@@ -1090,7 +1367,6 @@ class Board:
                             return result
                     except ValueError:
                         pass
-            deadline = time.monotonic() + REQUEST_BUDGET
             cached = True
             best = None
             candidates = sources(a, self.cfg['source'], True)
@@ -1104,14 +1380,12 @@ class Board:
                     # Tencent often returns a single undated point for US intraday.
                     candidates.remove('sina')
                     candidates.insert(0, 'sina')
-            for candidate in candidates:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or rev != self.rev:
-                    break
+
+            def judge(candidate, fresh):
+                nonlocal best
                 try:
-                    fresh = await asyncio.wait_for(self.candles(candidate, a, intra), min(remaining, 5.0))
                     if data and fresh[-1][0] < data[-1][0]:
-                        continue
+                        return False
                     summary = summarize(fresh, period, candidate, False)
                     ref = self.quotes.get(code)
                     if ref and a.stock:
@@ -1119,30 +1393,32 @@ class Board:
                         if ref['source'] == 'ths':
                             ref_day = min(ref_day, expected_day(a, time.time()))
                         if fresh[-1][0][:10] < ref_day.isoformat():
-                            continue
+                            return False
                     if intra is True and ref and not ref.get('cached') and ref['kind'] != '日线':
                         last = stamp(fresh[-1][0], a.local)
                         if trading(a, time.time()) and ref['ts'] - last > 1800:
-                            continue
-                    # Prefer a complete period, preserving a flagged series
-                    # if every alternative fails or only has older sessions.
-                    rank = (fresh[-1][0], -summary['missing'])
-                    if best is None or rank > best[0]:
-                        best = rank, fresh, candidate
-                    if not summary['missing']:
-                        break
+                            return False
                 except _BAD:
-                    continue
+                    return False
+                # Prefer a complete period, preserving a flagged series
+                # if every alternative fails or only has older sessions.
+                rank = (fresh[-1][0], -summary['missing'])
+                if best is None or rank > best[0]:
+                    best = rank, fresh, candidate
+                return not summary['missing']
+
+            await self.race(candidates, _host(lambda s: history_url(s, a, intra)),
+                            lambda s: self.candles(s, a, intra), judge)
             if rev != self.rev:
                 return None
             if best:
                 rank, data, src = best
                 cached = False
             ttl = max(60 if intra else (3600 if a.group in ('贵金属', '外汇') else 600), self.cfg['refresh'])
-            if not trading(a, time.time()):
+            if not self.live(a, time.time()):
                 ttl = max(ttl, 600)
             if cached:
-                ttl = 60
+                ttl = 15
             elif src != candidates[0] or rank[1] < 0:
                 ttl = min(ttl, 120)
             self.series[k] = (time.monotonic()+ttl, data, src, cached)
@@ -1163,28 +1439,28 @@ class Board:
                 if a.code in ('XAU', 'XAG') and self.cfg['source'] != 'sina':
                     # Sina answers with twenty years of days at once.
                     candidates.sort(key=lambda s: s != 'east')
-                deadline = time.monotonic() + REQUEST_BUDGET
-                cached = True
-                for candidate in candidates:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or rev != self.rev:
-                        break
-                    try:
-                        fresh = await asyncio.wait_for(self.span_bars(candidate, a, span), min(remaining, 5.0))
-                    except _BAD:
-                        continue
-                    if not rows or fresh[0][-1][0] >= rows[-1][0]:
-                        (rows, adjusted), src, cached = fresh, candidate, False
-                        break
+                old, cached = rows, True
+
+                def judge(candidate, fresh):
+                    nonlocal rows, src, cached, adjusted
+                    if old and fresh[0][-1][0] < old[-1][0]:
+                        return False
+                    (rows, adjusted), src, cached = fresh, candidate, False
+                    return True
+
+                await self.race(candidates, _host(lambda s: bars_url(s, a, span)),
+                                lambda s: self.span_bars(s, a, span), judge)
                 if rev != self.rev:
                     return None
-                ttl = 60 if cached else 600 if src != candidates[0] or trading(a, time.time()) else 3600
+                ttl = 15 if cached else 600 if src != candidates[0] or trading(a, time.time()) else 3600
                 self.series[k] = (time.monotonic()+ttl, rows, src, cached, adjusted)
             return dict(source=src, cached=cached, period=span, adjusted=adjusted, bars=rows) if rows else None
 
     async def span_bars(self, src, a, span):
         if src == 'qq':
             a = await self.exchange(a)
+        if src == 'east':
+            a = self.listed(a)
         urls = [bars_url(src, a, span)]
         if src == 'coinbase':
             # One answer covers 350 days, just short of the full year the page compares with.
@@ -1199,17 +1475,32 @@ class Board:
         adjusted = a.unit != '点' and a.stock and (src == 'east' or (src == 'qq' and '"qfq' in raw))
         return clean_bars(src, a, raw, span), adjusted
 
-    async def part(self, name, ttl):
-        """One block of the overview. A source that fails leaves the last good block, marked as cached."""
-        async with self.locks.setdefault(('part', name), asyncio.Lock()):
-            until, data, cached = self.parts.get(name, (0, None, False))
-            if time.monotonic() >= until:
-                try:
-                    data, cached = await asyncio.wait_for(getattr(self, 'load_'+name)(), 8.0), False
-                except _BAD:
-                    cached, ttl = True, 60
-                self.parts[name] = (time.monotonic()+ttl, data, cached)
-            return dict(data, cached=cached) if data else None
+    # ---- the overview ----
+
+    async def part(self, name, ttl, patience=1.2):
+        """One block of the overview. While a new one is on its way, or if its source fails, the last good one stays."""
+        until, data, cached = self.parts.get(name, (0, None, False))
+        overdue = time.monotonic() - until
+        if overdue >= 0:
+            if name not in self.flying:
+                self.flying[name] = asyncio.ensure_future(self.load(name, ttl))
+            # Only a block that is missing or was left alone for a while is worth waiting for.
+            wait = 4.0 if not data else patience if overdue > 30 else 0
+            done, _ = await asyncio.wait({self.flying[name]}, timeout=wait if patience else 0)
+            for job in done:
+                job.result()
+            _, data, cached = self.parts.get(name, (0, None, False))
+        return dict(data, cached=cached) if data else None
+
+    async def load(self, name, ttl):
+        flying = self.flying
+        try:
+            data, cached = await getattr(self, 'load_'+name)(), False
+        except _BAD:
+            data, cached, ttl = self.parts.get(name, (0, None, False))[1], True, 15
+        finally:
+            flying.pop(name, None)
+        self.parts[name] = (time.monotonic()+ttl, data, cached)
 
     async def load_states(self):
         """Whether each exchange is open right now, holidays included, and how many shares rose or fell."""
@@ -1228,7 +1519,7 @@ class Board:
             up, flat, down = (int(sh[i])+int(sz[i]) for i in (2, 3, 4))
         except (IndexError, ValueError):
             up = flat = down = 0
-        return dict(markets=out, count=[up, flat, down] if up+flat+down > 1000 else None)
+        return dict(at=time.time(), markets=out, count=[up, flat, down] if up+flat+down > 1000 else None)
 
     async def load_breadth(self):
         """How many A shares moved by how much. Bucket 11 is limit up, -11 limit down, 1 is 0 to 1 %."""
@@ -1247,18 +1538,31 @@ class Board:
 
     async def load_sectors(self):
         """All 31 first-level industries, strongest first."""
-        raw = await self.fetch('qq', 'https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank?board_type=hy'
-                                     '&sort_type=priceRatio&direct=down&offset=0&count=40')
-        rows = []
-        for r in json.loads(raw)['data']['rank_list']:
-            up, total = (int(x) for x in r['zgb'].split('/'))
-            rows.append(dict(name=str(r['name'])[:8], pct=float(r['zdf']), up=up, total=total,
-                             lead=str(r['lzg']['name'])[:8], lead_pct=float(r['lzg']['zdf']),
-                             d5=float(r['zdf_d5']), d20=float(r['zdf_d20']), ytd=float(r['zdf_y']),
-                             flow=float(r['zljlr'])*1e4))
+        try:
+            raw = await self.fetch('qq', 'https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank?board_type=hy'
+                                         '&sort_type=priceRatio&direct=down&offset=0&count=40')
+            return self.sector_rows('qq', [dict(
+                name=str(r['name'])[:8], pct=float(r['zdf']), up=int(r['zgb'].split('/')[0]),
+                total=int(r['zgb'].split('/')[1]), lead=str(r['lzg']['name'])[:8], lead_pct=float(r['lzg']['zdf']),
+                d5=float(r['zdf_d5']), d20=float(r['zdf_d20']), ytd=float(r['zdf_y']), flow=float(r['zljlr'])*1e4)
+                for r in json.loads(raw)['data']['rank_list']])
+        except _BAD:
+            # Eastmoney weighs the same industries differently. Do not change the ruler because of one hiccup.
+            _, kept, _ = self.parts.get('sectors', (0, None, False))
+            if kept and kept['source'] == 'qq' and time.time() - kept['at'] < 600:
+                raise
+        raw = await self.fetch('east', 'https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=40&po=1&np=1&fltt=2&invt=2'
+                                       '&fid=f3&fs=m:90+s:2&fields=f3,f14,f25,f62,f104,f105,f106,f109,f110,f128,f136')
+        return self.sector_rows('east', [dict(
+            name=str(r['f14'])[:8], pct=float(r['f3']), up=int(r['f104']), total=int(r['f104'])+int(r['f105'])+int(r['f106']),
+            lead=str(r['f128'])[:8], lead_pct=float(r['f136']), d5=float(r['f109']), d20=float(r['f110']),
+            ytd=float(r['f25']), flow=float(r['f62'])) for r in json.loads(raw)['data']['diff']])
+
+    @staticmethod
+    def sector_rows(src, rows):
         if len(rows) < 10 or any(abs(r['pct']) > 30 for r in rows):
             raise ValueError
-        return dict(source='qq', rows=sorted(rows, key=lambda r: -r['pct'])[:32])
+        return dict(source=src, at=time.time(), rows=sorted(rows, key=lambda r: -r['pct'])[:32])
 
     async def load_turnover(self):
         """Turnover of both mainland exchanges, against the same minute of the session before."""
@@ -1267,28 +1571,37 @@ class Board:
         day, *other = {quote_day(asset(c), q).isoformat() for c, q in zip(codes, now)}
         if other:
             raise ValueError
-        if self.past[0] != day:
-            # Finished sessions never change, so one look a day is enough.
-            past = {}
-            for c, raw in zip(codes, await asyncio.gather(*(
-                    self.fetch('qq', five_day_url('qq', asset(c))) for c in codes))):
-                for block in json.loads(raw)['data'][c]['data']:
-                    date = _day(dt.datetime.strptime(block['date'], '%Y%m%d').date())
-                    if date < day:
-                        past.setdefault(date, []).append([(line[:4], float(line.split()[3])) for line in block['data']])
-            self.past = day, {d: v for d, v in sorted(past.items()) if len(v) == 2}
+        amount = sum(q['more']['amount'] for q in now)
+        if self.past[0] != day and self.expiry.get('past', 0) <= time.monotonic():
+            # Finished sessions never change, so one look a day is enough. Today's total does not need them.
+            self.expiry['past'] = time.monotonic() + 60
+            try:
+                past = {}
+                for c, raw in zip(codes, await asyncio.gather(*(
+                        self.fetch('qq', five_day_url('qq', asset(c))) for c in codes))):
+                    for block in json.loads(raw)['data'][c]['data']:
+                        date = _day(dt.datetime.strptime(block['date'], '%Y%m%d').date())
+                        if date < day:
+                            past.setdefault(date, []).append(
+                                [(line[:4], float(line.split()[3])) for line in block['data']])
+                self.past = day, {d: v for d, v in sorted(past.items()) if len(v) == 2}
+            except _BAD:
+                pass
         clock = dt.datetime.fromtimestamp(min(q['ts'] for q in now), CN).strftime('%H%M')
-        days = [[d, sum(minutes[-1][1] for minutes in both)] for d, both in self.past[1].items()]
-        last = next(reversed(self.past[1].values()), [])
+        known = self.past[1] if self.past[0] == day else {}
+        days = [[d, sum(minutes[-1][1] for minutes in both)] for d, both in known.items()]
+        last = next(reversed(known.values()), [])
         same = sum(max((v for t, v in minutes if t <= clock), default=0) for minutes in last)
-        return dict(source='qq', day=day, amount=sum(q['more']['amount'] for q in now), days=days[-4:],
+        return dict(source='qq', day=day, amount=amount, days=days[-4:],
                     same=same or None, clock=clock[:2]+':'+clock[2:], done=clock >= '1500')
 
     async def overview(self):
-        now = time.time()
-        live = trading(asset('sh000001'), now)
+        first = asset('sh000001')
+        live = self.live(first, time.time())
         ttl = max(60, self.cfg['refresh']) if live else 600
-        states, breadth, sectors, _ = await asyncio.gather(
-            self.part('states', 60), self.part('breadth', ttl), self.part('sectors', ttl), self.refresh(OVERVIEW))
+        states, breadth, sectors, done = await asyncio.gather(
+            self.part('states', 60), self.part('breadth', ttl), self.part('sectors', ttl), self.refresh(OVERVIEW, 1.2))
         return dict(items=self.items(OVERVIEW), states=states, breadth=breadth, sectors=sectors,
-                    turnover=await self.part('turnover', ttl))
+                    # Only sums up quotes that are already here.
+                    turnover=await self.part('turnover', self.pace(first, live) if live else 60),
+                    pending=not done, next=self.next_look(done, OVERVIEW))

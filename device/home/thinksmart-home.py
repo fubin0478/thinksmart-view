@@ -8792,7 +8792,7 @@ def make_app(inbox=None, countdowns=None):
                     if data.get('action') == 'test':
                         if not enabled:
                             raise ValueError('请先启用金融行情')
-                        await board.refresh()
+                        await board.check()
                     else:
                         await board.save(data)
                 return web.json_response(dict(ok=True, enabled=enabled, **board.admin()))
@@ -8802,9 +8802,11 @@ def make_app(inbox=None, countdowns=None):
                 return web.json_response(dict(ok=True, rev=rev, chart=chart))
             if request.path.endswith('/overview'):
                 return web.json_response(dict(ok=True, rev=rev, sources=SOURCES, **await board.overview()))
-            _, states = await asyncio.gather(board.refresh(), board.part('states', 60))
-            return web.json_response(dict(ok=True, rev=board.rev, config=board.public(),
-                                          items=board.items(), states=states, sources=SOURCES))
+            # A page that has just been opened shows the last known prices at once and asks again for the new ones.
+            wait = (0 if board.quotes else .4) if request.query.get('quick') == '1' else 1.2
+            done, states = await asyncio.gather(board.refresh(patience=wait), board.part('states', 60, wait))
+            return web.json_response(dict(ok=True, rev=board.rev, config=board.public(), items=board.items(),
+                                          states=states, sources=SOURCES, pending=not done, next=board.next_look(done)))
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc) or '无效的行情请求'}, status=400)
         except OSError:
