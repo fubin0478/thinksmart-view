@@ -1021,6 +1021,26 @@ html[data-theme="light"] .msg-page .mlist, html[data-theme="light"] .msg-page .m
 .mp-sec { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: none; }
 .mp-sec > small { font-size: 16px; color: var(--t3); }
 .mp-sec.mp-quick { flex: 1; }
+.mp-family-head { display:flex; align-items:center; justify-content:space-between; color:var(--t3); font-size:17px; }
+.mp-family-head button { display:flex; align-items:center; gap:5px; color:var(--ms-ink); background:var(--ms-soft); border-radius:12px; padding:0 12px; height:42px; font-size:17px; }
+.mp-family-head svg { width:20px; height:20px; }
+.msg-page .msg-compose.is-editing { display:none; }
+.msg-page .family-editor { overflow:auto; display:flex; flex-direction:column; gap:16px; min-height:0; background:var(--card); padding:20px; border-radius:28px; }
+.family-editor[hidden] { display:none !important; }
+.family-editor b { font-size:23px; }
+.family-editor small { color:var(--t2); font-size:16px; line-height:1.5; }
+.family-fields,.family-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.family-fields input { width:100%; min-width:0; font:inherit; font-size:19px; background:var(--inset); color:var(--t1); border:1px solid var(--line); border-radius:14px; height:54px; padding:0 12px; }
+.family-fields input:focus { outline:2px solid var(--ms); }
+.family-actions { margin-top:auto; }
+.family-actions button { background:var(--ctl); border-radius:14px; height:54px; font-size:19px; }
+.family-actions #familySave { background:var(--ms); color:var(--bg); font-weight:700; }
+@media (orientation:portrait) {
+  .mp-family-head { flex-direction:column; gap:4px; font-size:16px; }
+  .mp-family-head button { padding:0 9px; }
+  .mp-family-head svg { display:none; }
+}
+.msg-page .who-b.long-name { font-size:16px; line-height:20px; white-space:normal; overflow-wrap:anywhere; padding:0 2px; }
 .msg-page .who-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .msg-page .who-b { height: 56px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who-b.on { background: var(--ms-soft); color: var(--ms-ink); box-shadow: inset 0 0 0 2px var(--ms); }
@@ -7879,10 +7899,57 @@ function paintMsgList(list, ms, epoch) {
 }
 let msgFetchQueued = false;
 // 2026-11-12: the screen's quick replies (edited on the phone page), the family names, who is replying (30 minutes)
-let msgQuickList = ['👌 收到啦', '📚 正在学习', '🍚 马上来', '📞 有空打给我'], msgFamilyList = ['爸爸', '妈妈', '萌萌', '朵朵'];
+let msgQuickList = ['👌 收到啦', '📚 正在学习', '🍚 马上来', '📞 有空打给我'], msgFamilyList = [];
 let scrWho = '', scrWhoAt = 0;
 const scrWhoNow = () => (scrWho && monoNow() - scrWhoAt < 30 * 60000) ? scrWho : '';
 const msgWhoLbl = m => m.due ? `提醒${m.who || ''}` : (m.who || (m.source === 'screen' ? '家里' : ''));
+function memberButtons() {
+  const cur = scrWhoNow();
+  return msgFamilyList.map(n => `<button type="button" class="who-b${n === cur ? ' on' : ''}${Array.from(n).length > 3 ? ' long-name' : ''}" data-w="${esc(n)}">${esc(n)}</button>`).join('');
+}
+function updateMsgFamily(names) {
+  if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === 'string' && n)) return;
+  if (JSON.stringify(msgFamilyList) === JSON.stringify(names)) return;
+  msgFamilyList = names.slice();
+  if (!names.includes(scrWho)) scrWho = '';
+  if ($('whoBar')) $('whoBar').innerHTML = memberButtons();
+}
+function bindFamilyEditor() {
+  const box = $('familyEditor'), compose = $('whoBar').closest('.msg-compose');
+  const cancel = $('familyCancel'), save = $('familySave'), fields = $('familyFields');
+  let previous;
+  $('familyEdit').onclick = () => {
+    if (scrRecOn || scrRecBusy) return toast('请先发送或取消录音');
+    if (!msgFamilyList.length) { refreshMsgCache(true); return toast('正在读取家庭成员，请稍后再试'); }
+    previous = msgFamilyList.slice();
+    fields.innerHTML = Array.from({length:8}, (_, i) =>
+      `<input type="text" aria-label="成员 ${i+1}" placeholder="成员 ${i+1}" data-kb-lang="zh" enterkeyhint="done" maxlength="8" value="${esc(previous[i] || '')}">`).join('');
+    compose.classList.add('is-editing'); box.hidden = false;
+  };
+  cancel.onclick = () => { box.hidden = true; compose.classList.remove('is-editing'); };
+  save.onclick = async () => {
+    const inputs = Array.from(fields.querySelectorAll('input'));
+    const family = inputs.map(input => input.value.trim()).filter(Boolean);
+    if (!family.length) return toast('请至少保留一位家庭成员');
+    save.disabled = cancel.disabled = true;
+    inputs.forEach(input => input.disabled = true);
+    try {
+      const j = await api('/api/home/messages/family', {family, previous});
+      if (!j.ok) throw Error(j.error || '保存失败');
+      msgReqSeq++;
+      etagCache.delete('/api/home/messages?limit=20');
+      updateMsgFamily(j.family);
+      if (box.isConnected) { cancel.onclick(); toast('家庭成员已保存'); }
+      refreshMsgCache(true);
+    } catch (e) {
+      if (box.isConnected) toast(e.message?.includes('重新载入') ? '名单已更新，请取消后重新编辑' : e.message || '成员保存失败');
+      refreshMsgCache(true);
+    } finally {
+      save.disabled = cancel.disabled = false;
+      inputs.forEach(input => input.disabled = false);
+    }
+  };
+}
 function refreshMsgCache(force = false) {
   if (msgFetchPromise) {
     if (force) msgFetchQueued = true;
@@ -7894,7 +7961,7 @@ function refreshMsgCache(force = false) {
     if (!res || seq !== msgReqSeq) return msgCache;
     if (!res.unchanged || !Array.isArray(msgCache)) msgCache = Array.isArray(res.data && res.data.messages) ? res.data.messages : [];
     if (res.data && Array.isArray(res.data.quick) && res.data.quick.length) msgQuickList = res.data.quick.filter(x => typeof x === 'string');
-    if (res.data && Array.isArray(res.data.family) && res.data.family.length) msgFamilyList = res.data.family.filter(x => typeof x === 'string');
+    updateMsgFamily(res.data?.family);
     const list = $('mlist');
     if (list && list.isConnected) paintMsgList(list, msgCache, modalEpoch);
     return msgCache;
@@ -8240,7 +8307,6 @@ async function openMessages(initTab) {
   if (alEditId) { alEditId = 0; if (alPickPrev) { alPick = alPickPrev; alPickPrev = null; } }
   const seed = msgCache || (st && st.messages && Array.isArray(st.messages.recent) ? st.messages.recent : null);
   const quicks = msgQuickList.slice(0, 8);
-  const curWho = scrWhoNow();
   const unrInit = Number(st && st.messages && st.messages.unread) || 0;
   const alSeedItems = Array.isArray(st && st.alarms) ? st.alarms : [];
   const initAlData = alState || { ok: true, synced: true, ringing: false, volume: 70, tone: 'coffee', tones: AL_TONE_DEF, missed: [], items: alSeedItems };
@@ -8294,13 +8360,19 @@ async function openMessages(initTab) {
       <div class="mp-grid">
         <div class="mlist" id="mlist">${seed ? renderMessagesHtml(seed) : '<div class="s-empty">加载中…</div>'}</div>
         <div class="msg-compose">
-          <div class="mp-sec"><small>我是</small><div class="who-bar" id="whoBar">${msgFamilyList.map(n => `<button class="who-b${n === curWho ? ' on' : ''}" data-w="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
+          <div class="mp-sec"><div class="mp-family-head"><span>我是</span><button type="button" id="familyEdit">${svg('edit')}编辑成员</button></div><div class="who-bar" id="whoBar">${memberButtons()}</div></div>
           <div class="mp-acts" id="mpActs">
             <button class="reply-mic num" id="btnScrVoice">录语音回话</button>
             <button class="reply-q" id="btnScrCancel" style="display:none">取消</button>
             <button class="reply-home" id="btnHome">${svg('house')}我到家了</button>
           </div>
           <div class="mp-sec mp-quick"><small>快捷回复，点一下就发</small><div class="reply-bar" id="replyBar">${quicks.map(q => `<button class="reply-q q-send" data-t="${esc(q)}">${esc(q.replace(/^\S+\s+/, ''))}</button>`).join('')}</div></div>
+        </div>
+        <div class="family-editor" id="familyEditor" hidden>
+          <b>家庭成员</b>
+          <small>每格一个称呼，最多 8 个字。留空即可移除，已发留言保留原署名。</small>
+          <div class="family-fields" id="familyFields"></div>
+          <div class="family-actions"><button type="button" id="familyCancel">取消</button><button type="button" id="familySave">保存</button></div>
         </div>
       </div>
     </div>
@@ -9085,11 +9157,14 @@ async function openMessages(initTab) {
       } catch (e) { toast('回复发送失败，请重试'); }
       finally { if (qb.isConnected) qb.disabled = false; }
     });
-    $('whoBar').querySelectorAll('.who-b').forEach(wb => wb.onclick = () => {
+    bindFamilyEditor();
+    $('whoBar').onclick = e => {
+      const wb = e.target.closest('.who-b');
+      if (!wb) return;
       const on = !wb.classList.contains('on');
       $('whoBar').querySelectorAll('.who-b').forEach(x => x.classList.toggle('on', on && x === wb));
       scrWho = on ? wb.dataset.w : ''; scrWhoAt = monoNow();
-    });
+    };
     const hBtn = $('btnHome');
     hBtn.onclick = async () => {
       if (scrRecOn || scrRecBusy || hBtn.disabled) return;
@@ -9485,7 +9560,7 @@ async function loadCountdowns(force = false) {
     const d = res && res.data;
     if (d && d.ok && Array.isArray(d.items)) {
       cdItems = d.items;
-      if (Array.isArray(d.family) && d.family.length) msgFamilyList = d.family.filter(x => typeof x === 'string');
+      if (!msgFamilyList.length) updateMsgFamily(d.family);
       if (cpOpen()) renderCountdownPage();
     }
   } catch (e) {} finally {

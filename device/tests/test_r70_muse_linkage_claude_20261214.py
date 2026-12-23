@@ -222,6 +222,11 @@ class HookLinkageTests(unittest.TestCase):
         self.assertEqual(m('外婆', FAMILY), '')
         self.assertEqual(m('', FAMILY), '')
         self.assertEqual(m('大宝', []), '')
+        custom = ['外公', '外婆', '爸爸', '妈妈', '小满']
+        self.assertEqual(m('爸', custom, custom=True), '爸爸')
+        self.assertEqual(m('二宝', custom, custom=True), '')
+        self.assertEqual(m('小满', custom, custom=True), '小满')
+        self.assertEqual(m('妈妈', ['阿姨'], custom=True), '')
 
     @unittest.skipIf(aiohttp is None, 'aiohttp missing')
     def test_bulk_actions_wait_for_confirm_and_who_maps(self):

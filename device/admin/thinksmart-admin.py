@@ -10718,6 +10718,8 @@ def _backup_specs() -> list[dict]:
          'src': STATE_DIR / 'auth.json', 'target': STATE_DIR / 'auth.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'hub/chat.db', 'module': 'hub', 'label': '对话记录与长期记忆库',
          'src': hub_data / 'chat.db', 'target': hub_data / 'chat.db', 'mode': 0o600, 'kind': 'sqlite_db', 'scopes': ('full',)},
+        {'arc': 'home/message_family.json', 'module': 'home', 'label': '留言板家庭成员',
+         'src': HOME_STATE / 'message_family.json', 'target': HOME_STATE / 'message_family.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/messages.json', 'module': 'home', 'label': '家庭文字留言',
          'src': HOME_STATE / 'messages.json', 'target': HOME_STATE / 'messages.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/qweather_jwt.json', 'module': 'home', 'label': '和风天气 JWT 凭据配置',

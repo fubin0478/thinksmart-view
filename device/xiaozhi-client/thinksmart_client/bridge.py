@@ -639,7 +639,7 @@ MUSIC_TOOLS = [
             'properties': {
                 'action': {'type': 'string', 'enum': ['send', 'read']},
                 'text': {'type': 'string', 'description': '留言内容（<=200字）'},
-                'from': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '留言人'},
+                'from': {'type': 'string', 'maxLength': 8, 'description': '留言人，填写留言板上的称呼，不确定时留空'},
             },
             'required': ['action'],
         },
@@ -652,7 +652,7 @@ MUSIC_TOOLS = [
             'properties': {
                 'action': {'type': 'string', 'enum': ['add', 'list', 'cancel']},
                 'text': {'type': 'string', 'description': '提醒内容'},
-                'who': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '提醒对象'},
+                'who': {'type': 'string', 'maxLength': 8, 'description': '提醒对象，填写留言板上的称呼，不确定时留空'},
                 'day': {'type': 'string', 'description': 'today/tomorrow/后天 或 YYYY-MM-DD'},
                 'time': {'type': 'string', 'description': '24小时制 HH:MM'},
                 'in_minutes': {'type': 'integer', 'description': '几分钟后'},
@@ -1096,6 +1096,12 @@ def _post_home_tool(body: dict) -> str:
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
 
+def _board_name(value) -> str:
+    # Home validates membership against its current list when storing the message.
+    name = value.strip() if isinstance(value, str) else ''
+    return name if len(name) <= 8 else ''
+
+
 def _call_home_message(args_: dict) -> str:
     act = str(args_.get('action') or 'send').strip().lower()
     if act in ('read', 'list', 'check', '读', '读留言', '查看'):
@@ -1103,7 +1109,7 @@ def _call_home_message(args_: dict) -> str:
     text = str(args_.get('text') or '').strip()
     if not text:
         raise ValueError('留言内容是空的')
-    who = args_.get('from') if args_.get('from') in _FAMILY else ''
+    who = _board_name(args_.get('from'))
     return _post_home_tool({'action': 'send', 'text': text[:200], 'from': who})
 
 
@@ -1114,7 +1120,7 @@ def _call_home_reminder(args_: dict) -> str:
     if act in ('cancel', 'delete', 'remove', '取消', '删除'):
         return _post_home_tool({'action': 'cancel', 'keyword': str(args_.get('keyword') or args_.get('text') or '').strip()[:20]})
     body = {'action': 'remind', 'text': str(args_.get('text') or '').strip()[:200],
-            'who': args_.get('who') if args_.get('who') in _FAMILY else ''}
+            'who': _board_name(args_.get('who'))}
     for k in ('day', 'time', 'at'):
         if isinstance(args_.get(k), str) and args_[k].strip():
             body[k] = args_[k].strip()[:20]

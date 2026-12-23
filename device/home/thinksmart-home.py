@@ -3405,6 +3405,9 @@ class Inbox:
         self._path_sig = _reg_file_sig(self.path)
         self._stamped = False
         self.items = self._load()
+        self.family_path = self.path.parent / 'message_family.json'
+        self._family_sig = _reg_file_sig(self.family_path)
+        self.family = self._load_family()
         self.quick_path = self.path.parent / 'quick_replies.json'
         self._quick_sig = _reg_file_sig(self.quick_path)
         self.quick = self._load_quick()
@@ -3423,6 +3426,11 @@ class Inbox:
             self.items = self._load()
             self._save_stamped_locked()
             self._prune_voices_locked(self.items)
+            self.version += 1
+        f_sig = _reg_file_sig(self.family_path)
+        if f_sig != self._family_sig:
+            self._family_sig = f_sig
+            self.family = self._load_family()
             self.version += 1
         q_sig = _reg_file_sig(self.quick_path)
         if q_sig != self._quick_sig:
@@ -3484,7 +3492,7 @@ class Inbox:
                 item = {'id': m['id'], 'text': m['text'][:MAX_MSG_CHARS], 'at': m['at'],
                         'read_at': read_at if (type(read_at) in (int, float) and math.isfinite(read_at)) else None,
                         'source': src, 'kind': kind, 'duration': dur,
-                        'who': m.get('who') if m.get('who') in FAMILY else '', 'transcript': tr[:MAX_TRANSCRIPT],
+                        'who': _family_name(m.get('who')), 'transcript': tr[:MAX_TRANSCRIPT],
                         'tag': 'remind' if due else ('home' if tag == 'home' else ''), 'due': due,
                         'fired': bool(m.get('fired')) if due else False}
                 rp, days = parse_repeat(m.get('repeat'), m.get('days')) if due else (None, None)
@@ -3564,7 +3572,7 @@ class Inbox:
             self._sync_disk_locked()
             if due is not None:
                 coming = [m for m in self.items if m.get('due') and not m.get('fired')]
-                want = _series({'text': text, 'who': who if who in FAMILY else '', 'repeat': rp, 'days': rdays})
+                want = _series({'text': text, 'who': who if who in self.family else '', 'repeat': rp, 'days': rdays})
                 twin = next((m for m in coming if abs(m['due'] - due) < 60 and _series(m) == want), None)
                 if twin is not None:   # said twice, or sent again after a timeout: one is enough
                     return dict(twin, existing=True)
@@ -3573,7 +3581,7 @@ class Inbox:
             self._check_rate_locked(mono)
             item = {'id': secrets.token_hex(6), 'text': text, 'at': now, 'read_at': None,
                     'source': source, 'kind': 'text', 'duration': 0.0,
-                    'who': who if who in FAMILY else '', 'transcript': '', 'tag': tag,
+                    'who': who if who in self.family else '', 'transcript': '', 'tag': tag,
                     'due': float(due) if due is not None else None, 'fired': False}
             if rp:
                 item['repeat'] = rp
@@ -3608,7 +3616,7 @@ class Inbox:
             _write_private_bytes(vpath, bytes(mp3_bytes))
             item = {'id': msg_id, 'text': label, 'at': now, 'read_at': None,
                     'source': source, 'kind': 'voice', 'duration': dur,
-                    'who': who if who in FAMILY else '', 'transcript': '', 'tag': '', 'due': None, 'fired': False}
+                    'who': who if who in self.family else '', 'transcript': '', 'tag': '', 'due': None, 'fired': False}
             next_items = _trim_items(self.items + [item])
             try:
                 _write_private_json(self.path, next_items)
@@ -3780,6 +3788,26 @@ class Inbox:
             self.version += 1
             return True
 
+    def _load_family(self):
+        try:
+            raw = _read_regular_bytes(self.family_path, 4096, private=True)
+            return _clean_family(json.loads(raw.decode('utf-8')))
+        except (OSError, ValueError, RecursionError):
+            return FAMILY
+
+    def set_family(self, items, previous=None):
+        clean = _clean_family(items)
+        with self.lock:
+            self._sync_disk_locked(force=True)
+            if clean != self.family:
+                if previous is not None and previous != list(self.family):
+                    raise FamilyChanged('成员已在别处修改，请重新载入后编辑')
+                _write_private_json(self.family_path, clean)
+                self._family_sig = _reg_file_sig(self.family_path)
+                self.family = clean
+                self.version += 1
+            return list(clean)
+
     def _load_quick(self):
         try:
             raw = json.loads(_read_regular_bytes(self.quick_path, 16384, private=True).decode('utf-8'))
@@ -3800,6 +3828,29 @@ class Inbox:
             self.quick = clean
             self.version += 1
         return list(clean)
+
+
+class FamilyChanged(ValueError):
+    pass
+
+
+def _family_name(value):
+    # Old signatures belong to the message, even after a member is renamed or removed.
+    if not isinstance(value, str) or re.search(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufeff]', value):
+        return ''
+    name = ' '.join(value.split())
+    return name if 1 <= len(name) <= 8 else ''
+
+
+def _clean_family(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 8:
+        raise ValueError('请保留 1 到 8 位家庭成员')
+    names = tuple(_family_name(item) for item in items)
+    if not all(names):
+        raise ValueError('每个称呼请填写 1 到 8 个可见字符')
+    if len({n.casefold() for n in names}) != len(names):
+        raise ValueError('家庭成员的称呼不能重复')
+    return names
 
 
 def _clean_quick(items):
@@ -7581,10 +7632,11 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         inbox.sync_disk()
         return _memo_resp(request, msgs_memo, (inbox.version, n),
-                          lambda: {'messages': inbox.recent(n), 'quick': list(inbox.quick), 'family': list(FAMILY)}, 6)
+                          lambda: {'messages': inbox.recent(n), 'quick': list(inbox.quick),
+                                   'family': list(inbox.family), 'custom_family': inbox.family != FAMILY}, 6)
 
     def _who_of(v):
-        return v if isinstance(v, str) and v in FAMILY else ''
+        return v if isinstance(v, str) and v in inbox.family else ''
 
     async def _sleep_on():
         sess = app.get(SESSION)
@@ -7942,6 +7994,17 @@ def make_app(inbox=None, countdowns=None):
 
     app[FIRE_REMINDERS] = _fire_reminders
 
+    async def post_message_family(request):
+        body = await body_of(request)
+        try:
+            family = await _io(inbox.set_family, body.get('family'), body.get('previous'))
+        except ValueError as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409 if isinstance(exc, FamilyChanged) else 400)
+        except OSError:
+            return web.json_response({'ok': False, 'error': '成员保存失败，请稍后重试'}, status=503)
+        _forget_state()
+        return web.json_response({'ok': True, 'family': family})
+
     async def post_message_quick(request):
         internal(request)
         body = await body_of(request)
@@ -8212,8 +8275,8 @@ def make_app(inbox=None, countdowns=None):
     async def get_countdowns(request):
         today = dt.datetime.now(_local_tz()).date()
         countdowns.sync_disk()
-        return _memo_resp(request, cd_memo, (today.isoformat(), countdowns.version),
-                          lambda: {'ok': True, 'today': today.isoformat(), 'family': list(FAMILY),
+        return _memo_resp(request, cd_memo, (today.isoformat(), countdowns.version, inbox.family),
+                          lambda: {'ok': True, 'today': today.isoformat(), 'family': list(inbox.family),
                                    'seq': countdowns.version, 'items': countdowns.list_enriched(today)}, 4)
 
     async def get_countdown_convert(request):
@@ -8745,6 +8808,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/messages/play', post_message_play)
     app.router.add_post('/api/home/messages/ack_phone', post_message_ack_phone)
     app.router.add_post('/api/home/messages/reply', post_screen_reply)
+    app.router.add_post('/api/home/messages/family', post_message_family)
     app.router.add_post('/api/home/messages/quick', post_message_quick)
     app.router.add_post('/api/home/messages/cancel', post_message_cancel)
     app.router.add_post('/api/home/messages/recall', post_message_recall)

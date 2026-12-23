@@ -1311,6 +1311,12 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     <button type="button" class="vrec-go" onclick="stopPhoneVoiceRec(true)">发送语音</button>
   </div>
   <div class="msg-list" id="msgList"></div>
+  <details class="msg-quick" id="msgFamilyBox"><summary>编辑家庭成员</summary>
+    <label for="familyEdit">每行一个称呼，最多 8 人，每人最多 8 个字。删除一行即可移除，旧留言保留原署名。</label>
+    <textarea id="familyEdit" rows="5" maxlength="160" disabled></textarea>
+    <button type="button" id="familySave" disabled>保存成员</button>
+    <button type="button" id="familyReset">重新载入</button>
+  </details>
   <details class="msg-quick" id="msgQuickBox"><summary>屏幕上的快捷回复（孩子点一下就能回）</summary>
     <textarea id="quickEdit" placeholder="一行一条，最多 8 条，每条 14 个字以内"></textarea>
     <button type="button" onclick="saveQuick()">保存</button>
@@ -2337,7 +2343,7 @@ window.addEventListener('pageshow', (ev) => {
 /* ---------------- Message board (round 109): two-way text & voice (phone <-> screen) ---------------- */
 let msgInFlight = 0, msgLoading = false, msgReqSeq = 0, msgSig = '', msgEtag = '', msgListCache = [], msgPollTimer = 0;
 // 2026-11-12: who is sending (remembered on this phone), reminders, the screen's quick replies
-let msgFamily = ['爸爸', '妈妈', '萌萌', '朵朵'], msgWhoSel = '', msgQuick = null;
+let msgFamily = [], msgWhoSel = '', msgQuick = null;
 try { msgWhoSel = localStorage.getItem('msg.who') || ''; } catch (e) {}
 function renderWho(need) {
   const box = $('msgWho');
@@ -2470,6 +2476,46 @@ async function deleteMsg(btn) {
   catch (e) { toast(e.message); btn.disabled = false; }
   msgEtag = ''; msgSig = ''; loadMsgs();
 }
+const familyField = $('familyEdit'), familyButton = $('familySave');
+let familyBefore = null;
+function showFamily(names) {
+  if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === 'string' && n)) return;
+  if (JSON.stringify(names) !== JSON.stringify(msgFamily)) {
+    msgFamily = names.slice();
+    if (!msgFamily.includes(msgWhoSel)) {
+      msgWhoSel = '';
+      try { localStorage.removeItem('msg.who'); } catch (e) {}
+    }
+    renderWho(false);
+  }
+  if (!familyField.dataset.dirty) {
+    familyBefore = msgFamily.slice();
+    const value = names.join('\n');
+    if (value !== familyField.value) familyField.value = value;
+    familyField.disabled = familyButton.disabled = false;
+  }
+}
+familyField.oninput = () => { familyField.dataset.dirty = '1'; };
+$('familyReset').onclick = () => {
+  familyField.dataset.dirty = '';
+  showFamily(msgFamily);
+  msgEtag = ''; loadMsgs();
+};
+familyButton.onclick = async () => {
+  if (!familyBefore || familyButton.disabled) return;
+  const family = familyField.value.split('\n').map(n => n.trim()).filter(Boolean);
+  familyField.dataset.dirty = '1';
+  familyField.disabled = familyButton.disabled = $('familyReset').disabled = true;
+  try {
+    const j = await msgPostSmall('api/message/family', {family, previous:familyBefore});
+    ++msgReqSeq; msgEtag = '';
+    familyField.dataset.dirty = '';
+    showFamily(j.family);
+    $('msgFamilyBox').open = false;
+    toast('家庭成员已保存');
+  } catch (err) { toast(err.message); msgEtag = ''; loadMsgs(); }
+  finally { familyField.disabled = familyButton.disabled = $('familyReset').disabled = false; }
+};
 function fillQuick(list) {
   if (!Array.isArray(list)) return;
   msgQuick = list;
@@ -2811,7 +2857,7 @@ async function loadMsgs() {
       devTz = { name: typeof j.tz.name === 'string' ? j.tz.name : '', offset: j.tz.offset };
       syncMsgTzHint();
     }
-    if (j && Array.isArray(j.family) && j.family.length) { const fam = j.family.filter(x => typeof x === 'string'); if (fam.join() !== msgFamily.join()) { msgFamily = fam; renderWho(false); } }
+    if (j) showFamily(j.family);
     if (j) fillQuick(j.quick);
     if (j && Array.isArray(j.messages)) renderMsgs(j.messages);
   } catch (e) { if (seq === msgReqSeq) msgLoadFailed(); } finally {
@@ -5787,6 +5833,10 @@ async def _relay_small_post(request, home_path, limit=4096):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
 
 
+async def handle_message_family(request):
+    return await _relay_small_post(request, "/api/home/messages/family")
+
+
 async def handle_message_quick(request):
     return await _relay_small_post(request, "/api/home/messages/quick")
 
@@ -6967,6 +7017,7 @@ async def main():
     app.router.add_post("/api/message/voice", handle_message_voice)
     app.router.add_get("/api/message/audio", handle_message_audio)
     app.router.add_post("/api/message/ack", handle_message_ack)
+    app.router.add_post("/api/message/family", handle_message_family)
     app.router.add_post("/api/message/quick", handle_message_quick)
     app.router.add_post("/api/message/cancel", handle_message_cancel)
     app.router.add_post("/api/message/recall", handle_message_recall)

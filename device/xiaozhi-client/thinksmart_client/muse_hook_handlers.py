@@ -154,7 +154,7 @@ _CHECKIN_PEOPLE = ('爸爸', '妈妈', '大宝', '二宝')
 _SCENE_STATE_NAME = 'muse_scene.json'
 
 
-def _map_family_who(raw: object, family: list[str]) -> str:
+def _map_family_who(raw: object, family: list[str], *, custom=False) -> str:
     """Return the family member a who/from value means, or '' when it names nobody on the board."""
     s = str(raw or '').strip()
     if not s or not family:
@@ -162,6 +162,12 @@ def _map_family_who(raw: object, family: list[str]) -> str:
     if s in family:
         return s
     idx = _WHO_ALIAS_INDEX.get(s.lower())
+    if custom:
+        # A free-form list has no implicit parent or child positions.
+        hits = [f for f in family if f.casefold() == s.casefold()]
+        if idx is not None and not hits:
+            hits = [f for f in family if _WHO_ALIAS_INDEX.get(f.lower()) == idx]
+        return hits[0] if len(hits) == 1 else ''
     if idx is not None and idx < len(family):
         return family[idx]
     hits = [f for f in family if f and (f in s or s in f)]
@@ -2187,14 +2193,14 @@ def register_hook_routes(
             msgs = [m for m in (h_json.get('messages') or []) if isinstance(m, dict) and m.get('id')]
             fam_del = [str(f) for f in (h_json.get('family') or []) if isinstance(f, str) and f.strip()]
             if who_f:
-                who_f = _map_family_who(who_f, fam_del) or who_f
+                who_f = _map_family_who(who_f, fam_del, custom=h_json.get('custom_family')) or who_f
 
             def _msg_matches(m: dict) -> bool:
                 if kw:
                     hay = f"{m.get('text') or ''} {m.get('transcript') or ''}".lower()
                     if kw.lower() not in hay:
                         return False
-                if who_f and who_f.lower() not in str(m.get('who') or '').strip().lower():
+                if who_f and who_f.casefold() != str(m.get('who') or '').strip().casefold():
                     return False
                 return True
 
@@ -2319,7 +2325,7 @@ def register_hook_routes(
             f_st, f_json = await _local_http(_home_base(), '/api/home/messages?limit=1', timeout_s=3.0)
             if f_st == 200 and isinstance(f_json, dict):
                 family = [str(f) for f in (f_json.get('family') or []) if isinstance(f, str) and f.strip()]
-            mapped = _map_family_who(who, family)
+            mapped = _map_family_who(who, family, custom=isinstance(f_json, dict) and f_json.get('custom_family'))
             if mapped:
                 who = mapped
             elif family:
@@ -2361,7 +2367,7 @@ def register_hook_routes(
         if who_ignored:
             msg_out['who_ignored'] = who_ignored
             msg_out['family'] = family
-            msg_out['note'] = f"留言已保存，但「{who_ignored}」不是留言板上的家庭成员，所以没有署名（可选：{'、'.join(family)}，也可以说大宝/二宝）"
+            msg_out['note'] = f"留言已保存，但「{who_ignored}」不是留言板上的家庭成员，所以没有署名（可选：{'、'.join(family)}）"
         if speak_denied:
             msg_out['speak_denied'] = True
         return web.json_response(msg_out)

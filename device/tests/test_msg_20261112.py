@@ -94,6 +94,28 @@ class InboxTests(unittest.TestCase):
         self.assertFalse(b.cancel_reminder(r['id']))                  # a fired one is not cancelled
         self.assertEqual(H.Inbox(b.path).unread()[0]['id'], r['id'])  # survives a restart
 
+    def test_family_signatures_survive_renames_and_restart(self):
+        b = box('members')
+        b.add('之前', 'phone', '爸爸')
+        b.set_family([' 外婆 ', '小满'])
+        b.add('我到家了', 'screen', '小满', 'home')
+        b.add_voice(b'v' * 200, 3, 'phone', '外婆')
+        b.add('带伞', 'phone', '小满', due=time.time() + 800)
+        b.set_family(['奶奶'])
+        again = H.Inbox(b.path)
+        self.assertEqual(list(again.family), ['奶奶'])
+        self.assertEqual([x['who'] for x in again.recent(5)], ['小满', '外婆', '小满', '爸爸'])
+        self.assertEqual(again.add('已移除', 'screen', '小满')['who'], '')
+        self.assertEqual(again.family_path.stat().st_mode & 0o777, 0o600)
+        for invalid in ([], 'x', [None], ['a', ' A '], [' '], ['x' * 9], ['x\ny'], list('123456789')):
+            with self.assertRaises(ValueError):
+                again.set_family(invalid)
+        with mock.patch.object(H, '_write_private_json', side_effect=OSError):
+            with self.assertRaises(OSError):
+                again.set_family(['爷爷'])
+        self.assertEqual(list(again.family), ['奶奶'])
+        self.assertEqual(list(H.Inbox(b.path).family), ['奶奶'])
+
     def test_quick_replies(self):
         b = box('i3')
         self.assertEqual(b.quick, list(H.QUICK_DEFAULT))
@@ -152,6 +174,29 @@ class TimeTests(unittest.TestCase):
 
 
 class HttpTests(unittest.TestCase):
+    def test_family_edits_and_cache(self):
+        async def go():
+            b = box('edited')
+            url = '/api/home/messages'
+            async with TestClient(TestServer(H.make_app(b))) as c:
+                old = await c.get(url, headers=HD)
+                names = (await old.json())['family']
+                payload = {'family': ['小满', '外婆'], 'previous': names}
+                r = await c.post(url + '/family', json=payload, headers=HD)
+                self.assertEqual((await r.json())['family'], payload['family'])
+                r = await c.get(url, headers={**HD, 'If-None-Match': old.headers['ETag']})
+                self.assertEqual(r.status, 200)
+                self.assertTrue((await r.json())['custom_family'])
+                self.assertEqual((await c.post(url + '/family', json={'family': []}, headers=HI)).status, 400)
+                stale = dict(payload, family=['路人'])
+                self.assertEqual((await c.post(url + '/family', json=stale, headers=HI)).status, 409)
+                self.assertEqual((await c.post(url + '/family', json=payload, headers={**HD, 'Origin':'https://example.org'})).status, 403)
+                for sender, expected in [('小满','小满'), ('外婆','外婆'), ('路人','')]:
+                    r = await c.post(url + '/tool', json={'action':'send', 'from':sender, 'text':'留言'}, headers=HI)
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(b.recent(1)[0]['who'], expected)
+        asyncio.run(go())
+
     def test_flow(self):
         async def go():
             b = box('h1')
@@ -289,6 +334,7 @@ class RelayTests(unittest.TestCase):
             app.router.add_post('/api/message', I.handle_messages)
             app.router.add_post('/api/message/voice', I.handle_message_voice)
             app.router.add_post('/api/message/quick', I.handle_message_quick)
+            app.router.add_post('/api/message/family', I.handle_message_family)
             app.router.add_post('/api/message/cancel', I.handle_message_cancel)
             client = TestClient(TestServer(app))
             await client.start_server()
@@ -304,6 +350,10 @@ class RelayTests(unittest.TestCase):
                     rv = await client.post('/api/message/voice?who=%E5%A6%88%E5%A6%88', data=io.BytesIO(wav_bytes(40)), headers=dict(mh, **{'Content-Type': 'audio/wav'}))
                     self.assertEqual(rv.status, 200, await rv.text())
                     self.assertIn('who=', seen[-1][2])
+                    fam = {'family': ['小满', '外婆'], 'previous': ['爸爸', '妈妈']}
+                    self.assertEqual((await client.post('/api/message/family', json=fam)).status, 403)
+                    self.assertEqual((await client.post('/api/message/family', json=fam, headers=mh)).status, 200)
+                    self.assertEqual(json.loads(seen[-1][3]), fam)
                     r = await client.post('/api/message/quick', json={'quick': ['好的', '马上']}, headers=mh)
                     self.assertEqual(r.status, 200)
                     r = await client.post('/api/message/cancel', json={'id': 'abcdefabcdef'}, headers=mh)
@@ -330,7 +380,7 @@ class BridgeTests(unittest.TestCase):
         sent = []
         b._post_home_tool = lambda body: sent.append(body) or 'ok'
         b._call_home_message({'action': 'send', 'text': '我到家了', 'from': '朵朵'})
-        b._call_home_message({'action': 'send', 'text': 'x', 'from': '路人'})
+        b._call_home_message({'action': 'send', 'text': 'x', 'from': '外婆'})
         b._call_home_message({'action': 'read'})
         b._call_home_reminder({'action': 'add', 'text': '带作业', 'who': '朵朵', 'day': 'tomorrow', 'time': '07:00'})
         b._call_home_reminder({'action': 'add', 'text': '关火', 'in_minutes': 30})
@@ -338,7 +388,7 @@ class BridgeTests(unittest.TestCase):
         b._call_home_reminder({'action': 'cancel', 'keyword': '关火'})
         self.assertEqual(sent, [
             {'action': 'send', 'text': '我到家了', 'from': '朵朵'},
-            {'action': 'send', 'text': 'x', 'from': ''},
+            {'action': 'send', 'text': 'x', 'from': '外婆'},
             {'action': 'read'},
             {'action': 'remind', 'text': '带作业', 'who': '朵朵', 'day': 'tomorrow', 'time': '07:00'},
             {'action': 'remind', 'text': '关火', 'who': '', 'in_minutes': 30},

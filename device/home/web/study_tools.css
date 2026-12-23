@@ -453,8 +453,6 @@ html[data-theme="light"] .sc-sum-pill { color: #faf8f4; }
 .sc-pal-card::-webkit-scrollbar { display: none; }
 .sc-pal-lbl { font-size: 15px; font-weight: 700; color: var(--t2); display: flex; align-items: center; justify-content: space-between; }
 .sc-edit-row { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
-.sc-edit-names { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
-.sc-edit-names .tl-tag { padding: 0 2px; }
 .sc-inp {
   height: 44px; flex: 1; min-width: 100px; padding: 0 12px; border-radius: 12px; border: none; outline: none;
   background: var(--inset); color: var(--t1); font-family: inherit; font-size: 18px; font-weight: 700;

@@ -1753,9 +1753,6 @@
             <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" enterkeyhint="done" value="${esc(kid.name)}" placeholder="孩子称呼">
             <button type="button" class="tl-tag sc-on" id="scSaveName">保存</button>
           </div>
-          <div class="sc-edit-names">
-            ${['大宝', '二宝', '哥哥', '姐姐', '弟弟', '妹妹'].map(n => `<button type="button" class="tl-tag${kid.name === n ? ' sc-on' : ''}" data-scpreset="${n}">${n}</button>`).join('')}
-          </div>
           <div class="sc-edit-row">
             <span class="sc-step"><button type="button" class="sc-step-b" id="scPerMinus" aria-label="减少总节数">−</button><span class="num">共${kid.periods}节</span><button type="button" class="sc-step-b" id="scPerPlus" aria-label="增加总节数">+</button></span>
             <span class="sc-step"><button type="button" class="sc-step-b" id="scAmMinus" aria-label="减少上午节数">−</button><span class="num">上午${am}</span><button type="button" class="sc-step-b" id="scAmPlus" aria-label="增加上午节数">+</button></span>
@@ -1803,8 +1800,6 @@
       toast(`当前画笔已切换为「${v}」`);
     });
     $('scEditBox').addEventListener('click', e => {
-      const pre = e.target.closest('[data-scpreset]');
-      if (pre) { patchSchedKid(kid, { name: pre.dataset.scpreset }); return; }
       const br = e.target.closest('[data-scb]');
       if (br) { stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
     });
