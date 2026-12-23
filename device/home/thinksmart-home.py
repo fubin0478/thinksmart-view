@@ -8800,9 +8800,11 @@ def make_app(inbox=None, countdowns=None):
             if request.path.endswith('/chart'):
                 chart = await board.chart(request.query.get('code'), request.query.get('period'))
                 return web.json_response(dict(ok=True, rev=rev, chart=chart))
-            await board.refresh()
+            if request.path.endswith('/overview'):
+                return web.json_response(dict(ok=True, rev=rev, sources=SOURCES, **await board.overview()))
+            _, states = await asyncio.gather(board.refresh(), board.part('states', 60))
             return web.json_response(dict(ok=True, rev=board.rev, config=board.public(),
-                                          items=board.items(), sources=SOURCES))
+                                          items=board.items(), states=states, sources=SOURCES))
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc) or '无效的行情请求'}, status=400)
         except OSError:
@@ -8811,6 +8813,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/market', static_file('market.html', 'text/html', {'Content-Security-Policy': csp}))
     app.router.add_get('/api/home/market', market_api)
     app.router.add_get('/api/home/market/chart', market_api)
+    app.router.add_get('/api/home/market/overview', market_api)
     app.router.add_get('/api/home/market/settings', market_api)
     app.router.add_post('/api/home/market/settings', market_api)
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))

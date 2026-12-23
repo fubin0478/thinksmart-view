@@ -105,7 +105,7 @@ Up to six screensaver styles are available, depending on which plugins are enabl
 
 - **大时钟** (large clock) and **翻页时钟** (flip clock): brightness fixed at 0%
 - **电子相框** (photo frame): follows the system brightness
-- **[行情看板](#financial-markets)** shows your watchlist and can rotate through the charts.
+- **[行情看板](#financial-markets)** shows your watchlist and can rotate through the charts. Each round ends with the market overview.
 - **[Muse 桌面](#muse-desktop-screensaver)** (Muse desktop): tasks and a family note
 - **纯黑** (pure black): switches the backlight off completely
 
@@ -115,9 +115,13 @@ For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim
 
 1. In the web admin, enable **金融行情** in the plugin center and open its settings page. Tap **行情** on the home screen to see the board.
 2. The watchlist shows up to eight instruments in one column in landscape or two columns in portrait. Choose one to eight instruments by name or enter a mainland stock code (600519), a five-digit Hong Kong code (00700) or a US ticker (AAPL). Choose the main chart, reorder the list and save. Tap **检测已保存的自选** to check the sources and timestamps.
-3. Tap an instrument to change the main chart. Choose intraday, five trading days or one month. Set the color convention, polling interval and optional rotation in the web admin. Tap **启用行情屏保** separately to make it the screensaver.
+3. The board has three tabs in both orientations. Set the default period, color convention, polling interval and optional rotation in the web admin. Tap **启用行情屏保** separately to make it the screensaver.
 
-Automatic mode tries Tencent first for stocks and indices and Sina for metals and currencies. Quotes and charts have separate fallbacks. The screen requests data while the board or screensaver is visible or when you run a check. Look at the timestamp and labels for delayed or cached quotes, daily bars and gaps. Coverage depends on the instrument and network.
+- **自选** (watchlist): tap an instrument to change the main chart. Choose intraday, five days, or daily, weekly and monthly candles, with volume below. Hold a finger on the chart to read the price at that moment. The figures above include open, previous close, range, turnover, P/E and the distance from the one-year high and low. Figures the source does not provide are left out. Candles of stocks are adjusted for dividends and splits
+- **大盘** (market overview): major indices, metals and currencies, how many mainland shares rose or fell, the combined turnover against the previous days, and 31 industries from strongest to weakest. Tap an industry to see its leading stock, or an index to see its chart
+- **对比** (comparison): the change of every instrument on your list from today to one year. Tap a column to sort, or a row for details
+
+Automatic mode tries Tencent first for stocks and indices and Sina for metals and currencies. Quotes and charts have separate fallbacks. In the market overview, the distribution of gains and losses comes from Eastmoney, turnover and industries from Tencent. If one block is unavailable, only that block says so. The screen requests data while the board or screensaver is visible or when you run a check. Look at the timestamp and labels for delayed or cached quotes, daily bars and gaps. Coverage depends on the instrument and network.
 
 **备用** indicates a fallback for that instrument. The preferred source is retried on refresh. Older quotes cannot replace newer ones. The chart and price can use different sources, and cached charts are marked **缓存**. If the previous close is missing, an earlier session will not be substituted.
 

@@ -439,20 +439,20 @@ class Market(unittest.IsolatedAsyncioTestCase):
         # Run the actual list and rotation handlers. Simulate two pending chart
         # requests so we can also check the concurrency limit synchronously.
         js = """
-        let selected='one', period='day', offline=false, history=null;
-        let innerWidth=800, innerHeight=1280, resize, requests=[], pressed='';
-        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{};
+        let selected='one', mode='day', view='watch', offline=false, chart=null, over=null;
+        let resize, requests=[], pressed='', redrawn=0;
+        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{};
         const select=c=>{pressed=c}, scheduleRotation=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
         const minis=new Map(), pendingCharts=new Map();
         const getChart=c=>{requests.push(c);return new Promise(()=>{})};
         const feed={items:['one','two','three','four'].map(code=>({code,price:21,prev:20}))};
-        const children=[], list={appendChild:el=>children.push(el)}, $=()=>list;
-        const element=()=>({setAttribute(){},replaceChildren(){},querySelector:()=>element()});
+        const children=[], list={appendChild:el=>children.push(el),append(){},querySelector:()=>null}, $=()=>list;
+        const element=()=>({setAttribute(){},replaceChildren(){},querySelector:()=>element()}), make=element;
         const document={createElement:element};
         """
-        js += src[src.index('const rows=new Map()'):src.index('function graph()')]
+        js += src[src.index('const rows=new Map()'):src.index('async function loadChart(')]
         js += src[src.index('let nextMinis='):src.index('async function update()')]
         js += src[src.index('let resized;'):src.rindex('if(!saver&&parent!==window)')]
         js += """
@@ -461,17 +461,246 @@ class Market(unittest.IsolatedAsyncioTestCase):
         feed.items[1].price=24;
         renderList();
         down.onclick();
-        sparklines();
-        const vertical=requests.length;
-        innerWidth=1280;innerHeight=800;resize();resize();
-        const horizontal=requests.length;
-        innerWidth=800;innerHeight=1280;resize();
-        var __out=JSON.stringify([children.length,children[1]===down,pressed,vertical,horizontal,requests.length]);
+        sparklines();sparklines();
+        const asked=requests.length;
+        resize();resize();
+        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
-        self.assertEqual(result, [4, True, 'two', 0, 2, 2])
+        # Two charts at a time in both orientations. Turning the screen only redraws.
+        self.assertEqual(result, [4, True, 'two', 2, 2, 2])
+
+    def test_page_time_axis_and_returns(self):
+        runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
+        html = ROOT / 'home/web/market.html'
+        if not html.is_file():
+            html = Path('/usr/local/share/thinksmart-home/market.html')
+        src = html.read_text(encoding='utf-8')
+        js = 'const ratio=(p,b)=>p&&b?(p/b-1)*100:NaN;' + src[
+            src.index('/* ---- time on the x axis'):src.index('/* ---- the selected instrument ---- */')] + """
+        const at=(q,times)=>place(q,times.map(t=>['2026-12-23 '+t,1])).x.map(x=>+x.toFixed(3));
+        const bars=[];
+        for(let d=new Date('2025-12-01T00:00Z');d<=new Date('2026-12-22T00:00Z');d.setUTCDate(d.getUTCDate()+1))
+          bars.push([d.toISOString().slice(0,10),100,101,99,100,5]);
+        const set=(day,close)=>{bars.find(b=>b[0]===day)[4]=close};
+        set('2026-12-18',80);set('2026-11-23',50);set('2025-12-31',200);set('2025-12-23',160);set('2026-11-30',40);
+        const q={group:'A 股',code:'x',price:120,prev:100,high:125,low:95,day:'2026-12-23',kind:'行情',more:{open:98,hi52:300,lo52:30}};
+        const live=liveBars(bars,q,'k'), same=liveBars(live,Object.assign({},q,{price:130}),'k'), r=returns(q,bars);
+        const round=o=>Object.fromEntries(['day','d5','m1','ytd','y1','high','low','month','open','run'].map(k=>[k,+o[k].toFixed(2)]));
+        var __out=JSON.stringify([
+          at({group:'A 股'},['09:30','10:30','11:30','13:00','15:00','15:30']),
+          place({group:'A 股'},[['2026-12-23 14:59',1],['2026-12-23 15:10',1],['2026-12-23 15:30',1]]).points.length,
+          at({group:'贵金属',code:'AU9999'},['20:00','00:00','02:30','09:00','15:30']),
+          at({group:'数字货币'},['00:00','12:00']), at({group:'外汇'},['22:00','23:00','00:00']),
+          [live.length-bars.length,live[live.length-1],same.length-live.length,same[same.length-1][2]],
+          liveBars(bars,Object.assign({},q,{code:'AU9999'}),'k')===bars, liveBars(bars,Object.assign({},q,{kind:'日线'}),'k')===bars,
+          [liveBars([['2026-12-18',1,2,1,2,9]],q,'w').length,liveBars([['2026-12-21',1,2,1,2,9]],q,'w').length,liveBars([['2026-12-01',1,2,1,2,9]],q,'m').length],
+          shift('2026-03-31',1), round(r)]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        shares, late, gold, coin, currency, live, untouched, daily, spans, month, back = result
+        self.assertEqual(shares, [0, .25, .5, .5, 1, 1])     # the lunch break takes no room
+        self.assertEqual(late, 2)                            # one closing point, nothing drawn after 15:00
+        self.assertEqual(gold, [0, .364, .591, .591, 1])     # evening first, then the next day
+        self.assertEqual((coin, currency), ([0, .5], [0, .5, 1]))
+        self.assertEqual(live, [1, ['2026-12-23', 98, 125, 95, 120, 0], 0, 130])
+        self.assertTrue(untouched and daily)
+        self.assertEqual(spans, [2, 1, 1])
+        self.assertEqual(month, '2026-02-28')
+        self.assertEqual(back, dict(day=20, d5=50, m1=140, ytd=-40, y1=-25, high=300, low=30, month=40, open=98, run=1))
+
+    def test_figures_beside_the_price(self):
+        def line(**at):
+            v = [''] * 90
+            for k, x in at.items():
+                v[int(k[1:])] = str(x)
+            return v
+        f = self.m.quote_figures
+        index = line(_5=3592.74, _37=59152982, _38=.81, _39=16.3, _45=626859.4, _46=9, _49=.96, _51=5, _67=4258, _68=3455)
+        self.assertEqual(f('qq', self.a, index), dict(open=3592.74, amount=591529820000, turnover=.81, pe=16.3,
+                                                     ratio=.96, cap=62685940000000, hi52=4258, lo52=3455))
+        share = f('qq', self.m.asset('sh600519'), index)
+        self.assertEqual((share['pb'], share['avg']), (9, 5))
+        hk = line(_5=350, _37=14334497268, _39=-3.2, _48=633, _49=333)
+        self.assertEqual(f('qq', self.m.asset('hk00700'), hk), dict(open=350, amount=14334497268, pe=-3.2, hi52=633, lo52=333))
+        self.assertEqual(f('qq', self.m.asset('hkHSI'), hk)['amount'], 143344972680000)
+        # Tencent has no usable turnover for American indices.
+        self.assertEqual(f('qq', self.m.asset('us.IXIC'), hk), dict(open=350, hi52=633, lo52=333))
+        self.assertEqual(f('qq', self.a, ['1', '2']), {})
+        self.assertEqual(self.m.figures(a='x', b=0, c=-1, d='nan', e=None, f='7'), dict(f=7))
+
+    def test_hong_kong_prices_show_two_digits(self):
+        self.assertEqual(self.quote(self.m.asset('hk00700'))['digits'], 2)
+        cheap = self.m.snapshot(self.m.asset('hk01234'), 'qq', (.335, .33, .34, .325), self.now)
+        self.assertEqual(cheap['digits'], 3)
+
+    def test_quotes_carry_their_trading_day(self):
+        day = lambda code, text: self.m.session_day(self.m.asset(code), self.m.stamp(text, self.m.CN)).isoformat()
+        self.assertEqual(day('XAU', '2026-12-24 01:00'), '2026-12-23')   # still the session of the 23rd
+        self.assertEqual(day('XAU', '2026-12-24 07:30'), '2026-12-24')
+        self.assertEqual(day('USDCNY', '2026-12-26 04:00'), '2026-12-25')  # Friday night in New York
+        self.assertEqual(day('XAU', '2026-12-28 07:05'), '2026-12-28')
+        self.assertEqual(day('us.INX', '2026-12-24 05:00'), '2026-12-23')
+        self.assertEqual(day('BTC', '2026-12-24 07:00'), '2026-12-23')
+        self.assertEqual(day('sh000001', '2026-12-24 09:31'), '2026-12-24')
+
+    def days(self, count, start=0):
+        today = dt.datetime.now(self.m.CN).date()
+        return [(today - dt.timedelta(days=i)).isoformat() for i in range(start+count-1, start-1, -1)]
+
+    def test_bars_are_checked(self):
+        def raw(rows, key='day'):
+            return json.dumps(dict(data={'sh000001': {key: rows}}))
+        good = [[d, '10', '11', '12', '9', '100'] for d in self.days(6)]
+        rows = self.m.clean_bars('qq', self.a, raw(good), 'k')
+        self.assertEqual(rows[-1], [good[-1][0], 10, 12, 9, 11, 100])    # open, high, low, close, volume
+        self.assertEqual(len(rows), 6)
+        # Early adjusted prices can be negative: that part of the history is not usable.
+        self.assertEqual(len(self.m.clean_bars('qq', self.a, raw([[good[0][0], '-5', '1', '2', '-6', '1'], *good[1:]]), 'k')), 5)
+        # Before the open today's bar is still empty. That must not cost the history.
+        self.assertEqual(len(self.m.clean_bars('qq', self.a, raw([*good[:-1], [good[-1][0], '0', '0', '0', '0', '0']]), 'k')), 5)
+        old = [[(dt.date.fromisoformat(good[0][0])-dt.timedelta(days=90)).isoformat(), *good[0][1:]], *good]
+        self.assertEqual(len(self.m.clean_bars('qq', self.a, raw(old), 'k')), 6)
+        for bad in ([], good[:1], [[d, *r[1:]] for d, r in zip(self.days(6, 40), good)]):
+            with self.subTest(bad=len(bad)), self.assertRaises((ValueError, IndexError)):
+                self.m.clean_bars('qq', self.a, raw(bad), 'k')
+        with self.assertRaises(KeyError):
+            self.m.clean_bars('qq', self.m.asset('sz399001'), raw(good), 'k')
+
+    def test_weeks_and_months_are_built_from_days(self):
+        gold = self.m.asset('AU9999')
+        days = self.days(70)
+        raw = json.dumps(dict(time=[[d, 10+i, 10+i, 9+i, 12+i] for i, d in enumerate(days)]))
+        weeks = self.m.clean_bars('sge', gold, raw, 'w')
+        months = self.m.clean_bars('sge', gold, raw, 'm')
+        for spans, name in ((weeks, 'w'), (months, 'm')):
+            self.assertEqual(spans[-1][0], days[-1])
+            self.assertEqual((spans[0][1], spans[-1][4]), (10, 79), name)
+            self.assertEqual(max(r[2] for r in spans), 81)
+            self.assertTrue(all(a[0] < b[0] and a[4]+1 == b[1] for a, b in zip(spans, spans[1:])))
+        self.assertIn(len(weeks), (10, 11))
+        self.assertIn(len(months), (3, 4))
+
+    async def test_long_history_falls_back_and_says_so(self):
+        asked = []
+
+        async def fetch(src, url, key=''):
+            asked.append(url)
+            if src == 'qq' and 'usAAPL' in url and '~' not in url and 'fqkline' in url:
+                return json.dumps(dict(data={'usAAPL.OQ': dict(qfqday=[[d, '10', '11', '12', '9', '1'] for d in self.days(5)])}))
+            if src == 'qq':
+                raise asyncio.TimeoutError
+            return json.dumps([dict(day=d, open='10', high='12', low='9', close='11', volume='7') for d in self.days(5)])
+        b = self.board
+        await b.save(dict(rev=0, watch=['sh600519', 'usAAPL']))
+        with patch.object(b, 'fetch', fetch), patch.object(b, 'exchange', AsyncMock(side_effect=lambda a: self.m.replace(a, code='usAAPL.OQ') if a.code == 'usAAPL' else a)):
+            r = await b.chart('sh600519', 'k')
+            self.assertEqual((r['source'], r['adjusted'], r['cached'], len(r['bars'])), ('sina', False, False, 5))
+            n = len(asked)
+            self.assertEqual(await b.chart('sh600519', 'k'), r)
+            self.assertEqual(len(asked), n)
+            r = await b.chart('usAAPL', 'k')
+            self.assertEqual((r['source'], r['adjusted']), ('qq', True))
+            self.assertIn('usfqkline', asked[-1])
+        # Everything down later on: the last good bars stay and are marked.
+        until, *rest = b.series[('sh600519', 'k')]
+        b.series[('sh600519', 'k')] = (0, *rest)
+        with patch.object(b, 'fetch', AsyncMock(side_effect=asyncio.TimeoutError)):
+            self.assertTrue((await b.chart('sh600519', 'k'))['cached'])
+            self.assertIsNone(await b.chart('usAAPL', 'w'))
+
+    async def test_bitcoin_covers_a_full_year(self):
+        now = int(time.time()) // 86400
+        page = lambda first, last: json.dumps([[(now-i)*86400, 9, 12, 10, 11, 5] for i in range(first, last)])
+        b = self.board
+        await b.save(dict(rev=0, watch=['BTC']))
+        with patch.object(b, 'fetch', AsyncMock(side_effect=[page(0, 350), page(345, 640)])) as fetch:
+            r = await b.chart('BTC', 'k')
+            self.assertEqual(len(r['bars']), 640)
+            self.assertRegex(fetch.call_args_list[1].args[1], r'&start=\S+Z&end=\S+Z$')
+        b.series.clear()
+        with patch.object(b, 'fetch', AsyncMock(side_effect=[page(0, 350), asyncio.TimeoutError()])):
+            self.assertEqual(len((await b.chart('BTC', 'k'))['bars']), 350)
+
+    def test_gold_evening_belongs_to_the_next_day(self):
+        gold = self.m.asset('AU9999')
+        real = dt.datetime
+
+        class Clock(real):
+            @classmethod
+            def now(cls, tz=None):
+                return real(2026, 12, 25, 20, 10, tzinfo=self.m.CN).astimezone(tz) if tz else real(2026, 12, 25, 20, 10)
+        # On a Friday evening the exchange already dates its answer Monday.
+        raw = json.dumps(dict(heyue='Au99.99', delaystr='2026年12月28日 20:10:58', times=['20:00', '20:01', '20:09', '15:30'],
+                              data=['778.61', '780.00', '779.50', '0'], min=777, max=781))
+        with patch.object(self.m.dt, 'datetime', Clock), patch.object(self.m.time, 'time', lambda: Clock.now(self.m.CN).timestamp()):
+            points = self.m.clean_points('sge', gold, raw, True)
+            self.assertEqual([p[0] for p in points], ['2026-12-25 20:00', '2026-12-25 20:01', '2026-12-25 20:09'])
+
+    async def test_overview_blocks_fail_one_by_one(self):
+        b = self.board
+        day = dt.datetime.now(self.m.CN).strftime('%Y%m%d')
+        sector = lambda i: dict(name=f'行业{i}', zdf=str(i-5), zgb='3/9', lzg=dict(name='甲', zdf='5'), zdf_d5='1', zdf_d20='2', zdf_y='3', zljlr='4')
+        answers = dict(
+            marketStat='v_marketStat="2026|HK_close_已收盘|SH_open_交易中|US_close_已收盘|USB_open_盘前交易|USA_close_已收盘";\n'
+                       'v_bkqtRank_A_sh="1~2~500~20~1700~0";\nv_bkqtRank_A_sz="1~2~200~30~2700~0";',
+            getTopicZDFenBu=json.dumps(dict(data=dict(qdate=int(day), fenbu=[{str(i): 100} for i in range(-11, 12)]))),
+            getRank=json.dumps(dict(data=dict(rank_list=[sector(i) for i in range(12)]))))
+
+        async def fetch(src, url, key=''):
+            for name, answer in answers.items():
+                if name in url:
+                    if answer is None:
+                        raise asyncio.TimeoutError
+                    return answer
+            raise asyncio.TimeoutError
+        with patch.object(b, 'fetch', fetch), patch.object(b, 'refresh', AsyncMock()) as refresh:
+            r = await b.overview()
+            refresh.assert_awaited_with(self.m.OVERVIEW)
+            self.assertEqual(r['states']['markets'], {'A 股': dict(text='交易中', open=True), '港股': dict(text='已收盘', open=False),
+                                                      '美股': dict(text='盘前交易', open=False)})
+            self.assertEqual(r['states']['count'], [700, 50, 4400])
+            self.assertEqual((len(r['breadth']['bins']), r['breadth']['cached']), (23, False))
+            self.assertEqual([s['pct'] for s in r['sectors']['rows']][:2], [6, 5])
+            self.assertIsNone(r['turnover'])     # no index quotes, so no turnover either
+            self.assertEqual([q['code'] for q in r['items']], list(self.m.OVERVIEW))
+            answers.update(getRank=None, getTopicZDFenBu=None)
+            b.parts = {k: (0, *v[1:]) for k, v in b.parts.items()}
+            r = await b.overview()
+            self.assertTrue(r['breadth']['cached'] and r['sectors']['cached'])
+            self.assertFalse(r['states']['cached'])
+
+    async def test_turnover_compares_the_same_minute(self):
+        b = self.board
+        today = dt.datetime.now(self.m.CN).replace(hour=10, minute=30, second=5)
+        for code, amount in (('sh000001', 6e11), ('sz399001', 7e11)):
+            b.quotes[code] = dict(ts=today.timestamp(), more=dict(amount=amount))
+
+        def past(code):
+            block = lambda ago, *rows: dict(date=(today-dt.timedelta(days=ago)).strftime('%Y%m%d'), data=[f'{t} 1 1 {v}' for t, v in rows])
+            return json.dumps(dict(data={code: dict(data=[block(0, ('0930', 1)), block(1, ('0930', 1e11), ('1030', 5e11), ('1500', 9e11)),
+                                                          block(2, ('0930', 1e11), ('1500', 8e11))])}))
+        with patch.object(b, 'fetch', AsyncMock(side_effect=[past('sh000001'), past('sz399001')])):
+            r = await b.load_turnover()
+            self.assertEqual((r['amount'], r['same'], r['done'], r['clock']), (1.3e12, 1e12, False, '10:30'))
+            self.assertEqual([d[1] for d in r['days']], [1.6e12, 1.8e12])
+            self.assertEqual((await b.load_turnover())['same'], 1e12)    # finished days are asked for once
+        b.quotes['sz399001'] = dict(ts=today.timestamp()-86400, more=dict(amount=7e11))
+        with self.assertRaises(ValueError):
+            await b.load_turnover()
+
+    async def test_overview_instruments_can_be_charted(self):
+        b = self.board
+        await b.save(dict(rev=0, watch=['usMSFT']))
+        with patch.object(b, 'candles', AsyncMock(return_value=[(d, 1, 1, 1) for d in self.days(3)])):
+            self.assertEqual((await b.chart('hkHSTECH', 'day'))['points'][-1][1], 1)
+        for code, period in (('usAAPL', 'k'), ('sh000001', 'x')):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                await b.chart(code, period)
 
     async def test_home_api(self):
         if not (ROOT / 'home').exists():
@@ -503,3 +732,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(res['items'][0]['code'],'usMSFT')
                     self.assertNotIn('key',res['config'])
                     self.assertEqual((await cli.get(path+'/chart?code=usAAPL&period=day',headers=headers)).status,400)
+                    self.assertIsNone(res['states'])        # no network here: the page simply shows no state
+                    res=await (await cli.get(path+'/overview',headers=headers)).json()
+                    self.assertEqual((res['ok'],res['rev'],res['breadth']),(True,1,None))
+                    self.assertEqual(res['items'][0]['code'],'sh000001')
