@@ -85,6 +85,7 @@ flowchart LR
 - A set of `self.*` tools controls the screen, music, alarms, photos and more, such as `self.screen.*`, `self.music.*` and `self.alarm.*`
 - Short questions about the time, lunar date, weather, alarms, volume or device status are answered locally, without the LLM and without an entry in the chat history. Longer questions and other cities go to the LLM
 - If you wake it while music is playing, the volume goes down gently first
+- Recording and playback each use their own sound stream. A stream sometimes misses a wake-up from the system and stops, so the voice client watches both: it sends the missing wake-up after about 0.3 seconds, reopens only the stopped stream after 3 seconds, and restarts only if neither helps
 
 ### Wireless mic
 

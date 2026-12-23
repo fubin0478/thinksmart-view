@@ -75,6 +75,12 @@ AUDIO_STALL_WINDOW_S = 300.0
 AUDIO_STALL_MAX_RESTARTS = 2
 AUDIO_HEALTHY_CLEAR_S = 60.0
 AUDIO_RECOVER_BACKOFF_S = (30.0, 60.0, 120.0, 300.0)
+# [Claude r110] a dead stream is opened again in place before anything is restarted
+AUDIO_LOOK_AGAIN_S = 0.6     # a program that was held up for a moment needs no repair: look twice
+AUDIO_REVIVE_S = 12.0        # for all tries together (the audio DSP once hung for about 10 s and came back)
+AUDIO_REVIVE_TRY_S = 2.5     # so soon after opening the callbacks have to run
+AUDIO_REVIVE_PAUSE_S = 0.5   # before the next try
+AUDIO_REVIVE_MAX = 3         # within AUDIO_STALL_WINDOW_S: a stream that keeps dying gets a fresh process
 _DEFAULT_CALL_FLAG = CALL_FLAG
 _DEFAULT_CALL_FLAG_STR = str(_DEFAULT_CALL_FLAG)
 _UX_MIRROR_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-mirroring-active'))
@@ -506,6 +512,8 @@ class Client:
         self._audio_degraded = False
         self._audio_error = ''
         self._audio_healthy_cleared = False
+        self._audio_reviving = False   # a dead stream is being opened again
+        self._audio_revived = []       # when that worked (monotonic)
         self._audio_stall_state_path = AUDIO_STALL_STATE_PATH
         self.muse_voice = muse_voice.MuseVoiceManager(self)
         bridge.register_client(self)
@@ -956,13 +964,75 @@ class Client:
         )
         return True
 
+    def _watch_audio(self, now: float) -> None:
+        """Called by the ticker: the sound has to go on. A lost wake-up is mended by the streams themselves within half a
+        second (audio.py); what is dead for longer (PipeWire restarted, the DSP hung) is opened again here."""
+        stalled = self.audio.stalled()
+        healthy_fn = getattr(self.audio, 'callbacks_healthy', None)
+        if not stalled and callable(healthy_fn) and healthy_fn():
+            self._on_audio_healthy(now=now)
+        elif getattr(self, '_audio_degraded', False):
+            # restarting did not help either: the page and the screen stay alive, and the sound is tried again now and then
+            if stalled:
+                self._audio_error = stalled
+            if now >= getattr(self, '_audio_recover_next_at', 0.0) and not getattr(self, '_audio_recovering', False):
+                self._audio_task = asyncio.create_task(self._try_recover_audio())
+        elif stalled and not getattr(self, '_audio_reviving', False):
+            self._audio_reviving = True
+            self._audio_task = asyncio.create_task(self._revive_audio())
+
+    async def _open_audio(self, open_fn, limit: float | None = None) -> None:
+        """Run open_fn (it opens streams, and blocks as long as PipeWire does not answer) and wait until the callbacks run."""
+        async with asyncio.timeout(limit):
+            await asyncio.to_thread(open_fn)
+        end = time.monotonic() + AUDIO_REVIVE_TRY_S
+        while not self.audio.callbacks_healthy():
+            if time.monotonic() > end:
+                raise RuntimeError('opened, but no callback')
+            await asyncio.sleep(0.05)
+
+    async def _revive_audio(self) -> None:
+        """Open the dead stream again while the other one goes on: with the speaker's gone the wake word still hears, and
+        nothing has to be loaded again (a restart is 16-30 s without a wake word). If that does not help: restart."""
+        audio, began, tries, error = self.audio, time.monotonic(), 0, ''
+        try:
+            await asyncio.sleep(AUDIO_LOOK_AGAIN_S)
+            dead = audio.dead()
+            if not dead:
+                return
+            why = ', '.join(f'{text} (its thread: {audio.waiting_in(which)})' for which, text in dead.items())
+            self._audio_revived = [at for at in self._audio_revived if began - at < AUDIO_STALL_WINDOW_S]
+            if len(self._audio_revived) >= AUDIO_REVIVE_MAX:
+                error = f'already opened again {len(self._audio_revived)} times'
+            while not error or (tries and time.monotonic() - began < AUDIO_REVIVE_S):
+                tries += 1
+                try:
+                    await self._open_audio(lambda: audio.reopen(tuple(dead)), began + AUDIO_REVIVE_S - time.monotonic())
+                except TimeoutError:
+                    error = 'PipeWire does not answer'
+                    break
+                except Exception as exc:
+                    error = str(exc)[:120] or type(exc).__name__
+                    await asyncio.sleep(AUDIO_REVIVE_PAUSE_S)
+                    dead = {**dead, **audio.dead()}
+                    if not audio.callbacks_healthy():
+                        continue
+                self._audio_revived.append(time.monotonic())
+                log.warning('audio: %s; opened again in place after %.1f s (try %d)', why, time.monotonic() - began, tries)
+                return
+            self._handle_audio_stall(f'{why}; opening it again did not help: {error}')
+        except Exception as exc:
+            log.exception('audio: reviving failed')
+            self._handle_audio_stall(f'reviving failed: {exc}')
+        finally:
+            self._audio_reviving = False
+
     async def _try_recover_audio(self) -> None:
         if getattr(self, '_audio_recovering', False):
             return
         self._audio_recovering = True
         try:
-            restart_fn = getattr(self.audio, 'restart', None) or self.audio.start
-            await asyncio.to_thread(restart_fn)
+            await self._open_audio(getattr(self.audio, 'restart', None) or self.audio.start)
             log.info('audio in-process recovery succeeded: streams reopened')
             self._audio_degraded = False
             self._audio_error = ''
@@ -4516,16 +4586,7 @@ class Client:
                         await self.bt.pause()
                 now = time.monotonic()
                 await self._sync_external_plugins(now)
-                stalled = self.audio.stalled()
-                if stalled:
-                    # PipeWire restarted (or ADSP hung): auto-restart up to 2x / 300s, then degrade cleanly
-                    # so :8090 UI and screen blanking stay alive instead of looping.
-                    self._handle_audio_stall(stalled, now=now)
-                elif getattr(self, '_audio_degraded', False):
-                    if now >= getattr(self, '_audio_recover_next_at', 0.0) and not getattr(self, '_audio_recovering', False):
-                        asyncio.create_task(self._try_recover_audio())
-                elif callable(getattr(self.audio, 'callbacks_healthy', None)) and self.audio.callbacks_healthy():
-                    self._on_audio_healthy(now=now)
+                self._watch_audio(now)
                 if self.uploading and self.audio.mic_level > SPEECH_RMS:
                     self.speech_end = now
                     if self.recognising:   # talking again: the hub listens on
