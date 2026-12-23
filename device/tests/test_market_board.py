@@ -816,8 +816,8 @@ class Market(unittest.IsolatedAsyncioTestCase):
         js = """
         let q={name:'test',kind:'行情',at:'2026-12-21 16:10',price:50,prev:49},
             chart={points:[['2026-12-21 14:58',48],['2026-12-21 14:59',49]]},
-            offline=false,dragId=null,cursorFrame=0,mode='day',drawn=[],stalled=false;
-        const box={clientWidth:400,clientHeight:200,firstElementChild:{localName:'svg'},append(){},setAttribute(){}};
+            offline=false,dragId=null,mode='day',drawn=[],repaint=false;
+        const plotSize=null, box={clientWidth:400,clientHeight:200,firstElementChild:{localName:'svg'},append(){},setAttribute(){}};
         const $=id=>id==='tip'?null:box, active=()=>true, quoteOf=()=>q, view='watch', selected='test';
         const noteOf=()=>'', textIfChanged=()=>{}, surface={}, root={}, innerWidth=1280,innerHeight=800;
         const times=[], days=new Map(), MODES={}, graphLine=(q,pts)=>{times.push(pts.at(-1)[1]);return [{},'']};
@@ -832,34 +832,89 @@ class Market(unittest.IsolatedAsyncioTestCase):
         dragId=null;graph();
         offline=true;graph();offline=false;graph();
         mode='5m';graph();q.price=54;graph();
-        var __out=JSON.stringify([times,stalled]);
+        var __out=JSON.stringify([times,repaint]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
         self.assertEqual(result, [[49, 51, 52, 53, 49, 53, 49], True])
 
-    def test_cursor_uses_one_frame_and_nearest_time(self):
+    def test_released_reading_follows_its_time_not_its_index(self):
         runner, src = self._market_display()
         js = """
-        let calls=0, next, hits=[];
-        const requestAnimationFrame=f=>{calls++;next=f;return calls};
-        const xs=[10,20,45,65,65,80,93];
-        function paintCross(){cursorFrame=0;hits.push(nearest(xs,cursorX))}
+        let chart={points:[['10:00',1],['10:01',2],['10:02',3]]}, drawn=[], geo, tip=false;
+        let cursorIndex=-1, labelIndex=-1, dragId=null, repaint=false, calls=[];
+        const plotSize={w:400,h:200}, box={firstElementChild:{localName:'svg'},append(){},setAttribute(){},
+          get clientWidth(){throw Error('layout during a quote tick')}};
+        const $=id=>id==='tip'?tip:box, active=()=>true, quoteOf=()=>({name:'test'}), selected='test';
+        const view='watch',mode='5m',days=new Map(),MODES={},root={},surface={},innerWidth=1280,innerHeight=800;
+        const noteOf=()=>'',textIfChanged=()=>{};
+        function graphLine(q,pts,size){geo={samples:pts};return [size,'']}
+        function positionCursor(i,flush){cursorIndex=labelIndex=i;calls.push([i,geo.samples[i][1],flush])}
+        function uncross(){tip=false;calls.push('cleared')}
         """
-        js += src[src.index('let dragId='):src.index('function paintCross(')]
-        js += src[src.index('function cross(e)'):src.index('function uncross()')]
+        js += src[src.index('function graph()'):src.index('// The line, dot')]
         js += """
-        chartLeft=13;chartScale=2;
-        for(let x=13;x<=46;x++)cross({clientX:x});
-        next();
-        cross({clientX:18});next();
-        var __out=JSON.stringify([calls,hits,[-5,15,16,43,65,83,111].map(x=>nearest(xs,x))]);
+        graph();tip=true;cursorIndex=labelIndex=1;
+        chart={points:[['10:01',5],['10:02',3],['10:03',2]]};graph();
+        chart={points:[['10:02',3],['10:03',2]]};graph();
+        var __out=JSON.stringify(calls);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
-        self.assertEqual(result, [2, [4, 0], [0, 0, 1, 2, 3, 5, 6]])
+        self.assertEqual(result, [[0, 5, True], 'cleared'])
+
+    def test_cursor_moves_immediately_but_batches_labels(self):
+        runner, src = self._market_display()
+        js = """
+        let calls=0, next, hits=[], cancels=0, tipTimer=0, settled=0, now=0;
+        const performance={now:()=>now};
+        const requestAnimationFrame=f=>{calls++;next=f;return calls};
+        const cancelAnimationFrame=n=>{if(n)cancels++}, clearTimeout=()=>{}, setTimeout=()=>1;
+        const make=()=>({style:{},append(){},remove(){}}),plotBox=make();
+        const xs=[10,20,45,65,65,80,93],geo={xs,g:{top:0,bottom:100,right:100,gutter:2},y:i=>i*2};
+        const settle=()=>{settled++},scheduleRotation=()=>{},repaint=false,chart={};
+        function paintCross(){cursorFrame=0;labelIndex=cursorIndex;lastLabelAt=now;hits.push(cursorIndex)}
+        """
+        js += src[src.index('let dragId='):src.index('function paintCross(')]
+        js += src[src.index('function positionCursor('):src.index('const plotBox=')]
+        js += src[src.index('function endDrag('):src.index("for(const event of ['pointerup','pointercancel','lostpointercapture'")]
+        js += """
+        chartLeft=13;chartScale=2;dragId=1;
+        cross({clientX:13},true);
+        for(let x=13;x<=46;x++)cross({clientX:x});
+        const beforeFrame=[calls,cursorIndex,labelIndex];
+        next();cross({clientX:18});
+        endDrag({type:'pointerup',pointerId:2,clientX:15});
+        endDrag({type:'pointerup',pointerId:1,clientX:69});
+        const release=[cursorIndex,labelIndex,cancels];
+        now=42;dragId=3;cross({clientX:44});
+        cross({clientX:21});
+        endDrag({type:'pointercancel',pointerId:3});
+        var __out=JSON.stringify([beforeFrame,calls,hits,release,settled,cursorIndex,cursorFrame,
+          [-5,15,16,43,65,83,111].map(x=>nearest(xs,x))]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [[1, 4, 0], 3, [0, 4, 6, 3], [6, 6, 1], 2, -1, 0, [0, 0, 1, 2, 3, 5, 6]])
+
+    def test_week_month_high_low_and_out_of_order_quotes(self):
+        runner, src = self._market_display()
+        js = src[src.index('function sameSpan('):src.index('function liveLine(')] + """
+        const bars=[['2026-12-22',50,55,44,53,500]];
+        const q={day:'2026-12-23',price:52,high:58,low:43};
+        var __out=JSON.stringify(['w','m'].map(span=>[
+          liveBars(bars,q,span)[0],
+          liveBars(bars,{...q,day:'2026-12-21',price:9},span)===bars,
+          bars[0][4]
+        ]));
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [[['2026-12-23', 50, 58, 43, 52, 500], True, 53]] * 2)
 
     def test_watchlist_refresh_and_orientation(self):
         runner, src = self._market_display()
@@ -867,10 +922,10 @@ class Market(unittest.IsolatedAsyncioTestCase):
         # requests so we can also check the concurrency limit synchronously.
         js = """
         let selected='one', mode='day', view='watch', offline=false, chart=null, over=null;
-        let resize, requests=[], pressed='', redrawn=0, dragId=null;
+        let resize, requests=[], pressed='', redrawn=0, dragId=null, plotSize=null, shown=true;
         const requestKey=(code,p)=>code+'|'+p;
         const textIfChanged=(el,t)=>{if(el.textContent!==t)el.textContent=t};
-        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
+        const active=()=>shown, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
         const select=c=>{pressed=c}, scheduleRotation=()=>{}, finishSwipe=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
@@ -899,13 +954,15 @@ class Market(unittest.IsolatedAsyncioTestCase):
         dragId=null;sparklines();sparklines();
         const asked=requests.length;
         resize();resize();
-        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn,held,dragging]);
+        shown=false;onScroll({currentTarget:list});
+        shown=true;onScroll({currentTarget:{}});
+        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn,held,dragging,busy()]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
         # Two charts at a time in both orientations. Turning the screen only redraws.
-        self.assertEqual(result, [4, True, 'two', 2, 2, 2, True, True])
+        self.assertEqual(result, [4, True, 'two', 2, 2, 2, True, True, False])
 
     def test_page_time_axis_and_returns(self):
         runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))

@@ -51,7 +51,7 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 #plot text{fill:var(--soft)}#plot .tag text{fill:var(--card);font-weight:700}
 #cross{position:absolute;pointer-events:none;left:0;width:1px;background:color-mix(in srgb,var(--fg) 70%,transparent)}
 #cross i{position:absolute;top:-6px;left:-6px;width:12px;height:12px;border-radius:50%;background:var(--fg);border:2px solid var(--card)}
-#tip{position:absolute;top:1vmin;background:var(--fill);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;transform:translateZ(0);white-space:nowrap;contain:layout paint;z-index:2}
+#tip{position:absolute;top:1vmin;background:var(--fill);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;transform:translateZ(0);white-space:nowrap;min-width:24vmin;contain:layout paint;z-index:2}
 #tip b{display:block;margin-bottom:.4vmin}#tip div{display:flex;justify-content:space-between;gap:2vmin;color:var(--soft);line-height:1.36}#tip div span:last-child{color:var(--fg);font-weight:700}#tip div .up{color:var(--up)!important}#tip div .down{color:var(--down)!important}
 #past{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;gap:1vmin;border-top:1px solid var(--edge);margin-top:.9vmin;padding-top:1.1vmin;flex:none;font-size:2.05vmin;white-space:nowrap}
 #past span{color:var(--soft);margin-right:.8vmin}#past b{font-size:2.3vmin}
@@ -159,7 +159,7 @@ const OUNCE=['XAU','XAG'];   // quoted in dollars per ounce
 const START={day:'day','5d':'5m','1mo':'k'};   // the opening period chosen in the settings
 const COLUMNS=[['d5','近 5 日'],['m1','近 1 月'],['m3','近 3 月'],['ytd','今年'],['y1','近 1 年']];
 let shown=true, generation=0, feed, over=null, view='watch', selected='', mode='day', paused=false, offline=false;
-let refreshTimer, rotationTimer, clockTimer, tipTimer, chartSerial=0, chart=null, geo=null, stalled=false, sector='';
+let refreshTimer, rotationTimer, clockTimer, tipTimer, chartSerial=0, chart=null, geo=null, sector='';
 let category='全部', region='全部', focusCode='', pendingSelection='', scrollTimer;
 const savedTabs={};
 let lastDetails=[], loadingChart=0, failures=0, chartAt=0, chartFor='', drawn=[], shownBlocks={};
@@ -279,8 +279,11 @@ function sameSpan(a,b,span){
 function liveBars(bars,q,span){
  // The evening price of Shanghai gold belongs to the next day's bar, so leave those bars alone.
  if(!bars||!q?.price||!q.day||q.kind==='日线'||q.code==='AU9999')return bars;
- const last=bars[bars.length-1], out=bars.slice();
- if(sameSpan(last[0],q.day,span))out[out.length-1]=[q.day,last[1],Math.max(last[2],q.price,span==='k'&&q.high||0),Math.min(last[3],q.price,span==='k'&&q.low||Infinity),q.price,last[5]];
+ const last=bars[bars.length-1];
+ // A fallback quote may be older than the last trade in a weekly or monthly bar.
+ if(q.day<last[0])return bars;
+ const out=bars.slice();
+ if(sameSpan(last[0],q.day,span))out[out.length-1]=[q.day,last[1],Math.max(last[2],q.price,q.high||0),Math.min(last[3],q.price,q.low||Infinity),q.price,last[5]];
  else if(q.day>last[0]&&q.high)out.push([q.day,q.more?.open||q.prev||q.price,q.high,q.low,q.price,0]);
  return out;
 }
@@ -395,9 +398,9 @@ function niceTicks(lo,hi,count){
  return {out,digits:Math.max(0,-Math.floor(Math.log10(step)+1e-9)+(/^2[.]?5/.test(String(+(step/p).toFixed(1)))&&step<10?1:0))};
 }
 const smooth=pts=>pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join('');
-function frame(q,lo,hi,hasVolume,last){
+function frame(q,lo,hi,hasVolume,last,{w,h}){
  // Shared geometry: price labels on the right, volume underneath with its own scale and no second axis on the price.
- const box=$('plot'), w=box.clientWidth, h=box.clientHeight, fs=Math.max(13,Math.round(Math.min(innerWidth,innerHeight)*.02));
+ const fs=Math.max(13,Math.round(Math.min(innerWidth,innerHeight)*.02));
  const t=niceTicks(lo,hi,Math.max(2,Math.floor(h/64))), label=v=>fmt(v,Math.min(q.digits,t.digits));
  const gutter=Math.max(...[...t.out.map(label),fmt(last,q.digits)].map(s=>s.length))*fs*.57+14;
  const top=fs*.9, bottom=h-fs*1.55, vol=hasVolume?Math.round((bottom-top)*.2):0, floor=bottom-(vol?vol+fs*.6:0), pad=(hi-lo)*.05||Math.abs(hi)*.002||1;
@@ -429,6 +432,8 @@ function startPlot(g){
  if(surface.width!==w||surface.height!==h){surface.width=w;surface.height=h}
  pen.setTransform(scale,0,0,scale,0,0);
  pen.clearRect(0,0,g.w,g.h);pen.lineJoin='round';
+ g.theme=root.className;
+ if(geo?.g.theme===g.theme)return geo.g.colors;
  const css=getComputedStyle(root), colors={};
  for(const k of ['upmark','downmark','soft','ma1','ma2','ma3','card'])colors[k]=css.getPropertyValue('--'+k).trim();
  return colors;
@@ -469,14 +474,14 @@ function noteOf(q){
  if(mode==='day'&&q.group==='外汇')parts.push('近 24 小时');
  return parts.filter(Boolean).join(' · ');
 }
-function graphLine(q,points){
+function graphLine(q,points,size){
  const five=mode==='5m', placed=five?{points,x:points.map((_,i)=>i/(points.length-1)),ticks:[]}:place(q,points);
  const pts=placed.points, prices=pts.map(p=>p[1]), last=prices[prices.length-1], first=pts[0][3]||pts[0][0].slice(0,10);
  let base=five?NaN:q.prev;
  if(five){const known=days.get(selected)?.bars?.filter(b=>b[0]<first);if(known?.length)base=known[known.length-1][4]}
  const volume=pts.some(p=>p[2]>0), avg=[];
  if(!five&&q.more?.avg&&volume){let money=0,shares=0;for(const p of pts){const size=p[2]||0;money+=p[1]*size;shares+=size;avg.push(shares?money/shares:p[1])}}
- const all=[...prices,...avg,...(base?[base]:[])], g=frame(q,Math.min(...all),Math.max(...all),volume,last);
+ const all=[...prices,...avg,...(base?[base]:[])], g=frame(q,Math.min(...all),Math.max(...all),volume,last,size);
  const xs=placed.x.map(x=>x*g.right), color=(trend(last-(base||prices[0]))||'soft').replace(/^(up|down)$/,'$1mark');
  // Gold and currencies trade into Saturday morning. That still belongs to Friday.
  const weekend=t=>q.group!=='数字货币'&&new Date(t.slice(0,10)+'T00:00Z').getUTCDay()%6===0;
@@ -492,19 +497,19 @@ function graphLine(q,points){
  curve(g,xs,prices,g.colors[color],2.4,true);
  s+=times(g,placed.ticks.map(([x,t])=>[x*g.right,t]));
  put('legend',...(avg.length?[keyed('var(--ma1)','均价',fmt(q.more.avg,q.digits))]:[]),...(base?[keyed('var(--soft)',five?'五日前收盘':q.basis||(q.group==='贵金属'?'前值':'昨收'),fmt(base,q.digits),true)]:[]));
- geo={g,xs,y:i=>g.y(prices[i]),tip:i=>[five?pts[i][0].slice(5):pts[i][0].slice(11),[['价格',fmt(prices[i],q.digits)],...(base?[['涨跌',pct(prices[i],base),trend(prices[i]-base)]]:[]),...(avg.length?[['均价',fmt(avg[i],q.digits)]]:[]),...(pts[i][2]?[[volumeName(q),volumeText(q,pts[i][2])]]:[])]]};
+ geo={g,xs,samples:pts,y:i=>g.y(prices[i]),tip:i=>[five?pts[i][0].slice(5):pts[i][0].slice(11),[['价格',fmt(prices[i],q.digits)],...(base?[['涨跌',pct(prices[i],base),trend(prices[i]-base)]]:[]),...(avg.length?[['均价',fmt(avg[i],q.digits)]]:[]),...(pts[i][2]?[[volumeName(q),volumeText(q,pts[i][2])]]:[])]]};
  return [g,s];
 }
 const volumeName=q=>q.group==='港股'&&q.unit==='点'?'成交额':'成交量';
 const volumeText=(q,v)=>big(v)+(q.group==='A 股'||q.category?'手':q.group==='港股'&&q.unit==='点'?'港元':q.stockUnit||q.group==='数字货币'?'':'股');
-function graphBars(q){
- const span=chart.few?'k':mode, bars=liveBars(chart.bars,q,span), wide=$('plot').clientWidth;
+function graphBars(q,size){
+ const span=chart.few?'k':mode, bars=liveBars(chart.bars,q,span), wide=size.w;
  const count=Math.min(bars.length,chart.few||Math.max(40,Math.min(90,Math.round(wide/9.6)))), from=bars.length-count, seen=bars.slice(from);
  const closes=bars.map(b=>b[4]), means=(chart.few?[]:[[5,'ma1'],[20,'ma2'],[60,'ma3']]).map(([n,color])=>{
   let sum=0;const v=closes.map((c,i)=>{sum+=c-(i>=n?closes[i-n]:0);return i>=n-1?sum/n:NaN});return {n,color,v:v.slice(from)}});
  const lows=seen.map(b=>b[3]), highs=seen.map(b=>b[2]), lo=Math.min(...lows), hi=Math.max(...highs), last=seen[count-1][4];
  const volume=seen.some(b=>b[5]>0), before=i=>i+from?bars[i+from-1][4]:seen[i][1];
- const color=(trend(last-before(count-1))||'soft').replace(/^(up|down)$/,'$1mark'), g=frame(q,lo,hi,volume,last);
+ const color=(trend(last-before(count-1))||'soft').replace(/^(up|down)$/,'$1mark'), g=frame(q,lo,hi,volume,last,size);
  const step=g.right/count, xs=seen.map((_,i)=>(i+.5)*step), body=Math.max(2,Math.min(24,step*.62));
  let s=axes(g,q,last,`var(--${color})`);
  const up=new Path2D(), down=new Path2D();
@@ -531,14 +536,14 @@ function graphBars(q){
  const word={k:'日',w:'周',m:'月'}[span];
  put('legend',...means.filter(m=>Number.isFinite(m.v[count-1])).map(m=>keyed('var(--'+m.color+')',m.n+' '+word+'均线',fmt(m.v[count-1],q.digits>2?q.digits:last>=1000?0:2))));
  const week='日一二三四五六';
- geo={g,xs,y:i=>g.y(seen[i][4]),tip:i=>{const [t,o,h,l,c,v]=seen[i], b=before(i);return [span==='m'?t.slice(0,7):t+(span==='k'?' 周'+week[new Date(t+'T00:00Z').getUTCDay()]:' 当周'),
+ geo={g,xs,samples:seen,y:i=>g.y(seen[i][4]),tip:i=>{const [t,o,h,l,c,v]=seen[i], b=before(i);return [span==='m'?t.slice(0,7):t+(span==='k'?' 周'+week[new Date(t+'T00:00Z').getUTCDay()]:' 当周'),
   [['开盘',fmt(o,q.digits)],['最高',fmt(h,q.digits)],['最低',fmt(l,q.digits)],['收盘',fmt(c,q.digits)],['涨跌',pct(c,b),trend(c-b)],...(v?[[volumeName(q),volumeText(q,v)]]:[])]]}};
  return [g,s];
 }
 function graph(){
  const q=quoteOf(selected), box=$('plot');
  if(!chart||!q||!active()||view==='market')return;
- if(dragId!==null||cursorFrame||$('tip')){stalled=true;return}
+ if(dragId!==null){repaint=true;return}
  // An out-of-session quote, or a tick while viewing five-day history,
  // may change the header but leave the entire plot untouched.
  textIfChanged($('origin'),noteOf(q));
@@ -549,87 +554,133 @@ function graph(){
  const now=[chart,mode,selected,q.name,q.digits,q.group,q.category,q.basis,q.unit,q.stockUnit,
   JSON.stringify(q.hours),root.className,innerWidth,innerHeight,...inputs];
  if(box.firstElementChild?.localName==='svg'&&now.every((x,i)=>x===drawn[i]))return;
- if(!box.clientWidth||!box.clientHeight)return;
+ const size=plotSize||{w:box.clientWidth,h:box.clientHeight};
+ if(!size.w||!size.h)return;
+ // The quote and plot can advance together while the released reading is
+ // still visible. Match the original timestamp, as rows can shift on refresh.
+ const pinned=$('tip')&&geo?.samples[cursorIndex]?.[0];
  drawn=now;
- const [g,s]=chart.bars?graphBars(q):graphLine(q,points);
+ const [g,s]=chart.bars?graphBars(q,size):graphLine(q,points,size);
  box.innerHTML=`<svg viewBox="0 0 ${g.w} ${g.h}" fill="none" font-size="${g.fs}">${s}</svg>`;
  box.append(surface);
  box.setAttribute('aria-label',q.name+MODES[mode]+'走势');
+ if(pinned){
+  const i=geo.samples.findIndex(p=>p[0]===pinned);
+  cursorIndex=labelIndex=-1;
+  if(i<0)uncross();else positionCursor(i,true);
+ }
 }
-// The line, dot and callout are separate from the price paths. Write only
-// the latest pointer position once per frame, even on high-rate touch panels.
-let dragId=null, cursorFrame=0, cursorIndex=-1, cursorX=0, chartLeft=0, chartScale=1;
+// The line, dot and tooltip never touch the static price and volume paths.
+// Move the marker in the input handler. Coalesce just the more expensive
+// text changes, flushing the initial and final readings immediately.
+let dragId=null, cursorFrame=0, cursorIndex=-1, labelIndex=-1, chartLeft=0, chartScale=1, lastLabelAt=-Infinity;
 function nearest(xs,x){
  let lo=0,hi=xs.length-1;
  while(lo<hi){const mid=(lo+hi)>>1;if(xs[mid]<x)lo=mid+1;else hi=mid}
  return lo&&x-xs[lo-1]<=xs[lo]-x?lo-1:lo;
 }
+const marker=make('div'), dot=make('i'), card=make('div'), tipFields=[];
+marker.id='cross';marker.append(dot);
+card.id='tip';card.append(make('b'));
 function paintCross(){
  cursorFrame=0;
- if(!geo||!chart)return;
- const {g,xs}=geo,i=nearest(xs,cursorX);
- if(i===cursorIndex)return;
- cursorIndex=i;
- const box=$('plot'), x=xs[i];
- let line=$('cross'), tip=$('tip');
- if(!line){
-  line=make('div');line.id='cross';line.append(make('i'));
-  line.style.top=g.top+'px';line.style.height=(g.bottom-g.top)+'px';
-  tip=make('div');tip.id='tip';tip.append(make('b'));box.append(line,tip);
- }
- line.style.transform='translateX('+Math.round(x)+'px)';
- line.firstChild.style.transform='translateY('+Math.round(geo.y(i)-g.top)+'px)';
- // Bound the cache to this plot. Scrubbing back over the same candles is common.
+ const i=cursorIndex;
+ if(!geo||i<0||i===labelIndex)return;
+ labelIndex=i;lastLabelAt=performance.now();
  const tips=geo.tips??=[];
  const [title,fields]=tips[i]??=geo.tip(i);
- textIfChanged(tip.firstChild,title);
+ textIfChanged(card.firstChild,title);
  for(let j=0;j<fields.length;j++){
-  const [label,value,cls]=fields[j];
-  let row=tip.children[j+1];
-  if(!row){row=make('div');row.append(make('span'),make('span'));tip.append(row)}
-  textIfChanged(row.firstChild,label);textIfChanged(row.lastChild,value);
-  if(row.lastChild.className!==(cls||''))row.lastChild.className=cls||'';
+  const [label,value,cls='']=fields[j];
+  let row=tipFields[j];
+  if(!row){
+   const el=make('div'), key=make('span','',label), number=make('span',cls,value);
+   el.append(key,number);card.append(el);
+   row=tipFields[j]={el,key,number};
+  }else{
+   // Keep text nodes and unchanged labels intact. Avoid layout reads on a drag.
+   const [oldLabel,oldValue,oldClass='']=row.previous;
+   if(oldLabel!==label)row.key.firstChild.data=label;
+   if(oldValue!==value)row.number.firstChild.data=value;
+   if(oldClass!==cls)row.number.className=cls;
+  }
+  row.previous=fields[j];
  }
- while(tip.children.length>fields.length+1)tip.lastChild.remove();
- const left=x>g.right/2;
- if(tip._left!==left){
-  tip._left=left;tip.style.left=left?'0':'auto';tip.style.right=left?'auto':g.gutter+'px';
- }
+ while(tipFields.length>fields.length)tipFields.pop().el.remove();
 }
-function cross(e){
- cursorX=(e.clientX-chartLeft)*chartScale;
- if(!cursorFrame)cursorFrame=requestAnimationFrame(paintCross);
+function positionCursor(i,flush){
+ const {g,xs}=geo, x=xs[i];
+ if(cursorIndex!==i){
+  const attach=cursorIndex<0;
+  if(attach){
+   marker.style.top=g.top+'px';marker.style.height=(g.bottom-g.top)+'px';
+   plotBox.append(marker,card);
+  }
+  cursorIndex=i;
+  marker.style.transform='translateX('+Math.round(x)+'px)';
+  dot.style.transform='translateY('+Math.round(geo.y(i)-g.top)+'px)';
+  // Keep the panel from bouncing between sides when a finger hovers at the centre.
+  const left=x>g.right*(card._left===undefined ? .5 : card._left ? .46 : .54);
+  if(attach||card._left!==left){
+   card._left=left;card.style.left=left?'0':'auto';card.style.right=left?'auto':g.gutter+'px';
+  }
+ }
+ if(flush){
+  if(cursorFrame)cancelAnimationFrame(cursorFrame);
+  paintCross();
+ }else if(!cursorFrame&&labelIndex!==i)cursorFrame=requestAnimationFrame(paintCross);
+}
+function cross(e,flush=false){
+ const x=(e.clientX-chartLeft)*chartScale;
+ // Dense intraday samples change at nearly every touch event. During a
+ // burst let the next frame format the newest value. The marker never waits.
+ const ready=!cursorFrame&&performance.now()-lastLabelAt>=(chart.bars?16:28);
+ positionCursor(nearest(geo.xs,x),flush||ready);
 }
 function uncross(){
- clearTimeout(tipTimer);cancelAnimationFrame(cursorFrame);cursorFrame=0;cursorIndex=-1;dragId=null;
- $('tip')?.remove();$('cross')?.remove();
- if(stalled){stalled=false;graph()}
+ clearTimeout(tipTimer);cancelAnimationFrame(cursorFrame);cursorFrame=0;
+ cursorIndex=labelIndex=-1;dragId=null;
+ marker.remove();card.remove();card._left=undefined;
 }
 const plotBox=$('plot');
-// Keep layout reads out of unchanged quote ticks, including after a font loads.
+// The quote panel and list change before the plot. Avoid forcing a full layout
+// just to measure the same graph again, especially on release after a price tick.
+let plotSize=null;
 if(window.ResizeObserver)new ResizeObserver(()=>{
- if(geo&&plotBox.clientWidth&&plotBox.clientHeight&&
-    (geo.g.w!==plotBox.clientWidth||geo.g.h!==plotBox.clientHeight)){drawn=[];graph()}
+ const w=plotBox.clientWidth,h=plotBox.clientHeight;
+ plotSize=w&&h?{w,h}:null;
+ if(geo&&plotSize&&(geo.g.w!==w||geo.g.h!==h)){drawn=[];graph()}
 }).observe(plotBox);
 plotBox.addEventListener('pointerdown',e=>{
  finishSwipe();
- if(!geo||!chart||dragId!==null||e.button>0)return;
+ if(!geo||!chart||dragId!==null||e.button>0||e.isPrimary===false)return;
  clearTimeout(tipTimer);clearTimeout(rotationTimer);
  const rect=plotBox.getBoundingClientRect();
  chartLeft=rect.left;chartScale=geo.g.w/(rect.width||geo.g.w);
  dragId=e.pointerId;
  try{plotBox.setPointerCapture(e.pointerId)}catch(_){}
- cross(e);
+ cross(e,true);
 });
 plotBox.addEventListener('pointermove',e=>{if(e.pointerId===dragId)cross(e)});
 function endDrag(e){
  if(e.pointerId!==dragId)return;
- dragId=null;
- if(e.type==='pointercancel')uncross();
- else tipTimer=setTimeout(uncross,2500);
- settle();scheduleRotation();
+ if(e.type==='pointerup'){
+  // Some touch drivers coalesce the last move. Use the actual release coordinate.
+  cross(e,true);dragId=null;
+  tipTimer=setTimeout(uncross,2500);
+ }else uncross();
+ // Present the final position before rebuilding a chart dirtied by a live quote.
+ // settle() checks the current gesture and view, and always uses the newest feed.
+ if(e.type==='pointerup'&&repaint)requestAnimationFrame(()=>{if(repaint)setTimeout(settle,0)});
+ else settle();
+ scheduleRotation();
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture','pointerleave'])plotBox.addEventListener(event,endDrag);
+addEventListener('blur',()=>{
+ const dragging=dragId!==null;
+ uncross();
+ if(dragging){settle();scheduleRotation()}
+});
 
 /* ---- the watch list ---- */
 // Keep each touch target in the DOM while fresh prices and charts arrive.
@@ -832,8 +883,10 @@ function settle(){
  miniPending.clear();
  sparklines();
 }
-function onScroll(){
- if(swipe?.moved)return;
+function onScroll(event){
+ // Native scroll notifications can arrive after the frame or tab is hidden.
+ if(!active()||swipe?.moved)return;
+ if(event&&event.currentTarget!==$(view==='market'?'rows':'list'))return;
  if(!scrolling){scrolling=true;clearTimeout(rotationTimer)}
  clearTimeout(scrollTimer);
  scrollTimer=setTimeout(()=>{
@@ -1173,6 +1226,7 @@ addEventListener('message',e=>{
 document.addEventListener('visibilitychange',visibility);
 let resized;
 addEventListener('resize',()=>{
+ plotSize=null;
  cancelAnimationFrame(resized);
  resized=requestAnimationFrame(()=>{
   finishSwipe();
