@@ -416,6 +416,49 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await b.chart(self.a.code, 'day'))
         self.assertFalse(b.series)
 
+    def test_watchlist_refresh_and_orientation(self):
+        runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
+        html = ROOT / 'home/web/market.html'
+        if not html.is_file():
+            html = Path('/usr/local/share/thinksmart-home/market.html')
+        src = html.read_text(encoding='utf-8')
+        # Run the actual list and rotation handlers. Simulate two pending chart
+        # requests so we can also check the concurrency limit synchronously.
+        js = """
+        let selected='one', period='day', offline=false, history=null;
+        let innerWidth=800, innerHeight=1280, resize, requests=[], pressed='';
+        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{};
+        const select=c=>{pressed=c}, scheduleRotation=()=>{};
+        const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
+        const addEventListener=(e,f)=>{if(e==='resize')resize=f};
+        const minis=new Map(), pendingCharts=new Map();
+        const getChart=c=>{requests.push(c);return new Promise(()=>{})};
+        const feed={items:['one','two','three','four'].map(code=>({code,price:21,prev:20}))};
+        const children=[], list={appendChild:el=>children.push(el)}, $=()=>list;
+        const element=()=>({setAttribute(){},replaceChildren(){},querySelector:()=>element()});
+        const document={createElement:element};
+        """
+        js += src[src.index('const rows=new Map()'):src.index('function graph()')]
+        js += src[src.index('let nextMinis='):src.index('async function update()')]
+        js += src[src.index('let resized;'):src.rindex('if(!saver&&parent!==window)')]
+        js += """
+        renderList();
+        const down=children[1];
+        feed.items[1].price=24;
+        renderList();
+        down.onclick();
+        sparklines();
+        const vertical=requests.length;
+        innerWidth=1280;innerHeight=800;resize();resize();
+        const horizontal=requests.length;
+        innerWidth=800;innerHeight=1280;resize();
+        var __out=JSON.stringify([children.length,children[1]===down,pressed,vertical,horizontal,requests.length]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [4, True, 'two', 0, 2, 2])
+
     async def test_home_api(self):
         if not (ROOT / 'home').exists():
             self.skipTest('requires source tree')

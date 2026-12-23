@@ -24,7 +24,7 @@ nav button{padding:0 2vmin;height:6vmin;min-width:11vmin;color:var(--soft);borde
 footer{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--edge);padding-top:1.6vmin}
 footer div:nth-child(2){text-align:center}footer div:last-child{text-align:right}footer strong{display:block;margin-top:.45vmin;font-size:2.85vmin}
 #list{flex:1;min-height:0;display:grid;grid-template-rows:repeat(6,minmax(0,1fr));gap:.5vmin}.quote{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 19% 36%;width:100%;align-items:center;gap:1.2vmin;padding:0 1.35vmin;text-align:left;border-radius:1.65vmin;overflow:hidden}
-.quote[aria-pressed=true]{background:var(--fill)}.quote[aria-pressed=true]:before{position:absolute;content:'';background:var(--accent);width:.48vmin;left:0;top:23%;bottom:23%;border-radius:2px}
+.quote>*{pointer-events:none;min-width:0}.quote[aria-pressed=true]{background:var(--fill)}.quote[aria-pressed=true]:before{position:absolute;content:'';background:var(--accent);width:.48vmin;left:0;top:23%;bottom:23%;border-radius:2px}
 .quote b{display:block;font-size:2.78vmin;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quote small{display:block;margin-top:.55vmin}
 .quote .numbers{text-align:right}.numbers small{font-size:2.55vmin;font-weight:650;color:inherit}.numbers b{color:var(--fg)}.mini{display:block;min-width:0}.mini svg{display:block;overflow:visible;width:100%;height:5vmin}
 [hidden],.saver #back,.saver #rotate{display:none!important}
@@ -89,19 +89,48 @@ function line(values,w,h,pad){
  const lo=Math.min(...values),hi=Math.max(...values);
  return values.map((v,i)=>(i?'L':'M')+(pad+(w-2*pad)*i/(values.length-1)).toFixed(1)+' '+(hi===lo?h/2:pad+(h-2*pad)*(hi-v)/(hi-lo)).toFixed(1)).join(' ');
 }
+// Keep each touch target in the DOM while fresh prices and charts arrive.
+// Replacing a pressed button cancels its click in WebKit.
+const rows=new Map();
+function drawMini(code){
+ const el=rows.get(code), q=feed.items.find(item=>item.code===code);
+ if(!el||!q)return;
+ const box=el.querySelector('.mini');
+ const data=!offline&&!q.cached&&q.price&&minis.get(code);
+ if(!data){box.replaceChildren();return}
+ const sign=q.prev?trend(q.price-q.prev):'';
+ box.style.color='var(--'+(sign||'soft')+')';
+ let path=box.querySelector('path');
+ if(!path){
+  box.innerHTML='<svg viewBox="0 0 104 44" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>';
+  path=box.querySelector('path');
+ }
+ if(path._values!==data){
+  path.setAttribute('d',line(data,104,44,3));
+  path._values=data;
+ }
+}
 function renderList(){
- const list=$('list');list.textContent='';
+ const list=$('list');
  for(const q of feed.items){
-  const el=document.createElement('button'), sign=q.prev?trend(q.price-q.prev):'';
-  el.className='quote';el.setAttribute('aria-pressed',String(q.code===selected));
-  el.innerHTML='<span><b></b><small></small></span><span class="mini"></span><span class="numbers '+sign+'"><b>'+fmt(q.price,q.digits)+'</b><small>'+pct(q.price,q.prev)+'</small></span>';
+  const code=q.code;
+  let el=rows.get(code);
+  if(!el){
+   el=document.createElement('button');
+   el.className='quote';
+   el.innerHTML='<span><b></b><small></small></span><span class="mini"></span><span class="numbers"><b></b><small></small></span>';
+   el.onclick=()=>{if(code!==selected||!history||history.cached)select(code,period);scheduleRotation()};
+   rows.set(code,el);list.appendChild(el);
+  }
+  el.setAttribute('aria-pressed',String(code===selected));
   el.querySelector('b').textContent=q.name;
   const when=q.label&&(q.cached||offline||status(q)==='延迟'?q.label.slice(0,5):q.label.slice(-5));
   el.querySelector('small').textContent=q.price?(status(q)==='行情'?q.group:status(q))+' · '+when:'暂无报价';
-  const data=!offline&&!q.cached&&q.price&&minis.get(q.code);
-  if(data)el.querySelector('.mini').innerHTML='<svg viewBox="0 0 104 44" preserveAspectRatio="none" aria-hidden="true"><path d="'+line(data,104,44,3)+'" stroke="var(--'+(sign||'soft')+')" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg>';
-  el.onclick=()=>{select(q.code,period);scheduleRotation()};
-  list.appendChild(el);
+  const numbers=el.querySelector('.numbers');
+  numbers.className='numbers '+(q.prev?trend(q.price-q.prev):'');
+  numbers.querySelector('b').textContent=fmt(q.price,q.digits);
+  numbers.querySelector('small').textContent=pct(q.price,q.prev);
+  drawMini(code);
  }
 }
 function graph(){
@@ -134,7 +163,16 @@ function render(){
  $('chartLabel').textContent=h?((offline||h.cached?'缓存 · ':'')+source(h.source)+(h.missing?' · 缺 '+h.missing+' 日':'')+(daily&&q.group==='美股'?' · 美东':daily&&q.group==='数字货币'?' · UTC':'')):'';
  graph();
 }
-async function getChart(c,p){return request('/chart?code='+encodeURIComponent(c)+'&period='+p)}
+const pendingCharts=new Map();
+function getChart(c,p){
+ const key=feed.rev+'|'+c+'|'+p;
+ if(!pendingCharts.has(key)){
+  const job=request('/chart?code='+encodeURIComponent(c)+'&period='+p)
+   .finally(()=>pendingCharts.delete(key));
+  pendingCharts.set(key,job);
+ }
+ return pendingCharts.get(key);
+}
 async function loadChart(keep=false){
  const serial=++chartSerial,c=selected,p=period;
  if(!keep){history=null;$('range').textContent='';$('plot').textContent='正在加载走势…'}
@@ -144,13 +182,16 @@ async function loadChart(keep=false){
  if(serial!==chartSerial||!active()||response&&response.rev!==feed.rev)return;
  if(response?.chart){
   history=response.chart;
-  if(p==='day'){if(history.cached)minis.delete(c);else minis.set(c,history.points.map(r=>r[1]));renderList()}
  }else if(history){history.cached=true}
  else{$('plot').textContent=feed.items.find(q=>q.code===c)?.source==='goldapi'?'备用源仅提供现价，暂无走势':p==='day'?'暂无分时数据，可切换至近 5 日':'该周期暂无可用走势'}
+ if(p==='day')setMini(c,history);
  render();
 }
 function select(c,p){
- selected=c;period=p;renderList();loadChart();
+ rows.get(selected)?.setAttribute('aria-pressed','false');
+ selected=c;period=p;
+ rows.get(c)?.setAttribute('aria-pressed','true');
+ loadChart();
 }
 function scheduleRotation(){
  clearTimeout(rotationTimer);
@@ -163,21 +204,30 @@ function scheduleRotation(){
   select(items[(i+1)%items.length].code,period);scheduleRotation();
  },delay*1000);
 }
-async function sparklines(gen){
- if(innerWidth<innerHeight)return;
- for(const q of feed.items){
-  if(!active()||gen!==generation)return;
-  if(q.code===selected&&period==='day')continue;
-  try{
-   const r=await getChart(q.code,'day');
-   if(gen!==generation||r.rev!==feed.rev)return;
-   if(r.chart&&!r.chart.cached)minis.set(q.code,r.chart.points.map(p=>p[1]));
-   else minis.delete(q.code);
-  }catch(_){if(gen===generation)minis.delete(q.code)}
- }
- if(active()&&gen===generation)renderList();
+let nextMinis=0, miniRun=0;
+function setMini(code,chart){
+ if(chart&&!chart.cached)minis.set(code,chart.points.map(p=>p[1]));
+ else minis.delete(code);
+ drawMini(code);
 }
-let nextMinis=0;
+function sparklines(){
+ if(!feed||offline||!active()||innerWidth<innerHeight||Date.now()<nextMinis)return;
+ nextMinis=Date.now()+120000;
+ const run=++miniRun;
+ const queue=feed.items.filter(q=>q.price&&!(q.code===selected&&period==='day'&&
+  (minis.has(q.code)||pendingCharts.has(feed.rev+'|'+q.code+'|day'))));
+ // Two at a time so that selecting an instrument always has a request slot.
+ async function worker(){
+  while(queue.length&&run===miniRun&&active()&&innerWidth>=innerHeight){
+   const {code}=queue.shift();
+   let r;
+   try{r=await getChart(code,'day')}catch(_){}
+   if(run!==miniRun||!active()||r&&r.rev!==feed.rev)return;
+   setMini(code,r?.chart);
+  }
+ }
+ worker();worker();
+}
 async function update(){
  const gen=++generation;
  clearTimeout(refreshTimer);
@@ -190,29 +240,40 @@ async function update(){
   root.classList.toggle('green',feed.config.color==='green');
   $('hint').textContent=d.items.some(q=>q.cached||!q.price)?'部分行情未更新':'行情可能延迟';
   if(changed){
-   minis.clear();nextMinis=0;paused=false;
-   select(d.config.primary,d.config.period);scheduleRotation();
+   miniRun++;minis.clear();nextMinis=0;paused=false;
+   if([...rows.keys()].join('|')!==feed.items.map(q=>q.code).join('|')){
+    rows.clear();$('list').replaceChildren();
+   }
+   renderList();select(d.config.primary,d.config.period);scheduleRotation();
   }else{renderList();loadChart(true)}
-  if(Date.now()>=nextMinis){nextMinis=Date.now()+120000;sparklines(gen)}
+  sparklines();
  }catch(_){
   if(gen!==generation)return;
-  offline=true;$('hint').textContent=feed?'连接中断 · 显示缓存':'暂时无法连接，稍后重试';
+  miniRun++;nextMinis=0;offline=true;$('hint').textContent=feed?'连接中断 · 显示缓存':'暂时无法连接，稍后重试';
   if(feed){renderList();render()}
  }finally{
   if(active()&&gen===generation)refreshTimer=setTimeout(update,(feed?.config.refresh||30)*1000);
  }
 }
 $('rotate').onclick=()=>{paused=!paused;scheduleRotation()};
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{select(selected,b.dataset.p);scheduleRotation()});
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{if(period!==b.dataset.p||!history||history.cached)select(selected,b.dataset.p);scheduleRotation()});
 function visibility(){
- generation++;chartSerial++;clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(clockTimer);
+ generation++;chartSerial++;miniRun++;nextMinis=0;clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(clockTimer);
  if(active()){clock();update();if(feed)scheduleRotation()}
 }
 addEventListener('message',e=>{
  if(e.source===parent&&e.origin===location.origin&&e.data?.ts==='marketVisible'){shown=!!e.data.on;visibility()}
 });
 document.addEventListener('visibilitychange',visibility);
-addEventListener('resize',()=>{graph();nextMinis=0});
+let resized;
+addEventListener('resize',()=>{
+ cancelAnimationFrame(resized);
+ resized=requestAnimationFrame(()=>{
+  graph();
+  if(innerWidth<innerHeight){miniRun++;nextMinis=0}
+  else sparklines();
+ });
+});
 if(!saver&&parent!==window){try{
  const sync=()=>root.classList.toggle('light',parent.document.documentElement.dataset.theme==='light');
  sync();new MutationObserver(sync).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme']});
