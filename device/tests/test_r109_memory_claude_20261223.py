@@ -203,6 +203,25 @@ class UnitTest(unittest.TestCase):
                            ('thinksmart-intercom.py', 'intercom/thinksmart-intercom.py')):
             self.assertRegex(bin_file(name, repo).read_text('utf-8'), r'thinksmart-kiosk\.py"?\'?\)?[\s\S]{0,160}parts\[1?:4\]', name)
 
+    @unittest.skipUnless(IS_REPO, '安装脚本只在仓库里')
+    def test_the_old_copy_from_the_system_image_goes(self):
+        """镜像在用户目录里带了一份旧的 idle-blanker.service，会盖住 /etc 里的：10 寸一直跑着旧的那份。"""
+        loop = re.search(r'^for u in idle-blanker\.service [^\n]*; do\n.*?^done$', (DEV / 'install.sh').read_text('utf-8'), re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as td:
+            mine, etc = Path(td, 'home/ubuntu/.config/systemd/user'), Path(td, 'etc/systemd/user')
+            (mine / 'default.target.wants').mkdir(parents=True)
+            etc.mkdir(parents=True)
+            both = ('idle-blanker.service', 'vcnl4200-proximity-daemon.service')
+            for u in both:
+                (etc / u).write_text('new')
+                (mine / u).write_text('old')
+            (mine / 'thinksmart-mic.service').write_text('lives here')
+            subprocess.run(['bash', '-euc', loop.replace('/etc/', f'{td}/etc/').replace('/home/', f'{td}/home/')], check=True, timeout=30)
+            for u in both:
+                self.assertFalse((mine / u).exists(), u)
+                self.assertEqual((mine / 'default.target.wants' / u).read_text(), 'new')
+            self.assertTrue((mine / 'thinksmart-mic.service').is_file())
+
     def test_huge_pages_only_on_request(self):
         self.assertIn("ExecStartPre=-/bin/sh -c 'echo madvise > /sys/kernel/mm/transparent_hugepage/enabled'\n", unit('thinksmart-zram.service'))
 
