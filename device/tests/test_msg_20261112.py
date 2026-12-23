@@ -174,6 +174,25 @@ class TimeTests(unittest.TestCase):
 
 
 class HttpTests(unittest.TestCase):
+    def test_member_removed_while_composing(self):
+        async def go():
+            b = box('moved')
+            b.set_family(['小满', '外婆'])
+            b.add('历史', 'screen', '小满')
+            async with TestClient(TestServer(H.make_app(b))) as c:
+                url = '/api/home/messages'
+                await c.post(url + '/family', json={'family': ['外婆']}, headers=HD)
+                for endpoint, hdr in [(url, HI), (url+'/reply', HD)]:
+                    r = await c.post(endpoint, headers=hdr, json={'text': '到家', 'who': '小满'})
+                    self.assertEqual(r.status, 409)
+                with mock.patch.object(H, '_transcode_to_voice_mp3', return_value=(b'v' * 300, 2)):
+                    r = await c.post(url + '/voice', params={'who':'小满'}, data=b'test', headers=dict(HI, **{'Content-Type':'audio/wav'}))
+                    self.assertEqual(r.status, 409)
+                self.assertEqual([m['who'] for m in b.recent(20)], ['小满'])
+                r = await c.post(url+'/reply', headers=HD, json={'text':'不署名'})
+                self.assertEqual((await r.json())['message']['who'], '')
+        asyncio.run(go())
+
     def test_family_edits_and_cache(self):
         async def go():
             b = box('edited')

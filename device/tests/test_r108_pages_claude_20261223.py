@@ -325,6 +325,34 @@ class TimetableTests(Page):
         got = self.days('2027-01-09 08:00', off)                                                                  # Sunday is worked instead
         self.assertEqual((got['tmrLabel'], got['note']), ('1月11日', '明天调休上课·看学校通知'))
 
+    def test_timetable_writes_keep_tap_order_and_child(self):
+        source = fn(read('tools'), 'saveSchedAction', '  ')
+        got = self.js("""
+          let schedWriting = null, schedLoading = null, schedReadSeq = 0, schedSaveSeq = 0;
+          const stTool = {scKid:'kid1'}, tlGetEtags = new Map(), calls = [];
+          const tlOpen = () => false, takeSchedules = () => true, toast = () => {};
+          let release;
+          const wait = new Promise(resolve => { release = resolve; });
+          const api = async (url, body) => {
+            calls.push([body.kid, body.subject]);
+            if (calls.length === 1) await wait;
+            return { ok:true, kids:[] };
+          };
+        """ + source + """
+          (async () => {
+            const first = saveSchedAction({subject:'数学'});
+            const second = saveSchedAction({subject:'英语'});
+            stTool.scKid = 'kid2';
+            const third = saveSchedAction({subject:'书法'});
+            await Promise.resolve();
+            const inflight = calls.length;
+            release();
+            await Promise.all([first,second,third]);
+            globalThis.out = [inflight,calls,schedWriting];
+          })();
+        """)
+        self.assertEqual(got, [1, [['kid1','数学'],['kid1','英语'],['kid2','书法']], None])
+
     def test_a_failed_save_puts_the_old_table_back(self):
         t = read('tools')
         self.assertIn("toast('这一下没存上，课表没有改，请再试一次');", t)

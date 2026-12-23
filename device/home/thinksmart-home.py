@@ -3537,7 +3537,7 @@ class Inbox:
         with self.lock:
             self._check_rate_locked(time.monotonic())
 
-    def add(self, text, source='phone', who='', tag='', due=None, repeat=None, days=None, wall=None):
+    def add(self, text, source='phone', who='', tag='', due=None, repeat=None, days=None, wall=None, *, strict_who=False):
         """wall: the reminder was set by clock time (keeps it across a time-zone switch), not 「N 分钟后」;
         None: repeating ones are, one-offs are not."""
         if source not in ('phone', 'screen'):
@@ -3570,6 +3570,8 @@ class Inbox:
         mono = time.monotonic()
         with self.lock:
             self._sync_disk_locked()
+            if strict_who and who and who not in self.family:
+                raise FamilyChanged('该成员已更改，未发送，请重新选择署名')
             if due is not None:
                 coming = [m for m in self.items if m.get('due') and not m.get('fired')]
                 want = _series({'text': text, 'who': who if who in self.family else '', 'repeat': rp, 'days': rdays})
@@ -3598,7 +3600,7 @@ class Inbox:
             self.version += 1
             return dict(item)
 
-    def add_voice(self, mp3_bytes: bytes, duration: float, source='phone', who=''):
+    def add_voice(self, mp3_bytes: bytes, duration: float, source='phone', who='', *, strict_who=False):
         if source not in ('phone', 'screen'):
             source = 'phone'
         if not isinstance(mp3_bytes, (bytes, bytearray)) or not (100 <= len(mp3_bytes) <= MAX_VOICE_MP3):
@@ -3611,6 +3613,8 @@ class Inbox:
         msg_id = secrets.token_hex(6)
         with self.lock:
             self._sync_disk_locked()
+            if strict_who and who and who not in self.family:
+                raise FamilyChanged('该成员已更改，未发送，请重新选择署名')
             self._check_rate_locked(mono)
             vpath = self.voice_dir / f'{msg_id}.mp3'
             _write_private_bytes(vpath, bytes(mp3_bytes))
@@ -7684,7 +7688,9 @@ def make_app(inbox=None, countdowns=None):
         else:   # an older page: its own number; whole minutes are a picked clock time, not 「N 分钟后」
             wall = due is not None and float(due).is_integer() and int(due) % 60 == 0
         try:
-            item = await _io(inbox.add, text, 'phone', _who_of(body.get('who')), '', due, rp, days, wall)
+            item = await _io(inbox.add, text, 'phone', body.get('who'), '', due, rp, days, wall, strict_who=True)
+        except FamilyChanged as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -7726,7 +7732,9 @@ def make_app(inbox=None, countdowns=None):
             async with voice_tx_sem:
                 inbox.check_rate()
                 mp3_bytes, dur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _transcode_to_voice_mp3, raw_wav, False)
-                item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', _who_of(request.query.get('who') or json_who))
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', request.query.get('who') or json_who, strict_who=True)
+        except FamilyChanged as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -7835,7 +7843,9 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(text, str):
             raise web.HTTPBadRequest()
         try:
-            item = await _io(inbox.add, text, 'screen', _who_of(body.get('who')), 'home' if body.get('tag') == 'home' else '')
+            item = await _io(inbox.add, text, 'screen', body.get('who'), 'home' if body.get('tag') == 'home' else '', strict_who=True)
+        except FamilyChanged as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=429)
         except ValueError as exc:
@@ -7884,7 +7894,9 @@ def make_app(inbox=None, countdowns=None):
                 return web.json_response(res)
             try:
                 mp3_bytes, dur = await voice_recorder.finish_to_mp3()
-                item = await _io(inbox.add_voice, mp3_bytes, dur, 'screen', _who_of(body.get('who')))
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'screen', body.get('who'), strict_who=True)
+            except FamilyChanged as exc:
+                return web.json_response({'ok': False, 'error': str(exc)}, status=409)
             except OverflowError as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=429)
             except ValueError as exc:
@@ -9721,7 +9733,7 @@ def make_app(inbox=None, countdowns=None):
     def _norm_kid_obj(raw_k: dict, idx: int) -> dict:
         def_k = _default_schedules()['kids'][idx]
         if not isinstance(raw_k, dict):
-            return def_k
+            raw_k = def_k  # also pad a missing child's grid to all nine writable periods
         name = str(raw_k.get('name') or def_k['name']).strip()[:12] or def_k['name']
         try:
             periods = max(5, min(9, int(raw_k.get('periods') or def_k['periods'])))
@@ -9854,7 +9866,9 @@ def make_app(inbox=None, countdowns=None):
             return _plg_off_resp('孩子双周课表插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
-        kid_id = str(body.get('kid') or 'kid1').strip()
+        kid_id = body.get('kid')
+        if kid_id not in ('kid1', 'kid2'):
+            raise web.HTTPBadRequest()
         k_idx = 1 if kid_id == 'kid2' else 0
         async with sched_lock:
             cur = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
@@ -9864,19 +9878,19 @@ def make_app(inbox=None, countdowns=None):
                 d = str(body.get('day') or '').strip()
                 if d not in ('1', '2', '3', '4', '5', '6'):
                     raise web.HTTPBadRequest()
-                try:
-                    p = int(body.get('period'))
-                except (TypeError, ValueError):
+                period = body.get('period')
+                if not re.fullmatch(r'[0-8]', str(period)):
                     raise web.HTTPBadRequest()
-                if not (0 <= p < 9):
+                p = int(period)
+                if not isinstance(body.get('subject'), str):
                     raise web.HTTPBadRequest()
-                subj = str(body.get('subject') or '').strip()[:8]
+                subj = body['subject'].strip()[:8]
                 kid['grid'][d][p] = subj
             elif act == 'update_kid':
                 if 'name' in body:
-                    nm = str(body.get('name') or '').strip()[:12]
-                    if nm:
-                        kid['name'] = nm
+                    if not isinstance(body['name'], str) or not body['name'].strip():
+                        raise web.HTTPBadRequest()
+                    kid['name'] = body['name'].strip()[:12]
                 if 'periods' in body:
                     try:
                         kid['periods'] = max(5, min(9, int(body.get('periods'))))

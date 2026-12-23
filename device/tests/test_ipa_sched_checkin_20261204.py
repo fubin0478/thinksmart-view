@@ -39,6 +39,31 @@ class IpaSchedCheckinTests(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         self._tmp.cleanup()
 
+    async def test_schedule_invalid_target_never_mutates_first_grid(self):
+        url = '/api/home/schedules'
+        before = await (await self.client.get(url, headers=self.hdr)).json()
+        for payload in [
+            dict(action='clear_grid', kid='kid3'),
+            dict(action='clear_grid'),
+            dict(action='update_kid', kid='kid1', name=['wrong']),
+            dict(action='update_kid', kid='kid1', name='   '),
+            dict(action='set_cell', kid='kid1', day='1', period=False, subject='x'),
+            dict(action='set_cell', kid='kid2', day='1', period=0.7, subject='x'),
+            dict(action='set_cell', kid='kid1', day='1', period=2),
+        ]:
+            r = await self.client.post(url, json=payload, headers=self.hdr)
+            self.assertEqual(r.status, 400, payload)
+            self.assertEqual(await (await self.client.get(url, headers=self.hdr)).json(), before)
+
+    async def test_partial_schedule_pads_missing_child_to_nine_periods(self):
+        (pathlib.Path(self._tmp.name)/'kid_schedules.json').write_text('{"kids":[{"name":"小兰"}]}')
+        r = await self.client.post('/api/home/schedules', headers=self.hdr,
+                                   json=dict(action='set_cell', kid='kid2', day='1', period=8, subject='书法'))
+        self.assertEqual(r.status, 200)
+        j = await r.json()
+        self.assertEqual(j['kids'][1]['grid']['1'][8], '书法')
+        self.assertEqual(j['kids'][0]['name'], '小兰')
+
     async def test_01_ipa_48khz_wav_stream(self):
         for idx in (1, 8, 27, 48):
             r = await self.client.get(f'/api/home/dict/ipa/{idx}', headers=self.hdr)

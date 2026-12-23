@@ -7900,7 +7900,19 @@ function paintMsgList(list, ms, epoch) {
 let msgFetchQueued = false;
 // 2026-11-12: the screen's quick replies (edited on the phone page), the family names, who is replying (30 minutes)
 let msgQuickList = ['👌 收到啦', '📚 正在学习', '🍚 马上来', '📞 有空打给我'], msgFamilyList = [];
-let scrWho = '', scrWhoAt = 0;
+let scrWho = '', scrWhoAt = 0, scrWhoTimer = 0;
+function selectSender(name) {
+  clearTimeout(scrWhoTimer);
+  scrWho = name;
+  scrWhoAt = monoNow();
+  if (name) scrWhoTimer = setTimeout(() => selectSender(''), 30 * 60000);
+  $('whoBar')?.querySelectorAll('.who-b').forEach(b => b.classList.toggle('on', b.dataset.w === name));
+}
+function messageSendError(err, fallback) {
+  if (err?.message && err.message !== 'reply') toast(err.message);
+  else toast(fallback);
+  refreshMsgCache(true);
+}
 const scrWhoNow = () => (scrWho && monoNow() - scrWhoAt < 30 * 60000) ? scrWho : '';
 const msgWhoLbl = m => m.due ? `提醒${m.who || ''}` : (m.who || (m.source === 'screen' ? '家里' : ''));
 function memberButtons() {
@@ -7911,7 +7923,7 @@ function updateMsgFamily(names) {
   if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === 'string' && n)) return;
   if (JSON.stringify(msgFamilyList) === JSON.stringify(names)) return;
   msgFamilyList = names.slice();
-  if (!names.includes(scrWho)) scrWho = '';
+  if (!names.includes(scrWho)) selectSender('');
   if ($('whoBar')) $('whoBar').innerHTML = memberButtons();
 }
 function bindFamilyEditor() {
@@ -7995,7 +8007,7 @@ async function sendArrivedHome(who) {   // 撤回 is in the board for 2 minutes
     toast(`已告诉手机：${who || ''}到家了（留言板里 2 分钟内可撤回）`);
     if (j.message) prependLocalSentMsg(j.message, null, modalEpoch);
     setTimeout(poll, 160);
-  } catch (err) { toast('发送失败，请重试'); }
+  } catch (err) { messageSendError(err, '发送失败，请重试'); }
   finally { arrivedBusy = false; }
 }
 function openArrivedWho() {
@@ -8003,7 +8015,8 @@ function openArrivedWho() {
     <div class="chips g3 who-pick">${msgFamilyList.map(n => `<button class="chip" data-w="${esc(n)}">${esc(n)}</button>`).join('')}<button class="chip dim" data-w="">不说是谁</button></div>`);
   $('modal').querySelectorAll('.who-pick .chip').forEach(b => b.onclick = () => {
     const w = b.dataset.w || '';
-    if (w) { scrWho = w; scrWhoAt = monoNow(); }
+    if (w && !msgFamilyList.includes(w)) { openArrivedWho(); return toast('家庭成员已更新，请重新选择'); }
+    selectSender(w);
     closeModal();
     sendArrivedHome(w);
   });
@@ -9064,6 +9077,7 @@ async function openMessages(initTab) {
     const list = $('mlist');
     if (seed) { list.dataset.sig = 'ok:' + new Date().toDateString() + ':' + msgSig(seed); bindMsgAck(list, ep); armRecallExpiry(seed); }
     const vBtn = $('btnScrVoice'), cBtn = $('btnScrCancel');
+    let recordingSender = '';
     const cleanupRec = silent => {
       scrRecEpoch++;
       if (scrRecT) { clearInterval(scrRecT); scrRecT = 0; }
@@ -9100,6 +9114,7 @@ async function openMessages(initTab) {
       if (!scrRecOn) {
         stopActiveScrClip();
         scrRecBusy = true;
+        recordingSender = scrWhoNow();
         const myRecEp = ++scrRecEpoch;
         try {
           const j = await api('/api/home/voice_reply', { action: 'start' });
@@ -9132,13 +9147,13 @@ async function openMessages(initTab) {
         cleanupRec(false);
         vBtn.disabled = true; vBtn.textContent = '正在发送…';
         try {
-          const j = await api('/api/home/voice_reply', { action: 'stop', who: scrWhoNow() });
+          const j = await api('/api/home/voice_reply', { action: 'stop', who: recordingSender });
           if (!j || !j.ok) throw new Error((j && j.error) || '发送失败');
           toast('语音已发送到手机页面');
           if (j.message) prependLocalSentMsg(j.message, list, ep);
           setTimeout(poll, 160);
         } catch (e) {
-          toast(e.message || '语音回复失败，请重试');
+          messageSendError(e, '语音回复失败，请重试');
         } finally {
           scrRecBusy = false;
           if (vBtn.isConnected) { vBtn.disabled = false; vBtn.textContent = '录语音回话'; }
@@ -9154,16 +9169,15 @@ async function openMessages(initTab) {
         toast('已回复到手机页面');
         if (j.message) prependLocalSentMsg(j.message, list, ep);
         setTimeout(poll, 160);
-      } catch (e) { toast('回复发送失败，请重试'); }
+      } catch (e) { messageSendError(e, '回复发送失败，请重试'); }
       finally { if (qb.isConnected) qb.disabled = false; }
     });
     bindFamilyEditor();
     $('whoBar').onclick = e => {
       const wb = e.target.closest('.who-b');
       if (!wb) return;
-      const on = !wb.classList.contains('on');
-      $('whoBar').querySelectorAll('.who-b').forEach(x => x.classList.toggle('on', on && x === wb));
-      scrWho = on ? wb.dataset.w : ''; scrWhoAt = monoNow();
+      if (scrRecOn || scrRecBusy) return toast('录音中不能切换署名');
+      selectSender(scrWhoNow() === wb.dataset.w ? '' : wb.dataset.w);
     };
     const hBtn = $('btnHome');
     hBtn.onclick = async () => {
@@ -9176,7 +9190,7 @@ async function openMessages(initTab) {
         toast(`已告诉手机：${who || ''}到家了`);
         if (j.message) prependLocalSentMsg(j.message, list, ep);
         setTimeout(poll, 160);
-      } catch (e) { toast('发送失败，请重试'); }
+      } catch (e) { messageSendError(e, '发送失败，请重试'); }
       finally { if (hBtn.isConnected) hBtn.disabled = false; }
     };
     list.addEventListener('click', async e => {

@@ -160,7 +160,14 @@
 
   // 2026-12-23 Claude r108：课表连同放假、调休的日子一起收下。跟正显示的一样就回 false，不用重画：
   // 自己改一格也会让版本号加一，过几秒再拉一次，重画会把正在打的自定义课名冲掉
-  let schedDrawnDay = '';
+  let schedDrawnDay = '', schedWriting = null, schedReadSeq = 0, clearTimer = 0;
+  const schedDrafts = new Map();
+  function disarmClear() {
+    clearTimeout(clearTimer);
+    stTool.scClrArm = false;
+    const button = $('scClearGrid');
+    if (button) { button.classList.remove('arm'); button.textContent = '清空整张课表'; }
+  }
   function takeSchedules(j) {
     if (!j || !Array.isArray(j.kids)) return false;
     const next = { version: j.version || 2, kids: JSON.parse(JSON.stringify(j.kids)), off: Object.assign({}, j.off), work: Array.isArray(j.work) ? j.work.slice() : [] };
@@ -171,30 +178,20 @@
   }
 
   async function ensureSchedules(force = false) {
-    if (stTool.schedData && !force) {
-      if (!schedLoading) {
-        schedLoading = apiGetCached('/api/home/schedules')
-          .then(j => {
-            if (takeSchedules(j) && tlOpen() && $('toolPage') && $('toolPage').dataset.tool === 'sched' && typeof renderSchedPane === 'function') {
-              renderSchedPane({ keep: true });
-            }
-            schedLoading = null;
-            return stTool.schedData;
-          })
-          .catch(() => { schedLoading = null; return stTool.schedData; });
-      }
-      return stTool.schedData;
-    }
+    if (schedWriting) return stTool.schedData;
+    const background = !!stTool.schedData && !force;
     if (!schedLoading || force) {
-      schedLoading = apiGetCached('/api/home/schedules')
-        .then(j => {
-          takeSchedules(j);
-          schedLoading = null;
-          return stTool.schedData;
-        })
-        .catch(() => { schedLoading = null; return stTool.schedData || null; });
+      const read = ++schedReadSeq;
+      schedLoading = apiGetCached('/api/home/schedules').then(j => {
+        if (read === schedReadSeq && takeSchedules(j) && background && tlOpen() && $('toolPage').dataset.tool === 'sched') {
+          renderSchedPane({ keep: true });
+        }
+        return stTool.schedData;
+      }).catch(() => stTool.schedData || null).finally(() => {
+        if (read === schedReadSeq) schedLoading = null;
+      });
     }
-    return schedLoading;
+    return background ? stTool.schedData : schedLoading;
   }
 
   function loadHist() {
@@ -1622,27 +1619,43 @@
   async function saveSchedAction(payload, keepScroll = true, rerender = true) {
     const targetKid = stTool.scKid === 'kid2' ? 'kid2' : 'kid1';
     const seq = ++schedSaveSeq;
-    tlGetEtags.delete('/api/home/schedules');
+    const url = '/api/home/schedules';
+    ++schedReadSeq;
+    schedLoading = null;
+    tlGetEtags.delete(url);
+    // Paint each tap immediately, but never let an earlier write overtake a later one.
+    const body = { ...payload, kid: targetKid };
+    const pending = schedWriting || Promise.resolve();
+    const request = pending.then(() => api(url, body));
+    schedWriting = request.catch(() => {});
     try {
-      const j = await api('/api/home/schedules', Object.assign({ kid: targetKid }, payload));
+      const j = await request;
+      if (!j?.ok || !Array.isArray(j.kids)) throw new Error('schedule');
       if (seq !== schedSaveSeq) return true;
-      if (j && Array.isArray(j.kids)) {
-        takeSchedules(j);
-        if (rerender && tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
-      }
+      const changed = takeSchedules(j);
+      if ((rerender || changed) && tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: keepScroll });
       return true;
     } catch (e) {
-      toast('这一下没存上，课表没有改，请再试一次');   // 连着点时前面那一次没存上，也要说
+      toast('这一下没存上，课表没有改，请再试一次');
       return false;
+    } finally {
+      if (seq === schedSaveSeq) schedWriting = null;
     }
   }
 
   // 称呼、节数、周六：先在屏上变，再存；没存上就读回原来的
   function patchSchedKid(kid, patch, okMsg) {
-    Object.assign(stTool.schedData.kids.find(k => k.id === kid.id) || kid, patch);
+    disarmClear();
+    const target = stTool.schedData.kids.find(k => k.id === kid.id) || kid;
+    const before = { ...target };
+    const draft = schedDrafts.get(kid.id);
+    Object.assign(target, patch);
     renderSchedPane({ keep: true });
     saveSchedAction(Object.assign({ action: 'update_kid' }, patch), true, false).then(ok => {
       if (ok) { if (okMsg) toast(okMsg); return; }
+      if (patch.name && target.name === patch.name && draft && draft.name === undefined) draft.name = patch.name;
+      for (const key of Object.keys(patch)) if (target[key] === patch[key]) target[key] = before[key];
+      if (schedWriting) return;
       ensureSchedules(true).then(() => { if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true }); });
     });
   }
@@ -1734,6 +1747,8 @@
       return;
     }
 
+    if (!schedDrafts.has(kid.id)) schedDrafts.set(kid.id, {});
+    const draft = schedDrafts.get(kid.id);
     const isCustomBrush = Boolean(stTool.scBrush && !SUBJ_BRUSHES.includes(stTool.scBrush));
     const extraBrushes = schedCustomSubjects(kid, kids);
     if (isCustomBrush && !extraBrushes.includes(stTool.scBrush)) extraBrushes.unshift(stTool.scBrush);
@@ -1750,7 +1765,7 @@
         <aside class="tl-card sc-pal-card" id="scEditBox">
           <div class="sc-pal-lbl"><span>孩子称呼与节数</span></div>
           <div class="sc-edit-row">
-            <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" enterkeyhint="done" value="${esc(kid.name)}" placeholder="孩子称呼">
+            <input type="text" class="sc-inp" id="scNameInp" maxlength="10" data-kb-lang="zh" enterkeyhint="done" value="${esc(draft.name ?? kid.name)}" placeholder="孩子称呼">
             <button type="button" class="tl-tag sc-on" id="scSaveName">保存</button>
           </div>
           <div class="sc-edit-row">
@@ -1760,7 +1775,7 @@
           </div>
           <div class="sc-pal-lbl"><span>点选科目画笔，再点课表格子填入</span></div>
           <div class="sc-edit-row">
-            <input type="text" class="sc-inp" id="scCustomInp" maxlength="6" data-kb-lang="zh" enterkeyhint="done" value="${isCustomBrush ? esc(stTool.scBrush) : ''}" placeholder="自定义课名（如舞蹈/晚托）">
+            <input type="text" class="sc-inp" id="scCustomInp" maxlength="6" data-kb-lang="zh" enterkeyhint="done" value="${esc(draft.subject ?? (isCustomBrush ? stTool.scBrush : ''))}" placeholder="自定义课名（如舞蹈/晚托）">
             <button type="button" class="tl-tag" id="scCustomBtn">用作画笔</button>
           </div>
           <div class="sc-brushes" id="scBrushes">
@@ -1784,24 +1799,29 @@
     if ($('scEditToggle')) bindFastPress($('scEditToggle'), exitEdit);
     if ($('scDoneBtn')) bindFastPress($('scDoneBtn'), exitEdit);
 
+    $('scNameInp').oninput = e => { disarmClear(); draft.name = e.target.value; };
+    $('scCustomInp').oninput = e => { disarmClear(); draft.subject = e.target.value; };
     if ($('scSaveName')) $('scSaveName').addEventListener('click', () => {
       const v = ($('scNameInp') && $('scNameInp').value || '').trim();
       if (!v) { toast('请输入孩子称呼'); return; }
+      delete draft.name;
       patchSchedKid(kid, { name: v }, `已保存称呼：${v}`);
     });
-    const enterTo = (inp, btn) => { if ($(inp) && $(btn)) $(inp).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $(btn).click(); } }); };
+    const enterTo = (inp, btn) => { if ($(inp) && $(btn)) $(inp).addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $(btn).click(); } }); };
     enterTo('scNameInp', 'scSaveName');
     enterTo('scCustomInp', 'scCustomBtn');
     if ($('scCustomBtn')) $('scCustomBtn').addEventListener('click', () => {
       const v = ($('scCustomInp') && $('scCustomInp').value || '').trim().slice(0, 6);
       if (!v) { toast('请先输入自定义课名'); return; }
+      delete draft.subject;
+      disarmClear();
       stTool.scBrush = v;
       renderSchedPane({ keep: true });
       toast(`当前画笔已切换为「${v}」`);
     });
     $('scEditBox').addEventListener('click', e => {
       const br = e.target.closest('[data-scb]');
-      if (br) { stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
+      if (br) { disarmClear(); stTool.scBrush = br.dataset.scb; renderSchedPane({ keep: true }); }
     });
     if ($('scPerMinus')) bindFastPress($('scPerMinus'), () => {
       if (kid.periods > 5) patchSchedKid(kid, { periods: kid.periods - 1, am_periods: Math.min(am, kid.periods - 2) });
@@ -1820,18 +1840,32 @@
     });
     if ($('scClearGrid')) $('scClearGrid').addEventListener('click', () => {
       if (!stTool.scClrArm) {
+        clearTimeout(clearTimer);
         stTool.scClrArm = true;
-        renderSchedPane({ keep: true });
-        setTimeout(() => { if (stTool.scClrArm) { stTool.scClrArm = false; if (tlOpen()) renderSchedPane({ keep: true }); } }, 3800);
+        $('scClearGrid').classList.add('arm');
+        $('scClearGrid').textContent = '再点确认清空';
+        clearTimer = setTimeout(disarmClear, 3800);
         return;
       }
-      stTool.scClrArm = false;
-      saveSchedAction({ action: 'clear_grid' }).then(ok => { if (ok) toast(`已清空${kid.name}的课表，选一门课再点格子填`); });
+      disarmClear();
+      const live = stTool.schedData.kids.find(k => k.id === kid.id);
+      if (!live) return;
+      const previous = live.grid;
+      live.grid = Object.fromEntries(Object.keys(previous).map(day => [day, Array(9).fill('')]));
+      renderSchedPane({ keep: true });
+      saveSchedAction({ action: 'clear_grid' }).then(ok => {
+        if (ok) return toast(`已清空${kid.name}的课表，选一门课再点格子填`);
+        if (!schedWriting) {
+          live.grid = previous;
+          ensureSchedules(true).then(() => { if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true }); });
+        }
+      });
     });
 
     $('scTblWrap').addEventListener('click', e => {
       const cell = e.target.closest('[data-sccell]');
       if (!cell) return;
+      disarmClear();
       const liveKids = stTool.schedData && stTool.schedData.kids;
       const liveKid = (liveKids && (liveKids[stTool.scKid === 'kid2' ? 1 : 0] || liveKids[0])) || kid;
       const [dStr, pStr] = cell.dataset.sccell.split(',');
@@ -1850,8 +1884,9 @@
         const curKid = (curKids && (curKids.find(k => k.id === liveKid.id))) || liveKid;
         if (ok) return;
         if (String((curKid.grid[dStr] || [])[p] || '').trim() === nextVal) curKid.grid[dStr][p] = curVal;
-        if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
-        else paintCell(curVal);
+        if (!schedWriting) ensureSchedules(true).then(() => {
+          if (tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
+        });
       });
     });
   }
@@ -3180,6 +3215,7 @@
 
   window.resetWorldClockPreview = () => {
     stTool.wcAt = 0;
+    schedDrafts.clear();
     stTool.scEdit = stTool.scClrArm = false;   // 离开工具箱就退出排课，下次进来碰一下格子不会改到课表
     // 潮汐也一样：离开工具箱就回到今天、现在（在工具箱里换标签再回来还留着）
     stTool.tdScrubMin = null;
@@ -3248,11 +3284,7 @@
       return;
     }
     if (tool === 'sched') {
-      const seq0 = schedSaveSeq;
-      apiGetCached('/api/home/schedules').then(j => {
-        if (seq0 !== schedSaveSeq) return;
-        if (takeSchedules(j) && tlOpen() && $('toolPage').dataset.tool === 'sched') renderSchedPane({ keep: true });
-      }).catch(() => {});
+      ensureSchedules();
       return;
     }
     if (tool !== 'fx') return;
@@ -4211,6 +4243,7 @@
   };
 
   window.renderStudyTools = async tab => {
+    if (tab !== 'sched' && stTool.scClrArm) disarmClear();
     bindPressFx();
     if (tab !== 'fx') stopFxTimer();
     if (tab !== 'worldclock') { stopWcTimer(); stTool.wcAt = 0; wcMapImg = null; }

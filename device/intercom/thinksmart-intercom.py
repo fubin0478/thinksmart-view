@@ -2349,7 +2349,7 @@ function renderWho(need) {
   const box = $('msgWho');
   box.classList.toggle('need', !!need);
   box.innerHTML = '<span>我是</span>' + msgFamily.map(n => `<button type="button" class="${n === msgWhoSel ? 'on' : ''}" data-who="${msgEsc(n)}">${msgEsc(n)}</button>`).join('');
-  box.querySelectorAll('button').forEach(b => { b.onclick = () => { msgWhoSel = b.dataset.who; try { localStorage.setItem('msg.who', msgWhoSel); } catch (e) {} renderWho(false); }; });
+  box.querySelectorAll('button').forEach(b => { b.onclick = () => { if (vRecStream || vRecStarting) return toast('录音中不能切换署名'); msgWhoSel = b.dataset.who; try { localStorage.setItem('msg.who', msgWhoSel); } catch (e) {} renderWho(false); }; });
 }
 function needWho() {
   if (msgWhoSel && msgFamily.includes(msgWhoSel)) return false;
@@ -2454,11 +2454,17 @@ function msgRepeatLbl(m) {
   return m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : (m.repeat === 'monthly' && m.days ? `每月${m.days[0]}号` : '')));
 }
 async function msgPostSmall(path, body) {
-  const r = await fetch(path, { method: 'POST', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || '没有成功，请稍后再试');
-  return j;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(path, { method: 'POST', cache: 'no-store', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || '没有成功，请稍后再试');
+    return j;
+  } catch (err) {
+    if (ctl.signal.aborted) throw new Error('请求超时，请刷新后确认结果');
+    throw err;
+  } finally { clearTimeout(timer); }
 }
 async function recallMsg(id) {
   try { await msgPostSmall('api/message/recall', { id }); toast('已撤回'); }
@@ -2503,6 +2509,7 @@ $('familyReset').onclick = () => {
 };
 familyButton.onclick = async () => {
   if (!familyBefore || familyButton.disabled) return;
+  if (vRecStream || vRecStarting) return toast('请先发送或取消录音');
   const family = familyField.value.split('\n').map(n => n.trim()).filter(Boolean);
   familyField.dataset.dirty = '1';
   familyField.disabled = familyButton.disabled = $('familyReset').disabled = true;
@@ -2687,7 +2694,7 @@ async function playPhoneVoice(id, markRead) {
   }
 }
 
-let vRecStream = null, vRecStarting = false, vRecSeq = 0, vRecCtx = null, vRecSrc = null, vRecProc = null, vRecChunks = [], vRecSamples = 0, vRecTimer = 0, vRecStart = 0;
+let vRecWho = '', vRecStream = null, vRecStarting = false, vRecSeq = 0, vRecCtx = null, vRecSrc = null, vRecProc = null, vRecChunks = [], vRecSamples = 0, vRecTimer = 0, vRecStart = 0;
 function buildWav16k(chunks, totalSamples) {
   const dataLen = totalSamples * 2;
   const buf = new ArrayBuffer(44 + dataLen);
@@ -2711,6 +2718,7 @@ async function togglePhoneVoiceRec() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('当前浏览器不支持麦克风录音'); return; }
   stopPhoneVoicePlay(true);
+  vRecWho = msgWhoSel;
   const mySeq = ++vRecSeq;
   vRecStarting = true;
   syncMsgBtns();
@@ -2814,7 +2822,8 @@ async function stopPhoneVoiceRec(commit) {
   if (vRecStream) { try { vRecStream.getTracks().forEach(t => t.stop()); } catch (e) {} vRecStream = null; }
   if (vRecCtx) { try { vRecCtx.close(); } catch (e) {} vRecCtx = null; }
   syncMsgBtns();
-  const chunks = vRecChunks, total = vRecSamples;
+  const chunks = vRecChunks, total = vRecSamples, who = vRecWho;
+  vRecWho = '';
   vRecChunks = []; vRecSamples = 0;
   if (!commit) return;
   if (total < 16000) { toast('说话时间太短啦（至少 1 秒）'); return; }
@@ -2822,7 +2831,7 @@ async function stopPhoneVoiceRec(commit) {
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 30000);
   try {
     const wavBlob = buildWav16k(chunks, total);
-    const r = await fetch('api/message/voice?who=' + encodeURIComponent(msgWhoSel || ''), {
+    const r = await fetch('api/message/voice?who=' + encodeURIComponent(who), {
       method: 'POST', cache: 'no-store', signal: ctl.signal,
       headers: { 'Content-Type': 'audio/wav', 'X-Intercom-Msg': '1' }, body: wavBlob
     });
@@ -2833,9 +2842,23 @@ async function stopPhoneVoiceRec(commit) {
       if (j.message && j.message.id) {
         renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 20), true);
       } else { msgSig = ''; loadMsgs(); }
-    } else toast((j && j.error) || '语音发送失败，请稍后重试');
+    } else {
+      if (r.status === 409) memberChanged(who);
+      toast((j && j.error) || '语音发送失败，请稍后重试');
+    }
   } catch (e) { toast('语音发送失败，请检查网络'); }
   finally { clearTimeout(tid); msgInFlight = Math.max(0, msgInFlight - 1); syncMsgBtns(); }
+}
+let msgReloadWanted = false;
+function memberChanged(who) {
+  if (who === msgWhoSel) {
+    msgWhoSel = '';
+    try { localStorage.removeItem('msg.who'); } catch (e) {}
+    renderWho(true);
+  }
+  ++msgReqSeq; msgEtag = '';
+  if (msgLoading) msgReloadWanted = true;
+  else loadMsgs();
 }
 async function loadMsgs() {
   if (document.hidden || _embedHidden() || msgLoading) return;
@@ -2863,6 +2886,7 @@ async function loadMsgs() {
   } catch (e) { if (seq === msgReqSeq) msgLoadFailed(); } finally {
     clearTimeout(tid);
     msgLoading = false;
+    if (msgReloadWanted) { msgReloadWanted = false; loadMsgs(); }
   }
 }
 // 2026-11-18 Claude: when nothing could be loaded, say so (an empty board looked like there were no messages)
@@ -2900,7 +2924,10 @@ async function sendMsg() {
         msgSig = ''; loadMsgs();
       }
     }
-    else toast((j && j.error) || '发送失败，请稍后再试');
+    else {
+      if (r.status === 409) memberChanged(payload.who);
+      toast((j && j.error) || '发送失败，请稍后再试');
+    }
   } catch (e) { toast(e && e.name === 'AbortError' ? '发送超时，请检查网络' : '发送失败，请检查网络'); }
   finally { clearTimeout(tid); msgInFlight = Math.max(0, msgInFlight - 1); syncMsgBtns(); }
 }
@@ -5687,7 +5714,7 @@ async def handle_messages(request):
                 out = {"ok": bool(payload.get("ok")), "error": payload.get("error")}
                 if isinstance(m, dict):
                     out["message"] = _pub_msg(m)
-            resp = web.json_response(out, status=r_status if r_status in (200, 400, 413, 429, 503) else 502)
+            resp = web.json_response(out, status=r_status if r_status in (200, 400, 409, 413, 429, 503) else 502)
             resp.headers["Cache-Control"] = "no-store"
             return resp
     except (aiohttp.ClientError, asyncio.TimeoutError):
@@ -5729,7 +5756,7 @@ async def handle_message_voice(request):
                    "error": payload.get("error") if isinstance(payload, dict) else None}
             if isinstance(m, dict):
                 out["message"] = _pub_msg(m)
-            return web.json_response(out, status=r.status if r.status in (200, 400, 413, 429, 503) else 502,
+            return web.json_response(out, status=r.status if r.status in (200, 400, 409, 413, 429, 503) else 502,
                                      headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
