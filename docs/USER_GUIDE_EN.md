@@ -191,6 +191,8 @@ Say 「你好小智」 first, then what you want (the assistant speaks Chinese):
 
 When a song cannot be played it says why, for example no internet, an expired QQ Music login, or a file that is gone.
 
+Rain, waves, crickets and the other nature sounds are real recordings, cut from nine free tracks on QQ Music; the installer does not contain them. The first time you play one, the screen starts with a simple stand-in, saves the short piece it needs and changes over by itself, usually within half a minute and without a login. After that it plays offline too. All nine take about 160 MB.
+
 ## Alarms, reminders and small tools
 
 Tap them on the screen, or say 「你好小智」 and then what you want:

@@ -36,6 +36,7 @@ import random
 import re
 import secrets
 import select
+import shutil
 import signal
 import socket
 import ssl
@@ -2574,15 +2575,17 @@ def _refresh_musickey_from_cookies(failed_key: str = '') -> bool:
         return False
 
 
-def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = False, _anon: bool = False) -> dict:
-    """Resolve official QQ Music stream URL in a single batched call (prioritizing SQ Lossless FLAC)."""
+def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = False, _anon: bool = False,
+                    _small: bool = False) -> dict:
+    """Resolve official QQ Music stream URL in a single batched call (prioritizing SQ Lossless FLAC).
+    _small: only the small files, whatever quality is set for listening."""
     if not mid:
         return None
     mmid = media_mid or mid
     cfg = load_config()
     has_ck = bool((cfg.get('cookies_str') or cfg.get('qm_keyst') or '').strip())
     uin = '10000' if _anon else str(cfg.get('uin') or '10000')
-    q_mode = cfg.get('quality_level', 'lossless')
+    q_mode = '' if _small else cfg.get('quality_level', 'lossless')
 
     candidates = []
     if q_mode == 'lossless':
@@ -2657,9 +2660,9 @@ def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = Fals
             _note_qq_error(e)       # anything else is about this one song
 
     if not _anon and not _retried_refresh and _refresh_musickey_from_cookies(str(cfg.get('qm_keyst') or '').strip()):
-        return resolve_qq_vkey(mid, media_mid, _retried_refresh=True)
+        return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _small=_small)
     if not _anon and has_ck:
-        return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _anon=True)
+        return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _anon=True, _small=_small)
     return None
 
 
@@ -3184,6 +3187,236 @@ def _fallback_ambient_pcm(preset: str, seconds: int = 4) -> bytes:
 def _synth_ambient_pcm_for_play(preset: str) -> bytes:
     """Use an 8s seamless periodic buffer for generated colored noises so loops have zero audible cadence."""
     return _fallback_ambient_pcm(preset, seconds=(8 if preset in _SYNTH_NOISE_PRESETS else 4))
+
+
+# ---- 2026-12-23 (Claude) r112: the nature sounds are made on the device ---------------------------------------------
+# The nine loops are cut from QQ Music tracks, so the program cannot bring the files along. A screen without them plays
+# the generated stand-in at once, reads only the piece it needs (the tracks are free, no login), cuts the same seamless
+# loop as ours and changes over to it while it plays. All nine: about 23 MB to read and 160 MB to keep.
+AMBIENT_CUTS = {        # where the piece starts (s), length of the loop (s), its seam (s), volume for -20 LUFS (dB)
+    'rain': (426.0, 240, 4, 11.1), 'waves': (1237.0, 300, 5, 5.6), 'forest': (108.0, 240, 4, 11.4),
+    'stream': (124.0, 240, 4, 16.7), 'night': (2.0, 171, 4, 4.0), 'sleep_piano': (0.5, 237, 6, -6.2),
+    'fireplace': (2.0, 114, 3, 11.0), 'library': (2.0, 142, 4, -3.2), 'singing_bowl': (3.0, 134, 6, -2.3),
+}
+AMBIENT_ROOM = 300 << 20        # free space there must be before a sound is made
+AMBIENT_RETRY = 600.0           # s until a sound that could not be made is tried again while people listen
+
+
+def _ambient_source(preset: str):
+    """(address, headers) of the track a nature sound is cut from, or None. Without the login first: it is not needed."""
+    mid = AMBIENT_PRESETS[preset]['mid']
+    got = resolve_qq_vkey(mid, _anon=True, _small=True) or resolve_qq_vkey(mid, _small=True)
+    hdrs = (got or {}).get('headers') or {}
+    url = _resolve_safe_ffmpeg_url(got['url'], hdrs) if got else ''
+    return (url, hdrs) if url else None
+
+
+def _ambient_cut_cmd(preset: str, url: str, hdrs: dict, out) -> list:
+    """One ffmpeg reads the piece and writes the loop. The last seconds of the piece fade into its first ones (equal
+    power), so the end of the file runs on into its beginning; peaks stay under -1.5 dBFS."""
+    start, secs, seam, gain = AMBIENT_CUTS[preset]
+    frames, join = secs * OUT_RATE, seam * OUT_RATE
+    # apad: the crossfade of ffmpeg 6 gives nothing at all when its second input ends before the first one. A tenth of a
+    # second is enough, and still too little to hide that a part of the piece is missing (_make counts the samples).
+    graph = (
+        f'[0:a:0]aresample={OUT_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=end_sample={frames + join},asplit=2[a][b];'
+        f'[a]atrim=start_sample={join},asetpts=PTS-STARTPTS[body];[b]atrim=end_sample={join},asetpts=PTS-STARTPTS,apad=pad_len={OUT_RATE // 10}[head];'
+        f'[body][head]acrossfade=ns={join}:c1=qsin:c2=qsin,atrim=end_sample={frames},volume={gain}dB,'
+        'alimiter=limit=0.84:attack=2:release=60:level=false:latency=true,aformat=sample_fmts=s16,volumedetect,'
+        'asetnsamples=n=4608:p=0[out]'      # the encoder keeps the size of the first block: a crumb from the network made files half as big again
+    )
+    clean = {10: None, 13: None}
+    said = ''.join(f'{str(k).translate(clean)}: {str(v).translate(clean)}\r\n' for k, v in hdrs.items())
+    return [
+        'nice', '-n', '15', 'ffmpeg', '-hide_banner', '-nostats', '-loglevel', 'info', '-nostdin', '-y',
+        '-threads', '1', '-filter_threads', '1', '-filter_complex_threads', '1',
+        *(('-headers', said) if said else ()),
+        '-probesize', '131072', '-analyzeduration', '500000', '-rw_timeout', '15000000',
+        '-protocol_whitelist', 'http,https,tcp,tls,crypto',
+        '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '3',
+        '-ss', f'{start:.3f}', '-t', str(secs + seam + 1), '-i', url, '-filter_complex', graph, '-map', '[out]',
+        '-c:a', 'flac', '-compression_level', '5', '-f', 'flac', str(out),
+    ]
+
+
+def _flac_frames(path) -> int:
+    """How many samples (48 kHz, stereo) a FLAC file says it has; 0 when it is something else or was never finished."""
+    with open(path, 'rb') as f:
+        head = f.read(42)
+    v = int.from_bytes(head[18:26], 'big')
+    ok = len(head) == 42 and head[:4] == b'fLaC' and v >> 44 == OUT_RATE and (v >> 41) & 7 == 1
+    return v & 0xFFFFFFFFF if ok else 0
+
+
+class _AmbientMaker:
+    """Makes the loops a screen does not have yet, one at a time, in a thread that ends when nothing is left to do.
+    main() switches it on: a test or a tool that loads this file never goes to QQ Music by itself."""
+
+    def __init__(self):
+        self.on = False
+        self._lock = threading.Lock()   # never taken together with the engine's lock
+        self._todo = []                 # what is asked for, the newest first
+        self._fails = {}                # preset -> (when, why) of the last try, when it failed
+        self._thread = None
+        self._proc = None
+        self._engine = None
+        self._kick = threading.Event()
+
+    def want(self, engine, *presets) -> None:
+        """Somebody chose these sounds (or will hear them in the morning)."""
+        todo = [p for p in presets if p in AMBIENT_CUTS and _ambient_file_for(p) is None]
+        if not self.on or not todo:
+            return
+        now = time.monotonic()
+        with self._lock:
+            self._engine = engine
+            for p in todo:
+                if p in self._fails and now - self._fails[p][0] > 60:
+                    del self._fails[p]      # chosen again: tried again at once
+            self._todo = todo + [p for p in self._todo if p not in todo]
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, daemon=True, name='ambient-maker')
+                self._thread.start()
+        self._kick.set()
+
+    def note(self, plain) -> str:
+        """What the pages say about a stand-in: the real one is on its way, or why it is not."""
+        if not self.on or not plain:
+            return ''
+        why = next((f[1] for f in map(self._fails.get, sorted(plain)) if f), '')
+        return f'简易版：{why}' if why else '先放简易版，真实录音取到后自动换上'
+
+    def stop(self) -> None:
+        self.on = False
+        proc = self._proc
+        if proc is not None:
+            with contextlib.suppress(Exception):
+                proc.kill()
+        self._kick.set()
+
+    def _heard(self) -> set:
+        eng = self._engine
+        with eng._lock:
+            return {p for p in (eng.ambient_preset, eng.ambient_layer) if p in eng._ambient_plain}
+
+    def _run(self) -> None:
+        while True:
+            heard = self._heard()
+            now = time.monotonic()
+            with self._lock:
+                # a sound that failed waits for its next try only while its stand-in is still being heard
+                self._todo = [p for p in self._todo if p not in self._fails or p in heard] if self.on else []
+                if not self._todo:
+                    self._thread = None
+                    return
+                p = next((x for x in self._todo if x not in self._fails or now - self._fails[x][0] >= AMBIENT_RETRY), None)
+            if p is None:
+                self._kick.wait(10)
+                self._kick.clear()
+                continue
+            t0 = time.monotonic()
+            try:
+                why = self._make(p)
+            except Exception as e:  # noqa: BLE001 - whatever it is, the stand-in goes on
+                log.warning('Sleep sound %s: %s', p, type(e).__name__)
+                why = '录音没有做成，过一会再试'
+            with self._lock:
+                if why:
+                    self._fails[p] = (time.monotonic(), why)
+                else:
+                    self._fails.pop(p, None)
+                    self._todo = [x for x in self._todo if x != p]
+            if self.on:
+                log.info('Sleep sound %s: %s', p, why or f'made in {time.monotonic() - t0:.0f} s')
+
+    def _make(self, p: str) -> str:
+        """'' when the loop is in its place, else why it is not."""
+        if _ambient_file_for(p) is not None:
+            return ''
+        AMBIENT_DIR.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(AMBIENT_DIR).free < AMBIENT_ROOM:
+            return '存储空间不够，存不下真实录音'
+        src, why = _qq_checked(_ambient_source, p)
+        if not src:
+            return why or 'QQ 音乐没有给出真实录音'
+        part = AMBIENT_DIR / f'.{p}.part'
+        try:
+            proc = subprocess.Popen(_ambient_cut_cmd(p, *src, part), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            self._proc = proc
+            try:
+                said = proc.communicate(timeout=300)[1].decode('utf-8', 'replace')
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                return '取录音太慢，过一会再试'
+            finally:
+                self._proc = None
+            loud = re.search(r'mean_volume: (-?[\d.]+) dB', said)
+            if proc.returncode or _flac_frames(part) != AMBIENT_CUTS[p][1] * OUT_RATE or not loud or float(loud.group(1)) < -45:
+                return '录音没有取完整，过一会再试'
+            with open(part, 'rb') as f:
+                os.fsync(f.fileno())
+            os.replace(part, AMBIENT_DIR / f'{p}.flac')
+            return ''
+        finally:
+            with contextlib.suppress(OSError):
+                part.unlink()
+
+
+_ambient_maker = _AmbientMaker()
+
+
+def _ambient_decoder(path) -> subprocess.Popen:
+    """Plays a loop file over and over as raw 48 kHz stereo floats."""
+    return subprocess.Popen(
+        ['ffmpeg', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1',
+         '-stream_loop', '-1', '-i', str(path), '-f', 'f32le', '-ac', '2', '-ar', str(OUT_RATE), 'pipe:1'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+class _AmbientJoin:
+    """From the stand-in to the real loop while it plays: looks for the file once a second, gives its decoder a head
+    start so that the sound never waits for it, then blends over three seconds."""
+    BLOCKS = 150                        # of 20 ms
+
+    def __init__(self, preset: str):
+        self.preset, self.proc, self.done = preset, None, False
+        self._k, self._look, self._since = 0, 0.0, 0.0
+
+    def ready(self):
+        """The decoder once sound is waiting in it, else None."""
+        now = time.monotonic()
+        if self.proc is None:
+            if now >= self._look:
+                self._look = now + 1.0
+                path = _ambient_file_for(self.preset)
+                if path is not None:
+                    with contextlib.suppress(OSError):
+                        self.proc, self._since = _ambient_decoder(path), now
+            return None
+        return self.proc if now - self._since > 0.5 and select.select([self.proc.stdout], [], [], 0)[0] else None
+
+    def blend(self, buf: bytearray, plain: bytes) -> None:
+        """buf holds the next block of the real loop, plain the one of the stand-in: both into buf, equal power."""
+        a0, a1 = (math.pi / 2 * (self._k + i) / self.BLOCKS for i in (0, 1))
+        self._k += 1
+        np = _get_np()
+        if np is None:
+            self.done = True
+            return
+        self.done = self._k >= self.BLOCKS
+        old = bytearray(plain)
+        QQMusicEngine._apply_gain(buf, math.sin(a0), math.sin(a1))
+        QQMusicEngine._apply_gain(old, math.cos(a0), math.cos(a1))
+        out = np.frombuffer(buf, dtype=np.float32)
+        np.add(out, np.frombuffer(old, dtype=np.float32), out=out)
+
+    def drop(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            _reap_subproc(proc)
+            with contextlib.suppress(Exception):
+                proc.stdout.close()
 
 
 _PL_PAGE = 500       # songs per request: QQ sends about 2 KB for each of them, and an answer over 2 MB is refused
@@ -5270,6 +5503,7 @@ class QQMusicEngine:
     _ambient_buf = None
     _ambient_layer_buf = None
     _ambient_worker_gen = -1
+    _ambient_plain = frozenset()        # the sounds of this mix that are only the generated stand-in so far
     _proc2 = None
     _quality_seq = 0
     _play_problem = None        # (which song, text, only this song): why a QQ song, a station or a file is silent
@@ -6232,6 +6466,7 @@ class QQMusicEngine:
         lay_meta = AMBIENT_PRESETS.get(lay) if (lay and lay != ap) else None
         lg = round(float(getattr(self, 'ambient_layer_gain', 0.45)), 2)
         aseq = int(getattr(self, 'ambient_seq', 0))
+        note = _ambient_maker.note(self._ambient_plain)
         if lay_meta:
             return {
                 'preset': ap,
@@ -6239,11 +6474,12 @@ class QQMusicEngine:
                 'name': f'{meta["name"]} + {lay_meta["name"]}',
                 'primary_name': meta['name'],
                 'icon': meta['icon'],
-                'desc': f'{meta["name"]}叠加{lay_meta["name"]}（{int(round(lg * 100))}%）· 双层立体声混音',
+                'desc': note or f'{meta["name"]}叠加{lay_meta["name"]}（{int(round(lg * 100))}%）· 双层立体声混音',
                 'layer': lay,
                 'layer_name': lay_meta['name'],
                 'layer_icon': lay_meta['icon'],
                 'layer_gain': lg,
+                **({'note': note} if note else {}),
             }
         return {
             'preset': ap,
@@ -6251,11 +6487,12 @@ class QQMusicEngine:
             'name': meta['name'],
             'primary_name': meta['name'],
             'icon': meta['icon'],
-            'desc': meta['desc'],
+            'desc': note or meta['desc'],
             'layer': '',
             'layer_name': '',
             'layer_icon': '',
             'layer_gain': lg,
+            **({'note': note} if note else {}),
         }
 
     def _call_set_ambient_internal(self, *args, **kwargs):
@@ -6429,6 +6666,8 @@ class QQMusicEngine:
             self.ambient_preset = p
             self.ambient_layer = lay
             self.ambient_layer_gain = lg
+            plain = tuple(x for x, f in ((p, m4a_path), (lay, lay_m4a)) if f is None and x in AMBIENT_CUTS)
+            self._ambient_plain = frozenset(plain)
             ss_cur = getattr(self, 'sleep_session', None)
             if isinstance(ss_cur, dict) and not internal_op:
                 new_snd = {'kind': 'ambient', 'preset': p, 'layer': lay or '', 'layer_gain': lg if lay else None}
@@ -6460,7 +6699,20 @@ class QQMusicEngine:
             args=(gen, p, m4a_path, pcm_bytes, lay, lay_m4a, lay_pcm),
             daemon=True,
         ).start()
+        if plain:
+            _ambient_maker.want(self, *plain)
         return {'ok': True, 'ambient': pub, 'volume': vol, 'message': f'正在播放{pub["icon"]} {pub["name"]}'}
+
+    def _ambient_now_real(self, preset: str, gen: int) -> None:
+        """The recording has taken over from its stand-in."""
+        with self._lock:
+            if gen == self._gen:
+                self._ambient_plain = self._ambient_plain - {preset}
+                if self.ambient_preset == preset:
+                    self._ambient_buf = None
+                else:
+                    self._ambient_layer_buf = None
+        log.info('Sleep sound %s: changed over to the recording', preset)
 
     def _ambient_worker(self, gen: int, preset: str, m4a_path, pcm_bytes, layer: str = None, lay_m4a=None, lay_pcm=None):
         block = 960 * 2 * 4  # 7680 bytes = 20ms @ 48kHz stereo float32
@@ -6468,19 +6720,11 @@ class QQMusicEngine:
         proc = None
         proc2 = None
         pacat = None
+        join = lay_join = None          # r112: a stand-in is playing and the recording may still come
         try:
             if m4a_path is not None:
                 try:
-                    proc = subprocess.Popen(
-                        [
-                            'ffmpeg', '-loglevel', 'error', '-nostdin',
-                            '-threads', '1', '-filter_threads', '1',
-                            '-stream_loop', '-1', '-i', str(m4a_path),
-                            '-f', 'f32le', '-ac', '2', '-ar', str(OUT_RATE), 'pipe:1',
-                        ],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                    )
+                    proc = _ambient_decoder(m4a_path)
                     with self._lock:
                         if (
                             gen != self._gen
@@ -6503,16 +6747,7 @@ class QQMusicEngine:
 
             if layer and lay_m4a is not None:
                 try:
-                    proc2 = subprocess.Popen(
-                        [
-                            'ffmpeg', '-loglevel', 'error', '-nostdin',
-                            '-threads', '1', '-filter_threads', '1',
-                            '-stream_loop', '-1', '-i', str(lay_m4a),
-                            '-f', 'f32le', '-ac', '2', '-ar', str(OUT_RATE), 'pipe:1',
-                        ],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                    )
+                    proc2 = _ambient_decoder(lay_m4a)
                     with self._lock:
                         if (
                             gen != self._gen
@@ -6537,6 +6772,10 @@ class QQMusicEngine:
             lay_total = ((len(lay_pcm) // block) * block) if lay_pcm else 0
             if proc is None and total <= 0:
                 return
+            if m4a_path is None and preset in AMBIENT_CUTS:
+                join = _AmbientJoin(preset)
+            if lay_m4a is None and layer in AMBIENT_CUTS:
+                lay_join = _AmbientJoin(layer)
             pos = 0
             lay_pos = 0
             buf = bytearray(block)
@@ -6571,6 +6810,13 @@ class QQMusicEngine:
                     next_t = time.monotonic() - 0.08
                     continue
 
+                if join is not None and proc is None:
+                    new = join.ready()
+                    if new is not None:
+                        with self._lock:
+                            if gen == self._gen:
+                                self._proc = proc = new
+                                join.proc = None
                 if proc is not None:
                     got = self._readinto_exact(proc.stdout, mv)
                     if not got:
@@ -6591,7 +6837,7 @@ class QQMusicEngine:
                         with self._lock:
                             if getattr(self, '_proc', None) is proc:
                                 self._proc = None
-                        proc = None
+                        proc = join = None
                         if pcm_bytes is None:
                             pcm_bytes = _synth_ambient_pcm_for_play(preset)
                             total = (len(pcm_bytes) // block) * block
@@ -6608,9 +6854,22 @@ class QQMusicEngine:
                     pos += block
                     if pos >= total:
                         pos = 0
+                if join is not None and proc is not None:
+                    join.blend(buf, pcm_bytes[pos:pos + block])
+                    pos = (pos + block) % total
+                    if join.done:
+                        join = pcm_bytes = None
+                        self._ambient_now_real(preset, gen)
 
                 if layer and lbuf is not None:
                     has_lay = False
+                    if lay_join is not None and proc2 is None:
+                        new = lay_join.ready()
+                        if new is not None:
+                            with self._lock:
+                                if gen == self._gen:
+                                    self._proc2 = proc2 = new
+                                    lay_join.proc = None
                     if proc2 is not None:
                         lgot = self._readinto_exact(proc2.stdout, lmv)
                         if lgot:
@@ -6635,7 +6894,7 @@ class QQMusicEngine:
                             with self._lock:
                                 if getattr(self, '_proc2', None) is proc2:
                                     self._proc2 = None
-                            proc2 = None
+                            proc2 = lay_join = None
                             if lay_pcm is None:
                                 lay_pcm = _synth_ambient_pcm_for_play(layer)
                                 lay_total = (len(lay_pcm) // block) * block
@@ -6646,6 +6905,12 @@ class QQMusicEngine:
                         if lay_pos >= lay_total:
                             lay_pos = 0
                         has_lay = True
+                    if lay_join is not None and proc2 is not None:
+                        lay_join.blend(lbuf, lay_pcm[lay_pos:lay_pos + block])
+                        lay_pos = (lay_pos + block) % lay_total
+                        if lay_join.done:
+                            lay_join = lay_pcm = None
+                            self._ambient_now_real(layer, gen)
                     if has_lay:
                         self._mix_layer_block(buf, lbuf, lg_prev, cur_lg)
                     lg_prev = cur_lg
@@ -6741,6 +7006,9 @@ class QQMusicEngine:
                     self._ambient_worker_gen = -1
                 if self._pacat is pacat:
                     self._pacat = None
+            for j in (join, lay_join):
+                if j is not None:
+                    j.drop()
             for p_sub in (proc, proc2, pacat):
                 if p_sub is not None:
                     _reap_subproc(p_sub)
@@ -6988,6 +7256,8 @@ class QQMusicEngine:
                     self._sleep_starting_count = max(0, getattr(self, '_sleep_starting_count', 1) - 1)
                     self._sleep_starting = self._sleep_starting_count > 0
             log.info('Sleep session: %s, %s, volume %d (day %d)', label, timer, vol, day)
+            if st_snap.get('wake') is not False:        # 温柔叫醒 plays this one in the morning
+                _ambient_maker.want(self, SLEEP_WAKE_SOUND)
             msg = f'好的，{label}。' + str(tres.get('message') or '').replace('好的，', '') + f'。音量调到 {vol}%，晚安'
             return {'ok': True, 'session': pub, 'message': msg}
         finally:
@@ -12129,6 +12399,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 cur.get('layer') if isinstance(cur, dict) else None,
                 cur.get('layer_gain') if isinstance(cur, dict) else None,
                 cur.get('recipe') if isinstance(cur, dict) else None,
+                cur.get('note') if isinstance(cur, dict) else None,
                 vol,
             )
             if ambient_http_memo['key'] == akey and ambient_http_memo['etag']:
@@ -12487,6 +12758,7 @@ def make_app(ctrl_pool=None) -> web.Application:
 
 async def main():
     os.umask(0o077)
+    _ambient_maker.on = True
     if _ts_tz is not None:   # 换了时区，time.localtime() 算的夜间时段、温柔叫醒、登录提醒跟着变（不用重启音乐）
         _ts_tz.follow_system_timezone()
     loop = asyncio.get_running_loop()
@@ -12511,6 +12783,7 @@ async def main():
     try:
         await stop_ev.wait()
     finally:
+        _ambient_maker.stop()
         if aec_srv is not None:
             with contextlib.suppress(Exception):
                 aec_srv.close()

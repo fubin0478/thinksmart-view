@@ -4711,6 +4711,8 @@ def _amb_public(amb):
     out['layer_gain'] = lg
     if type(amb.get('seq')) is int:
         out['seq'] = amb['seq']
+    if amb.get('note'):     # r112: still the generated stand-in (the recording is on its way, or why it is not)
+        out['note'] = str(amb['note'])[:80]
     return out
 
 

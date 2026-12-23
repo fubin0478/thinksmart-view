@@ -677,7 +677,7 @@ html[data-theme="light"] .m-lyric.amb { color: var(--mu-ink); }
 html[data-theme="light"] #mdSleep.on { color: var(--mu-ink); }
 
 .toast { position: fixed; left: 50%; bottom: 132px; transform: translateX(-50%); background: var(--toast-bg); border: 1px solid var(--line); color: var(--toast-fg);
-  padding: 14px 24px; border-radius: 16px; font-size: 18px; font-weight: 700; z-index: 70; display: none; }
+  padding: 14px 24px; border-radius: 16px; font-size: 18px; font-weight: 700; z-index: 70; display: none; width: max-content; max-width: calc(100vw - 40px); box-sizing: border-box; }   /* r112：竖屏不再只有半屏宽 */
 .toast.show { display: block; animation: toastIn .16s ease-out backwards; }
 @keyframes toastIn { from { opacity: 0; } to { opacity: 1; } }
 
@@ -4725,7 +4725,8 @@ function paintHomeLyric(overrideSec = null) {
     el.className = 'm-lyric amb';
     el.style.fontSize = '';
     const pM = ambMeta(amb.preset);
-    const d = (pM && pM.desc) || amb.desc || '本机立体声采样 · 无缝循环';
+    // r112：简易版的说明写原因，不写真实录音才有的声音
+    const d = amb.note ? amb.note.replace(/^(先放)?简易版[，：]/, '').split('，')[0] : (pM && pM.desc) || amb.desc || '本机立体声采样 · 无缝循环';
     setText(el, d);
     setText(el2, t && t.title ? '歌曲已暂存，停掉声景后接着听' : '轻触卡片打开声景设置');
     lastLrcText = d;
@@ -4890,9 +4891,12 @@ function homeTrackKey(m) {
   const t = m?.track;
   return t ? JSON.stringify([t.mid, t.radio_id, t.title, t.artist]) : '';
 }
+let lastAmbNote = '';   // r112: a nature sound without its recording: it is on the way, or why it is not
 function renderMusic(m) {
   const t = m && m.track;
   const amb = m && m.ambient;
+  const ambNote = (amb && amb.note) || '';
+  if (ambNote !== lastAmbNote) { lastAmbNote = ambNote; if (ambNote) toast(ambNote, 4200); }
   toggleCls($('musicCard'), 'ambient-on', !!amb);
   const cover = amb ? ambCover() : (t ? safeCover(t.cover) : '');
   if (cover !== lastCover) { const had = lastCover !== null; lastCover = cover; $('mCover').src = cover || cover0(); if (had) replay($('mCover'), 'swap'); }
@@ -4902,7 +4906,7 @@ function renderMusic(m) {
   const key = homeTrackKey(m);
   const trackChanged = key !== lastTrackKey;
   setText($('mTitle'), title);
-  const artistInline = amb ? '声景' : t && t.problem ? '放不了' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude；r107 原因写在歌词那两行
+  const artistInline = amb ? (ambNote ? '声景 · 简易版' : '声景') : t && t.problem ? '放不了' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude；r107 原因写在歌词那两行
   setText($('mArtist'), artistInline);
   if (trackChanged) {
     if (lastTrackKey !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }
@@ -5309,7 +5313,7 @@ function syncAmbientModalUi(fromOptimistic = false) {
   if (pill) {
     pill.classList.toggle('on', !!pMeta);
     setText(pill, pMeta
-      ? (lMeta ? `正在播放：${pMeta.name} + ${lMeta.name}（${gain}%）` : `正在播放：${pMeta.name}`)
+      ? (lMeta ? `正在播放：${pMeta.name} + ${lMeta.name}（${gain}%）` : `正在播放：${pMeta.name}`) + (mus && mus.ambient && mus.ambient.note ? ' · 简易版' : '')
       : (songPlaying ? `正在播歌：《${trkTitle.slice(0, 14)}》· 点选声景会自动暂存进度` : '点选任意声景或配方，马上就能听到'));
   }
   const resBtn = $('ambResume');
@@ -5401,7 +5405,7 @@ async function applyAmbientMix(preset, layer, gainPct, toastMsg) {
       ambHoldUntil = monoNow() + 260;
       renderMusic(st.music);
     }
-    if (!inAmbLab && toastMsg !== false) toast(toastMsg || j.message || '已切换声景');
+    if (!inAmbLab && toastMsg !== false) { const n = j.ambient && j.ambient.note; toast(n || toastMsg || j.message || '已切换声景', n ? 4200 : 2400); }
     setTimeout(poll, 90);
   } catch (e) {
     if (mySeq === ambReqSeq) { ambHoldUntil = 0; syncAmbientModalUi(false); toast('声景启动失败，请重试'); setTimeout(poll, 90); }
@@ -5840,7 +5844,7 @@ function renderTpAmb() {
     toggleCls(b, 'lay', !!cur && !!amb.layer && p === amb.layer);
     setAttr(b, 'aria-pressed', cur ? p === cur : p === tpPick.ambient);
   });
-  setText($('taPill'), cur ? `正在播放 ${nm}` : '未播放'); toggleCls($('taPill'), 'on', !!cur);
+  setText($('taPill'), cur ? `${amb.note ? '简易版' : '正在播放'} ${nm}` : '未播放'); toggleCls($('taPill'), 'on', !!cur);
   setText($('taPlayTxt'), cur ? '停止声景' : '播放声景'); toggleCls($('taPlay'), 'stop', !!cur);
   const ico = $('taPlayIco'), icoKey = cur ? 'stop' : 'play';
   if (ico.getAttribute('data-k') !== icoKey) { ico.setAttribute('data-k', icoKey); ico.innerHTML = cur ? '<rect x="6" y="6" width="12" height="12" rx="2"/>' : '<path d="M8 5v14l11-7z"/>'; }
@@ -6209,7 +6213,8 @@ function renderSpSetup() {
   if ($('spGain').value !== String(gp)) $('spGain').value = String(gp);
   setText($('spGainVal'), `${gp}%`); syncRangeFill($('spGain'), gp);
   const ss = sleepNow();
-  setText($('spNow'), ss ? `正在播放：${ss.label}` : (spLastText ? `上次：${spLastText}` : ''));
+  const plain = !!(st && st.music && st.music.ambient && st.music.ambient.note);   // r112：真实录音还没取到
+  setText($('spNow'), ss ? `正在播放：${ss.label}${plain ? '（简易版）' : ''}` : (spLastText ? `上次：${spLastText}` : ''));
   const t = spPick.timer || {};
   $('spDur').querySelectorAll('.tp-opt').forEach(b => toggleCls(b, 'on', !t.night && !t.until && +b.dataset.m === (t.minutes || 0)));
   setText($('spUntil'), `到 ${hhmmOf(spPick.untilMin)}`); toggleCls($('spUntil'), 'on', !!t.until);
