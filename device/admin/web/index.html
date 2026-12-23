@@ -1121,6 +1121,7 @@ details.cfg-adv > summary:active, details.trash > summary:active { transform: sc
 #marketSettings .mk-col{display:grid;gap:14px;min-width:0}
 #marketSettings .card{min-width:0}
 #marketSettings .mk-hint{font-size:13px;line-height:1.55;color:var(--muted);margin:8px 0}
+#mkWatch{max-height:min(54vh,535px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #marketSettings .mk-item{display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);padding:9px 0}
 #marketSettings .mk-item>div{flex:1;min-width:0;overflow-wrap:anywhere}
 #marketSettings small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
@@ -1357,7 +1358,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <div class="mk-col">
               <div class="card">
                 <div class="card-hd"><h2>我的自选 <span class="sub" id="mkCount"></span></h2><button class="btn sm" id="mkToggle">读取中…</button></div>
-                <div class="mk-hint">点「主图」选择打开时展示的品种，箭头调整顺序。</div>
+                <div class="mk-hint">点「设主图」设置默认品种，用箭头排序。超过 8 项可在屏幕上上下滑动。</div>
                 <div id="mkWatch"></div>
                 <div class="mk-hint">添加品种</div>
                 <input class="inp" id="mkSearch" type="search" aria-label="搜索品种" autocomplete="off" placeholder="名称或代码，如 600519、00700、AAPL">
@@ -1370,7 +1371,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="card-hd"><h2>大屏显示</h2></div>
                 <label class="mk-field">默认周期<select class="sel" id="mkPeriod"><option value="day">分时</option><option value="5d">五日</option><option value="1mo">日K</option></select></label>
                 <label class="mk-field">主图轮播<select class="sel" id="mkRotate"><option value="0">关闭</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>
-                <label class="mk-field">刷新间隔<select class="sel" id="mkRefresh"><option value="0">自动（开盘时约 5 秒）</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
+                <label class="mk-field">刷新间隔<select class="sel" id="mkRefresh"><option value="0">自动（最快约 3 秒）</option><option value="3">3 秒</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
+                <p class="mk-hint">股票和期货开盘时最快约 3 秒查询一次。境外部分指数、现货金银和汇率按来源放慢，休市和屏保时降频。行情时间以来源为准。</p>
                 <label class="mk-field">涨跌颜色<select class="sel" id="mkColor"><option value="red">红涨绿跌</option><option value="green">绿涨红跌</option></select></label>
                 <div class="card-hd"><h2>屏保</h2><button class="btn sm" id="mkSaver">设为屏保</button></div>
                 <div class="mk-hint" id="mkSaverInfo"></div>
@@ -1378,7 +1380,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <div class="card">
                 <div class="card-hd"><h2>数据来源</h2><button class="btn sm" id="mkTest">检测全部来源</button></div>
                 <label class="mk-field">优先来源<select class="sel" id="mkSource"></select></label>
-                <div class="mk-hint">自动选择时，股票和指数先问腾讯，金银先问东方财富，汇率先问新浪，数字货币先问 Coinbase。哪家一秒没有回音、连不上或者价格停住不动，就马上换下一家，恢复后自动换回来。Yahoo 和 Coinbase 走已有的代理，Yahoo 只有日线。Gold API 只有现价，不算涨跌。行情可能延迟。</div>
+                <div class="mk-hint">自动选择时，沪深、港美股先用腾讯，日韩和欧洲指数、期货和汇率先用新浪，现货金银先用东方财富，数字货币先用 Coinbase。有可用备用来源时自动切换。Yahoo 和 Coinbase 走已有的代理，Yahoo 报价使用日线，也可提供分时走势。Gold API 只有现价，不算涨跌。行情可能延迟。</div>
                 <details id="mkAuth"><summary>同花顺 Financial-API（可选）</summary>
                   <p class="mk-hint">仅选择同花顺优先时使用，支持 A 股及指数快照。请通过安全连接填写本人的 API Key。密钥只保存在设备上，留空保留原值。</p>
                   <input type="password" id="mkKey" class="inp" aria-label="同花顺 API Key" autocomplete="new-password" maxlength="512">
@@ -10331,14 +10333,14 @@ const marketUI = (() => {
       if(watch.includes(a.code))continue;
       button(box,'＋ '+a.name,()=>{
         if(watch.length>=limit){note('已有 '+limit+' 个，请先移除一个');return}
-        watch.push(a.code);$('mkSearch').value='';mark();rows();
+        watch.push(a.code);$('mkSearch').value='';mark();rows();$('mkWatch').scrollTop=$('mkWatch').scrollHeight;
       });
     }
     if(!box.childElementCount)box.textContent='未找到新选项，请核对代码或已有自选';
   }
   function rows(){
     $('mkCount').textContent=watch.length+' / '+limit;
-    const list=$('mkWatch');list.textContent='';
+    const list=$('mkWatch'),top=list.scrollTop;list.textContent='';
     watch.forEach((c,i)=>{
       const a=asset(c),row=document.createElement('div');
       row.className='mk-item';
@@ -10350,6 +10352,7 @@ const marketUI = (() => {
       button(row,'×',()=>{watch.splice(i,1);if(primary===c)primary=watch[0];mark();rows()},watch.length===1,false,'移除 '+a.name);
       list.appendChild(row);
     });
+    list.scrollTop=top;
     matches();
   }
   function saver(){

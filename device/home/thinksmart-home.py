@@ -8781,7 +8781,7 @@ def make_app(inbox=None, countdowns=None):
         enabled = _ts_plugins is not None and _plg_on('market')
         if not admin and not enabled:
             return _plg_off_resp('金融行情插件已关闭')
-        from thinksmart_market import Board, SOURCES
+        from thinksmart_market import Board, SOURCES, FUTURES, OVERVIEW
         if market_board is None:
             market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
         board = market_board
@@ -8801,12 +8801,25 @@ def make_app(inbox=None, countdowns=None):
                 chart = await board.chart(request.query.get('code'), request.query.get('period'))
                 return web.json_response(dict(ok=True, rev=rev, chart=chart))
             if request.path.endswith('/overview'):
-                return web.json_response(dict(ok=True, rev=rev, sources=SOURCES, **await board.overview()))
+                return web.json_response(dict(ok=True, rev=rev, sources=SOURCES, config=board.public(),
+                                              **await board.overview()))
+            if request.path.endswith('/futures'):
+                done = await board.refresh(FUTURES, .4 if request.query.get('quick') == '1' else 1.2)
+                return web.json_response(dict(ok=True, rev=rev, config=board.public(), items=board.items(FUTURES),
+                                              sources=SOURCES, pending=not done, next=board.next_look(done, FUTURES)))
             # A page that has just been opened shows the last known prices at once and asks again for the new ones.
             wait = (0 if board.quotes else .4) if request.query.get('quick') == '1' else 1.2
-            done, states = await asyncio.gather(board.refresh(patience=wait), board.part('states', 60, wait))
+            # Opening a single world index should not keep every overview block polling.
+            focus = request.query.get('focus')
+            watch = board.public()['watch']
+            extra = [focus] if focus in OVERVIEW and focus not in watch else []
+            if 'USDCNY' not in watch and any(c in ('XAU', 'XAG') for c in watch + extra) and 'USDCNY' not in extra:
+                extra.append('USDCNY')
+            codes = watch + extra
+            done, states = await asyncio.gather(board.refresh(codes, patience=wait), board.part('states', 60, wait))
             return web.json_response(dict(ok=True, rev=board.rev, config=board.public(), items=board.items(),
-                                          states=states, sources=SOURCES, pending=not done, next=board.next_look(done)))
+                                          related=board.items(extra) if extra else [], states=states, sources=SOURCES,
+                                          pending=not done, next=board.next_look(done, codes)))
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc) or '无效的行情请求'}, status=400)
         except OSError:
@@ -8816,6 +8829,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/api/home/market', market_api)
     app.router.add_get('/api/home/market/chart', market_api)
     app.router.add_get('/api/home/market/overview', market_api)
+    app.router.add_get('/api/home/market/futures', market_api)
     app.router.add_get('/api/home/market/settings', market_api)
     app.router.add_post('/api/home/market/settings', market_api)
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))

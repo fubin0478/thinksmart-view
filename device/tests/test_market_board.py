@@ -42,29 +42,103 @@ class Market(unittest.IsolatedAsyncioTestCase):
 
     def test_inputs(self):
         self.assertEqual(self.board.public()['watch'], list(self.m.DEFAULTS))
-        for bad in ([], ['usAAPL']*2, ['usABC&fields=1'], ['../etc'], [True], [''], ['hkHSI\n'], list(self.m.CATALOG)):
+        for bad in ([], ['usAAPL']*2, ['usABC&fields=1'], ['../etc'], [True], [''], ['hkHSI\n'], ['nf_missing']):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.m.settings(dict(watch=bad))
         for arg in (dict(source='bad'), dict(source='ths'), dict(key='key\ninjection'),
-                    dict(primary='usBAD'), dict(rotate=True), dict(refresh=5), dict(refresh=False), dict(color='bad')):
+                    dict(primary='usBAD'), dict(rotate=True), dict(refresh=2), dict(refresh=False), dict(color='bad')):
             with self.assertRaises(ValueError):
                 self.m.settings(arg)
         for c in ('sz000333', 'sh600036', 'hk01234', 'usMSFT'):
             self.assertTrue(self.m.asset(c).stock)
 
-    async def test_eight_watch_entries_persist_and_ninth_is_rejected(self):
-        codes = list(self.m.CATALOG)[:9]
+    async def test_scrollable_list_persisted_without_losing_primary(self):
+        codes = [f'sh600{i:03}' for i in range(65)]
         b = self.board
-        self.assertEqual(b.admin()['watch_limit'], 8)
-        await b.save(dict(rev=0, watch=codes[:8], primary=codes[7]))
-        with self.assertRaisesRegex(ValueError, '1 至 8'):
+        self.assertEqual(b.admin()['watch_limit'], 64)
+        await b.save(dict(rev=0, watch=codes[:64], primary=codes[63], refresh=3))
+        with self.assertRaisesRegex(ValueError, '1 至 64'):
             await b.save(dict(rev=1, watch=codes))
         self.assertEqual(b.rev, 1)
         restored = self.m.Board(None, self.dir, b.write, b.local_tz)
-        self.assertEqual(restored.public()['primary'], codes[7])
-        self.assertEqual([item['code'] for item in restored.items()], codes[:8])
-        await restored.save(dict(rev=1, watch=codes[:6]))
-        self.assertEqual(restored.public()['watch'], codes[:6])
+        self.assertEqual(restored.public()['primary'], codes[63])
+        self.assertEqual(restored.public()['refresh'], 3)
+        self.assertEqual([item['code'] for item in restored.items()], codes[:64])
+        await restored.save(dict(rev=1, watch=codes[:8]))
+        self.assertEqual(restored.public()['watch'], codes[:8])
+
+    async def test_batched_list_and_short_poll_do_not_repeat_early(self):
+        b, m = self.board, self.m
+        b.cfg = m.settings(dict(watch=[f'sh600{i:03}' for i in range(64)]))
+        batches = []
+
+        async def bulk(src, group, assets):
+            batches.append(len(assets))
+            return {a.code: self.quote(a) for a in assets}
+
+        b.bulk = bulk
+        with patch.object(b, 'state', return_value=(True, False)), patch.object(b, 'lagging', return_value=False):
+            before = time.monotonic()
+            await asyncio.gather(b.refresh(), b.refresh())
+            await b.refresh()
+            self.assertEqual(batches, [32, 32])
+            self.assertEqual(len(set(b.expiry.values())), 1)
+            self.assertGreaterEqual(min(b.expiry.values()), before+3)
+            self.assertEqual(len(b.quotes), 64)
+
+    def test_overseas_quote_clock_and_identity(self):
+        m = self.m
+        a = m.asset('jpNKY')
+        t = dt.datetime(2026, 12, 23, 14, 30, tzinfo=m.CN)
+        with patch.object(m.time, 'time', return_value=t.timestamp()):
+            raw = 'var hq_str_b_NKY="日经225指数,60196.41,-817.19,-1.34,,,2026-12-23,14:30:00,60842.49,61013.60,60903.52,60182.46";'
+            r = m.parse_batch('sina', raw, [a,m.asset('krKOSPI')])
+            self.assertEqual(list(r), ['jpNKY'])
+            self.assertEqual((r[a.code]['prev'], r[a.code]['ts']), (61013.6, t.timestamp()))
+            self.assertFalse(m.parse_batch('sina', raw.replace('-817.19','+100'), [a]))
+        self.assertFalse(m.trading(a, t.replace(hour=11, minute=0).timestamp()))
+        self.assertTrue(m.trading(m.asset('krKOSPI'), t.replace(hour=11, minute=0).timestamp()))
+        self.assertIn('krKOSPI',m.OVERVIEW)
+        self.assertIn('jpNKY',m.OVERVIEW)
+        self.assertNotIn('qq',m.sources(a,'auto'))
+
+    def test_continuous_contracts_use_settlement_and_separate_sessions(self):
+        m = self.m
+        iron, oil, au = [m.asset(c) for c in ('nf_I0','hf_CL','nf_AU0')]
+        fri = dt.datetime(2026, 12, 25, 22, 30, tzinfo=m.CN)
+        with patch.object(m.time, 'time', return_value=fri.timestamp()):
+            raw = ('var hq_str_nf_I0="铁矿石连续,223000,624.5,627,617,0,617,618,617.5,0,622.5,1,1,620000,8745,连,铁矿石,2026-12-25";'
+                   'var hq_str_hf_CL="81.25,,81.2,81.3,84.49,81.09,22:29:59,84.34,84.38,0,5,3,2026-12-25,纽约原油,0";')
+            r = m.parse_batch('sina', raw, [iron,oil,au])
+            self.assertEqual(set(r), {iron.code, oil.code})
+            self.assertEqual([r[iron.code][k] for k in ('price','prev','basis','unit')], [617.5,622.5,'昨结','元/吨'])
+            self.assertEqual(r[iron.code]['more']['contracts'],8745)
+            self.assertEqual([r[oil.code][k] for k in ('price','prev','basis')], [81.25,84.34,'前值'])
+            self.assertEqual(m.parse_batch('qq',raw.replace('var hq_str_', 'v_'),[oil])[oil.code]['price'],81.25)
+        self.assertTrue(m.trading(iron,fri.timestamp()))
+        sat = fri+dt.timedelta(hours=2)
+        self.assertTrue(m.trading(au,sat.timestamp()))
+        self.assertFalse(m.trading(iron,sat.timestamp()))
+        self.assertEqual(m.session_day(au,sat.timestamp()),dt.date(2026,12,28))
+        self.assertEqual(m.session_day(iron,fri.timestamp()),dt.date(2026,12,28))
+        self.assertNotIn('goldapi', m.sources(au,'auto'))
+        self.assertIn('symbol=I0&',m.history_url('sina',iron,True))
+        self.assertIn('symbol=CL',m.bars_url('sina',oil,'k'))
+
+    def test_five_sessions_do_not_split_overnight_futures_at_midnight(self):
+        m = self.m
+        today = dt.datetime.now(m.CN).date()
+        dates = sorted(day for day in (today-dt.timedelta(days=i) for i in range(1, 12)) if day.weekday()<5)
+        ticks = []
+        for day in dates[-5:]:
+            evening = day-dt.timedelta(days=3 if day.weekday()==0 else 1)
+            for d, t in ((evening, '21:10'), (evening+dt.timedelta(days=1),'00:10'), (day,'10:00')):
+                ticks.append((str(d)+' '+t, 15., 16., 14., 4.))
+        with patch.object(m, 'series', return_value=ticks):
+            data = m.clean_points('sina', m.asset('nf_AU0'), '', '5d')
+        points = m.summarize(data, '5m', 'sina', False)['points']
+        self.assertEqual([p[3] for p in points], [str(day) for day in dates[-5:] for _ in range(3)])
+        self.assertTrue(all(p[2]==4 for p in points))
 
     async def test_revision_and_secrets(self):
         b = self.board
@@ -575,7 +649,11 @@ class Market(unittest.IsolatedAsyncioTestCase):
     async def test_pace_follows_the_market(self):
         b, m = self.board, self.m
         self.assertEqual(b.cfg['refresh'], 0)
-        self.assertEqual([b.pace(m.asset(c), True) for c in ('sh000001', 'XAU', 'USDCNY', 'BTC')], [5, 10, 20, 10])
+        self.assertEqual([b.pace(m.asset(c), True) for c in ('sh000001', 'XAU', 'USDCNY', 'BTC')], [3, 10, 20, 5])
+        for sec in (3, 5, 10, 15, 30, 60, 120, 300):
+            b.cfg = m.settings(dict(refresh=sec))
+            self.assertEqual(b.pace(m.asset('nf_I0'), True), sec)
+            self.assertGreaterEqual(b.pace(m.asset('USDCNY'), True), 20)
         self.assertEqual(b.pace(self.a, False), 300)
         b.cfg['refresh'] = 60
         self.assertEqual((b.pace(self.a, True), b.pace(self.a, False)), (60, 300))
@@ -662,19 +740,21 @@ class Market(unittest.IsolatedAsyncioTestCase):
         js = """
         let selected='one', mode='day', view='watch', offline=false, chart=null, over=null;
         let resize, requests=[], pressed='', redrawn=0;
-        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{};
+        const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
         const select=c=>{pressed=c}, scheduleRotation=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
         const minis=new Map(), pendingCharts=new Map();
         const getChart=c=>{requests.push(c);return new Promise(()=>{})};
         const feed={items:['one','two','three','four'].map(code=>({code,price:21,prev:20}))};
-        const children=[], list={appendChild:el=>children.push(el),append(){},querySelector:()=>null}, $=()=>list;
-        const element=()=>({setAttribute(){},replaceChildren(){},querySelector:()=>element()}), make=element;
+        const children=[], list={appendChild:el=>children.push(el),append(){},querySelector:()=>null,
+            scrollTop:0,clientHeight:400,classList:{toggle(){}}}, $=()=>list;
+        const category='全部', quoteOf=c=>feed.items.find(q=>q.code===c);
+        const element=()=>({dataset:{},offsetTop:0,offsetHeight:75,setAttribute(){},replaceChildren(){},querySelector:()=>element()}), make=element;
         const document={createElement:element};
         """
         js += src[src.index('const rows=new Map()'):src.index('async function loadChart(')]
-        js += src[src.index('let nextMinis='):src.index('async function update()')]
+        js += src[src.index('let miniRun='):src.index('/* ---- the whole market ---- */')]
         js += src[src.index('let resized;'):src.rindex('if(!saver&&parent!==window)')]
         js += """
         renderList();
@@ -987,3 +1067,11 @@ class Market(unittest.IsolatedAsyncioTestCase):
                     res=await (await cli.get(path+'/overview',headers=headers)).json()
                     self.assertEqual((res['ok'],res['rev'],res['breadth']),(True,1,None))
                     self.assertEqual(res['items'][0]['code'],'sh000001')
+                    res=await (await cli.get(path+'/futures',headers=headers)).json()
+                    self.assertEqual([q['code'] for q in res['items']],list(self.m.FUTURES))
+                    self.assertNotIn('key',res['config'])
+                    self.assertEqual(res['config']['watch'],['usMSFT'])
+                    res=await (await cli.get(path+'?focus=jpNKY',headers=headers)).json()
+                    self.assertEqual([q['code'] for q in res['related']],['jpNKY'])
+                    res=await (await cli.get(path+'?focus=usAAPL',headers=headers)).json()
+                    self.assertEqual(res['related'],[])
