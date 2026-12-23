@@ -7,6 +7,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
@@ -123,6 +124,7 @@ class Asset:
         return data
 
 
+@lru_cache(maxsize=192)  # Asset is immutable. Reuse symbols across ticks and charts.
 def equity(code, name='', index=False, east='', yahoo=''):
     prefix, symbol = code[:2], code[2:]
     group, unit = {'sh': ('A 股', '元'), 'sz': ('A 股', '元'),
@@ -1017,6 +1019,7 @@ class Board:
         self.expiry = {}
         self.session_state = {}
         self.series = {}
+        self.series_version = {}
         self.locks = {}
         self.flying = {}
         self.batches = {}
@@ -1370,13 +1373,13 @@ class Board:
 
     def items(self, codes=None):
         result = []
-        now = time.time()
+        now, zone = time.time(), self.local_tz()
         for code in codes or self.cfg['watch']:
             a = asset(code)
             q = self.quotes.get(code)
             if q:
                 ts = q['ts']
-                local = dt.datetime.fromtimestamp(ts, self.local_tz())
+                local = dt.datetime.fromtimestamp(ts, zone)
                 there = dt.datetime.fromtimestamp(ts, a.local)
                 label = there.strftime('%m-%d') if q['kind'] == '日线' else local.strftime('%m-%d %H:%M')
                 status = ('缓存' if q.get('cached') else
@@ -1416,10 +1419,16 @@ class Board:
             prior = self.quotes.get(c)
             changed_session = self.session_state.get(c) != state
             self.session_state[c] = state
-            if row and (not prior or quote_day(a, prior) != quote_day(a, row)):
+            new_day = row and (not prior or quote_day(a, prior) != quote_day(a, row))
+            recheck = changed_session or (row and prior and row['source'] != prior['source'])
+            if prior and (new_day or recheck):
+                # A history request may still be awaiting its provider when we
+                # expire this symbol. It must not put the old data back.
+                self.series_version[c] = self.series_version.get(c, 0) + 1
+            if new_day:
                 for period in CHARTS:
                     self.series.pop((c, period), None)
-            elif changed_session or (row and prior and row['source'] != prior['source']):
+            elif recheck:
                 # On recovery or a session boundary recheck the chart now,
                 # retaining the same day's bars if the feed is still down.
                 for period in CHARTS:
@@ -1452,10 +1461,23 @@ class Board:
             return .3
         codes, now = codes or self.cfg['watch'], time.time()
         wait = min(self.expiry.get(c, 0) for c in codes) - time.monotonic()
-        # Do not sleep through the opening bell.
-        bell = next((k for k in (5, 10, 20, 40) if any(
-            trading(asset(c), now+k) != trading(asset(c), now) for c in codes)), 60)
-        return max(.25, min(int(wait*100+1)/100, bell))
+        # An imminent refresh already beats the earliest bell check. For a long
+        # wait, compare each market clock once per group (night closes differ).
+        delay = max(.25, min(int(wait*100+1)/100, 60))
+        if delay <= 5:
+            return delay
+        clocks = {}
+        for code in codes:
+            a = asset(code)
+            key = (a.group, CONTRACTS[code][-1] if a.domestic else code == 'AU9999')
+            if key not in clocks:
+                clocks[key] = (a, trading(a, now))
+        for seconds in (5, 10, 20, 40):
+            if seconds >= delay:
+                break
+            if any(trading(a, now+seconds) != live for a, live in clocks.values()):
+                return seconds
+        return delay
 
     async def check(self):
         """Ask every source once, those that only stand by included, and then look up the watch list again."""
@@ -1482,6 +1504,7 @@ class Board:
         async with self.locks.setdefault((code, intra), asyncio.Lock()):
             if rev != self.rev:
                 return None
+            version = self.series_version.get(code, 0)
             until, data, src, cached = self.series.get(k, (0, None, '', True))
             if time.monotonic() < until:
                 return summarize(data, period, src, cached) if data else None
@@ -1541,7 +1564,7 @@ class Board:
 
             await self.race(candidates, _host(lambda s: history_url(s, a, intra)),
                             lambda s: self.candles(s, a, intra), judge)
-            if rev != self.rev:
+            if rev != self.rev or version != self.series_version.get(code, 0):
                 return None
             if best:
                 rank, data, src = best
@@ -1565,6 +1588,7 @@ class Board:
         async with self.locks.setdefault(k, asyncio.Lock()):
             if rev != self.rev:
                 return None
+            version = self.series_version.get(code, 0)
             until, rows, src, cached, adjusted = self.series.get(k, (0, None, '', True, False))
             if time.monotonic() >= until:
                 candidates = sources(a, self.cfg['source'], True)
@@ -1582,7 +1606,7 @@ class Board:
 
                 await self.race(candidates, _host(lambda s: bars_url(s, a, span)),
                                 lambda s: self.span_bars(s, a, span), judge)
-                if rev != self.rev:
+                if rev != self.rev or version != self.series_version.get(code, 0):
                     return None
                 ttl = 15 if cached else 600 if src != candidates[0] or trading(a, time.time()) else 3600
                 self.series[k] = (time.monotonic()+ttl, rows, src, cached, adjusted)

@@ -729,6 +729,69 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await b.chart(self.a.code, 'day'))
         self.assertFalse(b.series)
 
+    def test_fast_refresh_and_grouped_clocks(self):
+        b, m = self.board, self.m
+        codes = [f'sh600{i:03}' for i in range(64)]
+        b.expiry = {c: time.monotonic()+3 for c in codes}
+        with patch.object(m, 'trading', wraps=m.trading) as trading:
+            self.assertLessEqual(b.next_look(codes=codes), 3.01)
+            trading.assert_not_called()
+        b.expiry = {c: time.monotonic()+270 for c in codes}
+        clock = dt.datetime(2026, 12, 23, 12, 59, 45, tzinfo=m.CN).timestamp()
+        with patch.object(m.time, 'time', lambda: clock), patch.object(m, 'trading', wraps=m.trading) as trading:
+            self.assertEqual(b.next_look(codes=codes), 20)
+            self.assertLessEqual(trading.call_count, 4)
+        # These share a group, but only iron ore is about to close.
+        contracts = ['nf_AU0', 'hf_CL', 'nf_I0']
+        b.expiry = {c: time.monotonic()+270 for c in contracts}
+        clock = dt.datetime(2026, 12, 23, 23, 0, 52, tzinfo=m.CN).timestamp()
+        with patch.object(m.time, 'time', lambda: clock):
+            self.assertEqual(b.next_look(codes=contracts), 10)
+            self.assertEqual(b.next_look(codes=contracts[:2]), 60)
+
+    async def test_late_bars_cannot_undo_source_change(self):
+        b, a = self.board, self.a
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+        b.quote = AsyncMock(return_value=self.quote(a))
+        await b.refresh()
+        async def delayed(*args):
+            b.quote.return_value = dict(self.quote(a, 43), source='sina')
+            b.expiry.clear()
+            await b.refresh()
+            return [(d, 41, 44, 39, 42, 500) for d in self.days(5)], False
+
+        b.span_bars = delayed
+        self.assertIsNone(await b.chart(a.code, 'k'))
+        self.assertNotIn((a.code, 'k'), b.series)
+        b.span_bars = AsyncMock(return_value=([(d, 41, 44, 39, 43, 500) for d in self.days(5)], False))
+        self.assertEqual((await b.chart(a.code, 'k'))['bars'][-1][4], 43)
+
+    def test_cursor_uses_one_frame_and_nearest_time(self):
+        runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
+        html = ROOT / 'home/web/market.html'
+        if not html.is_file():
+            html = Path('/usr/local/share/thinksmart-home/market.html')
+        src = html.read_text(encoding='utf-8')
+        js = """
+        let calls=0, next, hits=[];
+        const requestAnimationFrame=f=>{calls++;next=f;return calls};
+        const xs=[10,20,45,65,65,80,93];
+        function paintCross(){cursorFrame=0;hits.push(nearest(xs,cursorX))}
+        """
+        js += src[src.index('let dragId='):src.index('function paintCross(')]
+        js += src[src.index('function cross(e)'):src.index('function uncross()')]
+        js += """
+        chartLeft=13;chartScale=2;
+        for(let x=13;x<=46;x++)cross({clientX:x});
+        next();
+        cross({clientX:18});next();
+        var __out=JSON.stringify([calls,hits,[-5,15,16,43,65,83,111].map(x=>nearest(xs,x))]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [2, [4, 0], [0, 0, 1, 2, 3, 5, 6]])
+
     def test_watchlist_refresh_and_orientation(self):
         runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
         html = ROOT / 'home/web/market.html'
@@ -739,7 +802,9 @@ class Market(unittest.IsolatedAsyncioTestCase):
         # requests so we can also check the concurrency limit synchronously.
         js = """
         let selected='one', mode='day', view='watch', offline=false, chart=null, over=null;
-        let resize, requests=[], pressed='', redrawn=0;
+        let resize, requests=[], pressed='', redrawn=0, dragId=null;
+        const requestKey=(code,p)=>code+'|'+p;
+        const textIfChanged=(el,t)=>{if(el.textContent!==t)el.textContent=t};
         const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
         const select=c=>{pressed=c}, scheduleRotation=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
@@ -762,16 +827,20 @@ class Market(unittest.IsolatedAsyncioTestCase):
         feed.items[1].price=24;
         renderList();
         down.onclick();
-        sparklines();sparklines();
+        scrolling=true;sparklines();refreshWatch();
+        const held=repaint&&!requests.length;
+        scrolling=false;dragId=5;sparklines();
+        const dragging=!requests.length;
+        dragId=null;sparklines();sparklines();
         const asked=requests.length;
         resize();resize();
-        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn]);
+        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn,held,dragging]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
         # Two charts at a time in both orientations. Turning the screen only redraws.
-        self.assertEqual(result, [4, True, 'two', 2, 2, 2])
+        self.assertEqual(result, [4, True, 'two', 2, 2, 2, True, True])
 
     def test_page_time_axis_and_returns(self):
         runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
