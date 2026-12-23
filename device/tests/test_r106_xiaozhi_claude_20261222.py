@@ -28,6 +28,8 @@ from __future__ import annotations
 import __future__
 import ast
 import asyncio
+import collections
+import functools
 import contextlib
 import datetime
 import importlib.util
@@ -302,10 +304,12 @@ class WhoChecksAWake(unittest.IsolatedAsyncioTestCase):
             keys=types.SimpleNamespace(mic_on=True), hub=types.SimpleNamespace(connected=True), screen=types.SimpleNamespace(poke=lambda: None),
             events=types.SimpleNamespace(publish=lambda *_a: None), chime=lambda *_a, **_k: None, play=lambda *_a: None,
             _intercom_active=lambda: False, _muse_call_active=lambda: False, in_turn=lambda: False, mic_off_toast=lambda: False,
-            _asr_ready=lambda lb: asr_loaded and lb in assistant.LOCAL_CHECK_LABELS, _append_verify_tail=lambda a, _b, m: (a, m),
+            _asr_ready=lambda lb: asr_loaded and lb in assistant.LOCAL_CHECK_LABELS, _append_verify_tail=lambda a, _b, m, since=None: (a, m),
             kws=types.SimpleNamespace(has_local_verifier=lambda: small_model, last_local_heard='-', clear_refractory=lambda: None))
         c.set_state = lambda s, **_k: setattr(c, 'state', s)
-        c._local_wake_check = lambda *_a: (asked.append('here'), (here_ok, 'x'))[1]
+        c._local_wake_check = lambda *_a: (asked.append('here'), (label if here_ok else '', 'x'))[1]
+        look = one(APP_PY, '_second_look', 'Client', asyncio=asyncio, time=time, functools=functools, log=logging.getLogger('r106'))
+        c._second_look, c._with_more_sound = functools.partial(look, c), lambda *a: (a[0], a[2])
 
         async def hub_check(*_a):
             asked.append('hub')
@@ -314,7 +318,7 @@ class WhoChecksAWake(unittest.IsolatedAsyncioTestCase):
         async def woke(source='button', **_k):
             out.append(source)
         c._check_wake, c.wake = hub_check, woke
-        f = one(APP_PY, 'voice_wake', 'Client', asyncio=asyncio, time=time, assistant=assistant, wake_verify=wake_verify, log=logging.getLogger('r106'))
+        f = one(APP_PY, 'voice_wake', 'Client', asyncio=asyncio, collections=collections, time=time, assistant=assistant, wake_verify=wake_verify, log=logging.getLogger('r106'))
         await f(c, label, [0.0] * 3200)
         return asked, bool(out)
 

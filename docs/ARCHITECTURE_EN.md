@@ -80,6 +80,7 @@ flowchart LR
 ### Voice
 
 - Wake words use the Sherpa-ONNX `kws-zh` model, and speech recognition also runs on the device. A toned-pinyin table of 6,764 common Simplified Chinese characters lets custom wake words work at once, with no training
+- After 你好小智 or 你好缪斯 is caught, the on-device recogniser listens again before the screen answers, without any network: first the word itself, then the last 2.4 seconds if the word was not clear. The text decides which of the two was said. The three sensitivity choices (防误醒 fewer false wake-ups, 默认 default, 高灵敏 most sensitive) are whole sets of values kept only in `WAKE_LEVELS` in `thinksmart_wakeword.py`, shared by the settings page, the admin console and the voice client
 - Single characters, repeated sounds and everyday phrases are refused, to avoid false wake-ups. The trial test lasts 18 seconds and is fully separate from normal conversations
 - Echo cancellation uses native WebRTC AEC; audio travels as 64 kbps Opus, and speech is played while it is being generated
 - A set of `self.*` tools controls the screen, music, alarms, photos and more, such as `self.screen.*`, `self.music.*` and `self.alarm.*`

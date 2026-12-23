@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import functools
 import io
 import json
 import logging
@@ -270,6 +271,22 @@ async def remember_airplay_pref(cli, en_now: bool) -> None:
         cli.cfg['airplay_pref_v'] = AIRPLAY_PREF_V
     await asyncio.to_thread(lambda: config.save(airplay=en_now, airplay_pref_v=AIRPLAY_PREF_V))
 
+
+def _build_kws(cfg, kws_dir, lines, paths, keep_recent):
+    """The wake word model for these settings (takes a second or two)."""
+    return Kws(kws_dir, lines, cfg['kws_score'], cfg['kws_threshold'], paths, cfg['kws_gain_db'], keep_recent=keep_recent,
+               local_verify=assistant.local_verify_labels(cfg), twin=assistant.wake_level(cfg) == 'high')
+
+
+def _blocks_after(backlog, since):
+    """The microphone blocks behind one of them; all of them when it is None or no longer there."""
+    blocks = list(backlog)
+    for i, block in enumerate(blocks):
+        if block is since:
+            return blocks[i + 1:]
+    return blocks
+
+
 def _interrupt_internal_clip(client):
     """Release the shared player once, before another source queues its audio."""
     if getattr(client, '_internal_say_playing', False):
@@ -345,6 +362,7 @@ class Client:
         self.recognised = 0           # count of "stt" messages
         self._reply_gen = 0
         self._verifying_wake = 0
+        self._wake_more = None        # further wake word hits while one is being checked (_second_look)
         self._brightness_set_at = 0.0
         self.threads = {}             # model entry -> messages (the hub's saved ones, then this connection's)
         self.history_loaded = False
@@ -379,9 +397,7 @@ class Client:
         kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok, en_phones=en_phones)
         kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok, en_phones=en_phones)
         try:
-            self.kws = Kws(kws_dir, kws_lines,
-                           cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
-                           keep_recent=keep_rec, local_verify=bool(assistant.local_verify_labels(cfg)))
+            self.kws = _build_kws(cfg, kws_dir, kws_lines, kws_paths, keep_rec)
         except ValueError as e:
             log.warning('invalid configured wake_words %r (%s); sanitizing fallback', cfg.get('wake_words'), e)
             valid_words = []
@@ -404,9 +420,7 @@ class Client:
             keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
             kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=muse_ok, en_phones=en_phones)
             kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=muse_ok, en_phones=en_phones)
-            self.kws = Kws(kws_dir, kws_lines,
-                           cfg['kws_score'], cfg['kws_threshold'], kws_paths, cfg['kws_gain_db'],
-                           keep_recent=keep_rec, local_verify=bool(assistant.local_verify_labels(cfg)))
+            self.kws = _build_kws(cfg, kws_dir, kws_lines, kws_paths, keep_rec)
         log.info(
             'kws model=%s en_phones=%s en_veto=%s lines=%d',
             Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
@@ -658,7 +672,9 @@ class Client:
         if kws is not self._kws_obj:
             self._kws_obj = kws
             self._kws_is_native = isinstance(kws, Kws)
-        if (self.uploading and not self.vad_ended) or getattr(self, '_verifying_wake', 0) > 0 or self.state == 'connecting':
+        more = getattr(self, '_wake_more', None)      # r111: set while _second_look runs: the spotter goes on listening
+        if ((self.uploading and not self.vad_ended)
+                or (more is None and (getattr(self, '_verifying_wake', 0) > 0 or self.state == 'connecting'))):
             self._kws_paused = True
             hit = None
         else:
@@ -697,17 +713,22 @@ class Client:
                 hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
             else:
                 hit = kws.feed(wake_block)
+            if hit and more is not None:
+                log.info('wake word: %s (during the second look)', hit)
+                more.append((hit, kws.recent(), kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None, block))
+                if hasattr(kws, 'clear_refractory'):
+                    kws.clear_refractory()
+                hit = None
         backlog = self.backlog
         if hit:
             if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
                     or user_gen != getattr(self, '_user_gen', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0)):
                 return
             log.info('wake word: %s', hit)
-            if not testing:
-                if self.vad_ended:
-                    self.uploading = False   # keep what follows for the new question, not the old one
-                # Preserve a question spoken immediately after the wake word.
-                self.backlog = collections.deque(maxlen=199)
+            if not testing and self.vad_ended:
+                self.uploading = False   # keep what follows for the new question, not the old one
+            # Preserve a question spoken immediately after the wake word (and the end of the word for the second look).
+            self.backlog = collections.deque(maxlen=199)
             capture = (kws, test_seq, user_gen, cfg_seq, testing, self.backlog)
             hit_meta = kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None
             need_rec = bool(
@@ -1161,11 +1182,13 @@ class Client:
         return (kp / 'encoder.onnx').is_file() and (kp / 'tokens.txt').is_file()
 
     @staticmethod
-    def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18):
+    def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18, since=None):
+        """The sound of a hit with what the microphone has brought since (since: the last block before the hit,
+        when it is not the one the backlog began with)."""
         if audio is None or my_backlog is None:
             return audio, hit_meta
         try:
-            blocks = list(my_backlog)
+            blocks = _blocks_after(my_backlog, since)
         except Exception:
             return audio, hit_meta
         if not blocks:
@@ -1191,6 +1214,15 @@ class Client:
         else:
             adj_meta = hit_meta
         return out_audio, adj_meta
+
+    def _with_more_sound(self, audio, my_backlog, hit_meta, since, by):
+        """For the second try of a second look: the hit with 0.45 s of what followed. Measured with a television
+        running, that is worth 8 of 100 calls. The first try has taken most of the time; waits for the rest
+        (in the worker thread), not longer than `by`."""
+        while (my_backlog is not None and time.monotonic() < by
+               and sum(len(b) for b in _blocks_after(my_backlog, since)) < 0.45 * 16000):
+            time.sleep(0.02)
+        return self._append_verify_tail(audio, my_backlog, hit_meta, 0.45, since)
 
     def _maybe_start_asr(self, cfg=None, eff_words=None):
         """r87: load the local recogniser (in the background) once a locally checked wake word is on."""
@@ -1219,29 +1251,62 @@ class Client:
         av = getattr(self, 'asr_verify', None)
         return bool(av is not None and av.ready() and av.supports(label))
 
-    def _local_wake_check(self, kws_obj, audio, label, meta):
-        """r87: second look on this device. The local recogniser (wake_asr) once it is loaded; before
-        that, or if it fails, the wake word model's own check (kws.Kws.verify_local_hit)."""
+    def _local_wake_check(self, kws_obj, audio, label, meta, later=None):
+        """r87: second look on this device -> (the wake word that was said, or ''; why). The local recogniser
+        (wake_asr) once it is loaded; before that, or if it fails, the wake word model's own check
+        (kws.Kws.verify_local_hit). later: () -> (audio, meta) with the sound that has come in since."""
         if self._asr_ready(label):
             av = self.asr_verify
             try:
-                ok, why, text = av.check(label, audio, meta)
-                kws_obj.last_local_heard = f'"{wake_asr.short(text)}" {av.last_ms} ms'
-                return ok, why
+                word, why, text = av.look(label, audio, meta, strict=self._local_strict_level(),
+                                          words=self._words_on(), later=later)
+                self._wake_heard = wake_asr.short(text)
+                kws_obj.last_local_heard = f'"{self._wake_heard}" {av.last_ms} ms'
+                return word, why
             except Exception as exc:
                 log.warning('wake asr check failed, using the wake word model: %s', exc)
-        return kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+        ok, why = kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+        self._wake_heard = ''
+        return (label if ok else ''), why
+
+    def _words_on(self) -> frozenset:
+        """The wake words that are switched on, by name."""
+        words = assistant.effective_wake_words(self.cfg, muse_allowed=bool(getattr(self, '_muse_plugin_on', True)))
+        return frozenset(assistant.label_of(w) for w in words)
 
     def _local_strict_level(self) -> int:
-        try:
-            thr = float((getattr(self, 'cfg', None) or {}).get('kws_threshold', 0.25))
-        except (TypeError, ValueError):
-            thr = 0.25
-        if thr >= 0.34:
-            return 2
-        if thr >= 0.21:
-            return 1
-        return 0
+        """How sure the second look has to be: 2 防误醒, 1 默认, 0 高灵敏."""
+        return assistant.wake_strictness(getattr(self, 'cfg', None))
+
+    async def _second_look(self, kws_obj, label, audio, hit_meta, backlog):
+        """r111: check a wake word hit on this device -> (the word that was said, or ''; why; the sound).
+
+        The spotter goes on listening meanwhile (_on_block, _wake_more). What it catches is looked at next: a call
+        right behind a false alarm, or into the talk of a television, is not lost. The question then starts behind
+        the hit that counted, so the backlog before it goes."""
+        more = getattr(self, '_wake_more', None)
+        since = None
+        if hasattr(kws_obj, 'clear_refractory'):
+            kws_obj.clear_refractory()
+        while True:
+            await asyncio.sleep(0.05)
+            sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
+            later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
+            word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
+            log.info('local wake check %s -> %s (%s, heard %s)', label,
+                     ('accepted' if word == label else f'accepted as {word}') if word else 'ignored', why,
+                     getattr(kws_obj, 'last_local_heard', '') or '-')
+            if word or not more:
+                break
+            label, audio, hit_meta, since = more.popleft()
+        if word:
+            self._wake_more = None            # nothing after the call may wake again
+            if hasattr(kws_obj, 'hold_refractory'):
+                kws_obj.hold_refractory()
+            if since is not None and backlog is not None:
+                for _ in range(len(backlog) - len(_blocks_after(backlog, since))):
+                    backlog.popleft()
+        return word, why, sound
 
     async def voice_wake(self, label, audio, *, capture=None, hit_meta=None):
         """The wake word model fired. Local Stage-1.5 verification and optional hub verification
@@ -1267,6 +1332,7 @@ class Client:
         # [Claude r106] 'wake_verify': 'hub' sends the recording to the hub's recogniser: only for the words
         # this device cannot check itself. What 你好小智 / 你好缪斯 heard stays here (the user, 12-18)
         ask_hub = getattr(self, 'verifier', None) is not None and not (has_local_v and self._asr_ready(label))
+        more = None
         try:
             if capture is not None:
                 kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
@@ -1276,6 +1342,8 @@ class Client:
                     return
             if getattr(getattr(self, 'keys', None), 'mic_on', True) is False:
                 return
+            if has_local_v and not self.ring:
+                self._wake_more = more = collections.deque(maxlen=3)
             if self._intercom_active() or (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active()):
                 log.info('voice_wake suppressed: call active')
             elif testing:
@@ -1288,18 +1356,16 @@ class Client:
                 verification_unavailable = False
                 local_why = 'skipped'
                 verify_audio = audio
-                verify_meta = hit_meta
                 if has_local_v or ask_hub:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
                         if has_local_v:
-                            await asyncio.sleep(0.05)
+                            word, local_why, verify_audio = await self._second_look(
+                                kws_obj, label, audio, hit_meta, my_backlog)
+                            v_ok = bool(word)
                             if wt_seq != getattr(self, '_wake_test_seq', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                                 return
-                            verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                            v_ok, local_why = await asyncio.to_thread(
-                                self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                            )
+                            label = word or label
                         if v_ok and ask_hub:
                             res_chk = await self._check_wake(label, verify_audio)
                             verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
@@ -1307,7 +1373,7 @@ class Client:
                             v_ok = bool(res_chk.get('ok')) and not verification_unavailable and label_ok
                             v_text = str(res_chk.get('text') or '')
                         elif not v_ok:
-                            v_text = local_why
+                            v_text = getattr(self, '_wake_heard', '').strip('-') or '没听清'
                     finally:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
                 if wt_seq != getattr(self, '_wake_test_seq', 0):
@@ -1343,21 +1409,15 @@ class Client:
                 ok = False
                 try:
                     verify_audio = audio
-                    verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.05)
-                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                        ok_loc, why_loc = await asyncio.to_thread(
-                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                        )
+                        word, why_loc, verify_audio = await self._second_look(
+                            kws_obj, label, audio, hit_meta, my_backlog)
+                        ok_loc = bool(word)
                         if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
-                        else:
-                            log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
+                        elif word != label:      # the wake word model took one word for the other: go by what was said
+                            label, route = word, self._route_for_label(word)
                     if ok_loc and ask_hub:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
@@ -1410,21 +1470,15 @@ class Client:
                 ok = False
                 try:
                     verify_audio = audio
-                    verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.05)
-                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                        ok_loc, why_loc = await asyncio.to_thread(
-                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                        )
+                        word, why_loc, verify_audio = await self._second_look(
+                            kws_obj, label, audio, hit_meta, my_backlog)
+                        ok_loc = bool(word)
                         if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
                             chk_res = {'ok': False, 'text': None, 'why': why_loc}
-                        else:
-                            log.info('local wake check %s -> accepted (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
+                        elif word != label:      # the wake word model took one word for the other: go by what was said
+                            label, route = word, self._route_for_label(word)
                     if ok_loc and ask_hub:
                         chk_res = await self._check_wake(label, verify_audio)
                         ok = bool(chk_res['ok'])
@@ -1508,6 +1562,8 @@ class Client:
                 elif self.state == 'idle' and not self.ptt_held:
                     _cleanup_unused_prewarm()
         finally:
+            if more is not None and getattr(self, '_wake_more', None) is more:
+                self._wake_more = None
             if not self.uploading and self.backlog is my_backlog:
                 self.backlog = None
 
@@ -2640,10 +2696,8 @@ class Client:
             )
             kws = None
             if need_kws:
-                kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
-                    kws_dir, kws_lines, cfg['kws_score'], cfg['kws_threshold'],
-                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec,
-                    local_verify=bool(assistant.local_verify_labels(cfg))))
+                kws = await asyncio.get_running_loop().run_in_executor(
+                    None, _build_kws, cfg, kws_dir, kws_lines, kws_paths, keep_rec)
             verifier = None
             old_v = None
             if need_verifier:
@@ -2662,7 +2716,7 @@ class Client:
                     Path(kws_dir).name, en_phones, bool(getattr(self.kws, '_en_veto_dir', '')), len(kws_lines),
                 )
             elif 'wake_local_verify' in patch and getattr(self, 'kws', None) is not None and hasattr(self.kws, 'set_local_verify'):
-                self.kws.set_local_verify(bool(assistant.local_verify_labels(cfg)))
+                self.kws.set_local_verify(assistant.local_verify_labels(cfg))
             self._kws_spec = new_spec
             self._maybe_start_asr(cfg, eff_words)
             if kws is not None or need_verifier or 'wake_verify' in patch or 'wake_local_verify' in patch or 'kws_gain_db' in patch:
@@ -4417,10 +4471,8 @@ class Client:
                 keep_rec = self._need_keep_recent(cfg, eff_words, kws_dir)
                 kws_lines = assistant.kws_keyword_lines(cfg, muse_allowed=eff_ok, en_phones=en_phones)
                 kws_paths = assistant.kws_effective_paths(cfg, muse_allowed=eff_ok, en_phones=en_phones)
-                kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
-                    kws_dir, kws_lines, cfg['kws_score'], cfg['kws_threshold'],
-                    kws_paths, cfg['kws_gain_db'], keep_recent=keep_rec,
-                    local_verify=bool(assistant.local_verify_labels(cfg))))
+                kws = await asyncio.get_running_loop().run_in_executor(
+                    None, _build_kws, cfg, kws_dir, kws_lines, kws_paths, keep_rec)
                 old_v = self.verifier
                 verifier = wake_verify.make(cfg['wake_verify'], eff_words, cfg['hub_http'])
                 self.verifier = verifier

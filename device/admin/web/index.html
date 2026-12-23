@@ -210,6 +210,9 @@ main { flex: 1; min-width: 0; }
 .seg button:disabled { opacity: .45; cursor: default; }
 .seg.big button { min-height: 44px; padding: 0 18px; font-size: 15px; }
 .seg.big button b { font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.seg.wk-lv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.seg.wk-lv button { min-height: 54px; padding: 6px 2px; line-height: 1.4; }
+.seg.wk-lv small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 .lib-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .lib-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .space-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-top: 14px; font-size: 14px; color: var(--muted); }
@@ -2692,10 +2695,12 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <span id="wkMuseNoteTxt">Muse 有自己的唤醒词</span>
                   <button type="button" class="btn sm" id="btnJumpMuseCfg">去 Muse 设置</button>
                 </div>
-                <div class="field">唤醒灵敏度（越靠左越容易叫醒，也越容易误醒）
+                <div class="field">唤醒灵敏度
+                  <div class="seg wk-lv" id="wkLevels" role="group" aria-label="唤醒灵敏度三档"></div>
                   <div class="rng-row">
-                    <input type="range" id="wkThreshold" min="0.10" max="0.60" step="0.01" value="0.25">
-                    <span class="rng-val" id="wkThresholdVal">0.25</span>
+                    <span>微调</span>
+                    <input type="range" id="wkThreshold" min="0.10" max="0.60" step="0.01" value="0.25" dir="rtl" aria-label="微调唤醒灵敏度，越往右越灵敏">
+                    <span class="rng-val" id="wkThresholdVal"></span>
                   </div>
                 </div>
                 <label class="field">叫醒后怎么应答
@@ -6560,9 +6565,32 @@ $('asrModeGrid').addEventListener('click', e => {
   if (b) selectAsrMode(b.dataset.asr);
 });
 
-$('wkThreshold').addEventListener('input', () => {
-  $('wkThresholdVal').textContent = Number($('wkThreshold').value).toFixed(2);
+/* 灵敏度三档和大屏设置里是同一份（thinksmart_wakeword.py 的 WAKE_LEVELS）：点一档换一整套数值，滑条只微调其中一个。
+   数字也和大屏一样：0～100，越大越灵敏 */
+function drawWkLevels() {
+  const wk = (cfgState && cfgState.voice && cfgState.voice.wakeup) || {}, list = wk.wake_levels || [];
+  const t = Number($('wkThreshold').value);
+  const now = list.find(l => t > l.above + 1e-6) || list[list.length - 1];
+  $('wkThresholdVal').textContent = Math.round((0.60 - t) / 0.50 * 100);
+  $('wkLevels').hidden = !list.length;
+  $('wkLevels').innerHTML = list.map(l => `<button type="button" data-wklv="${esc(l.id)}" class="${l === now ? 'on' : ''}" aria-pressed="${l === now}">${esc(l.name)}<small>${esc(l.note)}</small></button>`).join('');
+}
+$('wkThreshold').addEventListener('input', drawWkLevels);
+$('wkLevels').addEventListener('click', e => {
+  const b = e.target.closest('[data-wklv]');
+  const lv = b && cfgState.voice.wakeup.wake_levels.find(l => l.id === b.dataset.wklv);
+  if (!lv) return;
+  cfgUi.wkSet = lv.set;
+  $('wkThreshold').value = lv.set.kws_threshold;
+  touchCfg($('wkThreshold'));
+  drawWkLevels();
+  document.querySelector(`[data-wklv="${lv.id}"]`).focus({ preventScroll: true });
 });
+/* 点过一档：除了门槛，这一套里和现在不一样的几项也一起存 */
+function wkLevelExtras() {
+  const wk = (cfgState && cfgState.voice && cfgState.voice.wakeup) || {};
+  return Object.fromEntries(Object.entries(cfgUi.wkSet || {}).filter(([k, v]) => k !== 'kws_threshold' && Number(wk[k]) !== v));
+}
 const liveDevState = {
   timers: {},
   seq: { bri: 0, vol: 0, avol: 0 },
@@ -7059,7 +7087,8 @@ function renderSettings(j, keep) {
   }
   const kThr = wk.kws_threshold != null ? Number(wk.kws_threshold) : 0.25;
   $('wkThreshold').value = kThr.toFixed(2);
-  $('wkThresholdVal').textContent = kThr.toFixed(2);
+  cfgUi.wkSet = null;
+  drawWkLevels();
   const wkPresets = wk.presets || [];
   const wkCustoms = Array.isArray(wk.custom_wake_words) ? wk.custom_wake_words : [];
   const wkMaxCust = Number(wk.max_custom || 5);
@@ -7734,6 +7763,7 @@ function buildVoicePayload() {
     wakeup: {
       wake_words: wake,
       kws_threshold: Number($('wkThreshold').value) || 0.25,
+      ...wkLevelExtras(),
       follow_up_seconds: numOr('wkFollowUp', 10),
       wake_sound: $('wkSound').value,
       wake_verify: $('wkVerifyHub').checked ? 'hub' : '',

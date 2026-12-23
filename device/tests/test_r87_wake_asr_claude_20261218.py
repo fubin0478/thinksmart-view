@@ -73,10 +73,11 @@ NOT_WAKE = [
     '缪斯是希腊神话里的女神', '木丝做的手工很好看', '他说这个音乐很有意思', '你好护士', '你好客是吧', '你好那个死',
     '当然话说这个你好没有', 'music', '你好 music', 'news', '今天的 news', '你好 guess', '你好 loser', '你好 mi 室',
     '母子俩一起去买菜', '你好就是', '你好刘氏', '你好名字', '你好没有四个', '你好的有四个',
-    '你好有思路', '你好有思想啊', '你好六十', '你好有事吗', '我有思路了',
+    '你好有思路', '你好有思想啊', '你好六十岁', '你好有事吗', '我有思路了',
 ]
 # r88 (12-18): 你好米思 and 你好没有事 moved out of NOT_WAKE on purpose. That is how the user's own
 # 你好缪斯 comes out from a metre away (see test_r88_wake_far_claude_20261218.py).
+# r111 (12-23): 你好六十 as well: 41 recorded calls with a fan or the television running were written like that.
 
 
 class JudgeMuseTest(unittest.TestCase):
@@ -268,7 +269,9 @@ class ClientWiringTest(unittest.TestCase):
 
     def test_every_local_check_goes_through_the_helper(self):
         self.assertNotIn('kws_obj.verify_local_hit, verify_audio', self.src)
-        self.assertEqual(self.src.count('self._local_wake_check, kws_obj, verify_audio, label, verify_meta'), 3)
+        # r111: the three places (trial call, during a reply, idle) share one second look
+        self.assertEqual(self.src.count('self._local_wake_check, kws_obj, '), 1)
+        self.assertEqual(self.src.count('await self._second_look('), 3)
         self.assertIn('or self._asr_ready(label)', self.src)
         self.assertIn('self.asr_verify = wake_asr.AsrVerifier(asr_dir) if asr_dir is not None else None', self.src)
         self.assertEqual(self.src.count('self._maybe_start_asr(cfg, eff_words)'), 3)
@@ -295,30 +298,33 @@ class ClientWiringTest(unittest.TestCase):
             def _local_strict_level(self):
                 return 1
 
+            def _words_on(self):
+                return frozenset({'你好小智', '你好缪斯'})
+
         kws_obj = types.SimpleNamespace(last_local_heard='', verify_local_hit=mock.Mock(return_value=(False, 'mu_reject')))
         cli = Fake()
         cli.asr_verify = None
-        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), (False, 'mu_reject'))
+        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), ('', 'mu_reject'))
         kws_obj.verify_local_hit.assert_called_once_with('A', '你好缪斯', 'M', 1)
 
         av = mock.Mock()
         av.ready.return_value = True
         av.supports.return_value = True
-        av.check.return_value = (True, 'asr_name', '你好，缪斯。')
+        av.look.return_value = ('你好缪斯', 'asr_name', '你好，缪斯。')
         av.last_ms = 180
         cli.asr_verify = av
         kws_obj.verify_local_hit.reset_mock()
-        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), (True, 'asr_name'))
+        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), ('你好缪斯', 'asr_name'))
         kws_obj.verify_local_hit.assert_not_called()
         self.assertEqual(kws_obj.last_local_heard, '"你好，缪斯。" 180 ms')
 
-        av.check.side_effect = RuntimeError('boom')
-        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), (False, 'mu_reject'))
+        av.look.side_effect = RuntimeError('boom')
+        self.assertEqual(cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M'), ('', 'mu_reject'))
         av.ready.return_value = False
-        av.check.side_effect = None
-        av.check.reset_mock()
+        av.look.side_effect = None
+        av.look.reset_mock()
         cli._local_wake_check(kws_obj, 'A', '你好缪斯', 'M')
-        av.check.assert_not_called()
+        av.look.assert_not_called()
 
     def test_loading_starts_only_for_a_checked_wake_word(self):
         ns = self._client_ns()

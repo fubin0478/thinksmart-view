@@ -24,6 +24,34 @@ class WakeWordAnalysis(TypedDict, total=False):
     has_polyphone: bool
     warnings: list[str]
 
+
+class WakeLevel(TypedDict):
+    id: str
+    name: str
+    note: str
+    above: float
+    set: dict[str, float]
+
+
+# 灵敏度 as the screen and the admin page offer it (the user, 2026-12-23: 前面那个防误醒，中间那个就是默认，后面那个高灵敏).
+# Each choice is a whole set, measured together at the screens' real microphone levels (STATUS r111). The choice also tells
+# the client how sure the second look has to be (wake_asr.py), and 高灵敏 lets the wake word model listen twice (kws.py).
+# above: down to this threshold it is still the same choice, so fine tuning with the slider keeps its rules.
+WAKE_LEVELS: tuple[WakeLevel, ...] = (
+    {'id': 'strict', 'name': '防误醒', 'note': '电视常开时用', 'above': 0.30,
+     'set': {'kws_threshold': 0.35, 'kws_gain_db': 10, 'kws_score': 2.0, 'kws_paths': 8}},
+    {'id': 'default', 'name': '默认', 'note': '平时用这个', 'above': 0.19,
+     'set': {'kws_threshold': 0.25, 'kws_gain_db': 10, 'kws_score': 2.0, 'kws_paths': 8}},
+    {'id': 'high', 'name': '高灵敏', 'note': '离得远、说得轻', 'above': 0.0,
+     'set': {'kws_threshold': 0.16, 'kws_gain_db': 10, 'kws_score': 2.0, 'kws_paths': 8}},
+)
+
+
+def wake_level(threshold: float) -> WakeLevel:
+    """The choice a kws_threshold belongs to."""
+    return next((lv for lv in WAKE_LEVELS if threshold > lv['above']), WAKE_LEVELS[-1])
+
+
 MIN_WAKE_CHARS = 4
 MAX_WAKE_CHARS = 5
 MAX_ACTIVE_WAKE_WORDS = 2

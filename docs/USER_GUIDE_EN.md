@@ -151,6 +151,7 @@ Add it under **设置 → 小智**. It works right away, without a restart.
 - Characters with several readings are shown in blue; tap one to change the reading
 - Save up to 5, with 2 active at a time. 你好小智, 小爱同学 and 你好豆包 always stay available
 - Tap **试喊检测** (trial test) and say it within 18 seconds to see how well it works. The test never starts a real conversation
+- **灵敏度** (sensitivity) has three choices: **默认** (default) for everyday use, **防误醒** if the TV is often on and the screen wakes by itself, **高灵敏** for calling from far away or in a soft voice
 
 ## Wireless mic and Xiaomi remote
 

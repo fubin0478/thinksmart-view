@@ -5832,6 +5832,7 @@ class Admin:
                     'kws_score': kws_score,
                     'kws_paths': kws_paths,
                     'kws_gain_db': kws_gain,
+                    'wake_levels': list(getattr(_ts_wk, 'WAKE_LEVELS', ())),   # 灵敏度三档，和大屏设置同一份
                     'follow_up_seconds': fup_sec,
                     'wake_verify': wk_verify,
                     'wake_local_verify': wk_local,

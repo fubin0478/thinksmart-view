@@ -25,6 +25,13 @@ away (你好小俊 / 小雪 / 小学 / 小 j ...). A whole 你好 with 小 right
 follows is somebody or something else (小朋友, 小姐, 小度, 小心, 小芝麻 ...); none of the everyday
 sentences that reached this check has that shape. See judge_xiaozhi.
 
+r111 (2026-12-23), after measuring the whole chain with 2000 recordings at the screens' real microphone levels:
+a hit is looked at twice. First the word itself, cut out by the time stamps; when that is turned away, the last
+2.4 seconds as they are, with the sound that has arrived meanwhile. The text decides which of the two words was
+said (the wake word model mixes them up). Sound in the background brings its own spellings of 你好缪斯 (你好六哥,
+你好 news 斯 ...), see judge_muse. How sure the text has to be follows the 灵敏度 chosen in the settings:
+防误醒 takes a blurred name only when both looks agree on it. See AsrVerifier.look.
+
 User rule (2026-12-18): 唤醒不要离开设备. Nothing here talks to the network; the audio and the
 text stay in this process. Only a few characters of the text go to the journal, for tuning.
 
@@ -49,7 +56,8 @@ MODEL_DIRNAME = 'asr-verify'
 THREADS = 4             # decoding a 1.5 s window: ~0.2 s with 4 threads, ~0.3 s with 2
 LEAD = 0.50             # seconds kept before the first keyword token (its time stamp comes late)
 TAIL = 0.45             # and after the last one (the last syllable goes on after its token)
-FALLBACK = 2.4          # without time stamps: the last seconds before the hit
+FALLBACK = 2.4          # without time stamps, and for the second look: the last seconds
+MAX_WORD = 1.6          # a wake word is not longer than this, whatever the time stamp of its first syllable says
 PAD_HEAD = 4000         # samples of silence before (0.25 s) and after (0.4 s) the window
 PAD_TAIL = 6400
 LEVEL = 0.1             # loudest 100 ms brought to this RMS ...
@@ -79,6 +87,16 @@ _MI_EN_RE = re.compile(r'^mi[lwu]{0,2}[aeiou]?[sz]{1,2}e?$')     # miss / mise /
 _M_EN_HEAD_RE = re.compile(r'^m[iu][lwu]{0,2}$')                 # mil / miu / mu ... with 斯 after it
 _NAME1_MI = frozenset({'mi', 'ming', 'min'})                      # 名死 / 命斯 / 米斯, never 名字 / 密室 / 迷失
 _MEIYOU_END = frozenset({'si', 'shi'})                            # 没有事 / 没有四, nothing after it
+# r111: with a fan or the television running the 斯 is lost first and 缪 turns into 六: 你好六哥 / 六叔 / 六十 / 妙夫.
+# Not 你好六点 / 六月 / 六个 ..., nor 你好妙啊.
+_MIU_CHARS = frozenset('六缪谬妙')
+_AFTER_SIX = frozenset('点个月楼岁年号天块毛分百千万元斤米位名本张条次层班组路栋级日时秒周一二两三四五六七八九零')
+_PARTICLES = frozenset('啊呀哇了的吗吧呢哦噢嘛哟')
+_TITLES = frozenset({'老师', '老板', '先生', '女士', '小姐', '阿姨', '医生', '经理'})      # 你好缪老师: somebody of that name
+_USE_EN = frozenset({'use', 'uses', 'hews', 'newz', 'newc'})      # 你好 Muse without its M
+_NEW_EN = frozenset({'new', 'news', 'ne', 'mew'})                 # ... and with 斯 / 西 / 子 heard behind it
+_AFTER_NEW = frozenset({'si', 'xi', 'ci', 'zi'})
+_SI_NAME_CHARS = frozenset('私斯丝司撕')                            # 你好没有斯 ..., also in the middle of a sentence
 
 
 # r106: 你好小X with an X that is not 智, by sound. Family and visitors, other assistants, surnames, animals,
@@ -90,8 +108,13 @@ _XIAO_OTHER = frozenset({
     'wang', 'li', 'zhang', 'liu', 'chen', 'yang', 'huang', 'zhou', 'wu', 'zhao', 'sun', 'ma', 'hu', 'luo', 'gao',
     'lin', 'he', 'guo', 'ming', 'hong', 'hua', 'mi', 'zhu', 'mao', 'gou', 'tu', 'niao', 'xiong', 'niu', 'long', 'hou',
     'qi', 'xin', 'sheng', 'ke', 'shi', 'si', 'shuo', 'qu',
+    'xiao', 'chun', 'yan', 'jing', 'lu', 'dian',
 })
-_XIAO_OTHER_CHARS = frozenset('姐鸡鱼')      # their sounds (杰, 计, 玉 / 雨) do stand for a blurred 智
+# what is written for a blurred 小 when 智 is clear: 你好夏智 / 向志. The matcher also takes any other syllable
+# there, but 你好幼稚 / 机智 / 理智 / 同志 are what people say to each other
+_XIAO_LIKE = frozenset({'xiao', 'xia', 'xiang', 'xie', 'xiu', 'xian', 'xue', 'jiao', 'qiao', 'shao'})
+_XIAO_SURE = frozenset({'zhi', 'zhe', 'zhen', 'zheng', 'jun', 'zi', 'ji'})     # 防误醒: closer to 智 than 学 / 雪 / 玉
+_XIAO_OTHER_CHARS = frozenset('姐鸡鱼舅')    # their sounds (杰, 计, 玉 / 雨, 就) do stand for a blurred 智
 _XIAO_OTHER_WORDS = frozenset({
     '芝麻', '知了', '知道', '知识', '侄子', '侄女', '侄儿', '直升', '蜘蛛', '学生', '学校', '学弟', '学妹', '学姐', '学长',
     '雪人', '雪花', '雪球', '月亮', '月饼', '玉米', '雨伞', '雨点', '雨滴',
@@ -122,8 +145,9 @@ def window(audio, hit_meta=None):
         except (TypeError, ValueError):
             ts, st = [], 0.0
         if len(ts) >= 2 and st >= ts[-1] >= ts[0]:
+            first = max(ts[0], ts[-1] - MAX_WORD)
             e = n - int(max(0.0, st - ts[-1] - TAIL) * 16000)
-            s = max(0, n - int((st - ts[0] + LEAD) * 16000))
+            s = max(0, n - int((st - first + LEAD) * 16000))
             if e - s >= 8000:
                 return arr[s:e]
     return arr[-int(FALLBACK * 16000):]
@@ -209,20 +233,38 @@ def judge_muse(text):
             if ends and p not in _EN_NOT_MUSE and (_MI_EN_RE.match(p) or (_M_EN_HEAD_RE.match(p) and nxt == 'si')):
                 return True, 'asr_far_en'
         elif p in _NAME1_MI and nxt == 'si' and (i + 2 >= n or sy[i + 2] not in _SI_WORDS):
-            return True, 'asr_far_mi'
+            return True, 'asr_far_misi' if p == 'mi' else 'asr_far_mi'
         elif g == 'zh' and p == 'mei' and i + 3 == n and nxt == 'you' and sy[i + 2] in _MEIYOU_END:
             return True, 'asr_far_meiyou'      # 没有事的 / 没有四个 / 没有时间 still turned away
+    # r111: what a call is written as when something else can be heard with it
+    for i, (t, p) in enumerate(toks[:-1]):
+        nxt, sound = toks[i + 1]
+        if greeted_whole(i) != 'zh':
+            continue
+        after = toks[i + 2][0] if i + 2 < n else ''
+        a_number = t == '六' and (nxt in _AFTER_SIX or (nxt == '十' and after in _AFTER_SIX))
+        if t in _MIU_CHARS and nxt not in _PARTICLES and not a_number and nxt + after not in _TITLES:
+            return True, 'asr_far_miu'
+        if p in _NEW_EN and sound in _AFTER_NEW and nxt != '四':
+            return True, 'asr_far_en'
+        if p == 'mei' and sound == 'you' and after and after in _SI_NAME_CHARS:
+            return True, 'asr_far_meiyou'
+    if any(p in _USE_EN and greeted_whole(i) == 'zh' for i, p in enumerate(sy)):
+        return True, 'asr_far_en'
     if any(p in _GREET_SYL for p in sy[:3]) and len(sy) <= 4:
         return False, 'asr_greeting_other'
     return False, 'asr_other'
 
 
-def judge_xiaozhi(text, matcher):
-    """(wake?, why) for what the recogniser heard in a 你好小智 hit window."""
+def judge_xiaozhi(text, matcher, sure=False):
+    """(wake?, why) for what the recogniser heard in a 你好小智 hit window. sure: the name has to sound
+    much like 智 (防误醒)."""
     ok, why = matcher.judge(text, expected_label=XIAOZHI_LABEL)
-    if ok and wake_verify.label_matches(XIAOZHI_LABEL, why) and why not in ('unclear', 'empty'):
-        return True, f'asr_{why}'
     toks = _tokens(text)
+    if ok and wake_verify.label_matches(XIAOZHI_LABEL, why) and why not in ('unclear', 'empty'):
+        if any(a[1] in _XIAO_LIKE and b[1] == 'zhi' for a, b in zip(toks, toks[1:])):
+            return True, f'asr_{why}'
+        return False, 'asr_xz_other_word'
     if not toks:
         return False, 'asr_nothing'
     n = len(toks)
@@ -244,15 +286,27 @@ def judge_xiaozhi(text, matcher):
             continue
         after = toks[i + 2][0] if i + 2 < n else ''
         if (sound in _XIAO_OTHER or name in _XIAO_OTHER_CHARS or name + after in _XIAO_OTHER_WORDS
+                or name in _PARTICLES                                    # 你好小啊
                 or (name == '子' and not after)                          # 你好小子
-                or (name.isascii() and len(name) > 2)):                  # one letter is a blurred 智, a word is not
+                or (name.isascii() and len(name) > 2)                    # one letter is a blurred 智, a word is not
+                or (sure and sound not in _XIAO_SURE and not (name.isascii() and name))):
             return False, 'asr_xz_other_name'
         return True, 'asr_xz_near' if name else 'asr_xz_cut'
     return False, f'asr_{why}'.replace(' ', '_')
 
 
+_BLURRED_WHY = ('asr_far_', 'asr_name_far', 'asr_name_mu', 'asr_xz_near', 'asr_xz_cut', 'asr_xz_blurred')
+
+
+def _once_is_enough(why, strict) -> bool:
+    """Whether one look with this result wakes, or the other one has to say the same."""
+    if strict >= 2:
+        return not why.startswith(_BLURRED_WHY)
+    return strict <= 0 or why != 'asr_far_misi'          # 你好迷思 / 米斯: seldom 缪斯, more often what it says
+
+
 class AsrVerifier:
-    """Loads the recogniser once in the background; check() is thread safe (one decode at a time)."""
+    """Loads the recogniser once in the background; look() is thread safe (one decode at a time)."""
 
     def __init__(self, mdir, threads=THREADS):
         self.dir = pathlib.Path(mdir)
@@ -319,21 +373,60 @@ class AsrVerifier:
         self.last_text = text
         return text
 
-    def check(self, label, audio, hit_meta=None):
-        """(wake?, why, text). Raises when not loaded; the caller then uses the old check."""
-        text = self.transcribe(audio, hit_meta)
-        if label == MUSE_LABEL:
-            ok, why = judge_muse(text)
-        elif label == XIAOZHI_LABEL:
-            if self._xz is None:
-                self._xz = wake_verify.Matcher(['n ǐ h ǎo x iǎo zh ì @你好小智'])
-            ok, why = judge_xiaozhi(text, self._xz)
-        else:
-            return True, 'asr_other_label', text
-        return ok, why, text
+    def _which(self, text, label, words, strict):
+        """(the word the text says, why), or ('', why it is not the one the wake word model reported)."""
+        first = ''
+        for word in (label, MUSE_LABEL if label == XIAOZHI_LABEL else XIAOZHI_LABEL):
+            if word != label and word not in words:
+                continue
+            if word == MUSE_LABEL:
+                ok, why = judge_muse(text)
+            else:
+                if self._xz is None:
+                    self._xz = wake_verify.Matcher(['n ǐ h ǎo x iǎo zh ì @你好小智'])
+                ok, why = judge_xiaozhi(text, self._xz, sure=strict >= 2)
+            # the word the model did not report counts when it is said plainly (高灵敏: always)
+            if ok and (word == label or strict <= 0 or not why.startswith(_BLURRED_WHY)):
+                return word, why
+            first = first or why
+        return '', first
+
+    def look(self, label, audio, hit_meta=None, *, strict=1, words=(XIAOZHI_LABEL, MUSE_LABEL), later=None):
+        """(the wake word that was said, or ''; why; the text). label: what the wake word model reported.
+
+        strict: 2 防误醒, 1 默认, 0 高灵敏. words: the wake words that are switched on (label is). later: () -> (audio,
+        hit_meta) with what the microphone has brought since. Raises when not loaded; the caller then uses
+        the old check."""
+        looks, ms = [], 0
+        for again in (False, True):
+            if again:
+                n_before = len(audio)
+                if later is not None:
+                    audio = later()[0]
+                if len(audio) == n_before and not hit_meta:
+                    break                                # the same seconds as before
+                hit_meta = None
+            text = self.transcribe(audio, hit_meta)
+            ms += self.last_ms
+            word, why = self._which(text, label, words, strict)
+            looks.append((word, why, text))
+            if word and (_once_is_enough(why, strict) or (again and looks[0][0] == word)):
+                self.last_ms = ms
+                return word, why + ('_2' if again else ''), text
+        self.last_ms = ms
+        unsure = [why for word, why, _t in looks if word]
+        texts = list(dict.fromkeys(t for _w, _y, t in looks))
+        return '', (unsure[0] + '_once' if unsure else looks[0][1]), ' / '.join(texts)
+
+    def check(self, label, audio, hit_meta=None, **options):
+        """(wake?, why, text): look(), for callers who only want to know whether to wake."""
+        word, why, text = self.look(label, audio, hit_meta, **options)
+        return bool(word), why, text
 
 
 def short(text) -> str:
-    """What the journal gets of the recognised text."""
+    """What the journal gets of the recognised text (of both looks, when they differ)."""
     s = re.sub(r'\s+', ' ', str(text or '')).strip()
+    if ' / ' in s:
+        return ' / '.join(short(part) for part in s.split(' / ', 1))
     return (s[:LOG_CHARS] + '…') if len(s) > LOG_CHARS else (s or '-')
