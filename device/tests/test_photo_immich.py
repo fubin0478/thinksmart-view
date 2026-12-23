@@ -461,7 +461,7 @@ class ImmichAdminTest(ImmichCase):
         self.assertTrue(saved['has_key'])
         self.assertNotIn(API_KEY, json.dumps(saved))
 
-        idle = SimpleNamespace(open_ws=set(), open_clash_reqs=set(), active_reqs=0, inflight_bytes={}, job=None)
+        idle = SimpleNamespace(open_ws=set(), open_clash_reqs=set(), active_reqs=0, inflight_bytes={}, job=None, limiter=self.admin.Limiter())
         self.assertFalse(self.admin._admin_busy(idle))
         reached, go_on = Event(), Event()
         fake.gate = lambda n: (reached.set(), go_on.wait(10)) if n == 3 else None

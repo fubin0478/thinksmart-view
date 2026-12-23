@@ -19301,6 +19301,8 @@ def _tutor_busy(eng: TutorEngine) -> bool:
         for sp in (getattr(eng, 'sprints', None) or {}).values()
     ):
         return True
+    if recent_active and getattr(eng.camera, '_frozen_raw_jpg', None) is not None:     # r109: a held photo is only kept here
+        return True
     if eng.is_lesson_in_progress() and recent_active:
         return True
     return False

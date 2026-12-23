@@ -92,7 +92,8 @@ GROUP_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 PLUGIN_SPECS = (
-    # Group 1: background systemd services (stop/disable frees RAM & CPU)
+    # Group 1: background systemd services (stop/disable frees RAM & CPU). est_mb: what switching it off saves
+    # (measured 2026-12-23, r109). on_demand: it only runs while somebody uses it, so switching it off saves nothing.
     {
         'id': 'tutor',
         'kind': 'service',
@@ -101,7 +102,8 @@ PLUGIN_SPECS = (
         'desc': '拍题后大屏一步步讲，还有伴写和错题本',
         'scope': 'system',
         'units': ('thinksmart-tutor.socket', 'thinksmart-tutor.service'),
-        'est_mb': 45,
+        'est_mb': 0,
+        'on_demand': '用到才启动，平时不占内存',
         'default': True,
         'mcp_tools': ('self.tutor.explain', 'self.tutor.dictation'),
         'nav_pages': ('tutor',),
@@ -117,7 +119,7 @@ PLUGIN_SPECS = (
         'desc': '在大屏上看哪吒面板里的服务器',
         'scope': 'system',
         'units': ('thinksmart-monitor.service',),
-        'est_mb': 37,
+        'est_mb': 29,
         'default': True,
         'mcp_tools': ('self.server.status',),
         'nav_pages': ('server',),
@@ -133,7 +135,7 @@ PLUGIN_SPECS = (
         'desc': '用摄像头看坐姿和专注，提醒孩子',
         'scope': 'system',
         'units': ('thinksmart-study.service',),
-        'est_mb': 34,
+        'est_mb': 28,
         'default': True,
         'mcp_tools': ('self.study.summary',),
         'nav_pages': (),
@@ -603,6 +605,7 @@ def build_local_status(flags: dict[str, bool] | None = None, path: str | Path | 
             'scope': spec['scope'],
             'units': list(spec['units']),
             'est_mb': spec['est_mb'],
+            'on_demand': spec.get('on_demand', ''),
             'enabled': en,
             'effective': eff_en,
             'installed': True if spec['kind'] != 'service' else None,

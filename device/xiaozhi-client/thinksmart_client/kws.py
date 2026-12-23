@@ -20,6 +20,9 @@ _LOCAL_REC_LOCK = threading.Lock()
 # Updating settings must not wait for native model construction under _LOCAL_REC_LOCK.
 _LOCAL_WARM_LOCK = threading.Lock()
 _LOCAL_REC_WARMING: set[str] = set()
+# r109: once wake_asr does the second look, these recognisers (23 MB each) are only its fallback: they leave
+# memory and are loaded again if a check really needs them (five seconds, once; it has not failed yet).
+_LOCAL_AT_REST = False
 _EN_VETO_POOL = None
 _EN_VETO_POOL_LOCK = threading.Lock()
 
@@ -182,19 +185,33 @@ def _hpf_stateless(wave, alpha: float = _HPF_ALPHA):
     return out
 
 
-def _get_local_recognizer(model_dir: str):
+def rest_local_recognizers():
+    """wake_asr has taken over the second look: let go of the recognisers and stop loading them ahead of time."""
+    global _LOCAL_AT_REST
+    with _LOCAL_REC_LOCK:      # waits for one that is just being loaded
+        _LOCAL_AT_REST = True
+        _LOCAL_RECOGNIZERS.clear()
+
+
+def _has_recognizer_files(model_dir: str) -> bool:
+    p = pathlib.Path(model_dir)
+    return all((p / f).is_file() for f in ('tokens.txt', 'encoder.onnx', 'decoder.onnx', 'joiner.onnx'))
+
+
+def _get_local_recognizer(model_dir: str, ahead: bool = False):
     if not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return None
     cached = _LOCAL_RECOGNIZERS.get(model_dir)
     if cached is not None:
         return cached
-    p = pathlib.Path(model_dir)
-    if not ((p / 'tokens.txt').is_file() and (p / 'encoder.onnx').is_file() and (p / 'decoder.onnx').is_file() and (p / 'joiner.onnx').is_file()):
+    if not _has_recognizer_files(model_dir):
         return None
     with _LOCAL_REC_LOCK:
         cached = _LOCAL_RECOGNIZERS.get(model_dir)
         if cached is not None:
             return cached
+        if ahead and _LOCAL_AT_REST:      # wake_asr took over while this thread waited for the lock
+            return None
         try:
             rec = sherpa_onnx.OnlineRecognizer.from_transducer(
                 tokens=f'{model_dir}/tokens.txt',
@@ -215,7 +232,7 @@ def _get_local_recognizer(model_dir: str):
 
 def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
     dirs = [d for d in (model_dir, extra_dir) if d and d not in _LOCAL_RECOGNIZERS]
-    if not dirs or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
+    if not dirs or _LOCAL_AT_REST or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return
     to_warm = []
     with _LOCAL_WARM_LOCK:
@@ -233,7 +250,7 @@ def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
     def _run():
         try:
             for d in to_warm:
-                _get_local_recognizer(d)
+                _get_local_recognizer(d, ahead=True)
         finally:
             _clear_warming()
 
@@ -594,7 +611,8 @@ class Kws:
         if not getattr(self, '_local_verify', True):
             return False
         md = getattr(self, '_model_dir', '')
-        return bool(md and md in _LOCAL_RECOGNIZERS)
+        # At rest it still counts: whether the microphone path keeps the sound for the second look hangs on this
+        return bool(md and (md in _LOCAL_RECOGNIZERS or (_LOCAL_AT_REST and _has_recognizer_files(md))))
 
     def last_hit_meta(self) -> tuple[list[float], float] | None:
         meta = getattr(self, '_last_hit_meta', None)

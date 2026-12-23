@@ -1158,7 +1158,7 @@ class TestR8IntercomKioskDaemons(unittest.TestCase):
         # 2026-12-09 Claude r29: AppCache setter removed (deprecated no-op, warned at every start)
         self.assertNotIn('set_enable_offline_web_application_cache', ksrc)
         kasrc = pathlib.Path('/usr/local/bin/thinksmart-kiosk-app').read_text(encoding='utf-8')
-        self.assertIn('/usr/bin/python3 -B /usr/local/bin/thinksmart-kiosk.py', kasrc)
+        self.assertIn('/usr/bin/python3 -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-kiosk.py', kasrc)      # r109
         self.assertTrue(any(pathlib.Path('/var/backups').glob('thinksmart-*')))
 
     def test_slim5_hub_client_heap_trim_and_httpx_aiohttp_ssl_reuse(self):

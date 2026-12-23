@@ -629,7 +629,7 @@ class Round6FullCheckTests(unittest.TestCase):
         self.assertIn('detail="ASR is disabled on this worker"', srv_src)
 
         vis_src = PATHS["mac_vis"].read_text(encoding="utf-8")
-        self.assertIn("if (code >= 500 or code in (408, 429)) and i + 1 < len(bases):", vis_src)
+        self.assertRegex(vis_src, r"if code >= 500 or code in \(408, 429\):[\s\S]{0,240}if i \+ 1 < len\(bases\):\n\s+continue")
         self.assertNotIn("\nSECRET = _get_secret()", vis_src)
 
         inst_src = PATHS["mac_install"].read_text(encoding="utf-8")

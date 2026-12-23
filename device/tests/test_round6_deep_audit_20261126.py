@@ -3148,8 +3148,8 @@ print("R15_CLI_OK")
         # 1. Socket-activated idle auto-sleep systemd units & live listening sockets
         tut_unit = Path('/etc/systemd/system/thinksmart-tutor.service').read_text(encoding='utf-8')
         adm_unit = Path('/etc/systemd/system/thinksmart-admin.service').read_text(encoding='utf-8')
-        self.assertIn('TUTOR_IDLE_EXIT_SEC=1200', tut_unit)
-        self.assertIn('ADMIN_IDLE_EXIT_SEC=600', adm_unit)
+        self.assertIn('TUTOR_IDLE_EXIT_SEC=600', tut_unit)      # r109
+        self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_unit)
         for sock in ('thinksmart-tutor.socket', 'thinksmart-admin.socket'):
             st = subprocess.run(['systemctl', 'is-active', sock], capture_output=True, text=True, timeout=5)
             self.assertEqual(st.stdout.strip(), 'active', f'{sock} should stay active listening')

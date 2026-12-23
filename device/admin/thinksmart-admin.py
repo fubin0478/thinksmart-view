@@ -563,6 +563,10 @@ class Limiter:
         if len(self.keys) > 500:
             self.keys = dict(list(self.keys.items())[-200:])
 
+    def holding(self) -> bool:
+        """10 分钟内有人输错过密码：这时不能休眠，一睡就忘了错过几次，限速等于提前解除（r109）。"""
+        return bool(self.glob) and time.time() - self.glob[-1] < self.WINDOW
+
     def ok(self, key: str):
         self.keys.pop(key, None)
 
@@ -12987,6 +12991,7 @@ def _admin_busy(admin: Admin) -> bool:
         or getattr(admin, 'active_reqs', 0) > 0
         or sum(admin.inflight_bytes.values()) > 0
         or bool(admin.job and admin.job.state == 'running')
+        or admin.limiter.holding()
         or bool(_ADM_INBOX_BG_ACTIVE)
         or _ADM_LOCALIZE_ACTIVE > 0
         or bool(_ts_photos is not None and (_ts_photos.immich_active() or _ts_photos.get_sync_status(HOME_STATE).get('running')))

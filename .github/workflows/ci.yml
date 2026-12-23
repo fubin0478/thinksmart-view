@@ -70,6 +70,7 @@ jobs:
             device.tests.test_r108_modules_claude_20261223 \
             device.tests.test_r108_pages_claude_20261223 \
             device.tests.test_r108_voice_claude_20261223 \
+            device.tests.test_r109_memory_claude_20261223 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \

@@ -52,13 +52,13 @@ class TestTutorAdminAutoSleep(unittest.TestCase):
             "configs/systemd-system/thinksmart-admin.socket",
         ).read_text(encoding="utf-8")
 
-        self.assertIn("TUTOR_IDLE_EXIT_SEC=1200", tut_svc)
+        self.assertIn("TUTOR_IDLE_EXIT_SEC=600", tut_svc)      # r109: with its page (was 1200)
         self.assertIn("Restart=on-failure", tut_svc)
         self.assertNotIn("WantedBy=multi-user.target", tut_svc)
         self.assertIn("ListenStream=127.0.0.1:8096", tut_sock)
         self.assertIn("WantedBy=sockets.target", tut_sock)
 
-        self.assertIn("ADMIN_IDLE_EXIT_SEC=600", adm_svc)
+        self.assertIn("ADMIN_IDLE_EXIT_SEC=300", adm_svc)      # r109: waking takes 1.8 s now (was 600)
         self.assertIn("Restart=on-failure", adm_svc)
         self.assertNotIn("WantedBy=multi-user.target", adm_svc)
         self.assertIn("ListenStream=127.0.0.1:8097", adm_sock)

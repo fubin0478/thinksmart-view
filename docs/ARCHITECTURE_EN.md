@@ -66,6 +66,7 @@ flowchart LR
   - Runs from `/usr/local/bin/thinksmart-study.py`, port `:8094`
 - [`device/kiosk/`](../device/kiosk/), [`device/system/`](../device/system/): full-screen interface, on-screen keyboard, screen-off, dimming, AirPlay, network, plugins, updates and backup tools
   - Run from `/usr/local/bin/` and `/usr/local/sbin/`
+  - Long-running Python services start through `thinksmart_run.py`: the program's syntax tree does not stay in memory, and compiled code is reused only when it matches its source, so they need less memory and start faster. For a new service, copy the `ExecStartPre` and `ExecStart` lines of an existing unit
 - [`device/configs/etc/musegadget/`](../device/configs/etc/musegadget/): the commands Muse can call (`commands.d/`) and the device guide Muse reads
   - Installed to `/etc/musegadget/`; the Muse SDK lives in `/opt/musegadget/venv` and runs as `musegadget.service`
 - [`device/hardware/`](../device/hardware/): per-model hardware overlays (audio, touch, display); see its [README](../device/hardware/README.md)

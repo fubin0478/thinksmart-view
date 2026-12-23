@@ -66,6 +66,7 @@ flowchart LR
   - 运行位置 `/usr/local/bin/thinksmart-study.py`，端口 `:8094`
 - [`device/kiosk/`](../device/kiosk/)、[`device/system/`](../device/system/)：全屏界面、屏幕键盘、熄屏、调光、投屏、网络、插件、更新和备份工具
   - 运行位置 `/usr/local/bin/` 和 `/usr/local/sbin/`
+  - 常驻的 Python 服务都由 `thinksmart_run.py` 启动：不把整个程序的语法树留在内存里，编译结果对得上源文件才复用，占内存少、启动快。新加服务时，照现有单元文件写 `ExecStartPre` 和 `ExecStart` 两行
 - [`device/configs/etc/musegadget/`](../device/configs/etc/musegadget/)：Muse 能调用的命令（`commands.d/`）和给 Muse 看的设备说明
   - 装到 `/etc/musegadget/`；Muse SDK 装在 `/opt/musegadget/venv`，由 `musegadget.service` 运行
 - [`device/hardware/`](../device/hardware/)：按机型覆盖的硬件配置（音频、触摸、显示），见[说明](../device/hardware/README.md)

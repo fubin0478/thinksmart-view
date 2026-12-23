@@ -70,9 +70,10 @@ class Round2AuditTests(unittest.TestCase):
         pat = m.group(1)
         self.assertRegex('/usr/bin/python3 /usr/local/bin/thinksmart-kiosk.py', pat)
         self.assertRegex('/usr/bin/python3 -B /usr/local/bin/thinksmart-kiosk.py', pat)
+        self.assertRegex('/usr/bin/python3 -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-kiosk.py', pat)      # r109
         self.assertNotRegex('/usr/bin/python3 /usr/local/bin/other.py', pat)
         km_src = _read_first('/usr/local/bin/kiosk-mode')
-        self.assertIn('^/usr/bin/python3( -B)? /usr/local/bin/thinksmart-kiosk\\.py$', km_src)
+        self.assertIn('^/usr/bin/python3( -B)?( /usr/local/bin/thinksmart_run\\.py)? /usr/local/bin/thinksmart-kiosk\\.py$', km_src)
 
     def test_03_home_overlays_city_and_portrait_scroll_cleanup(self):
         html = _read_first('/usr/local/share/thinksmart-home/index.html')

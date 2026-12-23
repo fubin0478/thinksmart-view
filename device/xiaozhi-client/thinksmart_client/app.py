@@ -409,6 +409,8 @@ class Client:
         # r87: the second look at 你好缪斯 is done by a small offline recogniser on this device (wake_asr)
         asr_dir = wake_asr.model_dir(ROOT)
         self.asr_verify = wake_asr.AsrVerifier(asr_dir) if asr_dir is not None else None
+        if self.asr_verify is not None:
+            self.asr_verify.on_ready = self._asr_took_over
         self._maybe_start_asr(cfg, eff_words)
         self._kws_spec = assistant.kws_spec_key(cfg, muse_allowed=muse_ok, en_phones=en_phones)
         self._kws_en_phones = en_phones
@@ -1131,6 +1133,17 @@ class Client:
         lv = assistant.local_verify_labels(cfg)
         if lv and any(assistant.label_of(w) in lv for w in (eff_words or ())):
             av.start()
+
+    @staticmethod
+    def _asr_took_over():
+        """r109: the second look is wake_asr's from now on. The wake word model's own recognisers leave memory
+        (they come back if wake_asr ever fails), and so does what loading its 80 MB model left behind."""
+        from .bridge import _get_client_malloc_trim
+        from .kws import rest_local_recognizers
+        rest_local_recognizers()
+        trim_fn = _get_client_malloc_trim()
+        if trim_fn is not None:
+            trim_fn(0)
 
     def _asr_ready(self, label) -> bool:
         av = getattr(self, 'asr_verify', None)

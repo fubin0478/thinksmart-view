@@ -93,7 +93,7 @@ class WakeDeepAuditTests(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         workers = []
 
-        def load(_path):
+        def load(_path, ahead=False):
             workers.append(threading.current_thread())
             with kws._LOCAL_REC_LOCK:
                 entered.set()
@@ -111,7 +111,7 @@ class WakeDeepAuditTests(unittest.TestCase):
                 repeat.start()
                 repeat.join(2)
                 self.assertFalse(repeat.is_alive())
-                init.assert_called_once_with(model)
+                init.assert_called_once_with(model, ahead=True)
             finally:
                 release.set()
                 for worker in workers:

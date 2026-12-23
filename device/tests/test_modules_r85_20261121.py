@@ -399,7 +399,7 @@ class TestIntercomStudyUsbSystemdR85(unittest.TestCase):
         self.assertIn('--device="$SINK"', tas)
         self.assertIn('TimeoutStartSec=15', _p('/etc/systemd/system/thinksmart-usb-host.service').read_text('utf-8'))
         self.assertIn('MemoryMax=64M', _p('/etc/systemd/system/thinksmart-intercom-tunnel.service').read_text('utf-8'))
-        self.assertIn('-B /usr/local/bin/idle-blanker.py', _p('/etc/systemd/user/idle-blanker.service').read_text('utf-8'))
+        self.assertIn('-B /usr/local/bin/thinksmart_run.py /usr/local/bin/idle-blanker.py', _p('/etc/systemd/user/idle-blanker.service').read_text('utf-8'))
         self.assertIn('MemoryHigh=210M', _p('/etc/systemd/system/thinksmart-admin.service').read_text('utf-8'))
 
 

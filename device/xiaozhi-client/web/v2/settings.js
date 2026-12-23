@@ -1393,7 +1393,7 @@
     const statParts = [];
     if (actMb != null) statParts.push(`运行 ${actMb} MB`);
     if (savedMb > 0) statParts.push(`已省约 ${savedMb} MB`);
-    else statParts.push('全部后台已开启');
+    else if (plgState.plugins.every(x => x.kind !== 'service' || x.installed === false || x.enabled)) statParts.push('全部后台已开启');
     const rowHtml = it => {
       const notInst = it.kind === 'service' && it.installed === false;
       const on = !notInst && !!it.enabled && effFlags[it.id] !== false;
@@ -1401,8 +1401,8 @@
       if (it.kind === 'service') {
         if (notInst) sub = '本机未安装该可选服务 · ' + sub;
         else if (it.active === true && it.pss_mb != null) sub = `运行中 · ${it.pss_mb} MB · ` + sub;
+        else if (it.on_demand) sub = `${!on ? '已关闭 · ' : it.active === false ? '休眠中 · ' : ''}${sub}（${it.on_demand}）`;      // r109: 关不关都不省内存，照实说
         else if (!on) sub = `已关闭（省约 ${it.est_mb || 0} MB）· ` + sub;
-        else if (it.id === 'tutor' && it.active === false) sub = '按需待命 · ' + sub;
         else if (it.id === 'muse' && it.active === false) sub = '待配对/待安装 · ' + sub;
         if (it.warn && on) sub += `（${it.warn}）`;
       }

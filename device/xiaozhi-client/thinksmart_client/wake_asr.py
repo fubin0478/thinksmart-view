@@ -261,6 +261,7 @@ class AsrVerifier:
         self._lock = threading.Lock()
         self._loading = False
         self._failed = False
+        self.on_ready = None      # called once, in the loading thread, when check() can be used
         self.last_text = ''
         self.last_ms = 0
         self._xz = None
@@ -293,6 +294,8 @@ class AsrVerifier:
             log.warning('wake asr unavailable (%s): %s', self.dir, exc)
         finally:
             self._loading = False
+        if self._rec is not None and self.on_ready is not None:
+            self.on_ready()
 
     def ready(self) -> bool:
         return self._rec is not None

@@ -9490,7 +9490,7 @@ function renderPlugins(data) {
     const on = !notInst && !!it.enabled && effFlags[it.id] !== false;
     const down = it.kind === 'service' && on && it.active === false && it.id !== 'tutor' && it.id !== 'muse';   // 讲题是用到才启动，Muse 要先配对
     const badge = notInst ? '<span class="pill warn"><i></i>没装</span>' : down ? '<span class="pill warn"><i></i>没在运行</span>' : '';
-    const mem = on && it.pss_mb ? ` · 占 ${Math.round(it.pss_mb)} MB 内存` : '';
+    const mem = on && it.pss_mb ? ` · 占 ${Math.round(it.pss_mb)} MB 内存` : it.on_demand && !notInst ? ` · ${esc(it.on_demand)}` : '';
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
     const ctlHtml = notInst
       ? `<button type="button" class="btn sm" data-plg-install="${esc(it.id)}">去安装</button>`

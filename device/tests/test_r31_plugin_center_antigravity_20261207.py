@@ -232,7 +232,9 @@ class PluginCenterTests(unittest.TestCase):
         # Direct async client wrapper
         st = asyncio.run(self.tp.call_plugin_ctl_async({'action': 'set', 'plugins': {'tutor': False, 'monitor': False, 'study': False, 'mihomo': False, 'sleep': False, 'focus': False}}))
         self.assertTrue(st['ok'])
-        self.assertGreater(st['saved_est_mb'], 170)
+        off = [s for s in self.tp.PLUGIN_SPECS if s['kind'] == 'service' and not st['raw_flags'][s['id']]]      # r109: 讲题不用时本来就不占，不算进省下的
+        self.assertEqual(st['saved_est_mb'], sum(s['est_mb'] for s in off))
+        self.assertGreater(st['saved_est_mb'], 90)
         self.assertFalse(self.tp.is_plugin_enabled('sleep'))
         self.assertFalse(self.tp.is_plugin_enabled('focus'))
         self.assertTrue(self.tp.is_plugin_enabled('alarms'))
@@ -426,7 +428,7 @@ class PluginCenterTests(unittest.TestCase):
 
         if IS_REPO and DEV_DIR is not None:
             adm_svc = (DEV_DIR / 'configs/systemd-system/thinksmart-admin.service').read_text(encoding='utf-8')
-            self.assertIn('ADMIN_IDLE_EXIT_SEC=600', adm_svc)
+            self.assertIn('ADMIN_IDLE_EXIT_SEC=300', adm_svc)      # r109
             sock_txt = (DEV_DIR / 'configs/systemd-system/thinksmart-plugin-ctl.socket').read_text(encoding='utf-8')
             self.assertIn('/run/thinksmart-plugin-ctl.sock', sock_txt)
             self.assertTrue((DEV_DIR / 'configs/etc/sudoers.d/thinksmart-plugin-ctl').is_file())

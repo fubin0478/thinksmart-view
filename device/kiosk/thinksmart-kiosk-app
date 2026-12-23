@@ -15,7 +15,7 @@ while [ "$STOP" = 0 ] && kill -0 "$WESTON_PID" 2>/dev/null; do
     # Ensure no stopped (T) WebKit subprocesses from a previous run remain orphaned
     pkill -CONT -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
     pkill -TERM -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
-    /usr/bin/python3 -B /usr/local/bin/thinksmart-kiosk.py
+    /usr/bin/python3 -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-kiosk.py
     pkill -CONT -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
     pkill -TERM -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
     [ "$STOP" = 0 ] || break

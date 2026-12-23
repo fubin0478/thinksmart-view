@@ -7,8 +7,9 @@ StartLimitIntervalSec=0
 [Service]
 User=ubuntu
 SupplementaryGroups=video audio
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 TUTOR_IDLE_EXIT_SEC=1200 XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native
-ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-tutor.py
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 TUTOR_IDLE_EXIT_SEC=600 XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native
+ExecStartPre=+-/usr/bin/python3 -I -S -B /usr/local/bin/thinksmart_run.py --prepare /usr/local/bin/thinksmart-tutor.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-tutor.py
 Restart=on-failure
 RestartSec=4
 OOMScoreAdjust=250

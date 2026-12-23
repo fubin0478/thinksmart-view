@@ -364,6 +364,7 @@ def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
             'scope': spec['scope'],
             'units': list(spec['units']),
             'est_mb': spec['est_mb'],
+            'on_demand': spec.get('on_demand', ''),
             'enabled': en,
             'effective': eff_en,
             'installed': installed,
