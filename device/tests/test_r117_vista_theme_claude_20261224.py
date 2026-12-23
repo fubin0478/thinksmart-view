@@ -265,6 +265,30 @@ class Styles(unittest.TestCase):
                 self.assertGreaterEqual(ratio(c, glass), 4.5, (c, glass))
         self.assertIn('#kmCounts:not(.km-red) { color: var(--vs-ok); }', text(PAGES['monitor']))
 
+    def test_things_that_only_show_up_sometimes(self):
+        """计时进行中、通话中、再点撤销、计算记录：平时看不到，也不能是半透明压在照片或别的字上；竖屏两列的字不挨着。"""
+        css = text(HOME / 'vista.css')
+
+        def one(selector_end: str, body: str):
+            hit = [b for s, b in rules(css) if any(x.strip().endswith(selector_end) for x in s.split(',')) and body in b]
+            self.assertTrue(hit, (selector_end, body))
+            return hit[-1]
+
+        for sel in ('.tr-btn', '.tr-btn.stop:not(.sure)', '.tp-live'):
+            one(sel, 'background: var(--card)')
+        gap = int(re.search(r'gap: 0 (\d+)px', one('.tr-info', 'gap:')).group(1))
+        self.assertGreaterEqual(gap, 32)
+        one('.ck-punch.done.undo span', 'background: var(--vs-on); color: var(--vs-onk)')
+        one('.calc-tape', '--c-tape-bg: var(--vs-solid)')
+        pill = one('.ms-global-call', 'background: var(--bad); color: var(--vs-onk)')
+        self.assertIn('right: auto', pill)
+        left, top = (int(re.search(k + r': (\d+)px', pill).group(1)) for k in ('left', 'top'))
+        col = int(re.search(r'#upNext \{ --x: (\d+)px', css).group(1))
+        self.assertLess(left + 260, col)                         # 「Muse 通话中 · 1:02:05」约 220 宽，不碰右边一列
+        self.assertLessEqual(top + 42, 66)                       # 在大时钟上面
+        page = text(HOME / 'index.html')
+        self.assertIn('#tpLive[style*="inline-flex"] ~ #tpClock, #spLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }', page)
+
 
 class Store(unittest.TestCase):
     @classmethod

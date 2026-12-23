@@ -1528,6 +1528,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   .tp-md { padding: 0 22px; font-size: 22px; }
   .tp-stat { font-size: 16px; }
   #tpLive[style*="inline-flex"] ~ #tpStat, #spLive[style*="inline-flex"] ~ #tpStat { display: none; }
+  #tpLive[style*="inline-flex"] ~ #tpClock, #spLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }
   .tp-live { padding: 0 14px; font-size: 17px; }
   .tp-grid, .tp-grid + .sp-grid, .sp-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; overflow-y: auto; scrollbar-width: none; }
   .tp-left { padding: 20px 26px 22px; }
@@ -1945,7 +1946,7 @@ html[data-theme="light"] .calc-grid { --c-op-bg: #c96800; --c-op-fg: #faf8f4; }
 @media (orientation: portrait) {
   .wp-head::after, .cp-head::after { margin-top: -10px; }
   .tr-home { left: 16px; top: 14px; }
-  .tr-clock { position: absolute; right: 16px; top: 22px; color: var(--t1); }
+  .tr-clock { position: absolute; right: 16px; top: 14px; color: var(--t1); }
   .amb-layer-box { flex-wrap: wrap; }
   html.tskb-open .modal.cd-edit, html.tskb-open .modal.cd-edit.show { top: 64px; max-height: calc(100% - 380px); }
 }

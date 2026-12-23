@@ -323,11 +323,12 @@ html[data-home-theme="vista"] .tr-in strong { font-size: 168px; line-height: 140
 html[data-home-theme="vista"] .tr-in strong.long { font-size: 128px; }
 html[data-home-theme="vista"] .tr-in strong.xlong { font-size: 104px; }
 html[data-home-theme="vista"] .tr-clock { color: var(--t1); }
-html[data-home-theme="vista"] .tr-info { gap: 0; padding: 0 22px; border-radius: 28px; background: var(--card); box-shadow: var(--vs-edge); }
-html[data-home-theme="vista"] .tr-row { padding: 0; border-radius: 0; background: none; box-shadow: none; }
-html[data-home-theme="vista"] .tr-row + .tr-row { border-top: 1px solid var(--line); }
+/* 竖屏排成两列：中间留开。每行上边画线，最上面那条藏到边外 */
+html[data-home-theme="vista"] .tr-info { gap: 0 40px; padding: 0 22px; border-radius: 28px; overflow: hidden; background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .tr-row { margin-top: -1px; padding: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
 html[data-home-theme="vista"] .tr-row > b { font-size: 22px; }
-html[data-home-theme="vista"] .tr-btn { background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .tr-btn, html[data-home-theme="vista"] .tr-btn.stop:not(.sure), html[data-home-theme="vista"] .tp-run:not([data-kind="done"]) .tr-btn.act { background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .tp-live { background: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
 
 /* ----- 倒数日：最近的一个直接写在照片上 ----- */
 html[data-home-theme="vista"] .cpage { --vs-glass: var(--pg-days-g); }
@@ -377,7 +378,13 @@ html[data-home-theme="vista"] .al-time { font-size: 44px; line-height: 50px; min
 html[data-home-theme="vista"] .ck-punch.ck-punch { background: var(--ctl); box-shadow: none; }
 html[data-home-theme="vista"] .ck-punch:not(.later):not(.paused):not(.done) span { background: var(--vs-on); color: var(--vs-onk); }
 html[data-home-theme="vista"] .ck-punch.done b { color: var(--t1); }
-html[data-home-theme="vista"] .ck-punch.done span { background: var(--aq1-bg); color: var(--ok); }
+html[data-home-theme="vista"] .ck-punch.done span { background: none; color: var(--ok); }
+/* 再点一次才撤销：实心，一眼看得见 */
+html[data-home-theme="vista"][data-home-theme] .ck-punch.done.undo span { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .ck-card.off { opacity: .84; }
+html[data-home-theme="vista"] .ck-punch.paused { opacity: 1; }
+html[data-home-theme="vista"] .ck-punch.paused span { background: none; color: var(--t2); box-shadow: inset 0 0 0 1px var(--line); }
+html[data-home-theme="vista"] .cal-grid .cd.out { opacity: .9; }
 html[data-home-theme="vista"] .al-banner { border: 0; background: var(--fest-soft); }
 html[data-home-theme="vista"] .al-banner b { color: var(--warn); }
 html[data-home-theme="vista"] .ck-punch.later span { background: none; color: var(--t1); box-shadow: inset 0 0 0 1px var(--line); }
@@ -444,6 +451,8 @@ html[data-home-theme="vista"] .wpage .wp-idx { height: auto; border-radius: 22px
 html[data-home-theme="vista"] .wpage .wp-idx span { font-size: 19px; }
 html[data-home-theme="vista"] .wpage .wp-idx b { font-size: 21px; }
 @media (orientation: portrait) {
+  /* 计算记录是从下面升起来的一张抽屉：实底，不透出后面的数字键 */
+  html[data-home-theme="vista"] .calc-tape { --c-tape-bg: var(--vs-solid); }
   html[data-home-theme="vista"] .wpage .wp-now { left: 42px; top: 146px; width: 720px; }
   html[data-home-theme="vista"] .wpage .wp-hilo { white-space: normal; }
   html[data-home-theme="vista"] .wpage :is(.wp-stats, .wp-hcard, .wp-dcard, .wp-air, .wp-life) { background-size: 800px 1280px; }
@@ -653,3 +662,6 @@ html[data-home-theme="vista"] .al-banner button:not(.pri) { background: var(--ct
 html[data-home-theme="vista"] .family-fields input { border: 0; border-radius: 27px; background: var(--ctl); padding: 0 22px; }
 html[data-home-theme="vista"] .family-actions button { border-radius: 27px; }
 html[data-home-theme="vista"] :is(.ck-ttab, .ck-hm-q) { border-radius: 24px; }
+/* Muse 通话中：实心一条，放在大时钟上面的空处，不盖右边的「接下来」 */
+html[data-home-theme="vista"][data-home-theme] .ms-global-call { left: 36px; right: auto; top: 18px; border: 0; background: var(--bad); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] .ms-global-call i { background: var(--vs-onk); }
