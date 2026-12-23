@@ -114,7 +114,7 @@ For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim
 ## Financial markets
 
 1. In the web admin, enable **金融行情** in the plugin center and open its settings page. Tap **行情** on the home screen to see the board.
-2. Choose one to six instruments by name or enter a mainland stock code (600519), a five-digit Hong Kong code (00700) or a US ticker (AAPL). Choose the main chart, reorder the list and save. Tap **检测已保存的自选** to check the sources and timestamps.
+2. The watchlist shows up to eight instruments in one column in landscape or two columns in portrait. Choose one to eight instruments by name or enter a mainland stock code (600519), a five-digit Hong Kong code (00700) or a US ticker (AAPL). Choose the main chart, reorder the list and save. Tap **检测已保存的自选** to check the sources and timestamps.
 3. Tap an instrument to change the main chart. Choose intraday, five trading days or one month. Set the color convention, polling interval and optional rotation in the web admin. Tap **启用行情屏保** separately to make it the screensaver.
 
 Automatic mode tries Tencent first for stocks and indices and Sina for metals and currencies. Quotes and charts have separate fallbacks. The screen requests data while the board or screensaver is visible or when you run a check. Look at the timestamp and labels for delayed or cached quotes, daily bars and gaps. Coverage depends on the instrument and network.

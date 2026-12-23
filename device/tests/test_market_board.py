@@ -52,6 +52,20 @@ class Market(unittest.IsolatedAsyncioTestCase):
         for c in ('sz000333', 'sh600036', 'hk01234', 'usMSFT'):
             self.assertTrue(self.m.asset(c).stock)
 
+    async def test_eight_watch_entries_persist_and_ninth_is_rejected(self):
+        codes = list(self.m.CATALOG)[:9]
+        b = self.board
+        self.assertEqual(b.admin()['watch_limit'], 8)
+        await b.save(dict(rev=0, watch=codes[:8], primary=codes[7]))
+        with self.assertRaisesRegex(ValueError, '1 至 8'):
+            await b.save(dict(rev=1, watch=codes))
+        self.assertEqual(b.rev, 1)
+        restored = self.m.Board(None, self.dir, b.write, b.local_tz)
+        self.assertEqual(restored.public()['primary'], codes[7])
+        self.assertEqual([item['code'] for item in restored.items()], codes[:8])
+        await restored.save(dict(rev=1, watch=codes[:6]))
+        self.assertEqual(restored.public()['watch'], codes[:6])
+
     async def test_revision_and_secrets(self):
         b = self.board
         secret = 'placeholder-only'

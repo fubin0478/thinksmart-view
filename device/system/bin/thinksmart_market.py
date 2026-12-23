@@ -19,6 +19,7 @@ SOURCES = {'auto': '自动选择', 'sina': '新浪财经', 'qq': '腾讯财经',
            'ths': '同花顺', 'yahoo': 'Yahoo 财经', 'coinbase': 'Coinbase', 'sge': '上海黄金交易所',
            'goldapi': 'Gold API'}
 DEFAULTS = ('sh000001', 'hkHSI', 'us.IXIC', 'XAU', 'USDCNY', 'sh000300')
+MAX_WATCH = 8
 PERIODS = ('day', '5d', '1mo')
 # Leave time for the client (16 s) to render partial results and cached rows.
 REQUEST_BUDGET = 11.0
@@ -103,8 +104,8 @@ def asset(code):
 def settings(raw, old=None):
     old = old or {}
     codes = raw.get('watch', list(DEFAULTS))
-    if not isinstance(codes, list) or not 1 <= len(codes) <= 6:
-        raise ValueError('请保留 1 至 6 个自选品种')
+    if not isinstance(codes, list) or not 1 <= len(codes) <= MAX_WATCH:
+        raise ValueError(f'请保留 1 至 {MAX_WATCH} 个自选品种')
     for code in codes:
         asset(code)
     if len(set(codes)) != len(codes):
@@ -555,7 +556,7 @@ class Board:
 
     def admin(self):
         return dict(config=self.public(), rev=self.rev, key_saved=bool(self.cfg['key']),
-                    catalog=[a.info() for a in CATALOG.values()], sources=SOURCES,
+                    watch_limit=MAX_WATCH, catalog=[a.info() for a in CATALOG.values()], sources=SOURCES,
                     diagnostics=self.diagnostics, recent=self.items())
 
     async def save(self, data):

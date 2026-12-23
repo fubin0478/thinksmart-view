@@ -13,7 +13,7 @@ button:active{opacity:.7}header,.line,.values,.title,.head,nav{display:flex;alig
 h1,h2,p{margin:0}h1{font-size:3.3vmin}h2{font-size:2.9vmin}#back, #rotate{display:flex;align-items:center;justify-content:center;border-radius:1.7vmin;background:var(--card);height:6.6vmin;padding:0 1.8vmin;gap:.8vmin;color:var(--accent);font-size:2.5vmin}#back svg{width:3.5vmin}
 #hint{margin-left:auto;font-size:2.2vmin;color:var(--soft)}#clock{font-size:3.5vmin;font-weight:600}main{flex:1;display:grid;gap:2vmin;min-height:0;grid-template-columns:minmax(0,1.23fr) minmax(0,1fr);grid-template-rows:100%}
 article,aside{background:var(--card);border-radius:2.8vmin;border:1px solid var(--edge);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
-article{padding:3vmin 3.2vmin 2.5vmin}aside{padding:2vmin 1.1vmin 1.3vmin}.head{justify-content:space-between;margin:0 1.2vmin 1.4vmin}
+article{padding:3vmin 3.2vmin 2.5vmin}aside{padding:1.8vmin 1.1vmin 1.1vmin}.head{justify-content:space-between;margin:0 1.3vmin 1.15vmin}
 .head span,small,#unit,#chartLabel{color:var(--soft);font-size:2.1vmin}#unit{text-align:right;white-space:nowrap}.title,.line{justify-content:space-between;gap:1vmin}#name{font-size:3.6vmin;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .values{gap:2vmin;min-height:11vmin}#price{font-size:7vmin;font-weight:650;letter-spacing:-.18vmin;white-space:nowrap}#price.long{font-size:5.6vmin}#delta{font-size:3.2vmin;font-weight:650;white-space:nowrap}#delta span{display:block;font-size:2.25vmin}
 .up{color:var(--up)}.down{color:var(--down)}
@@ -23,14 +23,16 @@ nav button{padding:0 2vmin;height:6vmin;min-width:11vmin;color:var(--soft);borde
 #range{font-size:2.2vmin;color:var(--soft);margin:.6vmin 0 1.6vmin}
 footer{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--edge);padding-top:1.6vmin}
 footer div:nth-child(2){text-align:center}footer div:last-child{text-align:right}footer strong{display:block;margin-top:.45vmin;font-size:2.85vmin}
-#list{flex:1;min-height:0;display:grid;grid-template-rows:repeat(6,minmax(0,1fr));gap:.5vmin}.quote{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 19% 36%;width:100%;align-items:center;gap:1.2vmin;padding:0 1.35vmin;text-align:left;border-radius:1.65vmin;overflow:hidden}
+/* Keep the six-slot layout for short lists. Extra rows share the same space, also in portrait. */
+#list{flex:1;min-height:0;display:grid;grid-template-rows:repeat(6,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:.4vmin}
+.quote{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 22% 34%;width:100%;align-items:center;gap:1.2vmin;padding:0 1.4vmin;text-align:left;line-height:1.16;border-radius:1.5vmin;overflow:hidden}
 .quote>*{pointer-events:none;min-width:0}.quote[aria-pressed=true]{background:var(--fill)}.quote[aria-pressed=true]:before{position:absolute;content:'';background:var(--accent);width:.48vmin;left:0;top:23%;bottom:23%;border-radius:2px}
-.quote b{display:block;font-size:2.78vmin;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quote small{display:block;margin-top:.55vmin}
-.quote .numbers{text-align:right}.numbers small{font-size:2.55vmin;font-weight:650;color:inherit}.numbers b{color:var(--fg)}.mini{display:block;min-width:0}.mini svg{display:block;overflow:visible;width:100%;height:5vmin}
+.quote b{display:block;font-size:2.9vmin;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quote small{display:block;margin-top:.45vmin;font-size:2.2vmin;white-space:nowrap}
+.quote .numbers{text-align:right}.numbers small{font-size:2.65vmin;font-weight:650;color:inherit}.numbers b{color:var(--fg);font-size:3vmin}.mini{display:block;min-width:0}.mini svg{display:block;overflow:visible;width:100%;height:4.8vmin}
 [hidden],.saver #back,.saver #rotate{display:none!important}
 @media(orientation:portrait){
 body{padding:2.8vmin}header{height:7.2vmin;margin-bottom:2.5vmin}main{grid-template-columns:100%;grid-template-rows:minmax(0,1.5fr) minmax(0,1fr)}#list{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:1vmin}
-.quote{grid-template-columns:minmax(0,1fr) auto}.mini{display:none}.quote b{font-size:2.8vmin}.quote small{font-size:2.3vmin}.numbers small{font-size:2.6vmin}#price{font-size:8.4vmin}
+.quote{grid-template-columns:minmax(0,1fr) auto;gap:.8vmin}.mini{display:none}.quote small{font-size:2.3vmin;margin-top:.65vmin}.numbers small{font-size:2.65vmin}#price{font-size:8.4vmin}
 }
 </style>
 </head>

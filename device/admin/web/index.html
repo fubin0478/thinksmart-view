@@ -1362,7 +1362,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="mk-hint">添加品种</div>
                 <input class="inp" id="mkSearch" type="search" aria-label="搜索品种" autocomplete="off" placeholder="名称或代码，如 600519、00700、AAPL">
                 <div id="mkMatches" class="mk-add"></div>
-                <div class="mk-hint">名称搜索限内置清单。沪深、港股和美股可直接输入股票代码。最多显示 6 个。</div>
+                <div class="mk-hint">名称搜索限内置清单。沪深、港股和美股可直接输入股票代码。最多显示 <span id="mkLimit"></span> 个。</div>
               </div>
             </div>
             <div class="mk-col">
@@ -10293,7 +10293,7 @@ async function loadPlugins() {
 }
 // Wireless mic. Only refresh status while this view is in front. Preserve unsaved edits.
 const marketUI = (() => {
-  let d, watch, primary, dirty=false, busy=false, gen=0;
+  let d, watch, primary, limit, dirty=false, busy=false, gen=0;
   const note=t=>$('mkNote').textContent=t;
   const fields={source:'mkSource',color:'mkColor',period:'mkPeriod',refresh:'mkRefresh',rotate:'mkRotate'};
   const asset=c=>d.catalog.find(x=>x.code===c)||d.recent.find(x=>x.code===c)||{name:c,code:c};
@@ -10330,14 +10330,14 @@ const marketUI = (() => {
     for(const a of list){
       if(watch.includes(a.code))continue;
       button(box,'＋ '+a.name,()=>{
-        if(watch.length>=6){note('已有 6 个，请先移除一个');return}
+        if(watch.length>=limit){note('已有 '+limit+' 个，请先移除一个');return}
         watch.push(a.code);$('mkSearch').value='';mark();rows();
       });
     }
     if(!box.childElementCount)box.textContent='未找到新选项，请核对代码或已有自选';
   }
   function rows(){
-    $('mkCount').textContent=watch.length+' / 6';
+    $('mkCount').textContent=watch.length+' / '+limit;
     const list=$('mkWatch');list.textContent='';
     watch.forEach((c,i)=>{
       const a=asset(c),row=document.createElement('div');
@@ -10360,6 +10360,8 @@ const marketUI = (() => {
   function render(data){
     d=data;dirty=false;
     watch=[...d.config.watch];primary=d.config.primary;
+    limit=d.watch_limit||6; // Older home services allow six.
+    $('mkLimit').textContent=limit;
     $('mkToggle').textContent=d.enabled?'关闭插件':'启用插件';
     $('mkSource').innerHTML=Object.entries(d.sources).filter(([k])=>!['coinbase','sge','goldapi'].includes(k)).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('');
     for(const [k,id] of Object.entries(fields))$(id).value=d.config[k];
