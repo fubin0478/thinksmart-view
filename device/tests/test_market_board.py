@@ -766,12 +766,81 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b.span_bars = AsyncMock(return_value=([(d, 41, 44, 39, 43, 500) for d in self.days(5)], False))
         self.assertEqual((await b.chart(a.code, 'k'))['bars'][-1][4], 43)
 
-    def test_cursor_uses_one_frame_and_nearest_time(self):
+    @staticmethod
+    def _market_display():
         runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
         html = ROOT / 'home/web/market.html'
         if not html.is_file():
             html = Path('/usr/local/share/thinksmart-home/market.html')
-        src = html.read_text(encoding='utf-8')
+        return runner, html.read_text(encoding='utf-8')
+
+    def test_list_drag_transfer_braking_and_boundaries(self):
+        runner, src = self._market_display()
+        js = """
+        let swipe=null, scrolling=false, repaint=false, now=0, cancelled=0, blocked=0;
+        const miniPending=new Set(), performance={now:()=>now}, listeners={}, window={PointerEvent:true};
+        const clearTimeout=()=>{}, rotationTimer=0, scrollTimer=0, saver=false, scheduleRotation=()=>{};
+        const onScroll=()=>{scrolling=false}, matchMedia=()=>({matches:false});
+        const track={style:{},animate:()=>({effect:{getComputedTiming:()=>({progress:0.5})},cancel(){cancelled++}})};
+        const box={firstElementChild:track,scrollTop:0,clientHeight:500,scrollHeight:1500,
+          classList:{add(){},remove(){}},addEventListener:(type,f)=>listeners[type]=f,setPointerCapture(){}};
+        const send=(type,y,target=box)=>{now+=30;listeners[type]({type,clientY:y,pointerId:1,
+          pointerType:'touch',target,detail:1,stopImmediatePropagation(){},preventDefault(){blocked++}})};
+        """
+        js += src[src.index('const within='):src.index("for(const id of ['list','rows'])installSwipe")]
+        js += """
+        installSwipe(box);
+        send('pointerdown',400);send('pointermove',395);send('pointerup',395);send('click');
+        const tap=!swipe&&!blocked&&!box.scrollTop;
+        send('pointerdown',400);send('pointermove',340);send('lostpointercapture',340,{});
+        send('pointermove',280);
+        const moved=box.scrollTop===0&&swipe?.y===120&&!!track.style.transform;
+        send('pointerup',280);
+        const midway=Math.round((120+swipe.end)/2);
+        send('pointerdown',250);send('pointerup',250);send('click');
+        const brake=box.scrollTop===midway&&!track.style.transform;
+        send('pointerdown',240);send('pointerup',240);send('click');
+        send('pointerdown',400);send('pointermove',-900);send('pointercancel',-900);
+        const bottom=box.scrollTop;
+        send('pointerdown',90);send('pointermove',500);send('pointerup',500);
+        swipe.glide.onfinish();
+        var __out=JSON.stringify([tap,moved,brake,cancelled,blocked,bottom,box.scrollTop,!!swipe]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [True, True, True, 2, 1, 1000, 0, False])
+
+    def test_plot_repaints_only_when_displayed_data_changes(self):
+        runner, src = self._market_display()
+        js = """
+        let q={name:'test',kind:'行情',at:'2026-12-21 16:10',price:50,prev:49},
+            chart={points:[['2026-12-21 14:58',48],['2026-12-21 14:59',49]]},
+            offline=false,dragId=null,cursorFrame=0,mode='day',drawn=[],stalled=false;
+        const box={clientWidth:400,clientHeight:200,firstElementChild:{localName:'svg'},append(){},setAttribute(){}};
+        const $=id=>id==='tip'?null:box, active=()=>true, quoteOf=()=>q, view='watch', selected='test';
+        const noteOf=()=>'', textIfChanged=()=>{}, surface={}, root={}, innerWidth=1280,innerHeight=800;
+        const times=[], days=new Map(), MODES={}, graphLine=(q,pts)=>{times.push(pts.at(-1)[1]);return [{},'']};
+        """
+        js += src[src.index('const minutes='):src.index('const hm=')]
+        js += src[src.index('function liveLine('):src.index('function shift(')]
+        js += src[src.index('function graph()'):src.index('// The line, dot')]
+        js += """
+        graph();q.price=51;graph();
+        q.at='2026-12-21 15:00';graph();q.price=52;graph();
+        dragId=7;q.price=53;graph();
+        dragId=null;graph();
+        offline=true;graph();offline=false;graph();
+        mode='5m';graph();q.price=54;graph();
+        var __out=JSON.stringify([times,stalled]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [[49, 51, 52, 53, 49, 53, 49], True])
+
+    def test_cursor_uses_one_frame_and_nearest_time(self):
+        runner, src = self._market_display()
         js = """
         let calls=0, next, hits=[];
         const requestAnimationFrame=f=>{calls++;next=f;return calls};
@@ -793,11 +862,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [2, [4, 0], [0, 0, 1, 2, 3, 5, 6]])
 
     def test_watchlist_refresh_and_orientation(self):
-        runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
-        html = ROOT / 'home/web/market.html'
-        if not html.is_file():
-            html = Path('/usr/local/share/thinksmart-home/market.html')
-        src = html.read_text(encoding='utf-8')
+        runner, src = self._market_display()
         # Run the actual list and rotation handlers. Simulate two pending chart
         # requests so we can also check the concurrency limit synchronously.
         js = """
@@ -806,7 +871,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         const requestKey=(code,p)=>code+'|'+p;
         const textIfChanged=(el,t)=>{if(el.textContent!==t)el.textContent=t};
         const active=()=>true, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
-        const select=c=>{pressed=c}, scheduleRotation=()=>{};
+        const select=c=>{pressed=c}, scheduleRotation=()=>{}, finishSwipe=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
         const minis=new Map(), pendingCharts=new Map();

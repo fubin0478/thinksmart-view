@@ -51,16 +51,22 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 #plot text{fill:var(--soft)}#plot .tag text{fill:var(--card);font-weight:700}
 #cross{position:absolute;pointer-events:none;left:0;width:1px;background:color-mix(in srgb,var(--fg) 70%,transparent)}
 #cross i{position:absolute;top:-6px;left:-6px;width:12px;height:12px;border-radius:50%;background:var(--fg);border:2px solid var(--card)}
-#tip{position:absolute;top:1vmin;background:var(--fill);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;contain:layout paint;z-index:2}
+#tip{position:absolute;top:1vmin;background:var(--fill);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;transform:translateZ(0);white-space:nowrap;contain:layout paint;z-index:2}
 #tip b{display:block;margin-bottom:.4vmin}#tip div{display:flex;justify-content:space-between;gap:2vmin;color:var(--soft);line-height:1.36}#tip div span:last-child{color:var(--fg);font-weight:700}#tip div .up{color:var(--up)!important}#tip div .down{color:var(--down)!important}
 #past{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;gap:1vmin;border-top:1px solid var(--edge);margin-top:.9vmin;padding-top:1.1vmin;flex:none;font-size:2.05vmin;white-space:nowrap}
 #past span{color:var(--soft);margin-right:.8vmin}#past b{font-size:2.3vmin}
 /* Keep eight rows in reach. Longer lists scroll independently of the chart. */
 #side{padding:1.7vmin 1vmin 1vmin}#side .head{margin:0 1.3vmin .8vmin}
-#list{flex:1;min-height:0;display:grid;grid-template-rows:repeat(6,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:.4vmin}
+#list,#rows{flex:1;min-height:0}
+#quotes{height:100%;display:grid;grid-template-rows:repeat(6,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:.4vmin}
 #list,#rows{position:relative;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;overflow-anchor:none;scrollbar-width:thin;scrollbar-color:var(--press) transparent;touch-action:pan-y}
 #list.long .quote{contain:strict}
-#list.long{grid-template-rows:none;grid-auto-rows:calc((100% - 2.8vmin) / 8)}
+#list.long.touchList,#rows.touchList{touch-action:none}
+.touchList.panning{scrollbar-color:transparent transparent}
+/* Prepare one layer for the long list before the first move, not one per row. */
+#list.long.touchList #quotes,#rows.touchList #indicesTrack{transform:translateZ(0);will-change:transform}
+.touchList.panning button:active{opacity:1}
+#list.long #quotes{grid-template-rows:none;grid-auto-rows:calc((100% - 2.8vmin) / 8)}
 #list::-webkit-scrollbar,#rows::-webkit-scrollbar{width:.55vmin}#list::-webkit-scrollbar-thumb,#rows::-webkit-scrollbar-thumb{background:var(--press);border-radius:1vmin}
 #listRange{margin-left:1vmin;color:var(--accent);font-weight:500}
 .filters{display:flex;gap:.25vmin;flex:none;background:var(--bg);border-radius:1.4vmin;padding:.4vmin;margin:0 .45vmin .9vmin}
@@ -73,7 +79,7 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 .quote .numbers{text-align:right}.numbers small{font-size:2.55vmin;font-weight:700;color:inherit}.numbers b{color:var(--fg)}.mini svg{display:block;overflow:visible;width:100%;height:4.8vmin}
 /* the whole market */
 #market{grid-template-columns:minmax(0,.98fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.24fr)}#indices{grid-row:1/3;padding:1.3vmin 1vmin}#sectors{grid-column:2/4}
-#rows{flex:1;min-height:0;display:grid;grid-auto-rows:calc((100% - 3.6vmin) / 13);align-content:start;gap:.3vmin}
+#indicesTrack{height:100%;display:grid;grid-auto-rows:calc((100% - 3.6vmin) / 13);align-content:start;gap:.3vmin}
 .row{display:grid;min-width:0;grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.2vmin 9.7vmin;gap:.65vmin;align-items:center;text-align:left;padding:0 .8vmin;border-radius:1.15vmin;font-size:2.31vmin;white-space:nowrap}
 .row:nth-child(even){background:color-mix(in srgb,var(--fill) 34%,transparent)}
 .row small{color:var(--soft);font-size:1.96vmin}.row b{font-weight:500;overflow:hidden;text-overflow:ellipsis}
@@ -98,11 +104,11 @@ main .wait{flex:1;align-self:stretch;display:flex;flex-direction:row;align-items
 @media(orientation:portrait){
 body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin}#states{display:none}#hint{margin-left:auto}main{gap:2vmin}
 .top{grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:1.4vmin}#facts{column-gap:.9vmin}
-#watch{grid-template-columns:100%;grid-template-rows:minmax(0,1.66fr) minmax(0,1fr)}#list{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:.8vmin}
+#watch{grid-template-columns:100%;grid-template-rows:minmax(0,1.66fr) minmax(0,1fr)}#quotes{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:.8vmin}
 .quote{grid-template-columns:minmax(0,1fr) 9.6vmin 13.8vmin;gap:.8vmin}.quote small{margin-top:.65vmin}.numbers small{font-size:2.65vmin}
 #market{grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1.44fr) minmax(0,1fr) minmax(0,1.42fr)}#indices{grid-row:auto;grid-column:1/3}#sectors{grid-column:1/3}
-#list.long{grid-auto-rows:calc((100% - 2.4vmin) / 4)}
-#rows{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.6vmin;grid-auto-rows:calc((100% - 1.8vmin) / 7)}
+#list.long #quotes{grid-auto-rows:calc((100% - 2.4vmin) / 4)}
+#indicesTrack{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.6vmin;grid-auto-rows:calc((100% - 1.8vmin) / 7)}
 .row{grid-template-columns:4.8vmin minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}
 .row:nth-child(even){background:none}.row:nth-child(4n+3),.row:nth-child(4n+4){background:color-mix(in srgb,var(--fill) 34%,transparent)}
 .filters button{font-size:2.32vmin}.quote{grid-template-columns:minmax(0,1fr) 8vmin 14vmin}
@@ -134,11 +140,11 @@ body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin}#states{dis
 <article id="side">
  <div class="head"><h2><b id="listName">我的自选</b><span id="listRange"></span></h2><span id="listLabel">最新价 · 当日涨跌</span></div>
  <nav class="filters" id="contractFilters" aria-label="期货分类" hidden></nav>
- <div id="list" role="region" aria-label="品种列表" tabindex="0"></div>
+ <div id="list" role="region" aria-label="品种列表" tabindex="0"><div id="quotes"></div></div>
 </article>
 </main>
 <main id="market" hidden>
-<article id="indices"><nav id="regions" class="filters" aria-label="市场地区"></nav><div id="rows" role="region" aria-label="全球行情" tabindex="0"></div></article>
+<article id="indices"><nav id="regions" class="filters" aria-label="市场地区"></nav><div id="rows" role="region" aria-label="全球行情" tabindex="0"><div id="indicesTrack"></div></div></article>
 <article><div class="head"><h2>A 股涨跌</h2><span id="breadthInfo"></span></div><div class="count" id="count"></div><div class="share" id="share"></div><div id="bins"></div><div class="axis" id="binAxis"></div></article>
 <article><div class="head"><h2>两市成交额</h2><span id="amountInfo"></span></div><div id="amount"></div><div id="than"></div><div id="days"></div></article>
 <article id="sectors"><div class="head"><h2>A 股行业冷热</h2><div id="scale"><span id="total"></span>跌 4%<i></i>涨 4%</div></div><p id="note"></p><div id="cells"></div></article>
@@ -282,7 +288,7 @@ function liveBars(bars,q,span){
 function liveLine(points,q){
  const last=points[points.length-1], t=q.at;
  if(!t||!q.price||q.cached||offline||q.status==='延迟'||!['行情','快照'].includes(q.kind)||t<last[0])return points;
- if(t===last[0])return [...points.slice(0,-1),[t,q.price,...last.slice(2)]];
+ if(t===last[0])return q.price===last[1]?points:[...points.slice(0,-1),[t,q.price,...last.slice(2)]];
  return t.slice(0,10)===last[0].slice(0,10)&&minutes(t)-minutes(last[0])<=10?[...points,[t,q.price]]:points;
 }
 function shift(day,months){
@@ -310,11 +316,27 @@ function returns(q,raw){
 }
 
 /* ---- the selected instrument ---- */
-function rangeBar(label,low,high,price,d){
- const el=make('div');
- if(!(high>low)||!price)return el;
- const track=make('div','track'), dot=make('i');dot.style.left=Math.max(.03,Math.min(.97,(price-low)/(high-low)))*100+'%';track.append(dot);
- el.append(make('em','',label),make('span','',fmt(low,d)),track,make('span','',fmt(high,d)));return el;
+// Keep the price panel in place between polls. Often only a few digits change.
+function pairs(box,first,last,values){
+ while(box.children.length>values.length)box.lastChild.remove();
+ values.forEach(([name,value,cls=''],i)=>{
+  let el=box.children[i];
+  if(!el){el=make('div');el.append(make(first),make(last));box.append(el)}
+  textIfChanged(el.firstChild,name);textIfChanged(el.lastChild,value);
+  if(el.lastChild.className!==cls)el.lastChild.className=cls;
+ });
+}
+function rangeBar(i,label,low,high,price,d){
+ const box=$('spans');
+ let el=box.children[i];
+ if(!el){el=make('div');box.append(el)}
+ if(!(high>low)||!price){if(el.firstChild)el.replaceChildren();return}
+ if(!el.firstChild){
+  const track=make('div','track');track.append(make('i'));
+  el.append(make('em','',label),make('span'),track,make('span'));
+ }
+ textIfChanged(el.children[1],fmt(low,d));textIfChanged(el.lastChild,fmt(high,d));
+ el.children[2].firstChild.style.left=Math.max(.03,Math.min(.97,(price-low)/(high-low)))*100+'%';
 }
 let sizeKey='';
 function fitPrice(){
@@ -333,7 +355,7 @@ function renderWatch(){
  const source=s=>feed.sources[s]||'', market=feed.states?.markets[q.group]?.text;
  const quoteTime=q.tick&&status(q)==='行情'&&!q.fallback&&market!=='已收盘'?q.label.slice(0,6)+q.tick:q.label;
  textIfChanged($('stamp'),q.price?[source(q.source)+(q.fallback?'（备用）':''),status(q)==='行情'?market:status(q),quoteTime].filter(Boolean).join(' · '):feed.pending?'正在获取报价…':'报价暂不可用');
- const details=[selected,mode,q.name,q.price,q.prev,q.high,q.low,q.day,q.kind,q.unit,q.digits,q.basis,
+ const details=[selected,mode,q.name,q.price,q.prev,q.high,q.low,q.day,q.kind,q.unit,q.digits,q.basis,q.group,q.category,
   JSON.stringify(q.more),days.get(selected)?.bars,OUNCE.includes(selected)&&quoteOf('USDCNY')?.price];
  if(details.every((x,i)=>x===lastDetails[i])){graph();return}
  lastDetails=details;
@@ -341,8 +363,13 @@ function renderWatch(){
  const past=returns(q,days.get(selected)?.bars);
  textIfChanged($('name').firstChild,q.name);textIfChanged($('unit'),(q.category?'连续':q.group)+' · '+q.unit);
  textIfChanged($('price'),fmt(q.price,d));
- $('delta').className=trend(move);
- put('delta',...(Number.isFinite(move)?[pct(q.price,q.prev),make('small','',signed(move,d))]:[]));
+ const delta=$('delta');
+ if(delta.className!==trend(move))delta.className=trend(move);
+ if(Number.isFinite(move)){
+  if(!delta.firstChild)delta.append(document.createTextNode(''),make('small'));
+  textIfChanged(delta.firstChild,pct(q.price,q.prev));
+  textIfChanged(delta.lastChild,signed(move,d));
+ }else if(delta.firstChild)delta.replaceChildren();
  fitPrice();
  const open=more.open||past.open, facts=[['今开',open&&fmt(open,d)],[q.basis||(q.group==='贵金属'?'前值':'昨收'),q.prev&&fmt(q.prev,d)],['振幅',q.high&&q.prev&&fmt((q.high-q.low)/q.prev*100)+'%'],
   ['成交额',more.amount&&big(more.amount)],['换手率',more.turnover&&fmt(more.turnover)+'%'],['量比',more.ratio&&fmt(more.ratio)],
@@ -353,9 +380,9 @@ function renderWatch(){
  if(foreign)facts.push(['100 '+foreign+'换',fmt(q.price*100)+' 元'],['万元换'+foreign,fmt(1e4/q.price,q.price<1?0:2)]);
  if(Math.abs(past.run)>1)facts.push([past.run>0?'连涨':'连跌',Math.abs(past.run)+' 天']);
  facts.push(['距一年高点',past.high&&pct(q.price,past.high)],['距一年低点',past.low&&pct(q.price,past.low)],...(past.means||[]).map(([k,v])=>[k+' 日均价',fmt(v,d)]),['近一月最高',fmt(past.top,d)],['近一月最低',fmt(past.bottom,d)],['上月收盘',fmt(past.month,d)]);
- put('facts',...facts.filter(f=>f[1]&&f[1]!=='—').slice(0,12).map(([k,v])=>{const el=make('div');el.append(make('dt','',k),make('dd','',v));return el}));
- put('spans',rangeBar('当日',q.low,q.high,q.price,d),rangeBar('一年',past.low,past.high,q.price,d));
- put('past',...COLUMNS.map(([key,label])=>{const el=make('div');el.append(make('span','',label),make('b',trend(past[key]),Number.isFinite(past[key])?signed(past[key])+'%':'—'));return el}));
+ pairs($('facts'),'dt','dd',facts.filter(f=>f[1]&&f[1]!=='—').slice(0,12));
+ rangeBar(0,'当日',q.low,q.high,q.price,d);rangeBar(1,'一年',past.low,past.high,q.price,d);
+ pairs($('past'),'span','b',COLUMNS.map(([key,label])=>[label,Number.isFinite(past[key])?signed(past[key])+'%':'—',trend(past[key])]));
  for(const b of $('periods').children)b.setAttribute('aria-pressed',String(mode===b.dataset.p));
  graph();
 }
@@ -442,8 +469,8 @@ function noteOf(q){
  if(mode==='day'&&q.group==='外汇')parts.push('近 24 小时');
  return parts.filter(Boolean).join(' · ');
 }
-function graphLine(q){
- const five=mode==='5m', placed=five?{points:chart.points,x:chart.points.map((_,i)=>i/(chart.points.length-1)),ticks:[]}:place(q,liveLine(chart.points,q));
+function graphLine(q,points){
+ const five=mode==='5m', placed=five?{points,x:points.map((_,i)=>i/(points.length-1)),ticks:[]}:place(q,points);
  const pts=placed.points, prices=pts.map(p=>p[1]), last=prices[prices.length-1], first=pts[0][3]||pts[0][0].slice(0,10);
  let base=five?NaN:q.prev;
  if(five){const known=days.get(selected)?.bars?.filter(b=>b[0]<first);if(known?.length)base=known[known.length-1][4]}
@@ -510,14 +537,21 @@ function graphBars(q){
 }
 function graph(){
  const q=quoteOf(selected), box=$('plot');
- if(!chart||!q||!active()||view==='market'||!box.clientWidth||!box.clientHeight)return;
- // Prices come every few seconds. Draw again only if something in the picture has changed.
- const now=[chart,chart.cached,mode,offline,q.price,q.prev,q.at,q.source,q.high,q.low,q.cached,q.status,q.more?.avg,root.className,box.clientWidth,box.clientHeight,mode==='5m'&&days.get(selected)?.bars];
- if(box.firstElementChild?.tagName==='svg'&&now.every((x,i)=>x===drawn[i]))return;
- if(stalled=dragId!==null||!!cursorFrame||!!$('tip'))return;   // a finger is reading the chart: redraw when it is done
+ if(!chart||!q||!active()||view==='market')return;
+ if(dragId!==null||cursorFrame||$('tip')){stalled=true;return}
+ // An out-of-session quote, or a tick while viewing five-day history,
+ // may change the header but leave the entire plot untouched.
+ textIfChanged($('origin'),noteOf(q));
+ const five=mode==='5m', points=chart.bars?null:five?chart.points:liveLine(chart.points,q);
+ const last=points?.[points.length-1];
+ const inputs=chart.bars?[q.kind,q.day,q.price,q.prev,q.high,q.low,q.more?.open]:
+  five?[days.get(selected)?.bars]:[last[0],last[1],q.prev,q.more?.avg];
+ const now=[chart,mode,selected,q.name,q.digits,q.group,q.category,q.basis,q.unit,q.stockUnit,
+  JSON.stringify(q.hours),root.className,innerWidth,innerHeight,...inputs];
+ if(box.firstElementChild?.localName==='svg'&&now.every((x,i)=>x===drawn[i]))return;
+ if(!box.clientWidth||!box.clientHeight)return;
  drawn=now;
- const [g,s]=chart.bars?graphBars(q):graphLine(q);
- $('origin').textContent=noteOf(q);
+ const [g,s]=chart.bars?graphBars(q):graphLine(q,points);
  box.innerHTML=`<svg viewBox="0 0 ${g.w} ${g.h}" fill="none" font-size="${g.fs}">${s}</svg>`;
  box.append(surface);
  box.setAttribute('aria-label',q.name+MODES[mode]+'走势');
@@ -545,7 +579,9 @@ function paintCross(){
  }
  line.style.transform='translateX('+Math.round(x)+'px)';
  line.firstChild.style.transform='translateY('+Math.round(geo.y(i)-g.top)+'px)';
- const [title,fields]=geo.tip(i);
+ // Bound the cache to this plot. Scrubbing back over the same candles is common.
+ const tips=geo.tips??=[];
+ const [title,fields]=tips[i]??=geo.tip(i);
  textIfChanged(tip.firstChild,title);
  for(let j=0;j<fields.length;j++){
   const [label,value,cls]=fields[j];
@@ -570,7 +606,13 @@ function uncross(){
  if(stalled){stalled=false;graph()}
 }
 const plotBox=$('plot');
+// Keep layout reads out of unchanged quote ticks, including after a font loads.
+if(window.ResizeObserver)new ResizeObserver(()=>{
+ if(geo&&plotBox.clientWidth&&plotBox.clientHeight&&
+    (geo.g.w!==plotBox.clientWidth||geo.g.h!==plotBox.clientHeight)){drawn=[];graph()}
+}).observe(plotBox);
 plotBox.addEventListener('pointerdown',e=>{
+ finishSwipe();
  if(!geo||!chart||dragId!==null||e.button>0)return;
  clearTimeout(tipTimer);clearTimeout(rotationTimer);
  const rect=plotBox.getBoundingClientRect();
@@ -593,6 +635,7 @@ for(const event of ['pointerup','pointercancel','lostpointercapture','pointerlea
 // Keep each touch target in the DOM while fresh prices and charts arrive.
 // Replacing a pressed button cancels its click in WebKit.
 const rows=new Map();
+let inView=null,nearby=null;
 function drawMini(code){
  const el=rows.get(code), q=el?._q;
  if(!el||!q)return;
@@ -609,7 +652,7 @@ function drawMini(code){
 }
 function paintRow(el){
   const q=el._q, code=q.code;
-  const key=[q.name,q.price,q.digits,q.prev,q.label,q.status,q.cached,offline,!q.price&&!!feed.pending].join('|');
+  const key=[q.name,q.price,q.digits,q.prev,q.label,q.status,q.group,q.category,q.cached,offline,!q.price&&!!feed.pending].join('|');
   if(el._key===key)return;
   el._key=key;
   textIfChanged(el._name,q.name);
@@ -620,20 +663,11 @@ function paintRow(el){
   textIfChanged(el._price,fmt(q.price,q.digits));textIfChanged(el._change,pct(q.price,q.prev));
   drawMini(code);
 }
-// WebKit tracks the visible area, plus a few rows on either side. No geometry
-// reads in the scroll handler. The first paint always populates every button.
-const nearby=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
- for(const {target:el,isIntersecting} of entries){
-  if(rows.get(el.dataset.code)!==el)continue;
-  el._near=isIntersecting;
-  if(isIntersecting)paintRow(el);
- }
-},{root:$('list'),rootMargin:'240px 0px'});
 function clearList(){
- nearby?.disconnect();rows.clear();put('list');
+ finishSwipe();miniPending.clear();inView=nearby=null;rows.clear();put('quotes');
 }
 function renderList(){
- const list=$('list'), long=view==='watch'&&feed.items.length>16;
+ const list=$('list');
  let created=false;
  for(const q of feed.items){
   const code=q.code;
@@ -646,19 +680,18 @@ function renderList(){
    el._mini=el.querySelector('.mini');el._numbers=el.querySelector('.numbers');
    el._name=el.querySelector('b');el._time=el.querySelector('small');
    el._price=el._numbers.querySelector('b');el._change=el._numbers.querySelector('small');
-   rows.set(code,el);list.appendChild(el);
-   if(long)nearby?.observe(el);
+   rows.set(code,el);$('quotes').appendChild(el);
   }
   el._q=q;
   const hide=view==='futures'&&category!=='全部'&&q.category!==category;
   if(el.hidden!==hide)el.hidden=hide;
   if(el._key==null)el.setAttribute('aria-pressed',String(code===selected));
-  if(el._near!==false)paintRow(el);
+  if(!nearby||nearby.has(el)||!el._key)paintRow(el);
  }
  if(!created&&view==='watch')return;
  list.classList.toggle('long',feed.items.filter(q=>!rows.get(q.code).hidden).length>8);
  listRange();
- if(feed.items.length<6&&!list.querySelector('.more'))list.append(make('p','more','在网页后台的「金融行情」里可以添加自选'));
+ if(feed.items.length<6&&!list.querySelector('.more'))$('quotes').append(make('p','more','在网页后台的「金融行情」里可以添加自选'));
 }
 function visibleRows(all=[...rows.values()].filter(el=>!el.hidden)){
  const list=$('list'),top=list.scrollTop,end=top+list.clientHeight;
@@ -677,6 +710,11 @@ function visibleRows(all=[...rows.values()].filter(el=>!el.hidden)){
 function listRange(){
  const all=[...rows.values()].filter(el=>!el.hidden), visible=visibleRows(all);
  const first=all.indexOf(visible[0])+1, last=all.indexOf(visible[visible.length-1])+1;
+ // Row sizes are fixed. Recompute the window after a scroll or layout change,
+ // never on each animation frame. The margin covers the next short swipe.
+ inView=visible;
+ nearby=view==='watch'&&all.length>16&&first?new Set(all.slice(Math.max(0,first-5),last+4)):null;
+ if(nearby&&!repaint)for(const el of nearby)paintRow(el);
  if(visible.length)$('list')._anchor=visible.includes(rows.get(selected))?selected:visible[0].dataset.code;
  textIfChanged($('listRange'),all.length>8&&first?first+'–'+last+' / '+all.length+(last<all.length?' ↓':' ↑'):all.length+' 项');
 }
@@ -726,6 +764,7 @@ async function loadChart(same=false){
  }finally{if(loadingChart===serial)loadingChart=0}
 }
 function select(c,p,follow=true){
+ finishSwipe();
  rows.get(selected)?.setAttribute('aria-pressed','false');
  selected=c;mode=p;
  rows.get(c)?.setAttribute('aria-pressed','true');
@@ -755,12 +794,12 @@ function setMini(code,data){
  if(data&&!data.cached)minis.set(code,data.points);
  else minis.delete(code);
  miniDue.set(code,Date.now()+(data&&!data.cached?120000:30000));
- if(!busy())drawMini(code);
+ if(!busy())drawMini(code);else miniPending.add(code);
 }
 // Load only the rows in view. A long list must not fan out into dozens of chart requests.
 function sparklines(){
  if(!feed||offline||!active()||view==='market'||busy()||workers>=2)return;
- for(const el of visibleRows()){
+ for(const el of inView||visibleRows()){
   const code=el.dataset.code, q=quoteOf(code), key=requestKey(code,'day');
   if(!q?.price||q.cached||miniBusy.has(code)||miniDue.get(code)>Date.now()
      ||pendingCharts.has(key))continue;
@@ -774,8 +813,9 @@ function sparklines(){
 }
 // Keep polling normally through a gesture. Only paint the latest snapshot when
 // the finger stops, and do not start downloads for rows passing by in a fling.
-let scrolling=false, repaint=false;
-const busy=()=>scrolling||dragId!==null;
+const miniPending=new Set();
+let scrolling=false, repaint=false, swipe=null;
+const busy=()=>scrolling||!!swipe||dragId!==null;
 function refreshWatch(){
  if(busy()){repaint=true;return}
  repaint=false;
@@ -788,10 +828,12 @@ function settle(){
  if(busy()||!feed||!active())return;
  if(view==='market'){if(repaint&&over)renderMarket();repaint=false;return}
  if(repaint)refreshWatch();
- for(const el of visibleRows())drawMini(el.dataset.code);
+ for(const code of miniPending)drawMini(code);
+ miniPending.clear();
  sparklines();
 }
 function onScroll(){
+ if(swipe?.moved)return;
  if(!scrolling){scrolling=true;clearTimeout(rotationTimer)}
  clearTimeout(scrollTimer);
  scrollTimer=setTimeout(()=>{
@@ -802,7 +844,7 @@ function onScroll(){
  },180);
 }
 function resetScroll(){
- clearTimeout(scrollTimer);scrolling=repaint=false;
+ finishSwipe();clearTimeout(scrollTimer);scrolling=repaint=false;
 }
 /* ---- the whole market ---- */
 const heat=(p,full)=>{const t=Math.min(1,Math.abs(p)/full)*100;return `color-mix(in srgb,var(--${p>=0?'up':'down'}heat) ${t.toFixed(0)}%,var(--mid))`};
@@ -810,7 +852,7 @@ const indexRows=new Map();
 const marketGroup=q=>['日本','韩国'].includes(q.group)?'日韩':['英国','法国','德国'].includes(q.group)?'欧洲':
  ({'A 股':'A股','港股':'港股','美股':'美股'}[q.group]||'其他');
 function renderIndices(){
- const box=$('rows');
+ const box=$('indicesTrack');
  for(const q of over.items){
   let el=indexRows.get(q.code);
   if(!el){
@@ -884,8 +926,8 @@ function renderSectors(){
   [(s.cached?'缓存 · ':'')+(s.source==='qq'?'':over.sources[s.source]+' · ')+'最强 ',make('b','',first.name+' '+p(first.pct)),' · 最弱 ',make('b','',last.name+' '+p(last.pct)),' · 点一格看领涨股和近期表现']));
 }
 function renderMarket(){
- if(!over){shownBlocks={};for(const id of ['rows','bins','days'])if(!$(id).firstChild)put(id,make('div','wait','正在获取…'));return}
- if(!indexRows.size)put('rows');
+ if(!over){shownBlocks={};for(const id of ['indicesTrack','bins','days'])if(!$(id).firstChild)put(id,make('div','wait','正在获取…'));return}
+ if(!indexRows.size)put('indicesTrack');
  renderIndices();
  for(const [name,data,draw] of [['breadth',[over.breadth,over.states?.count],renderBreadth],['turnover',over.turnover,renderTurnover],['sectors',over.sectors,renderSectors]]){
   const key=JSON.stringify(data)||'-';
@@ -894,6 +936,7 @@ function renderMarket(){
 }
 // The watchlist and futures share the chart, but keep their selection, period and scroll position.
 function show(name,code=''){
+ finishSwipe();
  if(view!=='market'&&feed)savedTabs[view]={feed,selected,mode,scroll:$('list').scrollTop};
  ++generation;++miniRun;++chartSerial;resetScroll();loadingChart=0;
  clearTimeout(refreshTimer);clearTimeout(rotationTimer);uncross();
@@ -965,7 +1008,7 @@ async function update(){
   root.classList.toggle('green',d.config.color==='green');
   textIfChanged($('hint'),!d.pending&&d.items.some(q=>q.cached||!q.price)?'部分行情未更新':'行情可能延迟');
   renderStates(d);
-  if(view==='market'){over=d;if(scrolling)repaint=true;else renderMarket();return}
+  if(view==='market'){over=d;if(busy())repaint=true;else renderMarket();return}
   const changed=!feed||feed.rev!==d.rev;
   if(!changed)for(const q of [...d.items,...(d.related||[])]){
    const old=rows.get(q.code)?._q||quoteOf(q.code);
@@ -998,7 +1041,7 @@ async function update(){
   failures++;miniRun++;offline=true;
   $('hint').textContent=(view==='market'?over:feed)?'连接中断 · 显示缓存':'暂时无法连接，稍后重试';
   if(view==='market'){
-   if(!over)for(const id of ['rows','bins','days'])put(id,make('div','wait','暂时取不到，稍后自动重试'));
+   if(!over)for(const id of ['indicesTrack','bins','days'])put(id,make('div','wait','暂时取不到，稍后自动重试'));
   }else if(feed){if(busy())repaint=true;else{renderList();renderWatch()}}
   else $('loading').textContent='连接中断，稍后自动重试';
  }finally{
@@ -1010,10 +1053,10 @@ async function update(){
 }
 let savedRevision=-1;
 filters('regions',['全部','A股','港股','日韩','美股','欧洲','其他'],v=>{
- region=v;$('rows').scrollTop=0;if(over)renderIndices();
+ finishSwipe();region=v;$('rows').scrollTop=0;if(over)renderIndices();
 });
 filters('contractFilters',['全部','能源','贵金属','工业品','农产品'],v=>{
- category=v;$('list').scrollTop=0;
+ finishSwipe();category=v;$('list').scrollTop=0;
  if(!feed||view!=='futures')return;
  renderList();
  const first=feed.items.find(q=>!rows.get(q.code).hidden);
@@ -1021,7 +1064,97 @@ filters('contractFilters',['全部','能源','贵金属','工业品','农产品'
  else reveal(rows.get(selected));
  sparklines();
 });
-for(const id of ['list','rows'])$(id).addEventListener('scroll',onScroll,{passive:true});
+// These frames can be rotated by the kiosk. Follow local Y, including in a
+// portrait iframe where the parent page does not receive the touch events.
+// Keep native scrolling for wheels, scrollbars, keyboards and focus changes.
+const within=(v,max)=>Math.max(0,Math.min(max,v));
+const railPosition=(s,y)=>'translate3d(0,'+Math.round(s.start-y)+'px,0)';
+function finishSwipe(){
+ const s=swipe;if(!s)return;
+ swipe=null;
+ if(!s.moved){
+  if(s.braking)s.box._blockTap=performance.now()+420;
+  if(repaint||miniPending.size)settle();
+  scheduleRotation();return;
+ }
+ if(s.glide){
+  // Stop at the displayed offset, even when another finger press interrupts a fling.
+  const progress=s.glide.effect.getComputedTiming().progress;
+  if(progress!=null)s.y+=(s.end-s.y)*progress;
+  s.glide.onfinish=null;s.glide.cancel();
+ }
+ s.track.style.transform='';
+ s.box.classList.remove('panning');
+ s.box.scrollTop=Math.round(s.y);
+ s.box._blockTap=performance.now()+420;
+ onScroll();
+}
+function glide(s){
+ const v=Math.min(3.2,Math.max(-3.2,s.speed));
+ const ms=Math.min(540,Math.abs(v)*255);
+ s.end=within(s.y+v*ms*.4,s.limit);
+ if(Math.abs(s.end-s.y)<5&&ms>=80)s.y=s.end;
+ if(ms<80||s.y===s.end||!s.track.animate||matchMedia('(prefers-reduced-motion: reduce)').matches){
+  finishSwipe();return;
+ }
+ // The compositor continues the motion while prices are received and parsed.
+ const duration=Math.min(ms,Math.abs((s.end-s.y)/v)*2.5);
+ s.glide=s.track.animate([{transform:railPosition(s,s.y)},{transform:railPosition(s,s.end)}],
+                         {duration,easing:'cubic-bezier(.25,.625,.55,1)',fill:'forwards'});
+ s.glide.onfinish=()=>{if(swipe===s){s.y=s.end;finishSwipe()}};
+}
+function installSwipe(box){
+ const track=box.firstElementChild;
+ box.addEventListener('scroll',onScroll,{passive:true});
+ if(!window.PointerEvent||saver)return;
+ box.classList.add('touchList');
+ box.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'||e.button>0||e.isPrimary===false)return;
+  const braking=swipe?.box===box&&!!swipe.glide;
+  finishSwipe();
+  if(!braking)box._blockTap=0;
+  const limit=box.scrollHeight-box.clientHeight;
+  if(limit<2)return;
+  const start=box.scrollTop;
+  swipe={box,track,id:e.pointerId,down:e.clientY,start,limit,y:start,last:performance.now(),speed:0,braking};
+  clearTimeout(rotationTimer);
+ });
+ box.addEventListener('pointermove',e=>{
+  const s=swipe;if(!s||s.id!==e.pointerId||s.box!==box||s.glide)return;
+  const dy=s.down-e.clientY;
+  if(!s.moved){
+   if(Math.abs(dy)<9)return;
+   s.moved=scrolling=true;clearTimeout(scrollTimer);
+   box.classList.add('panning');
+   try{box.setPointerCapture(e.pointerId)}catch(_){}
+  }
+  if(e.cancelable)e.preventDefault();
+  const now=performance.now(), elapsed=now-s.last, y=within(s.start+dy,s.limit);
+  if(elapsed>0){
+   const v=(y-s.y)/elapsed;
+   s.speed=elapsed>90||v*s.speed<=0?v:.38*s.speed+.62*v;
+   s.last=now;
+  }
+  if(s.y!==y){s.y=y;track.style.transform=railPosition(s,y)}
+ });
+ const release=e=>{
+  // A row loses its implicit touch capture when the list takes over.
+  if(e.type==='lostpointercapture'&&e.target!==box)return;
+  const s=swipe;if(!s||s.box!==box||s.id!==e.pointerId||s.glide)return;
+  if(!s.moved){finishSwipe();return}
+  if(e.type==='pointerup'&&performance.now()-s.last<90)glide(s);
+  else finishSwipe();
+ };
+ for(const ev of ['pointerup','lostpointercapture','pointercancel'])box.addEventListener(ev,release);
+ box.addEventListener('click',e=>{
+  if(e.detail&&performance.now()<box._blockTap){
+   e.stopImmediatePropagation();e.preventDefault();box._blockTap=0;
+  }
+ },true);
+ box.addEventListener('wheel',finishSwipe,{passive:true});
+}
+for(const id of ['list','rows'])installSwipe($(id));
+addEventListener('blur',finishSwipe);
 addEventListener('online',()=>{if(offline)update()});
 $('rotate').onclick=()=>{paused=!paused;scheduleRotation()};
 for(const b of $('tabs').children)b.onclick=()=>{if(view!==b.dataset.v)show(b.dataset.v)};
@@ -1042,6 +1175,7 @@ let resized;
 addEventListener('resize',()=>{
  cancelAnimationFrame(resized);
  resized=requestAnimationFrame(()=>{
+  finishSwipe();
   const dragging=dragId!==null;
   uncross();if(dragging){settle();scheduleRotation()}
   fitPrice();graph();
