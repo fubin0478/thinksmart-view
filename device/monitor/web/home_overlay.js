@@ -825,8 +825,16 @@ html[data-vista] .rc .big{font:400 72px/64px "TS Vista","Noto Sans CJK SC";lette
 html[data-vista] .rc .wx-t{font:400 84px/70px "TS Vista";letter-spacing:0}
 html[data-vista] .msg-rich .rc .wx-t{font-size:62px;line-height:52px}
 html[data-vista] .rc .wx-d div,html[data-vista] .msg-rich .rc .wx-d div{border-radius:24px;background:none;box-shadow:none}
-html[data-vista] .rc .wx-d div.on,html[data-vista] .msg-rich .rc .wx-d div.on{background:var(--vs-on);color:var(--vs-onk);box-shadow:none}
-html[data-vista] .rc .wx-d .on :is(small,b,b i){color:var(--vs-onk)}
+html[data-vista] .rc .wx-d div.on,html[data-vista] .msg-rich .rc .wx-d div.on{background:var(--ctl);box-shadow:none}
+html[data-vista] .rc .wx-d .on :is(small,b){color:var(--vs-1)}
+html[data-vista].ts-light #vg-cloud stop:nth-child(1){stop-color:#93a8c1}html[data-vista].ts-light #vg-cloud stop:nth-child(2){stop-color:#7990ac}html[data-vista].ts-light #vg-cloud stop:nth-child(3){stop-color:#5d7593}
+html[data-vista].ts-light #vg-cloud-back stop:nth-child(1){stop-color:#7389a5}html[data-vista].ts-light #vg-cloud-back stop:nth-child(2){stop-color:#4e6582}
+html[data-vista].ts-light #vg-cloud-dark stop:nth-child(1){stop-color:#6b7f99}html[data-vista].ts-light #vg-cloud-dark stop:nth-child(2){stop-color:#42576f}
+html[data-vista].ts-light #vg-rain stop:nth-child(1){stop-color:#3a92da}html[data-vista].ts-light #vg-rain stop:nth-child(2){stop-color:#1767b6}
+html[data-vista].ts-light #vg-sun stop:nth-child(1){stop-color:#ffd76a}html[data-vista].ts-light #vg-sun stop:nth-child(2){stop-color:#ffb42a}html[data-vista].ts-light #vg-sun stop:nth-child(3){stop-color:#e9850a}
+html[data-vista].ts-light #vg-ray stop:nth-child(1){stop-color:#f5b02c}html[data-vista].ts-light #vg-ray stop:nth-child(2){stop-color:#de800a}
+html[data-vista].ts-light #vg-moon stop:nth-child(1){stop-color:#dfae3a}html[data-vista].ts-light #vg-moon stop:nth-child(2){stop-color:#b17c10}
+html[data-vista].ts-light .rc .fl{fill:#4d7dac}html[data-vista].ts-light .rc .fg{stroke:#758ba7}html[data-vista].ts-light .rc path[stroke="#e0a44f"]{stroke:#b27a26}
 html[data-vista] .rc .nodes div,html[data-vista] .msg-rich .rc .nodes div{padding:0 4px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--line)}
 html[data-vista] .rc.nw .lst i{border-radius:50%;background:var(--ctl);color:var(--t1)}
 html[data-vista] .rc .pb i{background:var(--vs-on)}

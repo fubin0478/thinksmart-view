@@ -265,6 +265,26 @@ class Styles(unittest.TestCase):
                 self.assertGreaterEqual(ratio(c, glass), 4.5, (c, glass))
         self.assertIn('#kmCounts:not(.km-red) { color: var(--vs-ok); }', text(PAGES['monitor']))
 
+    def test_weather_icons_stand_out_in_light(self):
+        """浅色：云雨雪的颜色原来按纯白卡片调，落在玻璃上几乎看不见。主页文档和小智那一层用同一组颜色。"""
+        home, layer = text(HOME / 'vista.css'), text(OVERLAY)
+
+        def lum(h: str) -> float:
+            v = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in v]
+            return .2126 * r + .7152 * g + .0722 * b
+
+        for name, n in (('cloud', 3), ('cloud-back', 2), ('cloud-dark', 2), ('rain', 2), ('sun', 3), ('ray', 2), ('moon', 2)):
+            a = re.findall(rf'html\[data-home-theme="vista"\]\[data-theme="light"\] #wg-{name} stop:nth-child\(\d\) \{{ stop-color: (#\w{{6}}); \}}', home)
+            b = re.findall(rf'html\[data-vista\]\.ts-light #vg-{name} stop:nth-child\(\d\)\{{stop-color:(#\w{{6}})\}}', layer)
+            self.assertEqual(len(a), n, name)
+            self.assertEqual(a, b, f'{name}：两处要一起改')
+            self.assertGreater((lum('#dde4ea') + .05) / (min(map(lum, a)) + .05), 2, name)
+        self.assertNotRegex(layer, r'html\[data-vista\][^{}\n]*\.wx-d div\.on\{[^}]*--vs-on', '问的那一天只用淡底色：图标的颜色是共用的，反色那格会看不清')
+
+    def test_market_opens_on_the_current_tone(self):
+        self.assertIn("border:0;background:var(--bg);z-index:62'", text(HOME / 'index.html'), '浅色时打开行情不能先闪一下黑')
+
     def test_things_that_only_show_up_sometimes(self):
         """计时进行中、通话中、再点撤销、计算记录：平时看不到，也不能是半透明压在照片或别的字上；竖屏两列的字不挨着。"""
         css = text(HOME / 'vista.css')

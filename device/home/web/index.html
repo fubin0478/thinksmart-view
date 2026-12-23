@@ -1169,7 +1169,7 @@ body.paused .cpage { transition: none !important; }
 .cp-empty { flex: 1; background: var(--card); border-radius: 28px; padding: 28px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; }
 .cp-empty-hd { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .cp-empty-hd h4 { font-size: 32px; line-height: 42px; font-weight: 700; color: var(--t1); }
-.cp-empty-hd p { font-size: 20px; line-height: 30px; font-weight: 400; color: var(--t2); }
+.cp-empty-hd p { font-size: 20px; line-height: 30px; font-weight: 400; color: var(--t2); word-break: keep-all; }
 .cp-tpl-grid { width: 100%; max-width: 1160px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .cp-tpl { height: 140px; padding: 18px 22px; border-radius: 22px; border: 2px solid var(--inset); background: var(--inset); display: flex; align-items: center; gap: 18px; text-align: left; contain: layout paint; transition: transform .12s cubic-bezier(.22,1,.36,1); }
 .cp-tpl:active { transform: scale(.98); transition-duration: .05s; }
@@ -4401,7 +4401,7 @@ function openMarket() {
   if (!pluginOn('market') || marketFrame) return;
   const f = document.createElement('iframe');
   f.title = '金融行情';
-  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#0a101c;z-index:62';
+  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg);z-index:62';   // 载入那一下和当前深浅色一致，浅色时不闪黑
   f.src = '/market';
   marketFrame = f;
   $('marketPage').hidden = false;

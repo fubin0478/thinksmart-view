@@ -334,6 +334,7 @@ html[data-home-theme="vista"] .tp-live { background: var(--card); color: var(--t
 html[data-home-theme="vista"] .cpage { --vs-glass: var(--pg-days-g); }
 html[data-home-theme="vista"] .cpage .cp-hero { background: none; box-shadow: none; border: 0; padding: 22px 20px 10px 36px; contain: none; }
 html[data-home-theme="vista"] .cpage .cp-hero :is(.cp-h-title, .cp-h-num, .cp-prog-top, .cp-h-meta) { text-shadow: var(--vs-hs); color: var(--t1); }
+html[data-home-theme="vista"] .cp-tpl { border-color: transparent; }
 html[data-home-theme="vista"] .cpage .cp-h-title { font-size: 42px; line-height: 58px; }
 html[data-home-theme="vista"] .cpage .cp-h-num { flex-wrap: wrap; gap: 0 10px; }
 html[data-home-theme="vista"] .cpage .cp-h-num span:first-child { flex: 0 0 100%; }
@@ -416,6 +417,7 @@ html[data-home-theme="vista"] .vs-wxtabs { position: absolute; left: 46px; top: 
 .vs-wxtabs button.on { background: var(--vs-on); color: var(--vs-onk); font-weight: 700; }
 html[data-home-theme="vista"] .wpage :is(.wp-hcard, .wp-dcard, .wp-air) .wp-sec-h { position: absolute; right: 28px; top: 14px; height: 48px; max-width: 640px; }
 html[data-home-theme="vista"] .wpage .wp-sec-h > b { display: none; }
+html[data-home-theme="vista"] .wpage .wp-hint { word-break: keep-all; }
 html[data-home-theme="vista"] .wpage .wp-hint { font-size: 18px; color: var(--t2); }
 html[data-home-theme="vista"] .wpage .wp-hscroll { background: none; }
 html[data-home-theme="vista"] .wpage .wp-htrack { height: 196px; }
@@ -481,6 +483,17 @@ html[data-home-theme="vista"] .wpage .wp-idx b { font-size: 21px; }
   html[data-home-theme="vista"] .cpage .cp-hero { padding: 10px 24px 6px; }
   html[data-home-theme="vista"] .cpage .cp-list-wrap { --x: 16px; --y: 560px; background-size: 800px 1280px; }
 }
+/* 浅色：天气图标的云、雪、雨、太阳加深（原色按纯白卡片调的，落在半透明玻璃上几乎看不见） */
+html[data-home-theme="vista"][data-theme="light"] #wg-cloud stop:nth-child(1) { stop-color: #93a8c1; } html[data-home-theme="vista"][data-theme="light"] #wg-cloud stop:nth-child(2) { stop-color: #7990ac; } html[data-home-theme="vista"][data-theme="light"] #wg-cloud stop:nth-child(3) { stop-color: #5d7593; }
+html[data-home-theme="vista"][data-theme="light"] #wg-cloud-back stop:nth-child(1) { stop-color: #7389a5; } html[data-home-theme="vista"][data-theme="light"] #wg-cloud-back stop:nth-child(2) { stop-color: #4e6582; }
+html[data-home-theme="vista"][data-theme="light"] #wg-cloud-dark stop:nth-child(1) { stop-color: #6b7f99; } html[data-home-theme="vista"][data-theme="light"] #wg-cloud-dark stop:nth-child(2) { stop-color: #42576f; }
+html[data-home-theme="vista"][data-theme="light"] #wg-rain stop:nth-child(1) { stop-color: #3a92da; } html[data-home-theme="vista"][data-theme="light"] #wg-rain stop:nth-child(2) { stop-color: #1767b6; }
+html[data-home-theme="vista"][data-theme="light"] #wg-sun stop:nth-child(1) { stop-color: #ffd76a; } html[data-home-theme="vista"][data-theme="light"] #wg-sun stop:nth-child(2) { stop-color: #ffb42a; } html[data-home-theme="vista"][data-theme="light"] #wg-sun stop:nth-child(3) { stop-color: #e9850a; }
+html[data-home-theme="vista"][data-theme="light"] #wg-ray stop:nth-child(1) { stop-color: #f5b02c; } html[data-home-theme="vista"][data-theme="light"] #wg-ray stop:nth-child(2) { stop-color: #de800a; }
+html[data-home-theme="vista"][data-theme="light"] #wg-moon stop:nth-child(1) { stop-color: #dfae3a; } html[data-home-theme="vista"][data-theme="light"] #wg-moon stop:nth-child(2) { stop-color: #b17c10; }
+html[data-home-theme="vista"][data-theme="light"] g[fill="#ebf6ff"] { fill: #4d7dac; }
+html[data-home-theme="vista"][data-theme="light"] g[stroke="#c6d4ea"] { stroke: #758ba7; }
+html[data-home-theme="vista"][data-theme="light"] g[stroke="#ebb96e"] { stroke: #b27a26; }
 
 /* ----- 工具箱 ----- */
 html[data-home-theme="vista"] { --wc: #ffffff; --wc-soft: rgba(255, 255, 255, .20); --wc-ink: #ffffff; --td: #ffffff; --td-soft: rgba(255, 255, 255, .16); --td-ink: #ffffff; --wc-day: #ffd48a; --wc-twi: rgba(255, 212, 138, .5); --wc-night: rgba(255, 255, 255, .20); }

@@ -750,6 +750,7 @@ html[data-vista] body .card { background: var(--vs-card); border: 0; border-radi
 html[data-vista] body .card:is(.warn, .offline) { border: 0; box-shadow: var(--vs-edge), inset 0 0 0 2px var(--vs-bad); }
 html[data-vista] body .card.warn { box-shadow: var(--vs-edge), inset 0 0 0 2px var(--vs-warn); }
 html[data-vista] body .flag { border-radius: 5px; box-shadow: none; }
+html[data-vista][data-theme="light"] body .flag { box-shadow: 0 0 0 1px rgba(18, 33, 47, .24); }
 html[data-vista] body .lamp, html[data-vista] body .card:is(.unknown, .quiet) .lamp { padding: 0; background: none; color: var(--vs-1); font-weight: 700; }
 html[data-vista] body .lamp.warn { color: var(--vs-warn); }
 html[data-vista] body :is(.lamp.bad, .card.offline .lamp) { color: var(--vs-bad); }
