@@ -565,6 +565,13 @@ function svSetting() {
   return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
 }
 let _lastSvSig = '';
+// 屏保样式总是两行：看得见几个就平分成两行。一行最多竖屏 4 个、横屏 6 个，再加样式才会有第三行，名字不会挤在一起
+function svStyleGrid() {
+  const box = $('svStyleSeg'), n = [...box.children].filter(b => !b.hidden).length, half = Math.max(2, Math.ceil(n / 2));
+  box.style.setProperty('--np', Math.min(half, 4));
+  box.style.setProperty('--nl', Math.min(half, 6));
+}
+svStyleGrid();
 const svPhotosOn = () => window.__tsPlugins?.photos !== false, svMuseOn = () => window.__tsPlugins?.muse !== false;
 // 存着的样式要是属于关掉的插件，实际用的是翻页时钟；高亮的那一格和「预览」都按这个来
 const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') || (s.style === 'market' && !window.__tsPlugins?.market) ? 'flip' : s.style);
@@ -2613,10 +2620,8 @@ function applySettingsPluginVisibility(flags) {
   const svMuseBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="muse"]');
   if (svMuseBtn) svMuseBtn.hidden = f.muse === false;
   const svMarketBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="market"]');
-  if (svMarketBtn) {
-    svMarketBtn.hidden = !f.market;
-    $('svStyleSeg').classList.toggle('with-market', !!f.market);
-  }
+  if (svMarketBtn) svMarketBtn.hidden = !f.market;
+  svStyleGrid();
   _lastSvSig = '';
   if (typeof renderScreensaver === 'function') renderScreensaver();
   if ($('settings')?.classList.contains('on')) {

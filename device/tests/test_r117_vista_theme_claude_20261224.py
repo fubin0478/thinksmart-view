@@ -314,29 +314,24 @@ class Store(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.html = text(ADMIN / 'index.html')
-        m = re.search(r"const _TS_VISTA = \{\n  order: \[(.*?)\], cell: \[(\d+), (\d+)\],\n  land: \{ w: 1280, h: 800, bands: 1, cols: (\d+), dock: \[([\d, ]+)\] \},\n"
-                      r"  port: \{ w: 800, h: 1280, bands: 2, cols: (\d+), dock: \[([\d, ]+)\], one: \[([\d, ]+)\] \},\n\};", cls.html)
+        m = re.search(r"const _TS_VISTA = \{\n  order: \[(.*?)\], cell: \[(\d+), (\d+)\],\n  land: \{ w: 1280, h: 800, cols: (\d+), dock: \[([\d, ]+)\] \},\n"
+                      r"  port: \{ w: 800, h: 1280, cols: (\d+), dock: \[([\d, ]+)\], fit: \d+, step: \d+ \},\n\};", cls.html)
         assert m, '_TS_VISTA 的写法变了，测试要一起改'
         cls.order = re.findall(r"'(\w+)'", m.group(1))
         cls.cell = (int(m.group(2)), int(m.group(3)))
         cls.cols = (int(m.group(4)), int(m.group(6)))
-        cls.dock = {k: [int(x) for x in m.group(i).split(',')] for k, i in (('land', 5), ('port', 7), ('one', 8))}
+        cls.dock = {k: [int(x) for x in m.group(i).split(',')] for k, i in (('land', 5), ('port', 7))}
 
     def test_icons_sit_where_the_screen_has_them(self):
         css = text(HOME / 'vista.css')
-        land = re.search(r'#dock \{ --x: (\d+)px; --y: (\d+)px; width: (\d+)px; height: (\d+)px; padding: 0 (\d+)px;', css)
-        x, y, w, h, p = map(int, land.groups())
-        self.assertEqual(self.dock['land'], [x + p, y, w - 2 * p, h])
-        port = re.search(r'#dock#dock \{ --x: (\d+)px; --y: (\d+)px; width: (\d+)px; height: (\d+)px; padding: (\d+)px (\d+)px;', css)
-        x, y, w, h, py, px = map(int, port.groups())
-        self.assertEqual(self.dock['port'], [x + px, y + py, w - 2 * px, h - 2 * py])
-        y1, h1 = map(int, re.search(r'\[data-vs-dock="1"\] #dock#dock \{ --y: (\d+)px; height: (\d+)px; \}', css).groups())
-        self.assertEqual(self.dock['one'], [x + px, y1 + py, w - 2 * px, h1 - 2 * py])
+        for o, sel in (('land', '(?<!#dock)#dock'), ('port', '#dock#dock')):
+            m = re.search(sel + r' \{ --x: (\d+)px; --y: (\d+)px; width: (\d+)px; height: (\d+)px; padding: 0 (\d+)px;', css)
+            self.assertEqual(self.dock[o], [int(x) for x in m.groups()], o)
         self.assertEqual(sorted(self.order), sorted(s['id'] for s in themes._SHARED_DOCK_SLOTS), '每个图标都有截图')
 
     def test_pictures_fit_the_geometry(self):
         rows = -(-len(self.order) // self.cols[0]), -(-len(self.order) // self.cols[1])
-        want = {'land': (1280, 800 + rows[0] * self.cell[1]), 'port': (800, 2 * 1280 + rows[1] * self.cell[1])}
+        want = {'land': (1280, 800 + rows[0] * self.cell[1]), 'port': (800, 1280 + rows[1] * self.cell[1])}
         for o, (w, h) in want.items():
             for tone in ('dark', 'light'):
                 f = ADMIN / f'theme-vista-{o}-{tone}.webp'

@@ -7,7 +7,7 @@
 (() => {
   'use strict';
   const de = document.documentElement;
-  const VER = '1224a';
+  const VER = '1224b';
   // 地方、作者、许可（CC BY / CC BY-SA 必须署名），链接和改动说明在 vista/CREDITS.md
   const FROM = {
     'clear-dawn': ['新西兰·西尔维斯特湖', 'Michal Klajban', 'CC BY-SA 4.0'],
@@ -132,10 +132,19 @@
     if (s) bits.push(m < s.rise ? `${hm(s.rise)} 日出` : m < s.set ? `${hm(s.set)} 日落` : `明早 ${hm(s.rise)} 日出`);
     return `${wxLine(n.icon, 'big')}<b class="num">${esc(n.temp ?? '--')}°</b><span>${esc(n.text || '')}</span>${bits.map(x => `<i></i><span class="num">${esc(x)}</span>`).join('')}${wxOld(w.updated) ? '<i></i><span class="vs-old">待更新</span>' : ''}`;
   }
+  // 天气概况只有 3 天，第 4、5 天从天气页那份 7 天预报里补。概况一更新主页就把那一份丢掉，所以这里自己留着；
+  // 超过 3 小时再取一次，取不到就隔 15 分钟再试，不然过一会儿就从 5 天变回 3 天
+  let far = null, farTry = null;
   function days(w) {
+    const city = homeCityName(), hit = weatherCityMap.get(city);
+    if (hit && hit.data && wxDays(hit.data).length > 3) far = { city, data: hit.data, at: hit.at };
+    const own = far && far.city === city;
+    if ((!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
+      farTry = { city, at: monoNow() };
+      fetchCityDetail(city, false).then(() => { if (on) update(); }).catch(() => {});
+    }
     let a = wxDays(w);
-    const det = weatherCityMap.get(homeCityName());
-    if (a.length < 5 && det && det.data && wxDays(det.data).length > a.length) a = wxDays(det.data);
+    if (own && a.length < 5) { const last = a.length ? a[a.length - 1].date : ''; a = a.concat(wxDays(far.data).filter(d => d.date > last)); }
     return a.slice(0, 5).map((d, i) => `<button type="button" data-vs="day" data-day="${i}"><small>${esc(fmtDayLabel(d.date, i, w.tz))}</small>${wxLine(d.icon)}<span class="num"><b>${esc(d.max)}°</b> ${esc(d.min)}°</span></button>`).join('');
   }
   function put(el, sigOf, html) { if (el.dataset.sig !== sigOf) { el.dataset.sig = sigOf; el.innerHTML = html; } }
@@ -161,9 +170,10 @@
     // 右边：接下来有几条就占几行，剩下的给「正在发生的事」
     const n = $('upNext').children.length;
     de.dataset.vsUp = String(Math.min(4, n));
-    const apps = $('dock').querySelectorAll('.app,.qk').length, two = tall() && apps > 6;
-    de.dataset.vsDock = two ? '2' : '1';
-    $('dock').style.setProperty('--vs-cols', String(Math.max(1, two ? Math.ceil(apps / 2) : apps)));
+    // 右边那块没在说什么事（没有留言、计时、倒数日、要吃的药）：竖屏把中间两块收矮，多露一些风景
+    const med = $('sMedBar'), idle = !med || med.classList.contains('idle');
+    de.dataset.vsQuiet = idle && ($('side').querySelector('.s-empty') || $('sMedSet')) ? '1' : '0';
+    dockFit();
     if (de.dataset.vsPane === 'cal') {
       setText(one('.vs-cal .vs-n'), String(now.getDate()));
       setText(one('.vs-cal .vs-w'), `${now.getMonth() + 1}月，${WEEK[now.getDay()]}`);
@@ -171,6 +181,27 @@
       const next = (upComing || []).filter(x => x.kind === 'off' || x.kind === 'jq').sort((p, q) => p.days - q.days).slice(0, 2);
       setText(one('.vs-cal .vs-c'), next.map(x => `${x.days <= 0 ? '今天' : x.days === 1 ? '明天' : `再过 ${x.days} 天`}${x.kind === 'off' ? `放${x.name.replace(/节$/, '')}假` : x.name}`).join('\n'));
     }
+  }
+  // 底栏永远一排。竖屏最多平分 9 格，再多就左右滑；哪边还有没露出来的，哪边就淡出（样式按 data-vs-more 走）
+  const FIT = 9;
+  let backT = 0;
+  function dockFit() {
+    const d = $('dock'), n = d.querySelectorAll('.app,.qk').length, slide = tall() && n > FIT;
+    d.style.setProperty('--vs-cols', String(Math.max(1, n)));
+    if (de.dataset.vsDock !== (slide ? 'slide' : 'fit')) de.dataset.vsDock = slide ? 'slide' : 'fit';
+    if (!slide && d.scrollLeft) d.scrollLeft = 0;
+    dockEdge();
+  }
+  function dockEdge() {
+    const d = $('dock'), max = d.scrollWidth - d.clientWidth, x = d.scrollLeft;
+    const more = de.dataset.vsDock !== 'slide' || max < 3 ? '' : (x > 2 ? 'l' : '') + (x < max - 2 ? 'r' : '');
+    if ((de.dataset.vsMore || '') !== more) { if (more) de.dataset.vsMore = more; else delete de.dataset.vsMore; }
+  }
+  // 滑开以后放着不动，30 秒后自己回到开头，下一个人看到的还是最常用的那几个
+  function dockMoved() {
+    dockEdge();
+    clearTimeout(backT);
+    if (on && $('dock').scrollLeft > 2) backT = setTimeout(() => { if (on) $('dock').scrollTo({ left: 0, behavior: 'smooth' }); }, 30000);
   }
   function wxTab(t) {
     $('wpage').dataset.vsTab = t;
@@ -193,6 +224,7 @@
  <button type="button" class="vs-alert vs-g" data-vs="alert" style="display:none">${line('<path d="M12 4L3 19.500h18z"/><path d="M12 10v4.500M12 17v.4"/>')}<span></span></button>
 </div>
 <div class="vs-days vs-g"></div>
+<div class="vs-dockbg vs-g" aria-hidden="true"></div>
 <div class="vs-cal"><small class="vs-w"></small><b class="vs-n"></b><span class="vs-l"></span><span class="vs-c"></span>
  <div class="vs-btns"><button type="button" class="vs-b on" data-vs="home">${line(BACK)}回主页</button><button type="button" class="vs-b vs-g" data-vs="cd">倒数日</button></div></div>
 <div class="vs-cred"></div>`;
@@ -217,6 +249,7 @@
     tabs.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) wxTab(b.dataset.t); });
     wxTab('h');
     addEventListener('resize', () => { if (on) { upSig = ''; update(); } });
+    $('dock').addEventListener('scroll', () => { if (on) dockMoved(); }, { passive: true });
   }
   function activate() {
     const yes = de.dataset.homeTheme === 'vista';

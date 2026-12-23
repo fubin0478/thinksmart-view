@@ -245,7 +245,7 @@ html.ts-light .switch[aria-checked="true"] { background: var(--mu); box-shadow: 
 .step.big b { min-width: 104px; font-size: 30px; }
 .step.off { opacity: .4; pointer-events: none; }
 .step button:disabled { opacity: .32; pointer-events: none; }
-.rw.off .step, .rw.off .switch, .rw.off .seg { opacity: .4; pointer-events: none; }
+.rw.off .step, .rw.off .switch, .rw.off .seg, .rw.off .opts { opacity: .4; pointer-events: none; }
 .adv-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; min-height: 58px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 17px; font-weight: 700; color: var(--t2); text-align: left; }
 .adv-toggle small { font-size: 15px; font-weight: 400; color: var(--t3); margin-left: 8px; }
 .adv-toggle:active { opacity: .7; }
@@ -284,19 +284,12 @@ html.ts-portrait .opts.four { grid-template-columns: repeat(3, 1fr); }
 .bt:active { transform: scale(.96); }
 .bt:disabled { opacity: .45; }
 .bt[hidden] { display: none; }
-.sv-style-ctl { flex: none; display: flex; align-items: center; gap: 10px; }
-.sv-prev-btn { min-width: 78px; height: 56px; padding: 0 18px; border-radius: 18px; }
-#svStyleRow {flex-wrap:wrap;row-gap:10px}
-#svStyleRow .sv-style-ctl {width:100%}
-#svStyleSeg {flex:1;min-width:0}
-#svStyleSeg button {padding:0 3px;min-width:0}
-#svStyleSeg button[hidden] {display:none}
-#svStyleSeg.with-market {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:auto;row-gap:3px}
-#svStyleSeg.with-market button {font-size:18px;min-height:42px;padding:0}
-html.ts-portrait #svStyleRow { flex-wrap: wrap; row-gap: 10px; }
-html.ts-portrait .sv-style-ctl { width: 100%; }
-html.ts-portrait .sv-style-ctl .seg { flex: 1; min-width: 0; }
-html.ts-portrait .sv-style-ctl .seg button { padding: 0 8px; }
+/* 屏保样式：标题和「预览」一行，样式平分成两行（几列由 app.js 按看得见的个数给：横屏 --nl、竖屏 --np，见 svStyleGrid） */
+.sv-hd { display: flex; align-items: center; gap: 16px; }
+#svStyleSeg { grid-template-columns: repeat(var(--nl, 3), minmax(0, 1fr)); }
+html.ts-portrait #svStyleSeg { grid-template-columns: repeat(var(--np, 3), minmax(0, 1fr)); }
+#svStyleSeg button { padding: 6px 4px; }
+#svStyleSeg button[hidden] { display: none; }
 .bt.solid { background: var(--solid); color: var(--solid-ink); }
 .bt.danger { background: var(--bad-soft); color: var(--bad-ink); }
 .bt.armed { background: var(--bad-soft); color: var(--bad-ink); box-shadow: inset 0 0 0 2px var(--bad); }

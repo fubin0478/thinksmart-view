@@ -387,7 +387,12 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ts-vs-gen em { font-style: normal; font-size: 10px; font-weight: 700; color: #f2f5fb; white-space: nowrap; overflow: hidden; max-width: 96%; }
 .ts-scr.light .ts-vs-gen em { color: #18191b; }
 .ts-vs-tile.bare, .ts-scr.light .ts-vs-tile.bare { background: none; box-shadow: none; transition: left .28s cubic-bezier(.2,.8,.2,1), top .28s cubic-bezier(.2,.8,.2,1); }
-.ts-vs-tile.bare.hl, .ts-scr.light .ts-vs-tile.bare.hl { transform: none; background: rgba(140,170,220,.28); box-shadow: 0 0 0 2px var(--accent); }
+.ts-vs-tile.bare.hl, .ts-scr.light .ts-vs-tile.bare.hl { transform: none; background: rgba(140,170,220,.28); box-shadow: inset 0 0 0 2px var(--accent); }
+/* 窗景的底栏一直是一排；竖屏放不下时左右滑，哪边还有就在哪边淡出（淡出的宽度和大屏一样：744 里的 60） */
+.ts-vs-dock { position: absolute; overflow: hidden; }
+.ts-vs-dock.r { -webkit-mask-image: linear-gradient(90deg, #000 91.9%, rgba(0,0,0,.16)); mask-image: linear-gradient(90deg, #000 91.9%, rgba(0,0,0,.16)); }
+.ts-vs-dock.l { -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.16), #000 8.1%); mask-image: linear-gradient(90deg, rgba(0,0,0,.16), #000 8.1%); }
+.ts-vs-dock.l.r { -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.16), #000 8.1%, #000 91.9%, rgba(0,0,0,.16)); mask-image: linear-gradient(90deg, rgba(0,0,0,.16), #000 8.1%, #000 91.9%, rgba(0,0,0,.16)); }
 .ts-scr-msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px;
   text-align: center; font-size: 13px; font-weight: 700; color: #b4bfd4; background: #0a101c;
@@ -483,8 +488,6 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .ts-strip .ts-scr { position: absolute; left: 0; width: 100%; border-radius: 0; box-shadow: none; }
 .ts-strip.land .ts-scr { top: -488%; }
 .ts-strip.port .ts-scr { top: -841%; }
-.ts-strip.port.two { aspect-ratio: 800 / 232; }
-.ts-strip.port.two .ts-scr { top: -451%; }
 .ts-dock-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .ts-dock-row {
   display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 4px; border-radius: 16px;
@@ -9658,7 +9661,7 @@ const _TS_DOCK_ICONS = {
   tutor: 'photo',
   settings: 'gear',
 };
-const _TS_SHOT_VER = '1224';
+const _TS_SHOT_VER = '1224b';
 // 一张效果图里有几块整屏（没写的是 1 块）；底栏那一条在这几块下面
 const _TS_SHOT_BANDS = { gallery: 3, buddy: 2, spectrum: 3 };
 // 截图里底栏的顺序（主题默认顺序），测试会核对它和主题目录一致
@@ -9668,18 +9671,18 @@ const _TS_SHOT_GEO = {
   land: { w: 1280, h: 800, dock: [18, 676, 1244, 112], inset: 16, ai: [35.5, 18, 48], tiers: [[10, 6, 20, 48], [9, 8, 22, 52], [8, 9, 22, 52], [1, 10, 24, 56]] },
   port: { w: 800, h: 1280, dock: [16, 1156, 768, 112], inset: 18, ai: [15.6, 24, 42], tiers: [[10, 4, 16, 42], [9, 6, 20, 46], [8, 6, 22, 50], [1, 8, 24, 58]] },
 };
-// 窗景的底栏：横屏一排；竖屏超过 6 个排两排，6 个以内排一排、上面几块跟着变高（竖屏图里的第二块整屏）。
-// 图标存成 cell 大小的格子，cols 是图里一排放几格；dock / one 是大屏上底栏里面那块的位置（和 vista.css 的 #dock 一样）
+// 窗景的底栏永远一排：放得下就平分；竖屏多于 fit 个时每格 step 宽、左右滑，边上露出半个（和 vista.js 的 dockFit 一样）。
+// 图标存成 cell 大小的格子，cols 是图里一排放几格；dock 是大屏上底栏的位置和左右留边（和 vista.css 的 #dock 一样）
 const _TS_VISTA = {
   order: ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'market', 'tutor', 'settings'], cell: [104, 84],
-  land: { w: 1280, h: 800, bands: 1, cols: 11, dock: [50, 676, 1180, 100] },
-  port: { w: 800, h: 1280, bands: 2, cols: 6, dock: [38, 1068, 724, 176], one: [38, 1160, 724, 84] },
+  land: { w: 1280, h: 800, cols: 11, dock: [32, 676, 1216, 100, 18] },
+  port: { w: 800, h: 1280, cols: 6, dock: [28, 1152, 744, 100, 10], fit: 9, step: 85 },
 };
 const _TS_THEME_FEATURES = {
   classic: ['大字时钟、农历和三天天气', '万年历：节假日和调休一眼看清', '音乐卡：封面、歌词和进度', '家庭留言和吃药提醒', '底栏功能入口，顺序可以自己排', '横屏竖屏自动切换，深色浅色都有'],
   gallery: ['平时照片铺满屏幕，大字时间和天气远处也看得清', '点一下浮出日历、音乐、留言和底栏，8 秒后自己收起', '没有照片时换成天气画报，跟着天气和早中晚变', '夜里 0:00–6:30 只留一个暗暖色的钟', '新留言、下一个闹钟和倒数日放在右上角', '底栏顺序可以自己排，横竖屏、深浅色都有'],
   spectrum: ['低音撑开光环，中高音点亮光丝，暂停后光环静止', '点光环进入沉浸模式，左右滑动切歌，上下滑动调音量', '点歌名看完整歌词，点某一句跳到对应位置', '点时间切到桌钟，点日期打开日历', '六种光色可选，可随曲换色或减少动态效果', '点右上角打开全部应用，常用页按这里的顺序排列'],
-  vista: ['整块屏幕是一张安静的风景照，时间和天气直接写在上面', '照片跟着天气和早晚自己换，深色、浅色各有一套', '天气、日历、音乐、讲题、设置、响铃这些页面一起换上', '每一页只突出一个最重要的数字，其余收进标签里', '横屏、竖屏各有各的排法，底栏顺序可以自己排', '相框、屏保和半夜的暗钟还是原来的样子'],
+  vista: ['整块屏幕是一张安静的风景照，时间和天气直接写在上面', '照片跟着天气和早晚自己换，深色、浅色各有一套', '天气、日历、音乐、讲题、设置、响铃这些页面一起换上', '每一页只突出一个最重要的数字，其余收进标签里', '底栏一直是一排，竖屏放不下就左右滑，顺序可以自己排', '相框、屏保和半夜的暗钟还是原来的样子'],
   buddy: ['黑底中间住着会动的小球「球球」，平时东张西望、眨眨眼', '叫小智时睁大眼睛听，想问题头顶转光环，回答时嘴巴跟着声音动', '听回答的内容换表情：好笑会笑、被夸冒爱心、猜谜眨眼', '戳一下眨眼，连戳会害羞，戳多了还会生气', '左上角一直有时间和天气，放歌跟着摇，夜里犯困', '点空白处浮出经典桌面，8 秒没碰回到球球'],
 };
 const _TS_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>';
@@ -9812,31 +9815,32 @@ function _tsPaintSpectrum(scr, item, o, t, slots, hlId) {
 }
 function _tsPaintVista(scr, item, o, t, slots, hlId) {
   const V = _TS_VISTA, G = V[o], [cw, ch] = V.cell, url = _tsShotUrl(item, o, t), n = slots.length;
-  const two = o === 'port' && n > 6, cols = Math.max(1, two ? Math.ceil(n / 2) : n);
-  const [dx, dy, dw, dh] = (!two && G.one) || G.dock, tw = dw / cols, th = two ? dh / 2 : dh;
-  const SH = G.bands * G.h + Math.ceil(V.order.length / G.cols) * ch;
+  const [dx, dy, dw, dh, pad] = G.dock, slide = !!G.fit && n > G.fit, tw = slide ? G.step : (dw - 2 * pad) / Math.max(1, n);
+  const SH = G.h + Math.ceil(V.order.length / G.cols) * ch;
   _tsPreload(url);
   const err = _tsShotState[url] === 'err';
   scr.className = `ts-scr ${o} ${t}`;
   scr.style.backgroundImage = err ? 'none' : `url('${url}')`;
   scr.style.backgroundSize = `100% ${_tsPc(SH / G.h)}`;
-  scr.style.backgroundPosition = `0 ${_tsPc((G.one && !two ? G.h : 0) / (SH - G.h))}`;
+  scr.style.backgroundPosition = '0 0';
   const key = ['vista', o, t, err ? 'err' : 'ok', slots.map(s => s.id).sort().join(',')].join('|');
   if (scr.dataset.key !== key) {
     scr.dataset.key = key;
-    scr.innerHTML = err ? '<b class="ts-scr-msg">效果图没加载出来，刷新一下再看</b>' : slots.map(s => {
+    scr.innerHTML = err ? '<b class="ts-scr-msg">效果图没加载出来，刷新一下再看</b>' : `<div class="ts-vs-dock" style="left:${_tsPc(dx / G.w)};top:${_tsPc(dy / G.h)};width:${_tsPc(dw / G.w)};height:${_tsPc(dh / G.h)};border-radius:${_tsPc(32 / dw)} / ${_tsPc(32 / dh)}">` + slots.map(s => {
       const k = V.order.indexOf(s.id);
       const face = k >= 0
-        ? `<i class="ts-vs-face" style="left:${_tsPc((tw - cw) / 2 / tw)};top:${_tsPc((th - ch) / 2 / th)};width:${_tsPc(cw / tw)};height:${_tsPc(ch / th)};background-image:url('${url}');background-size:${_tsPc(G.w / cw)} ${_tsPc(SH / ch)};background-position:${_tsPc(k % G.cols * cw / (G.w - cw))} ${_tsPc((G.bands * G.h + Math.floor(k / G.cols) * ch) / (SH - ch))}"></i>`
+        ? `<i class="ts-vs-face" style="left:${_tsPc((tw - cw) / 2 / tw)};top:${_tsPc((dh - ch) / 2 / dh)};width:${_tsPc(cw / tw)};height:${_tsPc(ch / dh)};background-image:url('${url}');background-size:${_tsPc(G.w / cw)} ${_tsPc(SH / ch)};background-position:${_tsPc(k % G.cols * cw / (G.w - cw))} ${_tsPc((G.h + Math.floor(k / G.cols) * ch) / (SH - ch))}"></i>`
         : `<i class="ts-vs-gen"><b style="background:${esc(s.color || '#7c8cff')}">${ico(_TS_DOCK_ICONS[s.id] || 'grid')}</b><em>${esc(s.title)}</em></i>`;
-      return `<span class="ts-vs-tile bare" data-vs-id="${esc(s.id)}" style="width:${_tsPc(tw / G.w)};height:${_tsPc(th / G.h)};border-radius:${_tsPc(24 / tw)} / ${_tsPc(24 / th)}">${face}</span>`;
-    }).join('');
+      return `<span class="ts-vs-tile bare" data-vs-id="${esc(s.id)}" style="top:0;width:${_tsPc(tw / dw)};height:100%;border-radius:${_tsPc(24 / tw)} / ${_tsPc(24 / dh)}">${face}</span>`;
+    }).join('') + '</div>';
   }
   if (err) return;
+  // 正在挪的那个要看得见：它排在露不出来的地方时，预览里的底栏跟着滑过去
+  const far = slide ? 2 * pad + n * tw - dw : 0, at = Math.max(0, Math.min(far, pad + (slots.findIndex(s => s.id === hlId) + 1.5) * tw - dw));
+  scr.firstElementChild.className = `ts-vs-dock${at > 2 ? ' l' : ''}${at < far - 2 ? ' r' : ''}`;
   scr.querySelectorAll('.ts-vs-tile').forEach(el => {
     const j = slots.findIndex(s => s.id === el.dataset.vsId);
-    el.style.left = _tsPc((dx + j % cols * tw) / G.w);
-    el.style.top = _tsPc((dy + Math.floor(j / cols) * th) / G.h);
+    el.style.left = _tsPc((pad + j * tw - at) / dw);
     el.classList.toggle('hl', !!hlId && slots[j].id === hlId);
   });
 }
@@ -9943,7 +9947,7 @@ function _tsAfterDraftChange() {
   const slots = _tsSlots(item, _themeDraftOrder), hid = _tsHidSet(item, true), vis = _tsShown(slots, hid);
   if ($('themeDetailDev')) $('themeDetailDev').className = `ts-dev ${o}`;
   _tsPaint($('themeDockPreview'), item, o, tone, vis, _themeHighlightId);
-  if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}${_tsStyle(item) === 'spectrum' ? ' sp-apps' : _tsStyle(item) === 'vista' && vis.length > 6 ? ' two' : ''}`;
+  if ($('themeDockLive')) $('themeDockLive').className = `ts-strip ${o}${_tsStyle(item) === 'spectrum' ? ' sp-apps' : ''}`;
   if ($('themeDockLiveScr')) $('themeDockLiveScr').dataset.tsView = 'tap';
   _tsPaint($('themeDockLiveScr'), item, o, tone, vis, _themeHighlightId);
   _tsRenderVariants(item, slots);

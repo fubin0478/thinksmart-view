@@ -309,7 +309,7 @@ async function checkHome(browser) {
   assert.equal(await page.evaluate(() => tsGallery.state().photoShown || !!document.querySelector('.gal-img')), false);
   assert.doesNotMatch(await page.locator('#galCap').textContent(), /旧照片/);
 
-  // 窗景：照片、玻璃和数字字体都取得到；点日期换成日历，再点回来；竖屏底栏超过 6 个排两排；换走以后不留痕迹
+  // 窗景：照片、玻璃和数字字体都取得到；点日期换成日历，再点回来；底栏一直是一排，竖屏超过 9 个左右滑；换走以后不留痕迹
   await theme('vista');
   await page.waitForFunction(() => document.querySelector('#tsVista .vs-ph.in'));
   assert.equal(await page.locator('#tsVista .vs-time').textContent(), '08:26');
@@ -323,7 +323,25 @@ async function checkHome(browser) {
   assert.equal(await rows(), 1);
   await page.setViewportSize({ width: 800, height: 1280 });
   await page.waitForFunction(() => /-p\.webp/.test(document.documentElement.style.getPropertyValue('--vs-photo')));
-  assert.equal(await rows(), 2);
+  assert.equal(await rows(), 1);
+  // 竖屏的底栏：9 个以内平分；多了就左右滑，边上露出半个、淡出，滑到头两边留白一样
+  const dock = () => page.evaluate(() => {
+    const d = $('dock'), b = [...d.querySelectorAll('.app,.qk')].map(e => e.getBoundingClientRect()), s = d.getBoundingClientRect();
+    return { n: b.length, ...document.documentElement.dataset, room: d.scrollWidth - d.clientWidth, first: Math.round(b[0].left - s.left), last: Math.round(s.right - b.at(-1).right),
+      cut: b.some(r => r.left < s.right - 20 && r.right > s.right + 20) };
+  });
+  const extra = on => update({ plugins: { ...state.plugins, muse: on, market: on, server: on, tutor: on, photos: true, qqmusic: true } });
+  await extra(true);
+  const many = await dock();
+  assert.ok(many.n > 9 && many.vsDock === 'slide' && many.vsMore === 'r' && many.room > 50 && many.cut && many.first === 10, JSON.stringify(many));
+  assert.equal(await rows(), 1);
+  await page.evaluate(() => { $('dock').scrollLeft = 9999; });
+  await page.waitForFunction(() => document.documentElement.dataset.vsMore === 'l');
+  assert.equal((await dock()).last, 10);
+  await extra(false);
+  const few = await dock();
+  assert.ok(few.n <= 9 && few.vsDock === 'fit' && !few.vsMore && few.room === 0 && few.first === few.last, JSON.stringify(few));
+  assert.equal(await rows(), 1);
   const missing = await page.evaluate(async () => {
     const css = getComputedStyle(document.documentElement), bad = [];
     for (const k of ['photo', 'glass', 'pg-msg', 'pg-time', 'pg-tool', 'pg-muse', 'pg-days', 'pg-run']) {
@@ -418,6 +436,7 @@ async function checkSpectrumLayer(browser) {
 
 async function checkStore(browser, width) {
   const data = catalog();
+  data.themes.find(t => t.id === 'vista').dock_slots.forEach(s => { s.visible = true; });   // 插件全开，按钮最多的时候
   const { page, errors } = await openPage(browser, 'admin', width, (url, req) => {
     if (url !== '/admin/api/themes') return;
     if (req.method() === 'POST') {
@@ -450,22 +469,27 @@ async function checkStore(browser, width) {
   await page.tap('[data-dock-hide=music]');
   await page.tap('#btnThemeBack');
 
-  // 窗景：图标按大屏的排法摆在玻璃上，竖屏超过 6 个两排，关到 6 个以内一排
+  // 窗景：图标按大屏的排法摆在玻璃上，一直是一排；竖屏超过 9 个露出半个，正在挪的那个跟着露出来，关到 9 个以内平分
   await page.tap('button[data-theme-open=vista]');
   await page.tap('[data-ts-orient=port]');
   const tiles = () => page.locator('#themeDockPreview').evaluate(scr => {
-    const s = scr.getBoundingClientRect(), all = [...scr.querySelectorAll('.ts-vs-tile')].map(e => e.getBoundingClientRect());
-    return { n: all.length, rows: new Set(all.map(r => Math.round(r.top))).size, inside: all.every(r => r.left >= s.left && r.right <= s.right && r.bottom <= s.bottom) };
+    const box = scr.querySelector('.ts-vs-dock'), s = box.getBoundingClientRect(), own = [...scr.querySelectorAll('.ts-vs-tile')], all = own.map(e => e.getBoundingClientRect()), hl = own.find(e => e.classList.contains('hl'));
+    const inside = r => r.left >= s.left - 1 && r.right <= s.right + 1 && r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
+    return { n: all.length, rows: new Set(all.map(r => Math.round(r.top))).size, inside: all.every(inside), more: box.className.slice(10).trim(), hl: hl && hl.dataset.vsId, seen: !!hl && inside(hl.getBoundingClientRect()) };
   });
   await page.waitForTimeout(400);
   const full = await tiles();
-  assert.ok(full.n > 6 && full.rows === 2 && full.inside, JSON.stringify(full));
+  assert.ok(full.n > 9 && full.rows === 1 && !full.inside && full.more === 'r', JSON.stringify(full));
+  await page.tap('.ts-dock-row[data-dock-id=settings] .ts-dock-name');
+  await page.waitForTimeout(400);
+  const end = await tiles();
+  assert.ok(end.hl === 'settings' && end.seen && end.more === 'l', JSON.stringify(end));
   for (const id of ['photos', 'focus', 'server', 'tutor', 'muse', 'tools']) {
     if (await page.locator('[data-dock-hide=' + id + '][aria-checked=true]').count()) await page.tap('[data-dock-hide=' + id + ']');
   }
   await page.waitForTimeout(400);
   const few = await tiles();
-  assert.ok(few.n <= 6 && few.rows === 1 && few.inside, JSON.stringify(few));
+  assert.ok(few.n <= 9 && few.rows === 1 && few.inside && !few.more, JSON.stringify(few));
   await page.evaluate(() => closeThemeDetail(true));
   await page.tap('button[data-theme-open=gallery]');
   await page.tap('[data-dock-hide=music]');

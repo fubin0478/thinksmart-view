@@ -22,7 +22,7 @@ html[data-home-theme="vista"] {
   --vs-on: #ffffff; --vs-onk: #161a28;                         /* 一页一个实心按钮 */
   --vs-solid: #1b2032;                                        /* 弹窗的底，不透出后面的字 */
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .13), inset 0 1px 0 rgba(255, 255, 255, .22);
-  --vs-hs: 0 2px 14px rgba(6, 8, 18, .46);
+  --vs-hs: 0 2px 14px rgba(6, 8, 18, .46); --vs-tag: rgba(14, 18, 30, .5);
 }
 html[data-home-theme="vista"][data-theme="light"] {
   --bg: #f1f4f8; --card: rgba(255, 255, 255, .62); --ctl: rgba(18, 33, 47, .08); --ctl2: rgba(18, 33, 47, .14); --inset: rgba(18, 33, 47, .05);
@@ -39,12 +39,13 @@ html[data-home-theme="vista"][data-theme="light"] {
   --aq4-bg: rgba(168, 30, 22, .11); --aq4-fg: #8f170f; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
   --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc;
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
-  --vs-hs: 0 1px 12px rgba(255, 255, 255, .6);
+  --vs-hs: 0 1px 12px rgba(255, 255, 255, .6); --vs-tag: rgba(255, 255, 255, .7);
 }
 html[data-home-theme="vista"] body, html[data-home-theme="vista"][data-theme="light"] body { background: var(--bg); }
 
 /* ===== 主页 ===== */
 #tsVista { display: none; }
+#tsVista .vs-dockbg { display: none; }
 html[data-home-theme="vista"] #tsVista { display: block; }
 html[data-home-theme="vista"] .wrap { display: block; padding: 0; }
 html[data-home-theme="vista"] .wrap > .top, html[data-home-theme="vista"] .wrap > .mid { display: contents; }
@@ -109,6 +110,7 @@ html[data-home-theme="vista"] .s-head > svg { display: none; }
 html[data-home-theme="vista"] .s-head b { font-size: 21px; }
 html[data-home-theme="vista"] .s-meta { font-size: 17px; }
 html[data-home-theme="vista"] .s-btn { height: 54px; border-radius: 27px; }
+html[data-home-theme="vista"] .s-btns > .s-btn:only-child { grid-column: 1 / -1; }
 html[data-home-theme="vista"] .s-btn.y, html[data-home-theme="vista"] .s-btn.play, html[data-home-theme="vista"] .s-btn.playing { background: var(--vs-on); color: var(--vs-onk); }
 html[data-home-theme="vista"] #side .ring circle[stroke="#1a2438"] { stroke: var(--line); }
 html[data-home-theme="vista"] #side .ring #sideRingArc { stroke: var(--vs-on); }
@@ -152,9 +154,10 @@ html[data-home-theme="vista"] #musicCard .m-btn.main svg { width: 34px; height: 
 #tsVista .vs-days svg { width: 34px; height: 34px; color: var(--t1); }
 #tsVista .vs-days b { color: var(--t1); }
 
-/* 底栏：一排放不下时排成两排，列数由 vista.js 按按钮个数给 */
+/* 底栏：一排，列数由 vista.js 按按钮个数给；竖屏放不下时左右滑（规则在竖屏那一段） */
 html[data-home-theme="vista"] #dock#dock { display: grid; grid-auto-flow: row; grid-template-columns: repeat(var(--vs-cols, 10), minmax(0, 1fr)); grid-template-rows: none; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); align-items: stretch; }
 html[data-home-theme="vista"] #dock#dock .dock-sep { display: none; }
+html[data-home-theme="vista"] #dock#dock::-webkit-scrollbar { display: none; }
 html[data-home-theme="vista"] #dock#dock .app, html[data-home-theme="vista"] #dock#dock .qk { grid-area: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; width: auto; height: auto; min-width: 0; max-width: none; margin: 0; padding: 0; gap: 5px; border: 0; border-radius: 22px; background: none; box-shadow: none; color: var(--t1); overflow: visible; }
 html[data-home-theme="vista"] #dock#dock .app:active, html[data-home-theme="vista"] #dock#dock .qk:active { background: var(--ctl); }
 html[data-home-theme="vista"] #dock#dock .app .ai { width: 38px; height: 38px; border-radius: 11px; background: none !important; box-shadow: none; color: var(--t1) !important; }
@@ -190,36 +193,49 @@ html[data-home-theme="vista"] .cd i { top: 6px; right: 9px; font-size: 15px; }
 html[data-home-theme="vista"] .cd.today { background: var(--vs-on); }
 html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.today small, html[data-home-theme="vista"] .cd.today i { color: var(--vs-onk) !important; }
 
-/* 竖屏 */
+/* 竖屏：上半是窗，下半从屏幕底边往上摞。没什么事的时候中间那两块矮一点，多露一些风景 */
 @media (orientation: portrait) {
+  html[data-home-theme="vista"] body { --vs-mid: 304px; --vs-low: 1004px; }            /* 中间两块的高；它们的下沿 */
+  html[data-home-theme="vista"][data-vs-quiet="1"] body { --vs-mid: 216px; }
+  html[data-home-theme="vista"] body.no-music { --vs-low: 1136px; }
   html[data-home-theme="vista"] .vs-g, html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html[data-home-theme="vista"] #musicCard, html[data-home-theme="vista"] #calCard, html[data-home-theme="vista"] #dock { background-size: 800px 1280px; }
-  #tsVista .vs-top { left: 44px; top: 78px; }
-  #tsVista .vs-time { font-size: 278px; line-height: 206px; height: 206px; }
-  #tsVista .vs-date { font-size: 25px; height: 54px; margin-top: 8px; }
-  #tsVista .vs-date b { font-size: 36px; }
+  #tsVista .vs-top { left: 44px; top: 78px; width: 712px; }
+  #tsVista .vs-time { font-size: 334px; line-height: 246px; height: 246px; margin-left: 0; }   /* 最宽的 09:55 正好从左边距写到右边距 */
+  #tsVista .vs-date { width: 100%; font-size: 26px; height: 54px; margin-top: 12px; }
+  #tsVista .vs-date b { font-size: 37px; }
+  #tsVista .vs-chip { margin-left: auto; }
   #tsVista .vs-wx { font-size: 27px; height: 52px; }
-  #tsVista .vs-wx b { font-size: 36px; }
-  #tsVista .vs-alert { margin-top: 0; --x: 44px; --y: 398px; }
-  #tsVista .vs-cred { left: auto; right: 34px; top: 424px; }
-  #tsVista .vs-days { --x: 28px; --y: 460px; width: 744px; height: 132px; }
+  #tsVista .vs-wx b { font-size: 37px; }
+  #tsVista .vs-alert { margin-top: 12px; --x: 44px; --y: 454px; }
+  /* 照片露出来的那段是清楚的，出处放在一小片玻璃上，深浅色都看得清 */
+  html[data-home-theme="vista"][data-home-theme] #tsVista .vs-cred { left: auto; right: 28px; top: calc(var(--vs-low) - var(--vs-mid) - 190px); height: 30px; padding: 0 14px; border-radius: 15px; font-size: 15px; line-height: 30px; text-shadow: none; background: var(--vs-tag); box-shadow: none; }
+  #tsVista .vs-days { --x: 28px; --y: calc(var(--vs-low) - var(--vs-mid) - 148px); width: 744px; height: 132px; }
   #tsVista .vs-days button { height: 116px; font-size: 20px; }
   #tsVista .vs-days small { font-size: 19px; }
   #tsVista .vs-days svg { width: 38px; height: 38px; }
-  html[data-home-theme="vista"] #upNext { --x: 28px; --y: 608px; width: 364px; height: 304px; padding: 6px; }
+  html[data-home-theme="vista"].vs-nowx[data-home-theme] #tsVista .vs-cred { top: calc(var(--vs-low) - var(--vs-mid) - 42px); }
+  html[data-home-theme="vista"] #upNext#upNext { --x: 28px; --y: calc(var(--vs-low) - var(--vs-mid)); width: 364px; height: var(--vs-mid); padding: 6px; }
   html[data-home-theme="vista"] #upNext .un { padding: 0 12px; gap: 14px; }
   html[data-home-theme="vista"] #upNext .un-t { display: block; }
   html[data-home-theme="vista"] #upNext .un-t b { font-size: 21px; line-height: 28px; }
   html[data-home-theme="vista"] #upNext .un-t small { font-size: 18px; line-height: 24px; }
-  html[data-home-theme="vista"] #side, html[data-home-theme="vista"] body.dock-one #side { --x: 408px; --y: 608px; width: 364px; height: 304px; padding: 12px 18px 18px; }
-  html[data-home-theme="vista"] #musicCard { --x: 28px; --y: 928px; width: 744px; height: 116px; }
-  html[data-home-theme="vista"] #dock#dock { --x: 28px; --y: 1060px; width: 744px; height: 192px; padding: 8px 10px; gap: 0; }
-  html[data-home-theme="vista"][data-vs-up="0"] #side, html[data-home-theme="vista"][data-vs-up="0"] body.dock-one #side { --x: 28px; --y: 608px; width: 744px; height: 304px; }
-  html[data-home-theme="vista"][data-vs-up="1"] #upNext, html[data-home-theme="vista"][data-vs-up="2"] #upNext { height: 304px; }
-  html[data-home-theme="vista"][data-vs-up="1"] #side, html[data-home-theme="vista"][data-vs-up="2"] #side { --y: 608px; height: 304px; }
-  /* 底栏只有一排时，省下的高度给中间两块 */
-  html[data-home-theme="vista"][data-vs-dock="1"] #dock#dock { --y: 1152px; height: 100px; }
-  html[data-home-theme="vista"][data-vs-dock="1"] #musicCard { --y: 1020px; }
-  html[data-home-theme="vista"][data-vs-dock="1"] #upNext, html[data-home-theme="vista"][data-vs-dock="1"] #side, html[data-home-theme="vista"][data-vs-dock="1"] body.dock-one #side { height: 396px; }
+  html[data-home-theme="vista"][data-vs-quiet="1"] #upNext .un:nth-child(n + 4) { display: none; }
+  html[data-home-theme="vista"] #side#side { --x: 408px; --y: calc(var(--vs-low) - var(--vs-mid)); width: 364px; height: var(--vs-mid); padding: 12px 18px 18px; }
+  html[data-home-theme="vista"][data-vs-up="0"] #side#side { --x: 28px; width: 744px; }
+  /* 没留言的时候：「点此设置吃药时间」是给第一次用的人看的，常年挂着碍事，收起来（闹钟留言里照样能设） */
+  html[data-home-theme="vista"][data-vs-quiet="1"] #side#side { padding: 10px 18px 16px; }
+  html[data-home-theme="vista"][data-vs-quiet="1"] #side .s-empty ~ .s-med-bar { display: none; }
+  html[data-home-theme="vista"] #musicCard { --x: 28px; --y: 1020px; width: 744px; height: 116px; }
+  /* 底栏永远一排：放得下就平分，放不下（多于 9 个）每格 85px、左右滑，边上露出半个。
+     滑的时候玻璃不能跟着动，也不能跟着淡出，所以玻璃另放一层（.vs-dockbg），底栏自己只管按钮 */
+  html[data-home-theme="vista"] #dock#dock { --x: 28px; --y: 1152px; width: 744px; height: 100px; padding: 0 10px; gap: 0; }
+  html[data-home-theme="vista"] #dock#dock.dock-9 .app .an { font-size: 17px; }
+  #tsVista .vs-dockbg { --x: 28px; --y: 1152px; position: absolute; left: var(--x); top: var(--y); width: 744px; height: 100px; border-radius: 32px; }
+  html[data-home-theme="vista"][data-vs-dock="slide"] #tsVista .vs-dockbg { display: block; }
+  html[data-home-theme="vista"][data-vs-dock="slide"] #dock#dock { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 85px; background: none; box-shadow: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+  html[data-home-theme="vista"][data-vs-more="r"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, #000 684px, rgba(0, 0, 0, .16) 744px); mask-image: linear-gradient(90deg, #000 684px, rgba(0, 0, 0, .16) 744px); }
+  html[data-home-theme="vista"][data-vs-more="l"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px); }
+  html[data-home-theme="vista"][data-vs-more="lr"] #dock#dock { -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px, #000 684px, rgba(0, 0, 0, .16) 744px); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .16) 0, #000 60px, #000 684px, rgba(0, 0, 0, .16) 744px); }
   html[data-home-theme="vista"].vs-nowx #musicCard { width: 744px; }
   /* 计时、专注、睡眠：圆环放左边，字在右边，按钮占一整行 */
   html[data-home-theme="vista"] #side .focus-box { display: grid; grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr auto; column-gap: 18px; row-gap: 2px; align-items: center; }
@@ -229,10 +245,7 @@ html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.tod
   html[data-home-theme="vista"] #side .f-info .fl { grid-row: 2; font-size: 23px; line-height: 32px; text-align: left; }
   html[data-home-theme="vista"] #side .f-info .fs { grid-row: 3; align-self: start; display: block; max-height: 50px; font-size: 17px; line-height: 25px; text-align: left; white-space: normal; }
   html[data-home-theme="vista"] #side .f-btns { grid-row: 5; grid-column: 1 / -1; margin-top: 10px; }
-    html[data-home-theme="vista"].vs-nowx #upNext { --y: 460px; height: 452px; }
-  html[data-home-theme="vista"].vs-nowx #side, html[data-home-theme="vista"].vs-nowx body.dock-one #side { --y: 460px; height: 452px; }
-  html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] #upNext, html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] #side, html[data-home-theme="vista"].vs-nowx[data-vs-dock="1"] body.dock-one #side { height: 544px; }
-  html[data-home-theme="vista"][data-vs-pane="cal"] #calCard, html[data-home-theme="vista"][data-vs-pane="cal"] body.dock-one #calCard { --x: 28px; --y: 356px; width: 744px; height: 688px; padding: 18px 20px 14px; }
+  html[data-home-theme="vista"][data-vs-pane="cal"] #calCard, html[data-home-theme="vista"][data-vs-pane="cal"] body.dock-one #calCard { --x: 28px; --y: 356px; width: 744px; height: 780px; padding: 18px 20px 14px; }
   html[data-home-theme="vista"][data-vs-pane="cal"] #tsVista .vs-cal { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 30px; align-content: start; left: 44px; top: 44px; width: 716px; height: auto; }
   #tsVista .vs-cal .vs-n { grid-row: 1 / span 4; font-size: 216px; line-height: 190px; margin: 0; }
   #tsVista .vs-cal .vs-w { font-size: 34px; line-height: 46px; font-weight: 700; margin-top: 18px; }
@@ -249,11 +262,11 @@ html[data-home-theme="vista"] .cd.today b, html[data-home-theme="vista"] .cd.tod
    其余页面。一页一张自己的虚化照片：只有颜色和光，看不出树和石头，字压在上面不乱。
    倒数日和计时进行中只有一个大数字，才放清楚的照片；天气页跟主页用同一张。
    ======================================================================================== */
-html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-l.webp?v=1224a"); --pg-time: url("/vista/q-sea-l.webp?v=1224a"); --pg-tool: url("/vista/q-mist-l.webp?v=1224a"); --pg-muse: url("/vista/q-night-l.webp?v=1224a"); --pg-days: url("/vista/dawn-l.webp?v=1224a"); --pg-days-g: url("/vista/dawn-l-g.webp?v=1224a"); --pg-run: url("/vista/sea-l.webp?v=1224a"); --pg-run-g: url("/vista/sea-l-g.webp?v=1224a"); }
-html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-l.webp?v=1224a"); --pg-time: url("/vista/q-lfog-l.webp?v=1224a"); --pg-tool: url("/vista/q-lsnow-l.webp?v=1224a"); --pg-muse: url("/vista/q-lwinter-l.webp?v=1224a"); --pg-days: url("/vista/ldawn-l.webp?v=1224a"); --pg-days-g: url("/vista/ldawn-l-g.webp?v=1224a"); --pg-run: url("/vista/lfog-l.webp?v=1224a"); --pg-run-g: url("/vista/lfog-l-g.webp?v=1224a"); }
+html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-l.webp?v=1224b"); --pg-time: url("/vista/q-sea-l.webp?v=1224b"); --pg-tool: url("/vista/q-mist-l.webp?v=1224b"); --pg-muse: url("/vista/q-night-l.webp?v=1224b"); --pg-days: url("/vista/dawn-l.webp?v=1224b"); --pg-days-g: url("/vista/dawn-l-g.webp?v=1224b"); --pg-run: url("/vista/sea-l.webp?v=1224b"); --pg-run-g: url("/vista/sea-l-g.webp?v=1224b"); }
+html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-l.webp?v=1224b"); --pg-time: url("/vista/q-lfog-l.webp?v=1224b"); --pg-tool: url("/vista/q-lsnow-l.webp?v=1224b"); --pg-muse: url("/vista/q-lwinter-l.webp?v=1224b"); --pg-days: url("/vista/ldawn-l.webp?v=1224b"); --pg-days-g: url("/vista/ldawn-l-g.webp?v=1224b"); --pg-run: url("/vista/lfog-l.webp?v=1224b"); --pg-run-g: url("/vista/lfog-l-g.webp?v=1224b"); }
 @media (orientation: portrait) {
-  html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-p.webp?v=1224a"); --pg-time: url("/vista/q-sea-p.webp?v=1224a"); --pg-tool: url("/vista/q-mist-p.webp?v=1224a"); --pg-muse: url("/vista/q-night-p.webp?v=1224a"); --pg-days: url("/vista/dawn-p.webp?v=1224a"); --pg-days-g: url("/vista/dawn-p-g.webp?v=1224a"); --pg-run: url("/vista/sea-p.webp?v=1224a"); --pg-run-g: url("/vista/sea-p-g.webp?v=1224a"); }
-  html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-p.webp?v=1224a"); --pg-time: url("/vista/q-lfog-p.webp?v=1224a"); --pg-tool: url("/vista/q-lsnow-p.webp?v=1224a"); --pg-muse: url("/vista/q-lwinter-p.webp?v=1224a"); --pg-days: url("/vista/ldawn-p.webp?v=1224a"); --pg-days-g: url("/vista/ldawn-p-g.webp?v=1224a"); --pg-run: url("/vista/lfog-p.webp?v=1224a"); --pg-run-g: url("/vista/lfog-p-g.webp?v=1224a"); }
+  html[data-home-theme="vista"] { --pg-msg: url("/vista/q-dusk-p.webp?v=1224b"); --pg-time: url("/vista/q-sea-p.webp?v=1224b"); --pg-tool: url("/vista/q-mist-p.webp?v=1224b"); --pg-muse: url("/vista/q-night-p.webp?v=1224b"); --pg-days: url("/vista/dawn-p.webp?v=1224b"); --pg-days-g: url("/vista/dawn-p-g.webp?v=1224b"); --pg-run: url("/vista/sea-p.webp?v=1224b"); --pg-run-g: url("/vista/sea-p-g.webp?v=1224b"); }
+  html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpartly-p.webp?v=1224b"); --pg-time: url("/vista/q-lfog-p.webp?v=1224b"); --pg-tool: url("/vista/q-lsnow-p.webp?v=1224b"); --pg-muse: url("/vista/q-lwinter-p.webp?v=1224b"); --pg-days: url("/vista/ldawn-p.webp?v=1224b"); --pg-days-g: url("/vista/ldawn-p-g.webp?v=1224b"); --pg-run: url("/vista/lfog-p.webp?v=1224b"); --pg-run-g: url("/vista/lfog-p-g.webp?v=1224b"); }
 }
 html[data-home-theme="vista"] :is(.wpage, .cpage, .tpage, .tool-page, .mpage, .modal.msg-page) { background-color: var(--bg); background-repeat: no-repeat; background-size: cover; background-position: 0 0; }
 html[data-home-theme="vista"] .wpage { background-image: var(--vs-photo, none); }

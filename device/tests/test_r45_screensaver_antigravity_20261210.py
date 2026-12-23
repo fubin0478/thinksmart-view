@@ -1524,8 +1524,8 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('data-sv-style="black">纯黑</button>', v2_html)
         self.assertIn('纯黑屏保并同步熄屏', v2_js)
         self.assertIn('进入屏保即同步熄屏', v2_js)
-        self.assertIn('.sv-style-ctl', v2_css)
-        self.assertIn('html.ts-portrait #svStyleRow', v2_css)
+        self.assertIn('html.ts-portrait #svStyleSeg', v2_css)      # 样式按两行排（r118），横竖屏各有列数
+        self.assertIn('svStyleGrid()', v2_js)
         self.assertIn("'/api/screensaver'", v2_js)
         self.assertIn("'/api/screensaver/preview'", v2_js)
         self.assertIn('isSaverOrBlank()', v2_js)
