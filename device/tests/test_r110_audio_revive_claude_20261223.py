@@ -266,15 +266,26 @@ class LostWakeUp(unittest.TestCase):
             self.run_for(2, speaker=lambda now: False)
         self.assertEqual(self.sent, [])
 
-    def test_a_thread_that_does_not_wait_for_a_wake_up_gets_none(self):
-        self.A._poll_fd = lambda tid: None
-        self.run_for(2, speaker=lambda now: False)
+    def test_a_thread_that_is_not_waiting_this_instant_is_looked_at_again_soon(self):
+        looks, find = [], self.A._poll_fd
+        self.A._poll_fd = lambda tid: looks.append(tid) or (find(tid) if len(looks) > 3 else None)
+        with self.assertLogs(self.A.log, 'WARNING'):
+            self.run_for(3, speaker=lambda now: now <= 1 or bool(self.sent))
+        self.assertEqual([w for w, _ in self.sent], [self.A.SPEAKER])
+        self.assertAlmostEqual(self.sent[0][1], 1.46, delta=0.05)
+
+    def test_a_thread_that_never_waits_gets_no_wake_up_and_costs_little(self):
+        looks = []
+        self.A._poll_fd = lambda tid: looks.append(tid)
+        self.run_for(60, speaker=lambda now: False)
         self.assertEqual((self.sent, self.audio._nudges), ([], []))
+        self.assertLess(len(looks), 120)
 
     def test_an_error_while_sending_does_not_end_the_callback_or_the_worker(self):
         self.A._poll_fd = mock.Mock(side_effect=RuntimeError('surprise'))
-        with self.assertLogs(self.A.log, 'ERROR'):
-            self.run_for(2, speaker=lambda now: False)
+        with self.assertLogs(self.A.log, 'ERROR') as said:
+            self.run_for(20, speaker=lambda now: False)
+        self.assertEqual(len(said.output), 1)
         self.assertFalse(self.audio._audio_op_lock.locked())
 
 

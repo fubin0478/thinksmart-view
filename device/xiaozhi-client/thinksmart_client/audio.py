@@ -431,12 +431,15 @@ class Audio:
         if now < late[1] or not self._audio_op_lock.acquire(blocking=False):
             return   # (not yet; or the streams are just being opened or closed)
         try:
-            late[1], late[2] = now + late[2], min(late[2] * 2, 60)
             fd = _poll_fd(self._tids[which])
-            if fd is not None:
-                os.write(fd, (1).to_bytes(8, sys.byteorder))
-                self._nudges.append((which, now, now - last))
+            if fd is None:
+                late[1] = now + (now - last) / 20   # its thread is not waiting this instant: look again soon
+                return
+            late[1], late[2] = now + late[2], min(late[2] * 2, 60)
+            os.write(fd, (1).to_bytes(8, sys.byteorder))
+            self._nudges.append((which, now, now - last))
         except Exception:
+            late[1] = now + 60
             log.exception('sending a wake-up failed')
         finally:
             self._audio_op_lock.release()
