@@ -565,7 +565,7 @@
  <div class="sp-volume-pop" hidden></div>
 </div>`;
 
-  const pages = ['cpage', 'musePage', 'photoFramePage', 'wpage', 'tpage', 'toolPage', 'modal'];
+  const pages = ['cpage', 'musePage', 'photoFramePage', 'marketPage', 'wpage', 'tpage', 'toolPage', 'modal'];
   const shown = id => $(id)?.classList.contains('show');
   const present = () =>
     active &&

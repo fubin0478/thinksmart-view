@@ -3070,9 +3070,9 @@ class Client:
 
     @staticmethod
     def _effective_saver_style(style: str) -> str:
-        if style == 'muse':
+        if style in ('muse', 'market'):
             from . import plugins
-            return style if plugins.is_plugin_enabled('muse') else 'flip'
+            return style if plugins.is_plugin_enabled(style) else 'flip'
         if style == 'photo':
             try:
                 from . import plugins
@@ -3084,6 +3084,8 @@ class Client:
 
     async def set_screensaver(self, **changes):
         """Page: enabled, minutes, style, night_skip; raises ValueError."""
+        if changes.get('style') == 'market' and Client._effective_saver_style('market') != 'market':
+            raise ValueError('请先启用金融行情插件')
         if changes.get('style') == 'muse' and Client._effective_saver_style('muse') != 'muse':
             raise ValueError('请先启用 Muse 插件')
         if changes.get('style') == 'photo':
@@ -3140,6 +3142,8 @@ class Client:
         if style is not None:
             if not isinstance(style, str) or style not in SCREENSAVER_STYLES:
                 raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {style!r}')
+            if style == 'market' and Client._effective_saver_style(style) != style:
+                raise ValueError('请先启用金融行情插件')
             if style == 'muse' and Client._effective_saver_style(style) != style:
                 raise ValueError('请先启用 Muse 插件')
             if style == 'photo':
@@ -4406,9 +4410,13 @@ class Client:
             configured = self.screensaver.get('style', 'flip')
             muse_off = not eff.get('muse', True)
             want_sty = 'flip' if (configured == 'photo' and not eff.get('photos', True)) or (configured == 'muse' and muse_off) else configured
+            market_off = not eff.get('market', False)
+            if configured == 'market' and market_off:
+                want_sty = 'flip'
+            stale_market = market_off and getattr(self.screen, 'saver_preview_style', '') == 'market'
             stale_muse = muse_off and getattr(self.screen, 'saver_preview_style', '') == 'muse'
             stale_photo_preview = (not eff.get('photos', True)) and getattr(self.screen, 'saver_preview_style', '') == 'photo'
-            if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview or stale_muse:
+            if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview or stale_muse or stale_market:
                 self.screen.set_screensaver(
                     self._saver_after_seconds(),
                     bool(self.screensaver.get('enabled') and self.screensaver.get('night_skip')),
@@ -4417,6 +4425,7 @@ class Client:
                 )
             current_style = getattr(self, '_preview_style', None) or configured
             hidden = (current_style == 'muse' and muse_off) or (current_style == 'photo' and not eff.get('photos', True))
+            hidden = hidden or (current_style == 'market' and market_off)
             if hidden and getattr(self, 'screen_phase', 'awake') == 'saver':
                 self._preview_style = None
                 self.set_state(self.state)

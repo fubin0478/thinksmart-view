@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "note": "主页底部的磁贴。group: app = 功能磁贴（彩色方块图标），quick = 另起一行的快捷开关（sub 是副标题，现在都收起来了）。2026-12-13：在「小智」后新增「Muse」入口，按插件开关控制显示。color 写一个颜色。action.type 支持 xiaozhi / muse / xiaozhi-settings / navigate(url 需在 home_overlay.js 白名单) / brightness / study-toggle / focus / messages / sleep（一键按上次的睡眠组合开始，目前没放在底栏）",
+  "note": "主页底部的磁贴。group: app = 功能磁贴（彩色方块图标），quick = 另起一行的快捷开关（sub 是副标题，现在都收起来了）。2026-12-13：在「小智」后新增「Muse」入口，按插件开关控制显示。color 写一个颜色。action.type 支持 xiaozhi / muse / xiaozhi-settings / market / navigate(url 需在 home_overlay.js 白名单) / brightness / study-toggle / focus / messages / sleep（一键按上次的睡眠组合开始，目前没放在底栏）",
   "apps": [
     {
       "id": "xiaozhi",
@@ -82,6 +82,16 @@
       "action": {
         "type": "navigate",
         "url": "http://127.0.0.1:8092/"
+      }
+    },
+    {
+      "id": "market",
+      "group": "app",
+      "title": "行情",
+      "icon": "market",
+      "color": "#22ada3",
+      "action": {
+        "type": "market"
       }
     },
     {

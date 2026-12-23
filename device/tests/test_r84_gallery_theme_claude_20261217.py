@@ -164,7 +164,7 @@ class GalleryHomePageTests(unittest.TestCase):
         self.assertIn("(typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver())", self.html)
         self.assertIn('post({ saverHold: { focus, night, muse, photo: photoHeld, museOpen, gallery } });', self.html)
         ov = OVERLAY_JS.read_text(encoding='utf-8')
-        self.assertIn('const homeSoftHold = homeVisNow && !!svHold.gallery;', ov)
+        self.assertIn("const homeSoftHold = homeVisNow && !!svHold.gallery && svStyleNow() !== 'market';", ov)
         self.assertIn('busyOrBlocked || homeHold || homeSoftHold ||', ov)
         m = re.search(r'^\s*svHoldWanted = (.*);$', ov, re.M)
         self.assertIsNotNone(m)

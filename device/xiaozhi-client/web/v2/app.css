@@ -291,6 +291,8 @@ html.ts-portrait .opts.four { grid-template-columns: repeat(3, 1fr); }
 #svStyleSeg {flex:1;min-width:0}
 #svStyleSeg button {padding:0 3px;min-width:0}
 #svStyleSeg button[hidden] {display:none}
+#svStyleSeg.with-market {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:auto;row-gap:3px}
+#svStyleSeg.with-market button {font-size:18px;min-height:42px;padding:0}
 html.ts-portrait #svStyleRow { flex-wrap: wrap; row-gap: 10px; }
 html.ts-portrait .sv-style-ctl { width: 100%; }
 html.ts-portrait .sv-style-ctl .seg { flex: 1; min-width: 0; }

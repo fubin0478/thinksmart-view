@@ -1117,6 +1117,22 @@ details.cfg-adv > summary:active, details.trash > summary:active { transform: sc
   .pf-fit-grid { grid-template-columns: 1fr; }
 }
 /* Wireless remote */
+#marketSettings .mk-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
+#marketSettings .mk-col{display:grid;gap:14px;min-width:0}
+#marketSettings .card{min-width:0}
+#marketSettings .mk-hint{font-size:13px;line-height:1.55;color:var(--muted);margin:8px 0}
+#marketSettings .mk-item{display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);padding:9px 0}
+#marketSettings .mk-item>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#marketSettings small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+#marketSettings .mk-item button{min-width:33px;min-height:35px;padding:5px 8px}
+#marketSettings .mk-add{display:flex;flex-wrap:wrap;gap:6px;max-height:170px;overflow-y:auto;margin-top:10px}
+#marketSettings .mk-field{display:flex;justify-content:space-between;align-items:center;margin:12px 0;gap:8px;font-size:14px}
+#marketSettings .mk-field select{min-width:0;width:57%;max-width:300px}
+#marketSettings .mk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;z-index:3;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
+#mkNote{flex:1;font-size:13px;overflow-wrap:anywhere}
+#mkResult{white-space:pre-line;font-size:13px;line-height:1.8;color:var(--muted)}
+#marketSettings fieldset{border:none;margin:0;padding:0;min-width:0}
+@media(max-width:850px){#marketSettings .mk-grid{grid-template-columns:minmax(0,1fr)}}
 .rm-head,.rm-row,.rm-tools,.rm-state,.rm-badges { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .rm-head,.rm-state { justify-content:space-between; }
 .rm-head h2,.rm-state h2 { font-size:18px; margin:0; }
@@ -1230,6 +1246,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-market" viewBox="0 0 24 24"><path d="M3 20h18M3 16l6-7 4 4 8-9m-6 0h6v6"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10.5l4.2-2.6c.4-.2.8 0 .8.5v7.2c0 .5-.4.7-.8.5L16 13.5"/></symbol>
   <symbol id="i-msg" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 10h8M8 13h5"/></symbol>
@@ -1334,6 +1351,46 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
     </div>
     <main id="main">
       <!-- Muse 云电脑（独立顶层板块，置顶最左） -->
+      <section class="view" id="marketSettings" data-view="market" hidden>
+        <fieldset id="mkFields" disabled>
+          <div class="mk-grid">
+            <div class="mk-col">
+              <div class="card">
+                <div class="card-hd"><h2>我的自选 <span class="sub" id="mkCount"></span></h2><button class="btn sm" id="mkToggle">读取中…</button></div>
+                <div class="mk-hint">点「主图」选择打开时展示的品种，箭头调整顺序。</div>
+                <div id="mkWatch"></div>
+                <div class="mk-hint">添加品种</div>
+                <input class="inp" id="mkSearch" type="search" aria-label="搜索品种" autocomplete="off" placeholder="名称或代码，如 600519、00700、AAPL">
+                <div id="mkMatches" class="mk-add"></div>
+                <div class="mk-hint">名称搜索限内置清单。沪深、港股和美股可直接输入股票代码。最多显示 6 个。</div>
+              </div>
+            </div>
+            <div class="mk-col">
+              <div class="card">
+                <div class="card-hd"><h2>大屏显示</h2></div>
+                <label class="mk-field">默认周期<select class="sel" id="mkPeriod"><option value="day">分时</option><option value="5d">近 5 日</option><option value="1mo">近 1 月</option></select></label>
+                <label class="mk-field">主图轮播<select class="sel" id="mkRotate"><option value="0">关闭</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>
+                <label class="mk-field">刷新间隔<select class="sel" id="mkRefresh"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
+                <label class="mk-field">涨跌颜色<select class="sel" id="mkColor"><option value="red">红涨绿跌</option><option value="green">绿涨红跌</option></select></label>
+                <div class="card-hd"><h2>屏保</h2><button class="btn sm" id="mkSaver">设为屏保</button></div>
+                <div class="mk-hint" id="mkSaverInfo"></div>
+              </div>
+              <div class="card">
+                <div class="card-hd"><h2>数据来源</h2><button class="btn sm" id="mkTest">检测已保存的自选</button></div>
+                <label class="mk-field">优先来源<select class="sel" id="mkSource"></select></label>
+                <div class="mk-hint">自动模式优先用腾讯查股票、新浪查金银与汇率。缺失时按品种尝试其他来源。沪金走势优先查上海黄金交易所。数字货币用 Coinbase 或 Yahoo。Yahoo、东方财富和 Coinbase 报价取自日线，Yahoo 和 Coinbase 沿用设备已有的代理。行情可能延迟，检测会复用刷新周期内的报价。</div>
+                <details id="mkAuth"><summary>同花顺 Financial-API（可选）</summary>
+                  <p class="mk-hint">仅选择同花顺优先时使用，支持 A 股及指数快照。请通过安全连接填写本人的 API Key。密钥只保存在设备上，留空保留原值。</p>
+                  <input type="password" id="mkKey" class="inp" aria-label="同花顺 API Key" autocomplete="new-password" maxlength="512">
+                  <label id="mkForgetRow" class="mk-hint"><input id="mkForget" type="checkbox"> 删除已保存的密钥</label>
+                </details>
+                <div id="mkResult"></div>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+        <div class="mk-bar"><span id="mkNote" role="status">正在读取…</span><button class="btn sm" id="mkReload">重新加载</button><button class="btn solid" disabled id="mkSave">保存设置</button></div>
+      </section>
       <section class="view" id="remoteMic" data-view="remote-mic" hidden>
         <div class="card">
           <div class="rm-head">
@@ -3787,11 +3844,13 @@ const VIEWS = [   // s = 手机导航上的短名字
   { id: 'cd', t: '倒数日', s: '倒数日', i: 'cal', src: '/?embed=cd' },
   { id: 'photos', t: '电子相框', s: '相框', i: 'frame' },
   { id: 'themes', t: '主题商店', s: '主题', i: 'grid' },
+  { id: 'market', t: '金融行情', s: '行情', i: 'market' },
   { id: 'remote-mic', t: '无线麦', s: '无线麦', i: 'mic' },
   { id: 'muse', t: 'Muse 云电脑', s: 'Muse', i: 'spark' },
   { id: 'cfg', t: '设置', s: '设置', i: 'gear' },
 ];
 const SUBS = {
+  market: '自选行情、数据源与屏保',
   'remote-mic': '遥控器配对和按键',
   muse: 'Meta 的云端助手',
   call: '看家里、监听、通话', msg: '闹钟提醒和家庭留言', cd: '生日、考试、纪念日',
@@ -4099,6 +4158,7 @@ function enterView(id) {
     if (cfgUi.museSub === 'family') loadMuseFamily();
     loadMuse(!!_museData);
   }
+  if (id === 'market') marketUI.refresh();
   if (id === 'remote-mic') remoteUI.refresh();
   if (id === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
   if (id === 'themes') { loadThemes(false); }
@@ -4107,6 +4167,7 @@ function enterView(id) {
   syncTimers();
 }
 function leaveView(id) {
+  if (id === 'market') marketUI.leave();
   if (id === 'remote-mic') remoteUI.leave();
   if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
   if (id === 'muse') {
@@ -9530,6 +9591,7 @@ function renderPlugins(data) {
         <div class="plg-title"><span>${esc(it.name)}</span>${badge}</div>
         <div class="plg-desc">${esc(it.desc)}${mem}</div>${warnHtml}
       </div>
+      ${it.id === 'market' ? '<a class="btn sm" href="#market">设置</a>' : ''}
       ${it.id === 'remote_mic' && on ? '<a class="btn sm" href="#remote-mic">设置</a>' : ''}
       ${ctlHtml}
     </div>`;
@@ -9578,6 +9640,7 @@ const _TS_DOCK_ICONS = {
   muse: 'user',
   music: 'music',
   photos: 'frame',
+  market: 'market',
   focus: 'sun',
   tools: 'grid',
   messages: 'msg',
@@ -10229,6 +10292,117 @@ async function loadPlugins() {
   }
 }
 // Wireless mic. Only refresh status while this view is in front. Preserve unsaved edits.
+const marketUI = (() => {
+  let d, watch, primary, dirty=false, busy=false, gen=0;
+  const note=t=>$('mkNote').textContent=t;
+  const fields={source:'mkSource',color:'mkColor',period:'mkPeriod',refresh:'mkRefresh',rotate:'mkRotate'};
+  const asset=c=>d.catalog.find(x=>x.code===c)||d.recent.find(x=>x.code===c)||{name:c,code:c};
+  const button=(parent,title,act,disabled=false,solid=false,aria='')=>{
+    const el=document.createElement('button');
+    el.className='btn sm'+(solid?' solid':'');el.textContent=title;el.disabled=disabled;
+    if(aria)el.setAttribute('aria-label',aria);
+    el.onclick=act;parent.appendChild(el);
+  };
+  function controls(){
+    $('mkFields').disabled=busy||!d;
+    $('mkSave').disabled=busy||!dirty;
+    $('mkReload').disabled=busy;
+    $('mkTest').disabled=!d?.enabled||dirty;
+    $('mkToggle').disabled=dirty;
+    $('mkSaver').disabled=dirty||!d?.enabled;
+  }
+  function mark(){dirty=true;$('mkResult').textContent='';note('修改尚未保存');controls()}
+  function matches(){
+    if(!d)return;
+    const q=$('mkSearch').value.trim(), box=$('mkMatches');
+    box.textContent='';
+    const n=q.toUpperCase();
+    const list=d.catalog.filter(a=>(a.name+a.code+a.group).toUpperCase().includes(n));
+    let code='';
+    if(/^[603][0-9]{5}$/.test(n))code=(n[0]==='6'?'sh':'sz')+n;
+    else if(/^[0-9]{5}$/.test(n))code='hk'+n;
+    else if(!list.some(a=>a.code.toUpperCase()===n)){
+      if(/^us[A-Za-z]{1,5}$/.test(q))code='us'+n.slice(2);
+      else if(/^[A-Z]{1,5}$/.test(n)&&!list.some(a=>a.code==='hk'+n))code='us'+n;
+      else if(/^(SH6|SZ[03])[0-9]{5}$|^HK[0-9]{5}$|^US[A-Z]{1,5}$/.test(n))code=n.slice(0,2).toLowerCase()+n.slice(2);
+    }
+    if(code&&!list.some(a=>a.code===code))list.unshift(asset(code));
+    for(const a of list){
+      if(watch.includes(a.code))continue;
+      button(box,'＋ '+a.name,()=>{
+        if(watch.length>=6){note('已有 6 个，请先移除一个');return}
+        watch.push(a.code);$('mkSearch').value='';mark();rows();
+      });
+    }
+    if(!box.childElementCount)box.textContent='未找到新选项，请核对代码或已有自选';
+  }
+  function rows(){
+    $('mkCount').textContent=watch.length+' / 6';
+    const list=$('mkWatch');list.textContent='';
+    watch.forEach((c,i)=>{
+      const a=asset(c),row=document.createElement('div');
+      row.className='mk-item';
+      row.innerHTML='<div><b>'+esc(a.name)+'</b><small>'+esc(c)+'</small></div>';
+      function move(n){watch.splice(i,1);watch.splice(i+n,0,c);mark();rows()}
+      button(row,c===primary?'主图':'设主图',()=>{primary=c;mark();rows()},false,c===primary,'主图 '+a.name);
+      button(row,'↑',()=>move(-1),!i,false,'上移 '+a.name);
+      button(row,'↓',()=>move(1),i===watch.length-1,false,'下移 '+a.name);
+      button(row,'×',()=>{watch.splice(i,1);if(primary===c)primary=watch[0];mark();rows()},watch.length===1,false,'移除 '+a.name);
+      list.appendChild(row);
+    });
+    matches();
+  }
+  function saver(){
+    const sv=d.screensaver||{},on=sv.enabled&&sv.style==='market';
+    $('mkSaver').textContent=on?'改为翻页时钟':'启用行情屏保';
+    $('mkSaverInfo').textContent=(on?'正在使用行情屏保':'单独操作，立即切换屏保')+'。沿用系统等待时间'+(sv.minutes?'（'+sv.minutes+' 分钟）':'')+'和夜间设置。';
+  }
+  function render(data){
+    d=data;dirty=false;
+    watch=[...d.config.watch];primary=d.config.primary;
+    $('mkToggle').textContent=d.enabled?'关闭插件':'启用插件';
+    $('mkSource').innerHTML=Object.entries(d.sources).filter(([k])=>!['coinbase','sge'].includes(k)).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('');
+    for(const [k,id] of Object.entries(fields))$(id).value=d.config[k];
+    $('mkKey').value='';$('mkKey').placeholder=d.key_saved?'已保存，可替换':'未配置';
+    $('mkForget').checked=false;$('mkForgetRow').hidden=!d.key_saved;
+    $('mkAuth').open=d.config.source==='ths';
+    $('mkSearch').value='';
+    rows();saver();
+    const recent=d.recent.map(q=>q.name+' · '+(q.source?d.sources[q.source]+' · '+q.status+' '+q.label:'暂无报价'));
+    const errors=Object.entries(d.diagnostics||{}).filter(([,x])=>x.status!=='已连接').map(([k,x])=>d.sources[k]+' · '+x.status);
+    $('mkResult').textContent=d.enabled&& (d.recent.some(q=>q.price)||errors.length)?[...recent,...errors].join('\n'):'';
+  }
+  async function run(action){
+    if(busy)return;
+    const rev=++gen;
+    busy=true;controls();note(action==='test'?'正在检查报价…':'正在处理…');
+    try{
+      let body;
+      if(action==='toggle'){
+        const r=await api('api/plugins',{method:'POST',json:{plugins:{market:!d.enabled}},timeout:40000});
+        if(r.flags)renderPlugins(r);
+      }else if(action==='save'){
+        if($('mkKey').value&&!window.isSecureContext)throw Error('请通过 HTTPS 连接后台再保存密钥');
+        body={watch,primary,rev:d.rev,key:$('mkKey').value.trim(),forget:$('mkForget').checked};
+        for(const [k,id] of Object.entries(fields))body[k]=['refresh','rotate'].includes(k)?Number($(id).value):$(id).value;
+      }else if(action==='saver'){
+        body={action,style:d.screensaver?.enabled&&d.screensaver.style==='market'?'flip':'market',enabled:true};
+      }else if(action==='test')body={action};
+      const r=await api('api/market',body?{method:'POST',json:body,timeout:22000}:{noEtag:true});
+      if(rev!==gen)return;
+      if(action==='saver'){d.screensaver=r.screensaver;saver();note('屏保已切换');return}
+      render(r);
+      note(action==='save'?'已保存，大屏下次刷新生效':!d.enabled?'插件已关闭，可提前设置':action==='test'?'已检查报价，请查看来源':'插件已开启');
+    }catch(e){if(rev===gen)note(e.message||'请求失败')}
+    finally{if(rev===gen){busy=false;controls()}}
+  }
+  $('mkSearch').oninput=matches;
+  for(const id of Object.values(fields))$(id).onchange=()=>{if($('mkSource').value==='ths')$('mkAuth').open=true;mark()};
+  $('mkKey').oninput=()=>{$('mkForget').checked=false;mark()};
+  $('mkForget').onchange=()=>{if($('mkForget').checked){$('mkKey').value='';if($('mkSource').value==='ths')$('mkSource').value='auto'}mark()};
+  for(const k of ['Test','Toggle','Save','Saver','Reload'])$('mk'+k).onclick=()=>run(k.toLowerCase());
+  return {refresh:()=>run('load'),leave(){++gen;busy=false;d=null;dirty=false;$('mkKey').value='';$('mkResult').textContent='';controls()}};
+})();
 const remoteUI = (() => {
   let data = null, draft = null, dirty = false, busy = false, timer, rev = 0, selected = '', lastSeq = 0;
   const root = $('remoteMic');
@@ -13054,7 +13228,7 @@ function pfRenderHeaderPills() {
   ].filter(Boolean).join(' · ');
   // 屏保：别的样式（Muse 桌面、纯黑）在大屏上设，这里只如实显示
   const pick = $('pfSaverSel'), on = sv.enabled !== false, style = sv.style || 'flip';
-  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { muse: 'Muse 桌面', black: '纯黑' }[style] || style];
+  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { market: '行情看板', muse: 'Muse 桌面', black: '纯黑' }[style] || style];
   pick.replaceChildren(...(extra ? [new Option(extra[1], extra[0])] : []), ...Object.entries(PF_SAVERS).map(([v, t]) => new Option(t, v)));
   pick.value = extra ? extra[0] : style;
 }

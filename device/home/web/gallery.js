@@ -23,7 +23,7 @@
   const UI_MS = 8000;                     // 点一下以后多久没碰就收起
   const MIN_SEC = 30;                     // 桌面上的照片最快 30 秒换一张
   const COVER_CROP = 0.07;                // 和相框一样：铺满只裁掉不到 7% 才铺满，不然完整显示 + 模糊底
-  const FULL_PAGES = ['cpage', 'musePage', 'photoFramePage', 'wpage', 'tpage', 'toolPage'];   // 盖满整屏的页面：画报整个藏起来
+  const FULL_PAGES = ['cpage', 'musePage', 'photoFramePage', 'marketPage', 'wpage', 'tpage', 'toolPage'];   // 盖满整屏的页面：画报整个藏起来
   const COVER_PAGES = FULL_PAGES.concat(['modal']);                                            // 弹窗：画报还在后面，但不收起、不换图
   const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
   const ICON_MSG = '<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12.5h5"/>';

@@ -1060,6 +1060,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_display.py': {'client', 'home', 'study', 'monitor'},
     '/usr/local/bin/thinksmart_study_local.py': {'study'},
     '/usr/local/bin/thinksmart_kuma.py': {'admin', 'monitor'},
+    '/usr/local/bin/thinksmart_market.py': {'home'},
     '/usr/local/bin/thinksmart_chat.py': {'admin', 'hub', 'study', 'tutor'},
     '/usr/local/bin/thinksmart_study_worker.py': {'study'},
     '/usr/local/bin/thinksmart_wakeword.py': {'client', 'admin'},

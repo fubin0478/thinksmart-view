@@ -567,7 +567,7 @@ function svSetting() {
 let _lastSvSig = '';
 const svPhotosOn = () => window.__tsPlugins?.photos !== false, svMuseOn = () => window.__tsPlugins?.muse !== false;
 // 存着的样式要是属于关掉的插件，实际用的是翻页时钟；高亮的那一格和「预览」都按这个来
-const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') ? 'flip' : s.style);
+const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') || (s.style === 'market' && !window.__tsPlugins?.market) ? 'flip' : s.style);
 function renderScreensaver() {
   const s = svSetting();
   const photosOn = svPhotosOn(), museOn = svMuseOn(), effStyle = svStyleNow(s);
@@ -585,7 +585,7 @@ function renderScreensaver() {
   $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
   $('svNightSwitch').disabled = !s.enabled;
   $('svNote').textContent = s.enabled
-    ? (effStyle === 'muse' ? `${s.minutes} 分钟后显示任务和留言，息屏时隐藏` : effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : '翻页时钟')}`)
+    ? (effStyle === 'muse' ? `${s.minutes} 分钟后显示任务和留言，息屏时隐藏` : effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : effStyle === 'market' ? '行情看板' : '翻页时钟')}`)
     : '已关闭，无操作将按下方设置直接熄屏';
 }
 let svSaveQueue = null, svSaveProm = null;
@@ -2612,6 +2612,11 @@ function applySettingsPluginVisibility(flags) {
   if (svPhotoBtn) svPhotoBtn.hidden = f.photos === false;
   const svMuseBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="muse"]');
   if (svMuseBtn) svMuseBtn.hidden = f.muse === false;
+  const svMarketBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="market"]');
+  if (svMarketBtn) {
+    svMarketBtn.hidden = !f.market;
+    $('svStyleSeg').classList.toggle('with-market', !!f.market);
+  }
   _lastSvSig = '';
   if (typeof renderScreensaver === 'function') renderScreensaver();
   if ($('settings')?.classList.contains('on')) {

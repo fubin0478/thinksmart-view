@@ -192,6 +192,22 @@ PLUGIN_SPECS = (
         'admin_view': 'remote-mic',
         'port': 0,
     },
+    {
+        'id': 'market',
+        'kind': 'feature',
+        'group': 'family',
+        'name': '金融行情',
+        'desc': '自选行情、走势图和行情屏保，打开时才取数',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': False,
+        'mcp_tools': (),
+        'nav_pages': (),
+        'home_tile': 'market',
+        'admin_view': 'market',
+        'port': 0,
+    },
     # Group 2: toolbox (5 features)
     {
         'id': 'calc',

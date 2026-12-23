@@ -5,7 +5,7 @@
 Most features work right after the installation. This page covers the accounts you still need, where each setting is, and how to choose an LLM. The interface is in Chinese, so menu names are given in Chinese with a translation.
 
 - **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
-- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Alarms, reminders and small tools](#alarms-reminders-and-small-tools) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
+- **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Financial markets](#financial-markets) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Alarms, reminders and small tools](#alarms-reminders-and-small-tools) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
 - **Muse integration**: [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
 - **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
@@ -101,14 +101,25 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
   </picture>
 </p>
 
-The screensaver has five styles:
+Up to six screensaver styles are available, depending on which plugins are enabled.
 
 - **大时钟** (large clock) and **翻页时钟** (flip clock): brightness fixed at 0%
 - **电子相框** (photo frame): follows the system brightness
+- **[行情看板](#financial-markets)** shows your watchlist and can rotate through the charts.
 - **[Muse 桌面](#muse-desktop-screensaver)** (Muse desktop): tasks and a family note
 - **纯黑** (pure black): switches the backlight off completely
 
 For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+
+## Financial markets
+
+1. In the web admin, enable **金融行情** in the plugin center and open its settings page. Tap **行情** on the home screen to see the board.
+2. Choose one to six instruments by name or enter a mainland stock code (600519), a five-digit Hong Kong code (00700) or a US ticker (AAPL). Choose the main chart, reorder the list and save. Tap **检测已保存的自选** to check the sources and timestamps.
+3. Tap an instrument to change the main chart. Choose intraday, five trading days or one month. Set the color convention, polling interval and optional rotation in the web admin. Tap **启用行情屏保** separately to make it the screensaver.
+
+Automatic mode tries Tencent first for stocks and indices and Sina for metals and currencies. Quotes and charts have separate fallbacks. The screen requests data while the board or screensaver is visible or when you run a check. Look at the timestamp and labels for delayed or cached quotes, daily bars and gaps. Coverage depends on the instrument and network.
+
+To prioritize Hithink for mainland equity and index snapshots, set an admin password first. Use a secure connection to enter your own [Financial-API](https://github.com/Hithink-Tech-Org/Financial-API/blob/main/README.md) key and select **同花顺**. The key is stored on this screen. Automatic mode stops using it. Select the delete option and save to remove it.
 
 ## Server monitoring
 

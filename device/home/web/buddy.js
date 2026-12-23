@@ -24,7 +24,7 @@
   const THEME_ID = 'buddy';
   const NIGHT_END = 6 * 60 + 30;          // 夜里 0:00–6:30
   const UI_MS = 8000;                     // 点开经典桌面以后多久没碰就回到球球
-  const FULL_PAGES = ['cpage', 'musePage', 'photoFramePage', 'wpage', 'tpage', 'toolPage'];   // 盖满整屏的页面：球球整个藏起来
+  const FULL_PAGES = ['cpage', 'musePage', 'photoFramePage', 'marketPage', 'wpage', 'tpage', 'toolPage'];   // 盖满整屏的页面：球球整个藏起来
   const COVER_PAGES = FULL_PAGES.concat(['modal']);
   const ORIGINS = ['http://127.0.0.1:8090', 'http://localhost:8090'];
   const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];

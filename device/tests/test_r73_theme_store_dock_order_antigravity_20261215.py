@@ -62,7 +62,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
 
     def test_02_apply_update_preserves_cities_and_validates_inputs(self):
         orig = {'city': '杭州', 'extra_cities': ['北京', '三亚'], 'city_ids': {'北京': '101010100'}}
-        new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'server', 'tutor']
+        new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'server', 'market', 'tutor']
         updated, err, msg = self.themes.apply_theme_update(orig, {'theme_id': 'classic', 'dock_order': new_ord})
         self.assertIsNone(err)
         self.assertIn('经典桌面', msg)
@@ -176,7 +176,10 @@ class ThemeStoreCoreTests(unittest.TestCase):
         m = re.search(r"const _TS_SHOT_ORDER = \[(.*?)\];", adm_html, re.S)
         self.assertIsNotNone(m, 'Missing _TS_SHOT_ORDER')
         shot_order = re.findall(r"'([a-z_]+)'", m.group(1))
-        self.assertEqual(shot_order, self.themes.default_dock_order('classic'), '截图里的底栏顺序和主题默认顺序不一样了：重新拍图')
+        # New, opt-in slots use generated icons instead of crops from the stock theme sheet.
+        self.assertIn('market', self.themes.default_dock_order('classic'))
+        self.assertIn('ts-vs-gen', adm_html)
+        self.assertEqual(shot_order, [k for k in self.themes.default_dock_order('classic') if k != 'market'], '截图里的底栏顺序和主题默认顺序不一样了：重新拍图')
         self.assertIn("_TS_PREVIEW_RENDERERS = {\n  classic: _tsPaintClassic,", adm_html)
         web_dir = ADMIN_HTML.parent
         for o in ('land', 'port'):
@@ -242,7 +245,7 @@ class ThemeStoreAdminApiTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(j1['active_theme'], 'classic')
                     self.assertTrue(j1['themes'][0]['is_default_order'])
 
-                    custom_ord = ['music', 'photos', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'server', 'tutor', 'settings']
+                    custom_ord = ['music', 'photos', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'server', 'market', 'tutor', 'settings']
                     r2 = await cl.post('/admin/api/themes', json={'theme_id': 'classic', 'dock_order': custom_ord}, headers=hdr)
                     self.assertEqual(r2.status, 200)
                     j2 = await r2.json()

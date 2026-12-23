@@ -3591,6 +3591,32 @@ class Admin:
         resp = jok(wan_enabled=enabled, wan_url=_wan_public_url())
         return self._sync_wan_cookie(resp, request) if enabled else resp
 
+    async def market(self, request):
+        body = await json_body(request, 4096) if request.method == 'POST' else None
+        if body and body.get('key') and self.auth.record() is None:
+            raise ApiError('保存同花顺密钥前，请先设置后台登录密码', 400)
+        url = HOME_API + '/api/home/market/settings'
+        headers = {'X-TS-Internal': '1'}
+        if body and body.get('action') == 'saver':
+            if body.get('style') not in ('market', 'flip') or type(body.get('enabled')) is not bool:
+                raise ApiError('请选择有效的屏保', 400)
+            url = CLIENT_API + '/api/screensaver'
+            body = {'style': body['style'], 'enabled': body['enabled']}
+            headers = {'Host': '127.0.0.1:8090'}
+        try:
+            async with self.sess.request(
+                'POST' if body is not None else 'GET', url, headers=headers, json=body,
+                allow_redirects=False, timeout=aiohttp.ClientTimeout(total=18, sock_connect=2),
+            ) as resp:
+                data = await resp.json()
+                if resp.status != 200 or not data.get('ok'):
+                    raise ApiError(data.get('error') or '行情操作失败', 400)
+            if 'screensaver' not in data:
+                data['screensaver'] = await self._fetch_client_screensaver()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
+            raise ApiError('行情服务暂时不可用，请稍后重试', 502)
+        return web.json_response(data, headers=NO_STORE)
+
     async def remote_mic(self, request):
         body = await json_body(request, 4096) if request.method == 'POST' else None
         try:
@@ -12709,6 +12735,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/password', admin.change_password)
     r.add_post('/admin/api/wan_access', admin.set_wan_access)
     r.add_get('/admin/api/plugins', admin.get_plugins)
+    r.add_get('/admin/api/market', admin.market)
+    r.add_post('/admin/api/market', admin.market)
     r.add_get('/admin/api/remote-mic', admin.remote_mic)
     r.add_post('/admin/api/remote-mic', admin.remote_mic)
     r.add_post('/admin/api/plugins', admin.set_plugins)

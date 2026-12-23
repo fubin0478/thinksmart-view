@@ -21,7 +21,7 @@ import time
 from typing import Any
 
 DEFAULT_THEME_ID = 'classic'
-DEFAULT_OFF_PLUGINS = frozenset({'muse'})
+DEFAULT_OFF_PLUGINS = frozenset({'muse', 'market'})
 
 # 2026-12-17 Claude r84: the dock buttons are the same in every theme (画报 shows the dock after a tap), so the
 # themes share one tuple; each theme still keeps its own saved order.
@@ -34,6 +34,7 @@ _SHARED_DOCK_SLOTS: tuple[dict[str, Any], ...] = (
     {'id': 'tools', 'title': '工具箱', 'color': '#22c3d6', 'desc': '计算器 / 词典 / 课程表 / 汇率 / 世界时钟', 'plugin_dep': ('calc', 'dict', 'schedule', 'fx', 'worldclock')},
     {'id': 'messages', 'title': '闹钟留言', 'color': '#f5c04a', 'desc': '闹钟 / 家庭留言 / 吃药提醒', 'plugin_dep': None},
     {'id': 'server', 'title': '服务器', 'color': '#5ab8ff', 'desc': '哪吒探针服务器监控', 'plugin_dep': 'monitor'},
+    {'id': 'market', 'title': '行情', 'color': '#22ada3', 'desc': '自选价格和走势', 'plugin_dep': 'market'},
     {'id': 'tutor', 'title': 'AI讲题', 'color': '#a78bfa', 'desc': '拍照识题分步讲解', 'plugin_dep': 'tutor'},
     {'id': 'settings', 'title': '设置', 'color': '#a3aec2', 'desc': '亮度、主题、网络与音量', 'plugin_dep': None},
 )

@@ -1210,7 +1210,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
         cfg_mod = _load_mod('ts_r45_cfg', _resolve('/opt/thinksmart/client/current/thinksmart_client/config.py', 'device/xiaozhi-client/thinksmart_client/config.py'))
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True})
-        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'muse', 'black'))
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'market', 'muse', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
         s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})

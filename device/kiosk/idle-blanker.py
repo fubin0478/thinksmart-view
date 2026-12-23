@@ -129,7 +129,7 @@ _LAST_PHASE_STATE = None
 def write_screen_phase_state(phase, style=None):
     """Write lightweight tmpfs phase state so display readers know when classic/flip holds fixed 0% (MANUAL_MIN)."""
     global _LAST_PHASE_STATE
-    st_str = style if style in ("classic", "flip", "photo", "muse", "black") else ""
+    st_str = style if style in ("classic", "flip", "photo", "market", "muse", "black") else ""
     fixed_min = bool(phase == "saver" and st_str in SAVER_FIXED_MIN_STYLES)
     payload = (phase, st_str, fixed_min)
     path = HINT_PATH.parent / "thinksmart-screen-phase.json"
@@ -1072,9 +1072,9 @@ def _run_loop(fds, preview=None):
             new_sv_after = 0 if (isinstance(raw_sv_after, bool) or not isinstance(raw_sv_after, int) or raw_sv_after < 0) else raw_sv_after
             new_sv_night_skip = bool(hint.get("saver_night_skip", False))
             raw_sv_style = hint.get("saver_style")
-            new_sv_style = raw_sv_style if raw_sv_style in ("classic", "flip", "photo", "muse", "black") else "flip"
+            new_sv_style = raw_sv_style if raw_sv_style in ("classic", "flip", "photo", "market", "muse", "black") else "flip"
             raw_sv_pstyle = hint.get("saver_preview_style")
-            new_sv_pstyle = raw_sv_pstyle if raw_sv_pstyle in ("classic", "flip", "photo", "muse", "black") else ""
+            new_sv_pstyle = raw_sv_pstyle if raw_sv_pstyle in ("classic", "flip", "photo", "market", "muse", "black") else ""
             if (new_sv_after, new_sv_night_skip, new_sv_style, new_sv_pstyle) != (saver_after, saver_night_skip, saver_style, saver_preview_style):
                 old_eff_style = _active_saver_style()
                 old_cfg_triple = (saver_after, saver_night_skip, saver_style)

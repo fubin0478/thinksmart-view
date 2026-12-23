@@ -392,6 +392,8 @@
   #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="photo"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
+  #tsSaverLayer[data-style="market"] .ts-sv-stage{display:none!important}
+  #tsMarketSaver{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:#0a101c}
   #tsSaverLayer[data-style="photo"].has-photos .ts-sv-stage{display:none!important}
   #tsSaverLayer:not(.on)[data-style="photo"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
@@ -3264,9 +3266,9 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const raw = window.__tsUi?.status?.screensaver;
     return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
   };
-  const SV_STYLES = ['classic', 'flip', 'photo', 'muse', 'black'];
-  const svAvailStyles = () => SV_STYLES.filter(s => (s!=='photo'||pluginOn('photos')) && (s!=='muse'||(pluginOn('muse')&&(svCfg().style==='muse'||svStyleOverride==='muse'))));
-  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', muse: 'Muse 桌面', black: '纯黑' };
+  const SV_STYLES = ['classic', 'flip', 'photo', 'market', 'muse', 'black'];
+  const svAvailStyles = () => SV_STYLES.filter(s => (s!=='market'||window.__tsPlugins?.market===true) && (s!=='photo'||pluginOn('photos')) && (s!=='muse'||(pluginOn('muse')&&(svCfg().style==='muse'||svStyleOverride==='muse'))));
+  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', market: '行情看板', muse: 'Muse 桌面', black: '纯黑' };
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpMem = $('tsSvpMem'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
@@ -3969,6 +3971,22 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     if (alm) its.push(svItem(SV_ALARM, alm));
     svHtml(svF4, its.slice(0, 2).join(''));
   }
+  let svMarketFrame = null;
+  function svMarket(on) {
+    if (!on) {
+      if (svMarketFrame) svMarketFrame.remove();
+      svMarketFrame = null;
+      return;
+    }
+    if (svMarketFrame) return;
+    const el = document.createElement('iframe');
+    el.id = 'tsMarketSaver';
+    el.title = '行情屏保';
+    el.tabIndex = -1;
+    el.src = HOME + '/market?saver=1';
+    svEl.appendChild(el);
+    svMarketFrame = el;
+  }
   function svRenderClock(snap = false) {
     const sty = svStyleNow();
     if (svEl.dataset.style !== sty) {
@@ -3976,7 +3994,8 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       svEl.setAttribute('aria-label', SV_LABELS[sty]+'屏保');
     }
     if (sty!=='muse' || !mdActive()) mdClear();
-    if (sty === 'black') {
+    svMarket(sty === 'market' && saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim'));
+    if (sty === 'black' || sty === 'market') {
       svCounting = false;
       svSettleCards();
       svpStop(true);
@@ -4089,7 +4108,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const homeNight = homeVisNow && !!svHold.night;
     const homeHold = homeVisNow && (!!svHold.focus || !!svHold.muse || !!svHold.photo);
     // 2026-12-17 Claude r84: 画报主题停在桌面上时只是不盖屏保画面（软暂停）；不进 svHoldWanted，屏幕照常调暗、熄屏
-    const homeSoftHold = homeVisNow && !!svHold.gallery;
+    const homeSoftHold = homeVisNow && !!svHold.gallery && svStyleNow() !== 'market';
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
@@ -4120,6 +4139,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       svIsPreview = false;
       svStyleOverride = '';
       mdClear();
+      svMarket(false);
       const fadePhotos = wasShown && svEl.classList.contains('has-photos');
       svEl.classList.remove('on', 'blank-dim', 'night-dim');
       svSettleCards();

@@ -2864,6 +2864,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
 </div>
 <button class="ms-global-call" id="museGlobalCallPill" type="button" hidden><i aria-hidden="true"></i><span id="museGlobalCallTxt">Muse 通话中</span></button>
 
+<div id="marketPage" hidden></div>
 <div class="pf-page pf-kb" id="photoFramePage" tabindex="-1" aria-hidden="true" aria-label="电子相框">
   <div class="pf-stage" id="pfStage" data-own-drag="1">
     <div class="pf-layer" id="pfLayerA"></div>
@@ -3129,6 +3130,7 @@ const ICONS = {
   book: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2h5"/>',
   message: '<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12.5h5"/>',
+  market: '<path d="M3 20h18M3 16l6-7 4 4 8-9m-6 0h6v6"/>',
   server: '<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/>',
   tutor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 16l-2 4M16 16l2 4M7.5 12.5l3.5-4.5 3 2.5 3-3.5"/>',
   muse: '<path d="M3.82 10.98L6.02 8.29Q7.48 6.51 7.17 8.79L6.39 14.62Q6.08 16.9 7.33 14.97L11.02 9.3Q12.27 7.37 12.08 9.66L11.65 14.87Q11.46 17.17 12.71 15.24L15.38 11.13Q16.63 9.2 16.46 11.5L16.2 15.14Q16.04 17.43 17.57 15.72L20.34 12.65" stroke="url(#tsMuseInk)" stroke-width="2.4"/>',
@@ -3211,7 +3213,7 @@ function syncSaverHold() {
   // 2026-12-17 Claude r84: 画报主题停在桌面上（不在夜里 0:00–6:30）时不盖屏保画面（画报自己就是），
   // 但和相框不同：只是「软暂停」，屏保时间到了照常调暗、到熄屏时间照常熄屏，不让屏幕整天亮着
   // 2026-12-17 Claude r85: 小伙伴主题停在桌面上也一样（球球自己就是），用同一个软暂停
-  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()) || (typeof tsSpectrumHoldsSaver === 'function' && tsSpectrumHoldsSaver()));
+  const gallery = visible && !document.hidden && !photo && !marketFrame && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()) || (typeof tsSpectrumHoldsSaver === 'function' && tsSpectrumHoldsSaver()));
   const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}|${photoHeld ? 1 : 0}|${museOpen ? 1 : 0}|${gallery ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
   lastSaverHoldSig = sig;
@@ -4130,7 +4132,7 @@ let pluginFlags = {};
 let lastPluginSig = '';
 let homeThemeState = { active: 'classic', dock_order: [], dock_hidden: [] };
 let lastHomeThemeSig = '';
-const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide']);
+const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
 function scrollToolTabIntoView(btn, smooth = true) {
@@ -4177,6 +4179,7 @@ function renderDock() {
   let keep = null;
   apps.forEach((a, i) => {
     if (homeThemeState.active === 'spectrum' && a.id === 'music' && !pluginOn('qqmusic')) return;
+    if (a.id === 'market' && !pluginOn('market')) return;
     if (a.id === 'server' && !pluginOn('monitor')) return;
     if (a.id === 'tutor' && !pluginOn('tutor')) return;
     if (a.id === 'muse' && !pluginOn('muse')) return;
@@ -4247,6 +4250,7 @@ function applyPluginUi(p) {
   if (sig === lastPluginSig) return;
   lastPluginSig = sig;
   pluginFlags = { ...p };
+  if (!pluginOn('market')) closeMarket();
   const tbAny = enabledToolTabs().length > 0;
   const slOk = sleepEnabled();
   document.body.classList.remove('no-music', 'no-weather', 'no-calendar', 'no-messages');
@@ -4376,7 +4380,34 @@ function closeToolPage() {
   document.body.classList.remove('tl-open');
   if (p.contains(document.activeElement)) document.activeElement.blur();
 }
+let marketFrame = null;
+function closeMarket() {
+  if (!marketFrame) return;
+  marketFrame.remove();
+  $('marketPage').hidden = true;
+  $('marketPage').classList.remove('show');
+  marketFrame = null;
+  syncSaverHold();
+}
+function openMarket() {
+  if (!pluginOn('market') || marketFrame) return;
+  const f = document.createElement('iframe');
+  f.title = '金融行情';
+  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#0a101c;z-index:62';
+  f.src = '/market';
+  marketFrame = f;
+  $('marketPage').hidden = false;
+  $('marketPage').classList.add('show');
+  $('marketPage').appendChild(f);
+  syncSaverHold();
+}
+window.addEventListener('message', e => {
+  if (!marketFrame || e.source !== marketFrame.contentWindow || e.origin !== location.origin) return;
+  if (e.data?.ts === 'closeMarket') closeMarket();
+  if (e.data?.ts === 'touch') post({ts:'touch',on:!!e.data.on});
+});
 function runApp(a) {
+  closeMarket();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -4391,6 +4422,7 @@ function runApp(a) {
     case 'study-toggle': return toggleStudy();
     case 'tools': return openToolPage(lastToolTab());
     case 'muse': return openMusePage();
+    case 'market': return openMarket();
     case 'photos': return pluginOn('photos') ? openPhotoFrame() : toast('电子相框插件已关闭');
     case 'focus':
       if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
@@ -4793,7 +4825,7 @@ function classicMusicVisible() {
   const cl = document.documentElement.classList;
   return (homeThemeState.active === 'classic' || cl.contains('gal-ui') || cl.contains('bd-ui'))
     && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen() && !tlOpen() && !mpMuseOpen()
-    && !(typeof pfOpen === 'function' && pfOpen());
+    && !marketFrame && !(typeof pfOpen === 'function' && pfOpen());
 }
 // 收起经典桌面时暂停隐藏的歌词和进度刷新，展开后立即追到当前播放位置。
 let classicMusicShown = false;
@@ -9253,6 +9285,7 @@ function setVisible(v, bySaver = false) {
   v = v && !document.hidden;
   if (v === visible) return;
   visible = v;
+  if (marketFrame) marketFrame.contentWindow?.postMessage({ts:'marketVisible', on:v}, location.origin);
   if (!v) endRemoteEdit();
   document.body.classList.toggle('paused', !v);
   if (!v) hiddenAt = monoNow();
@@ -9319,6 +9352,7 @@ window.addEventListener('message', e => {
   }
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
+  if (marketFrame && (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.photoCmd)) closeMarket();
   if (d.goHome) {
     if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
     if ($('modal').classList.contains('show')) closeModal();
@@ -11593,7 +11627,7 @@ $('museList').onclick = async e => {
 }
 
 const musicVisibilityObserver = new MutationObserver(syncMusicVisibility);
-for (const page of [document.documentElement, document.body, $('modal'), $('cpage'), $('wpage'), $('tpage'), $('toolPage'), $('musePage'), $('photoFramePage')]) {
+for (const page of [document.documentElement, document.body, $('modal'), $('cpage'), $('wpage'), $('tpage'), $('toolPage'), $('musePage'), $('photoFramePage'), $('marketPage')]) {
   if (page) musicVisibilityObserver.observe(page, { attributes:true, attributeFilter:['class', 'data-home-theme'] });
 }
 playEnter('enter');

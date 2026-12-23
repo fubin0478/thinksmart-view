@@ -8770,6 +8770,49 @@ def make_app(inbox=None, countdowns=None):
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get('/', static_file('index.html', 'text/html', {'Content-Security-Policy': csp}))
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
+    # Market lives in a separate frame. Settings (including optional credentials) are admin-only.
+    market_board = None
+
+    async def market_api(request):
+        nonlocal market_board
+        admin = request.path.endswith('/settings')
+        if admin:
+            internal(request)
+        enabled = _ts_plugins is not None and _plg_on('market')
+        if not admin and not enabled:
+            return _plg_off_resp('金融行情插件已关闭')
+        from thinksmart_market import Board, SOURCES
+        if market_board is None:
+            market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
+        board = market_board
+        try:
+            if admin:
+                if request.method == 'POST':
+                    data = await body_of(request, 4096)
+                    if data.get('action') == 'test':
+                        if not enabled:
+                            raise ValueError('请先启用金融行情')
+                        await board.refresh()
+                    else:
+                        await board.save(data)
+                return web.json_response(dict(ok=True, enabled=enabled, **board.admin()))
+            rev = board.rev
+            if request.path.endswith('/chart'):
+                chart = await board.chart(request.query.get('code'), request.query.get('period'))
+                return web.json_response(dict(ok=True, rev=rev, chart=chart))
+            await board.refresh()
+            return web.json_response(dict(ok=True, rev=board.rev, config=board.public(),
+                                          items=board.items(), sources=SOURCES))
+        except ValueError as exc:
+            return web.json_response({'ok': False, 'error': str(exc) or '无效的行情请求'}, status=400)
+        except OSError:
+            return web.json_response({'ok': False, 'error': '行情设置写入失败'}, status=500)
+
+    app.router.add_get('/market', static_file('market.html', 'text/html', {'Content-Security-Policy': csp}))
+    app.router.add_get('/api/home/market', market_api)
+    app.router.add_get('/api/home/market/chart', market_api)
+    app.router.add_get('/api/home/market/settings', market_api)
+    app.router.add_post('/api/home/market/settings', market_api)
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
     app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))

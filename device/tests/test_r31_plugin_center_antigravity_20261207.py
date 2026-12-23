@@ -1,5 +1,5 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""Regression tests for ThinkSmart View Plugin Switch Center (19 plugins / 5 groups, 2026-12-07)."""
+"""Regression tests for ThinkSmart View Plugin Switch Center (20 plugins / 5 groups, 2026-12-07)."""
 from __future__ import annotations
 
 import ast
@@ -83,7 +83,7 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 19)
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 20)
         self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
@@ -107,7 +107,8 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(flags['remote_mic'])
         self.assertFalse(flags['muse'])
         self.assertFalse(flags['tide'])
-        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic')))
+        self.assertFalse(flags['market'])
+        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market')))
         self.assertEqual(self.tp.disabled_mcp_tools(), set())
 
         # Corrupt JSON preserves default flags cleanly
@@ -117,7 +118,8 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(bad_flags['remote_mic'])
         self.assertFalse(bad_flags['muse'])
         self.assertFalse(bad_flags['tide'])
-        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic')))
+        self.assertFalse(bad_flags['market'])
+        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market')))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -400,7 +402,7 @@ class PluginCenterTests(unittest.TestCase):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
         apps = json.loads(_resolve('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(apps['apps']), 12)
+        self.assertEqual(len(apps['apps']), 13)
 
         v2_html = _resolve('/opt/thinksmart/client/current/web/v2/index.html', 'xiaozhi-client/web/v2/index.html').read_text(encoding='utf-8')
         expected_secs = ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'plugins', 'sys']
