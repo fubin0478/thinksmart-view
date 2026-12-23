@@ -212,9 +212,208 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b = self.board
         b.cfg = self.m.settings(dict(watch=[self.a.code]))
         b.quotes[self.a.code] = dict(self.quote(self.a), ts=self.now-86400)
-        b.series[(self.a.code, True)] = (time.monotonic()+600, [], 'qq', False)
+        b.series[(self.a.code, 'day')] = (time.monotonic()+600, [], 'qq', False)
         b.resolve = AsyncMock(return_value={self.a.code: self.quote(self.a)})
         await b.refresh()
+        self.assertFalse(b.series)
+
+    def test_sina_regular_trade_not_premarket_update(self):
+        a = self.m.asset('usAAPL')
+        fields = [''] * 27
+        fields[0], fields[1], fields[3] = 'Apple', '121.1', '2026-01-02 19:40:15'
+        fields[6], fields[7], fields[26] = '123', '118', '120.1'
+
+        def parse(regular):
+            fields[25] = regular
+            payload = 'var hq_str_gb_aapl="' + ','.join(fields) + '";'
+            return self.m.parse_batch('sina', payload, [a])
+
+        with patch.object(self.m.time, 'time', return_value=self.m.stamp(fields[3], self.m.CN)):
+            result = parse('Dec 31 04:00PM EST')[a.code]
+            self.assertEqual(result['ts'], self.m.stamp('2025-12-31 16:00', self.m.US))
+            self.assertEqual(parse(''), {})
+            self.assertEqual(parse('Jan 02 04:00PM EST'), {})
+        fields[3] = '2026-07-02 04:04:00'
+        with patch.object(self.m.time, 'time', return_value=self.m.stamp(fields[3], self.m.CN)):
+            result = parse('Jul 1 04:00PM EDT')[a.code]
+            self.assertEqual(result['ts'], self.m.stamp('2026-07-01 20:00', self.m.UTC))
+
+    def test_tencent_rejects_inconsistent_identity(self):
+        tick = dt.datetime.now(self.m.CN).strftime('%Y%m%d%H%M%S')
+        value = ['1', 'other', '000300', '42', '40'] + ['']*25 + [tick, '2', '5', '44', '39']
+        payload = 'v_sh000001="' + '~'.join(value) + '";'
+        self.assertEqual(self.m.parse_batch('qq', payload, [self.a]), {})
+        self.assertNotIn('sina', self.m.sources(self.m.asset('usIXIC'), 'auto'))
+
+    async def test_us_index_needs_no_equity_suffix(self):
+        a = self.m.asset('us.IXIC')
+        self.board.bulk = AsyncMock(side_effect=AssertionError('unneeded snapshot'))
+        d = dt.datetime.now(self.m.US).date()
+        bars = [[(d-dt.timedelta(days=i)).isoformat(), 40, 41, 42, 39] for i in (1, 0)]
+        self.board.fetch = AsyncMock(return_value=json.dumps({'data': {a.code: {'day': bars}}}))
+        self.assertEqual((await self.board.candles('qq', a, False))[-1][1], 41)
+        self.assertIn('param=us.IXIC,', self.board.fetch.await_args.args[1])
+
+    def test_yahoo_fx_alias_is_specific(self):
+        def payload(symbol):
+            obj = dict(meta=dict(symbol=symbol), timestamp=[self.now-360, self.now-60],
+                       indicators=dict(quote=[dict(close=[7, 7.2], high=[8, 8], low=[6, 6])]))
+            return json.dumps({'chart': {'result': [obj]}})
+        for name in ('USDCNY=X', 'CNY=X'):
+            self.assertEqual(len(self.m.clean_points('yahoo', self.m.asset('USDCNY'), payload(name), True)), 2)
+        with self.assertRaises(ValueError):
+            self.m.clean_points('yahoo', self.m.asset('JPYCNY'), payload('USDCNY=X'), True)
+
+    def test_lunch_break_does_not_trigger_false_stale_quotes(self):
+        for code, end in [('sh000001', '11:30'), ('hkHSI', '12:00'), ('AU9999', '11:30')]:
+            a = self.m.asset(code)
+            q = dict(self.quote(a), ts=self.m.stamp('2026-12-23 '+end, self.m.CN))
+            self.assertFalse(self.m.stale(a, q, self.m.stamp('2026-12-23 12:45', self.m.CN)))
+            self.assertTrue(self.m.stale(a, q, self.m.stamp('2026-12-23 14:00', self.m.CN)))
+
+    def test_gold_session_rollover(self):
+        a = self.m.asset('AU9999')
+        info = dict(heyue='Au99.99', times=['20:00', '00:15', '09:15'],
+                    data=['810', '811', '812'], delaystr='2026年12月21日 09:30:00')
+        rows = list(self.m.series('sge', a, json.dumps(info), True))
+        self.assertEqual([r[0] for r in rows], ['2026-12-18 20:00', '2026-12-19 00:15', '2026-12-21 09:15'])
+        info['delaystr'] = '2026年12月21日 20:30:00'
+        self.assertEqual(len(list(self.m.series('sge', a, json.dumps(info), True))), 1)
+
+    async def test_exchange_close_then_night_trade(self):
+        b, a = self.board, self.m.asset('AU9999')
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+
+        def row(src, clock, kind='行情'):
+            return {a.code: dict(self.quote(a), source=src, kind=kind,
+                                 ts=self.m.stamp('2026-12-23 '+clock, self.m.CN))}
+
+        b.bulk = AsyncMock(return_value=row('sina', '15:29'))
+        b.single = AsyncMock(return_value=row('sge', '00:00', '日线'))
+        for clock, src in [('15:29', 'sina'), ('15:31', 'sge'), ('20:01', 'sina')]:
+            if clock == '20:01':
+                b.bulk.return_value = row('sina', '20:01')
+            with patch.object(self.m.time, 'time', return_value=self.m.stamp('2026-12-23 '+clock, self.m.CN)):
+                await b.refresh()
+                self.assertEqual(b.items()[0]['source'], src)
+
+    async def test_spot_fallback_never_fabricates_reference(self):
+        b, a = self.board, self.m.asset('XAU')
+        payload = dict(symbol='XAU', currency='USD', price=3254.22,
+                       updatedAt=dt.datetime.now(self.m.UTC).isoformat())
+        b.fetch = AsyncMock(return_value=json.dumps(payload))
+        quote = (await b.single('goldapi', a))[a.code]
+        self.assertEqual(quote['kind'], '仅现价')
+        for key in ('prev', 'high', 'low'):
+            self.assertIsNone(quote[key])
+        for bad in (dict(symbol='XAG'), dict(currency='CNY'), dict(price='NaN'), dict(updatedAt='2001-01-01')):
+            b.fetch.return_value = json.dumps(dict(payload, **bad))
+            self.assertFalse(await b.single('goldapi', a))
+
+    async def test_crypto_time_and_utc_gaps(self):
+        b, a = self.board, self.m.asset('BTC')
+        today = dt.datetime.now(self.m.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        bars = [[int(today.timestamp())-i*86400, 38, 45, 40, 42-i, 1] for i in (0, 1, 2)]
+        tick = dict(price='43.2', time=dt.datetime.now(self.m.UTC).isoformat())
+        b.fetch = AsyncMock(side_effect=[json.dumps(bars), json.dumps(tick)])
+        q = (await b.single('coinbase', a))[a.code]
+        self.assertEqual((q['kind'], q['price'], q['prev']), ('快照', 43.2, 41))
+        b.fetch = AsyncMock(side_effect=[json.dumps(bars), json.dumps(dict(tick, time='2001-01-01T00:00Z'))])
+        self.assertEqual((await b.single('coinbase', a))[a.code]['kind'], '日线')
+        b.fetch = AsyncMock(return_value=json.dumps(bars[::2]))
+        self.assertFalse(await b.single('coinbase', a))
+
+    async def test_older_backup_never_replaces_new_tick(self):
+        b, a = self.board, self.a
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+        b.quotes[a.code] = self.quote(a)
+        older = dict(self.quote(a, 40), source='sina', ts=self.now-60)
+        b.bulk = AsyncMock(side_effect=[{}, {a.code: older}])
+        b.single = AsyncMock(return_value={})
+        await b.refresh()
+        self.assertEqual((b.items()[0]['price'], b.items()[0]['status']), (42, '缓存'))
+        b.expiry.clear()
+        b.bulk = AsyncMock(return_value={a.code: self.quote(a, 43)})
+        await b.refresh()
+        self.assertFalse(b.items()[0].get('cached'))
+        self.assertEqual(b.items()[0]['price'], 43)
+
+    async def test_stale_close_and_rollback_to_primary(self):
+        b, a = self.board, self.a
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+        old = dict(self.quote(a, 40), ts=self.now-6*86400)
+        b.bulk = AsyncMock(side_effect=[{a.code: old}, {a.code: dict(self.quote(a), source='sina')},
+                                        {a.code: self.quote(a, 43)}])
+        await b.refresh()
+        self.assertTrue(b.items()[0]['fallback'])
+        self.assertEqual(b.items()[0]['source'], 'sina')
+        b.expiry.clear()
+        await b.refresh()
+        self.assertFalse(b.items()[0]['fallback'])
+        self.assertEqual(b.items()[0]['source'], 'qq')
+
+    async def test_timeout_and_invalid_response_are_isolated(self):
+        b = self.board
+        gold = self.m.asset('XAU')
+        async def fetch(src, group, assets):
+            if src == 'sina':
+                await asyncio.sleep(5)
+            return {self.a.code: self.quote(self.a)}
+        b.bulk = fetch
+        with patch.object(self.m, 'REQUEST_BUDGET', .12):
+            found = await asyncio.wait_for(b.resolve([self.a, gold]), 1)
+        self.assertEqual(list(found), [self.a.code])
+        b.bulk = AsyncMock(side_effect=[OSError(), {self.a.code: dict(self.quote(self.a), source='sina')}])
+        self.assertEqual((await b.resolve([self.a]))[self.a.code]['source'], 'sina')
+
+    async def test_cooldown_does_not_block_quote_service(self):
+        b = self.board
+        class Transport:
+            def request(self, *args, **kw):
+                raise asyncio.TimeoutError
+        b.http = Transport()
+        with self.assertRaises(ValueError):
+            await b.fetch('qq', 'https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=sh000001')
+        self.assertIn('web.ifzq.gtimg.cn', b.cooldown)
+        self.assertNotIn('qt.gtimg.cn', b.cooldown)
+        self.assertNotIn('qq', b.cooldown)
+
+    async def test_quote_recovery_refreshes_chart_without_discarding_fallback(self):
+        b, a = self.board, self.a
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+        b.resolve = AsyncMock(return_value={a.code: dict(self.quote(a), source='sina')})
+        await b.refresh()
+        d = dt.datetime.now(a.local).date().isoformat()
+        bars = [(d+' 09:30', 41, 41, 41), (d+' 09:31', 42, 42, 42)]
+        b.series[a.code, 'day'] = (time.monotonic()+120, bars, 'sina', False)
+        b.expiry.clear()
+        b.resolve.return_value = {a.code: self.quote(a, 43)}
+        await b.refresh()
+        b.candles = AsyncMock(side_effect=ValueError)
+        cached = await b.chart(a.code, 'day')
+        self.assertTrue(cached['cached'])
+        self.assertEqual(cached['source'], 'sina')
+        self.assertGreater(b.candles.await_count, 0)
+
+    async def test_history_periods_reuse_success_not_failure(self):
+        b = self.board
+        d = dt.date.today()
+        bars = [((d-dt.timedelta(days=i)).isoformat(), 42, 44, 40) for i in reversed(range(36))]
+        b.candles = AsyncMock(return_value=bars[-6:])
+        self.assertIsNone(await b.chart(self.a.code, '1mo'))
+        self.assertEqual(len((await b.chart(self.a.code, '5d'))['points']), 5)
+        b.reset()
+        b.candles = AsyncMock(side_effect=[bars[-6:], bars[-6:], bars])
+        self.assertEqual(len((await b.chart(self.a.code, '5d'))['points']), 5)
+        self.assertEqual((await b.chart(self.a.code, '1mo'))['source'], 'sina')
+
+    async def test_late_chart_does_not_publish_after_save(self):
+        b = self.board
+        async def change(*args):
+            await b.save(dict(rev=0, watch=['XAG']))
+            return [('2026-12-22 12:10', 42, 43, 39), ('2026-12-22 12:11', 41, 43, 39)]
+        b.candles = change
+        self.assertIsNone(await b.chart(self.a.code, 'day'))
         self.assertFalse(b.series)
 
     async def test_home_api(self):

@@ -119,6 +119,12 @@ For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim
 
 Automatic mode tries Tencent first for stocks and indices and Sina for metals and currencies. Quotes and charts have separate fallbacks. The screen requests data while the board or screensaver is visible or when you run a check. Look at the timestamp and labels for delayed or cached quotes, daily bars and gaps. Coverage depends on the instrument and network.
 
+**备用** indicates a fallback for that instrument. The preferred source is retried on refresh. Older quotes cannot replace newer ones. The chart and price can use different sources, and cached charts are marked **缓存**. If the previous close is missing, an earlier session will not be substituted.
+
+- After the daytime session, Au99.99 prioritizes the [Shanghai Gold Exchange close](https://www.sge.com.cn/sjzx/quotation_daily_new) until evening trading starts.
+- The [Gold API](https://gold-api.com/faqs) fallback provides spot gold and silver prices in USD per troy ounce. **仅现价** means only a current price is available. Session ranges and changes are left blank.
+- BTC and ETH use [Coinbase trades](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker) and a UTC daily boundary. The board displays a dated daily bar if the latest trade cannot be matched to that session. Yahoo and Coinbase use the screen's existing proxy settings.
+
 To prioritize Hithink for mainland equity and index snapshots, set an admin password first. Use a secure connection to enter your own [Financial-API](https://github.com/Hithink-Tech-Org/Financial-API/blob/main/README.md) key and select **同花顺**. The key is stored on this screen. Automatic mode stops using it. Select the delete option and save to remove it.
 
 ## Server monitoring

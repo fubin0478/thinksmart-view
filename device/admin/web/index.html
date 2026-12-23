@@ -1378,7 +1378,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <div class="card">
                 <div class="card-hd"><h2>数据来源</h2><button class="btn sm" id="mkTest">检测已保存的自选</button></div>
                 <label class="mk-field">优先来源<select class="sel" id="mkSource"></select></label>
-                <div class="mk-hint">自动模式优先用腾讯查股票、新浪查金银与汇率。缺失时按品种尝试其他来源。沪金走势优先查上海黄金交易所。数字货币用 Coinbase 或 Yahoo。Yahoo、东方财富和 Coinbase 报价取自日线，Yahoo 和 Coinbase 沿用设备已有的代理。行情可能延迟，检测会复用刷新周期内的报价。</div>
+                <div class="mk-hint">自动模式优先用腾讯查股票、新浪查金银与汇率。缺失时按品种尝试其他来源。沪金走势优先查上海黄金交易所。现货金银可由 Gold API 补充现价，缺少前值时不算涨跌。数字货币使用 Coinbase 最新成交，时间与日线不符时显示日线。Yahoo 和东方财富报价取自日线。Yahoo 和 Coinbase 沿用已有的代理。行情可能延迟，检测会复用刷新周期内的报价。</div>
                 <details id="mkAuth"><summary>同花顺 Financial-API（可选）</summary>
                   <p class="mk-hint">仅选择同花顺优先时使用，支持 A 股及指数快照。请通过安全连接填写本人的 API Key。密钥只保存在设备上，留空保留原值。</p>
                   <input type="password" id="mkKey" class="inp" aria-label="同花顺 API Key" autocomplete="new-password" maxlength="512">
@@ -10316,7 +10316,7 @@ const marketUI = (() => {
     if(!d)return;
     const q=$('mkSearch').value.trim(), box=$('mkMatches');
     box.textContent='';
-    const n=q.toUpperCase();
+    const n=q.toUpperCase().replace(/^(?:US)?(IXIC|INX|DJI)$/, 'US.$1');
     const list=d.catalog.filter(a=>(a.name+a.code+a.group).toUpperCase().includes(n));
     let code='';
     if(/^[603][0-9]{5}$/.test(n))code=(n[0]==='6'?'sh':'sz')+n;
@@ -10361,14 +10361,14 @@ const marketUI = (() => {
     d=data;dirty=false;
     watch=[...d.config.watch];primary=d.config.primary;
     $('mkToggle').textContent=d.enabled?'关闭插件':'启用插件';
-    $('mkSource').innerHTML=Object.entries(d.sources).filter(([k])=>!['coinbase','sge'].includes(k)).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('');
+    $('mkSource').innerHTML=Object.entries(d.sources).filter(([k])=>!['coinbase','sge','goldapi'].includes(k)).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v)+'</option>').join('');
     for(const [k,id] of Object.entries(fields))$(id).value=d.config[k];
     $('mkKey').value='';$('mkKey').placeholder=d.key_saved?'已保存，可替换':'未配置';
     $('mkForget').checked=false;$('mkForgetRow').hidden=!d.key_saved;
     $('mkAuth').open=d.config.source==='ths';
     $('mkSearch').value='';
     rows();saver();
-    const recent=d.recent.map(q=>q.name+' · '+(q.source?d.sources[q.source]+' · '+q.status+' '+q.label:'暂无报价'));
+    const recent=d.recent.map(q=>q.name+' · '+(q.source?d.sources[q.source]+(q.fallback?'（备用）':'')+' · '+q.status+' '+q.label:'暂无报价'));
     const errors=Object.entries(d.diagnostics||{}).filter(([,x])=>x.status!=='已连接').map(([k,x])=>d.sources[k]+' · '+x.status);
     $('mkResult').textContent=d.enabled&& (d.recent.some(q=>q.price)||errors.length)?[...recent,...errors].join('\n'):'';
   }
