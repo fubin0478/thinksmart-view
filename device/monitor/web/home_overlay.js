@@ -645,9 +645,9 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
 html[data-vista]:root{
   --vq:url("http://127.0.0.1:8095/vista/q-mist-l.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/dawn-l.webp?v=1224a");--vz:url("http://127.0.0.1:8095/vista/peak-l.webp?v=1224a");
   --bg:#10131f;--card:rgba(16,19,33,.34);--ctl:rgba(255,255,255,.13);--ctl2:rgba(255,255,255,.2);--inset:rgba(255,255,255,.08);--line:rgba(255,255,255,.17);--hair:transparent;
-  --t1:#fff;--t2:#e4e8f2;--t3:#d3d9e7;
+  --t1:#fff;--t2:#e9edf5;--t3:#dde2ee;
   --xz:#fff;--xz-soft:rgba(255,255,255,.18);--xz-ink:#fff;--mu:#fff;--mu-soft:rgba(255,255,255,.18);--mu-ink:#fff;--fo:#fff;--fo-soft:rgba(255,255,255,.18);--fo-ink:#fff;
-  --ms:rgba(255,212,138,.5);--ms-soft:rgba(255,212,138,.2);--ms-ink:#ffd48a;--sv:#fff;--sv-soft:rgba(255,255,255,.18);--sv-ink:#fff;--vi-soft:rgba(255,255,255,.18);--vi-ink:#fff;--gr-soft:rgba(255,255,255,.18);--gr-ink:#fff;
+  --ms:rgba(255,212,138,.5);--ms-soft:rgba(255,212,138,.15);--ms-ink:#ffd48a;--sv:#fff;--sv-soft:rgba(255,255,255,.18);--sv-ink:#fff;--vi-soft:rgba(255,255,255,.18);--vi-ink:#fff;--gr-soft:rgba(255,255,255,.18);--gr-ink:#fff;
   --ok:#a4ecc9;--warn:#ffd48a;--bad:#ffb0a4;--bad-soft:rgba(255,160,148,.22);--bad-ink:#ffc4bb;
   --sel:#fff;--sel-soft:#fff;--sel-ink:#161a28;--solid:#fff;--solid-ink:#161a28;--fill:rgba(255,255,255,.44);--knob:#fff;
   --shade:rgba(8,10,18,.62);--shadow:0 18px 48px rgba(4,6,14,.46);--toast-bg:#f4f6fb;--toast-fg:#161a28;--isl-line:rgba(255,255,255,.2);
@@ -656,10 +656,10 @@ html[data-vista]:root{
 html[data-vista].ts-light:root{
   --vq:url("http://127.0.0.1:8095/vista/q-lsnow-l.webp?v=1224a");--vr:url("http://127.0.0.1:8095/vista/ldawn-l.webp?v=1224a");
   --bg:#f1f4f8;--card:rgba(255,255,255,.62);--ctl:rgba(18,33,47,.08);--ctl2:rgba(18,33,47,.14);--inset:rgba(18,33,47,.05);--line:rgba(18,33,47,.15);
-  --t1:#12212f;--t2:#31414f;--t3:#435260;
+  --t1:#12212f;--t2:#2d3c4a;--t3:#394856;
   --xz:#12212f;--xz-soft:rgba(18,33,47,.1);--xz-ink:#12212f;--mu:#12212f;--mu-soft:rgba(18,33,47,.1);--mu-ink:#12212f;--fo:#12212f;--fo-soft:rgba(18,33,47,.1);--fo-ink:#12212f;
-  --ms:rgba(125,67,0,.4);--ms-soft:rgba(125,67,0,.12);--ms-ink:#7d4300;--sv:#12212f;--sv-soft:rgba(18,33,47,.1);--sv-ink:#12212f;--vi-soft:rgba(18,33,47,.1);--vi-ink:#12212f;--gr-soft:rgba(18,33,47,.1);--gr-ink:#12212f;
-  --ok:#075c40;--warn:#7d4300;--bad:#a81e16;--bad-soft:rgba(168,30,22,.12);--bad-ink:#a81e16;
+  --ms:rgba(125,67,0,.4);--ms-soft:rgba(125,67,0,.12);--ms-ink:#6b3900;--sv:#12212f;--sv-soft:rgba(18,33,47,.1);--sv-ink:#12212f;--vi-soft:rgba(18,33,47,.1);--vi-ink:#12212f;--gr-soft:rgba(18,33,47,.1);--gr-ink:#12212f;
+  --ok:#075c40;--warn:#6f3b00;--bad:#a81e16;--bad-soft:rgba(168,30,22,.11);--bad-ink:#8f170f;
   --sel:#12212f;--sel-soft:#12212f;--sel-ink:#fff;--solid:#12212f;--solid-ink:#fff;--fill:rgba(18,33,47,.24);--knob:#12212f;
   --shade:rgba(28,42,56,.42);--shadow:0 16px 40px rgba(24,38,54,.24);--toast-bg:#12212f;--toast-fg:#fff;--isl-line:rgba(18,33,47,.14);
   --vs-on:#12212f;--vs-onk:#fff;--vs-solid:#f7f9fc;--vs-pill:rgba(255,255,255,.72);--vs-edge:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 1px 0 rgba(255,255,255,.9);
@@ -706,6 +706,8 @@ html[data-vista] .switch[aria-checked="true"] i{background:var(--vs-onk)}
 html[data-vista] .bar input::-webkit-slider-runnable-track{border-radius:28px;background:linear-gradient(90deg,var(--fill) 0 var(--pos,50%),var(--ctl) var(--pos,50%) 100%)}
 html[data-vista] .step.big b{font:400 44px/44px "TS Vista","Noto Sans CJK SC"}
 html[data-vista] :is(.lux,.net-badge,.plg-grp-cnt,.plg-grp-cnt.all,.lux.auto,.net-badge.on){background:var(--ctl);color:var(--t1)}
+/* 直接放在底图上的小标签和按钮：玻璃底 */
+html[data-vista][data-vista] body :is(.plg-grp-cnt,.plg-grp-btn,#vs-){background:var(--card);box-shadow:var(--vs-edge)}
 html[data-vista] :is(.al i,.nas-ico,.net-cur-ico){border-radius:50%;background:var(--ctl);color:var(--t1)}
 html[data-vista] :is(.fact b.ok,.al-text .live,.sub-msg.ok,.wk-msg.ok,.wk-test-msg.ok,.w-msg.ok){color:var(--ok)}
 html[data-vista] .wk-msg.warn{color:var(--warn)}
@@ -733,6 +735,7 @@ html[data-vista] .wk-chip{color:var(--t1)}
 html[data-vista] :is(.wk-chip.on,.wk-chip.on small,.city-hit.on small,.wk-chip-wrap.on .wk-del:not(.armed)){color:var(--vs-onk)}
 html[data-vista] .city-hit.armed{background:var(--bad-soft);color:var(--bad-ink);box-shadow:inset 0 0 0 1px var(--bad-ink)}
 html[data-vista] .city-tag{border-radius:24px;background:var(--ctl2);color:var(--t1);box-shadow:none}
+html[data-vista] .city-tag i{background:none;color:inherit}
 html[data-vista] .city-tag.armed{background:var(--bad-soft);color:var(--bad-ink);box-shadow:inset 0 0 0 1px var(--bad-ink)}
 html[data-vista] :is(.wk-char.poly,.wk-char.poly small){background:var(--ctl2);color:var(--t1);box-shadow:none}
 html[data-vista] .wk-char.poly small{background:none}
@@ -762,7 +765,9 @@ html[data-vista] .chip{border-radius:34px}
 html[data-vista] .chip i{border-radius:50%;background:none;color:var(--t1)}
 
 /* 响铃：清楚的照片，先说什么事，再是大时间 */
-html[data-vista] .ring,html[data-vista].ts-light .ring{gap:0;background:var(--bg) var(--vr) center/cover no-repeat}
+html[data-vista] .ring{gap:0;background:var(--bg) var(--vr) center/cover no-repeat}
+/* 浅色：往下提亮，盖住山脚的碎石，按钮上面那行小字也看得清 */
+html[data-vista].ts-light .ring{gap:0;background:linear-gradient(180deg,rgba(255,255,255,0) 22%,rgba(255,255,255,.56) 58%,rgba(255,255,255,.76) 88%) center/cover no-repeat,var(--bg) var(--vr) center/cover no-repeat}
 html[data-vista] .ring-bell{display:none}
 html[data-vista] .ring-kind{order:1;margin:0;font-size:24px;line-height:36px;color:var(--t1)}
 html[data-vista] .ring-label{order:2;font-size:44px;line-height:60px}

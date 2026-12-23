@@ -8,15 +8,15 @@
 html[data-home-theme="vista"] {
   --bg: #10131f; --card: rgba(16, 19, 33, .34); --ctl: rgba(255, 255, 255, .13); --ctl2: rgba(255, 255, 255, .20); --inset: rgba(255, 255, 255, .08);
   --line: rgba(255, 255, 255, .17); --line2: rgba(255, 255, 255, .34);
-  --t1: #ffffff; --t2: #e4e8f2; --t3: #d3d9e7; --t4: #bcc4d6;
+  --t1: #ffffff; --t2: #e9edf5; --t3: #dde2ee; --t4: #cdd4e3;
   --xz: #ffffff; --mu: #ffffff; --fo: #ffffff; --ms: #ffffff; --sv: #ffffff; --today: #ffffff;
   --ok: #a4ecc9; --warn: #ffd48a; --bad: #ffb0a4;
   --mu-soft: rgba(255, 255, 255, .22); --mu-ink: #ffffff; --mu-line: rgba(255, 255, 255, .6); --mu-line-dim: rgba(255, 255, 255, .3);
   --sv-soft: rgba(255, 255, 255, .22); --sv-ink: #ffffff; --fo-soft: rgba(255, 255, 255, .22); --fo-ink: #ffffff; --ms-soft: rgba(255, 255, 255, .22); --ms-ink: #ffffff;
-  --info: #cfe6ff; --info-soft: rgba(255, 255, 255, .16); --fest-soft: rgba(255, 212, 138, .22); --fest-ink: #ffd48a; --off-soft: rgba(164, 236, 201, .16); --wkend: #ffd48a;
+  --info: #cfe6ff; --info-soft: rgba(255, 255, 255, .16); --fest-soft: rgba(255, 212, 138, .14); --fest-ink: #ffd48a; --off-soft: rgba(164, 236, 201, .16); --wkend: #ffd48a;
   --bad-ink: #ffb9ae; --bad-line: rgba(255, 176, 164, .55); --amb-art: rgba(255, 255, 255, .14);
   --shade: rgba(8, 10, 18, .62); --run-bg: transparent; --toast-bg: #f4f6fb; --toast-fg: #161a28;
-  --aq1-bg: rgba(164, 236, 201, .20); --aq1-fg: #b9f2d6; --aq2-bg: rgba(255, 212, 138, .20); --aq2-fg: #ffdda3; --aq3-bg: rgba(255, 190, 130, .24); --aq3-fg: #ffd0a4;
+  --aq1-bg: rgba(164, 236, 201, .20); --aq1-fg: #b9f2d6; --aq2-bg: rgba(255, 212, 138, .15); --aq2-fg: #ffdda3; --aq3-bg: rgba(255, 190, 130, .24); --aq3-fg: #ffd0a4;
   --aq4-bg: rgba(255, 160, 148, .26); --aq4-fg: #ffc4bb; --aq5-bg: rgba(255, 150, 190, .26); --aq5-fg: #ffc7df; --aq6-bg: rgba(255, 150, 190, .30); --aq6-fg: #ffc7df;
   /* 窗景自己的 */
   --vs-on: #ffffff; --vs-onk: #161a28;                         /* 一页一个实心按钮 */
@@ -27,16 +27,16 @@ html[data-home-theme="vista"] {
 html[data-home-theme="vista"][data-theme="light"] {
   --bg: #f1f4f8; --card: rgba(255, 255, 255, .62); --ctl: rgba(18, 33, 47, .08); --ctl2: rgba(18, 33, 47, .14); --inset: rgba(18, 33, 47, .05);
   --line: rgba(18, 33, 47, .15); --line2: rgba(18, 33, 47, .32);
-  --t1: #12212f; --t2: #31414f; --t3: #435260; --t4: #596776;
+  --t1: #12212f; --t2: #2d3c4a; --t3: #394856; --t4: #4a5866;
   --xz: #12212f; --mu: #12212f; --fo: #12212f; --ms: #12212f; --sv: #12212f; --today: #12212f;
-  --ok: #075c40; --warn: #7d4300; --bad: #a81e16;
+  --ok: #075c40; --warn: #6f3b00; --bad: #a81e16;
   --mu-soft: rgba(18, 33, 47, .12); --mu-ink: #12212f; --mu-line: rgba(18, 33, 47, .55); --mu-line-dim: rgba(18, 33, 47, .25);
   --sv-soft: rgba(18, 33, 47, .12); --sv-ink: #12212f; --fo-soft: rgba(18, 33, 47, .12); --fo-ink: #12212f; --ms-soft: rgba(18, 33, 47, .12); --ms-ink: #12212f;
-  --info: #0f4a78; --info-soft: rgba(18, 33, 47, .08); --fest-soft: rgba(125, 67, 0, .12); --fest-ink: #7d4300; --off-soft: rgba(7, 92, 64, .10); --wkend: #7d4300;
-  --bad-ink: #a81e16; --bad-line: rgba(168, 30, 22, .45); --amb-art: rgba(18, 33, 47, .10);
+  --info: #0f4a78; --info-soft: rgba(18, 33, 47, .08); --fest-soft: rgba(125, 67, 0, .12); --fest-ink: #6b3900; --off-soft: rgba(7, 92, 64, .10); --wkend: #6b3900;
+  --bad-ink: #8f170f; --bad-line: rgba(168, 30, 22, .45); --amb-art: rgba(18, 33, 47, .10);
   --shade: rgba(28, 42, 56, .42); --run-bg: transparent; --toast-bg: #12212f; --toast-fg: #ffffff;
-  --aq1-bg: rgba(7, 92, 64, .13); --aq1-fg: #075c40; --aq2-bg: rgba(125, 67, 0, .13); --aq2-fg: #7d4300; --aq3-bg: rgba(150, 60, 0, .14); --aq3-fg: #8a3a00;
-  --aq4-bg: rgba(168, 30, 22, .13); --aq4-fg: #a81e16; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
+  --aq1-bg: rgba(7, 92, 64, .13); --aq1-fg: #075c40; --aq2-bg: rgba(125, 67, 0, .11); --aq2-fg: #6b3900; --aq3-bg: rgba(150, 60, 0, .14); --aq3-fg: #7a3300;
+  --aq4-bg: rgba(168, 30, 22, .11); --aq4-fg: #8f170f; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
   --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc;
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
   --vs-hs: 0 1px 12px rgba(255, 255, 255, .6);
@@ -75,6 +75,8 @@ html[data-home-theme="vista"] #upNext, html[data-home-theme="vista"] #side, html
 #tsVista .vs-wx i { width: 2px; height: 24px; border-radius: 1px; background: currentColor; opacity: .45; }
 #tsVista .vs-alert { display: flex; align-items: center; gap: 12px; height: 56px; margin-top: 12px; padding: 0 24px 0 20px; border-radius: 28px; font-size: 21px; font-weight: 700; --x: 52px; --y: 424px; }
 #tsVista .vs-cred { position: absolute; left: 54px; top: 484px; font-size: 16px; line-height: 24px; color: var(--t1); text-shadow: var(--vs-hs); white-space: nowrap; }
+/* 雪山、白云正好在这行小字后面时，垫一小片柔和的暗 */
+html[data-home-theme="vista"]:not([data-theme="light"]) #tsVista .vs-cred { border-radius: 6px; background: rgba(12, 16, 26, .46); box-shadow: 0 0 12px 9px rgba(12, 16, 26, .46); }
 
 /* 横屏 */
 html[data-home-theme="vista"] #upNext { --x: 824px; --y: 32px; width: 424px; height: 236px; display: grid; grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); padding: 6px 8px; overflow: hidden; }
@@ -256,6 +258,8 @@ html[data-home-theme="vista"][data-theme="light"] { --pg-msg: url("/vista/q-lpar
 html[data-home-theme="vista"] :is(.wpage, .cpage, .tpage, .tool-page, .mpage, .modal.msg-page) { background-color: var(--bg); background-repeat: no-repeat; background-size: cover; background-position: 0 0; }
 html[data-home-theme="vista"] .wpage { background-image: var(--vs-photo, none); }
 html[data-home-theme="vista"] .cpage { background-image: var(--pg-days); }
+/* 浅色的晨景下半截是深蓝的山，日期和按钮正好写在那儿：往下慢慢提亮 */
+html[data-home-theme="vista"][data-theme="light"] .cpage { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0) 280px, rgba(255, 255, 255, .56) 540px, rgba(255, 255, 255, .66) 800px), var(--pg-days); }
 html[data-home-theme="vista"] .modal.msg-page { background-image: var(--pg-msg); }
 html[data-home-theme="vista"] .tpage { background-image: var(--pg-time); }
 html[data-home-theme="vista"] .tpage[data-view="run"] { background-image: var(--pg-run); }
@@ -340,9 +344,10 @@ html[data-home-theme="vista"] .cpage .cp-prog-bar { height: 6px; }
 html[data-home-theme="vista"] .cpage .cp-prog-fill { background: var(--vs-on); }
 html[data-home-theme="vista"] .cpage .cp-h-meta { background: none; padding: 0; box-shadow: none; }
 html[data-home-theme="vista"] .cpage .cp-h-meta div { justify-content: flex-start; gap: 14px; }
-html[data-home-theme="vista"] .cpage .cp-act, html[data-home-theme="vista"] .cpage .cp-act.on { border-color: transparent; background-color: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
-html[data-home-theme="vista"] .cpage .cp-act.del:not(.sure) { color: var(--bad-ink); }
+html[data-home-theme="vista"][data-home-theme] .cpage :is(.cp-act, #vs-):not(.sure) { border-color: transparent; background-color: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"][data-home-theme] .cpage :is(.cp-act.del, #vs-):not(.sure) { color: var(--bad-ink); }
 html[data-home-theme="vista"] .cpage .cp-list-wrap { --x: 504px; --y: 92px; padding: 10px; background: var(--vs-solid) var(--vs-glass, none) calc(-1 * var(--x)) calc(-1 * var(--y)) / 1280px 800px no-repeat; }
+html[data-home-theme="vista"][data-theme="light"] .cpage .cp-list-wrap { box-shadow: var(--vs-edge), inset 0 0 0 900px rgba(255, 255, 255, .30); }
 html[data-home-theme="vista"] .cpage .cp-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
 html[data-home-theme="vista"] .cpage .cp-item { position: relative; height: 94px; padding: 0 20px; border: 0; border-radius: 22px; background: none; }
 html[data-home-theme="vista"] .cpage .cp-item + .cp-item::before { content: ""; position: absolute; left: 20px; right: 20px; top: 0; height: 1px; background: var(--line); }
@@ -375,6 +380,8 @@ html[data-home-theme="vista"] .ck-punch.done b { color: var(--t1); }
 html[data-home-theme="vista"] .ck-punch.done span { background: var(--aq1-bg); color: var(--ok); }
 html[data-home-theme="vista"] .al-banner { border: 0; background: var(--fest-soft); }
 html[data-home-theme="vista"] .al-banner b { color: var(--warn); }
+html[data-home-theme="vista"] .ck-punch.later span { background: none; color: var(--t1); box-shadow: inset 0 0 0 1px var(--line); }
+html[data-home-theme="vista"]:not([data-theme="light"])[data-home-theme] .wpage :is(.w-air, #vs-) { background: var(--card); box-shadow: var(--vs-edge); }
 
 /* ----- 天气：照片跟主页同一张。温度直接写在照片上，右边八项一列，下面四样（24 小时、7 天、空气、穿衣出行）点标签换着看 ----- */
 html[data-home-theme="vista"] .wpage .wp-grid { display: block; overflow: visible; }
@@ -461,6 +468,7 @@ html[data-home-theme="vista"] .wpage .wp-idx b { font-size: 21px; }
   html[data-home-theme="vista"] .wpage .wp-pols { flex: none; }
   html[data-home-theme="vista"] .wpage .wp-pol { height: 108px; }
   html[data-home-theme="vista"] .wpage .wp-idxs { grid-auto-rows: minmax(0, 1fr); }
+  html[data-home-theme="vista"][data-theme="light"] .cpage { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0) 330px, rgba(255, 255, 255, .58) 580px, rgba(255, 255, 255, .62) 1280px), var(--pg-days); }
   html[data-home-theme="vista"] .cpage .cp-hero { padding: 10px 24px 6px; }
   html[data-home-theme="vista"] .cpage .cp-list-wrap { --x: 16px; --y: 560px; background-size: 800px 1280px; }
 }
@@ -476,6 +484,9 @@ html[data-home-theme="vista"] :is(.dc-tts-btn, .dc-star-btn, .vc-btn, .ipa-wbtn,
 html[data-home-theme="vista"] :is(.dc-inp-box, .sc-inp, .wc-search, .ck-inp, .ms-inp) { border-color: transparent; border-radius: 999px; background: var(--ctl); box-shadow: none; }
 html[data-home-theme="vista"] :is(.dc-go-btn, .tl-retry, .sc-pal-btn.pri, .dc-k.go, .ipa-play-btn:not(.sub)) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
 html[data-home-theme="vista"] :is(.iv-mask, .vc-blank) { background: var(--ctl2); color: var(--t1); box-shadow: none; }
+/* 直接放在照片上的小按钮用玻璃底，不用那层淡白 */
+html[data-home-theme="vista"][data-home-theme] .tl-subbar :is(.tl-seg, .tl-tag, #vs-):not(.on):not(.wc-on):not(.sc-on) { background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .sc-row .sc-dh.tmr em { background: var(--vs-on); color: var(--vs-onk); }
 /* 列表：一行一行，中间一根细线，不再每行一个框 */
 html[data-home-theme="vista"] :is(.dc-sug, .iv-row, .ipa-wrow, .td-ext-row, .td-apill, .dc-sent, .ct-item, .ct-ex, .sc-sum-bar, .td-sum-row) { border: 0; border-radius: 0; background: none; box-shadow: none; }
 html[data-home-theme="vista"] :is(.dc-sugs, .iv-table, .ipa-words) { gap: 0; }
@@ -593,6 +604,9 @@ html[data-home-theme="vista"] .mpage { --muse: #ffffff; --muse2: #ffffff; --muse
 html[data-home-theme="vista"][data-theme="light"] .mpage { background-color: var(--bg); --muse: #12212f; --muse2: #12212f; --muse-soft: rgba(18, 33, 47, .12); --muse-ink: #12212f; --muse-line: rgba(18, 33, 47, .35); --ms-glow: transparent; }
 html[data-home-theme="vista"] .mpage :is(.ms-side, .ms-foot, .ms-empty) { background: var(--card); border: 0; border-radius: 28px; box-shadow: var(--vs-edge); }
 html[data-home-theme="vista"] .mpage :is(.ms-ref, .ms-call:not(.conn):not(.active)) { border: 0; border-radius: 999px; background: var(--card); color: var(--t1); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .mpage :is(#mfLaunch, #museConnPill) { background: var(--card); box-shadow: var(--vs-edge); }
+html[data-home-theme="vista"] .mpage #mfLaunch { color: var(--t1); }
+html[data-home-theme="vista"] .mpage .ms-time { color: var(--t2); }
 html[data-home-theme="vista"] .mpage .ms-orb-ring { border-width: 2px; }
 html[data-home-theme="vista"] .mpage .ms-relay-btn { background: none; border-radius: 22px; }
 html[data-home-theme="vista"] .mpage :is(.ms-q, .ms-sug, .ms-act-btn, .ms-cact-btn) { background: var(--ctl); color: var(--t1); border-radius: 999px; }

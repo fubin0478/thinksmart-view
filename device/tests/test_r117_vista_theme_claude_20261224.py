@@ -242,6 +242,30 @@ class Styles(unittest.TestCase):
             self.assertEqual(len(files), 4, f'{name}：横竖 × 深浅各一张')
 
 
+    def test_small_text_and_states_stay_readable(self):
+        """几处文件用的是同一套文字颜色；玻璃最亮（深色）、最暗（浅色）的地方小字也看得清；出了异常，计数还是红的。"""
+        def lum(c):
+            v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            v = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in v]
+            return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+
+        def ratio(a, b):
+            a, b = sorted((lum(a), lum(b)), reverse=True)
+            return (a + .05) / (b + .05)
+
+        full = lambda c: '#' + ''.join(x * 2 for x in c[1:]) if len(c) == 4 else c
+        sets = {'home': re.findall(r'--t1: (#\w+); --t2: (#\w+); --t3: (#\w+);', text(HOME / 'vista.css'))[:2],
+                'overlay': [tuple(map(full, m)) for m in re.findall(r'\n  --t1:(#\w+);--t2:(#\w+);--t3:(#\w+);\n', text(OVERLAY))[:2]]}
+        for name, page in PAGES.items():
+            sets[name] = re.findall(r'--vs-1: (#\w+); --vs-2: (#\w+); --vs-3: (#\w+);', text(page))[:2]
+        for name, got in sets.items():
+            self.assertEqual(got, sets['home'][:1] if name == 'welcome' else sets['home'], name)   # 开机页只有深色
+        for ink, glass in zip(sets['home'], ('#4a5878', '#bcc6d0')):
+            for c in ink:
+                self.assertGreaterEqual(ratio(c, glass), 4.5, (c, glass))
+        self.assertIn('#kmCounts:not(.km-red) { color: var(--vs-ok); }', text(PAGES['monitor']))
+
+
 class Store(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

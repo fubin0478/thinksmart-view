@@ -430,7 +430,7 @@ html[data-spectrum] body :is(.net-pill,.mini-btn,.btn,.add,.eye){border-radius:3
 /* >>> vista */
 /* 窗景（2026-12-23 Claude r116）：底是风景照片的颜色和光，已经虚化好，不在大屏上现算；内容放在磨砂玻璃上，选中的是一颗实心按钮，列表用细线分开。只在这套主题开着时生效 */
 html[data-vista] {
-  --vs-1: #ffffff; --vs-2: #e4e8f2; --vs-3: #d3d9e7; --vs-4: #bcc4d6;
+  --vs-1: #ffffff; --vs-2: #e9edf5; --vs-3: #dde2ee; --vs-4: #cdd4e3;
   --vs-card: rgba(16, 19, 33, .34); --vs-ctl: rgba(255, 255, 255, .13); --vs-ctl2: rgba(255, 255, 255, .20); --vs-in: rgba(255, 255, 255, .08); --vs-line: rgba(255, 255, 255, .17);
   --vs-on: #ffffff; --vs-onk: #161a28; --vs-solid: #1f2539; --vs-shade: rgba(8, 10, 18, .62);
   --vs-ok: #a4ecc9; --vs-warn: #ffd48a; --vs-bad: #ffb0a4; --vs-heart: #ff8fa5; --vs-dot: #7fe3b4;
@@ -480,7 +480,7 @@ html[data-vista].ts-portrait .status { --y: 1024px; padding: 0 20px 0 32px; }
 html[data-vista].ts-portrait footer { --y: 1140px; }
 
 /* 选 Wi-Fi：整页换成虚化的底 */
-html[data-vista] .sheet { background: #1b2032 var(--soft) 0 0 / 100% 100% no-repeat; }
+html[data-vista] .sheet { background: linear-gradient(rgba(16, 13, 26, .34), rgba(16, 13, 26, .34)), #1b2032 var(--soft) 0 0 / 100% 100% no-repeat; }
 html[data-vista] .bar h3 { font-size: 32px; }
 html[data-vista] .icon-btn { width: 60px; height: 60px; border: 0; border-radius: 50%; background: var(--vs-ctl); }
 html[data-vista] .net { height: 84px; padding: 0 26px; gap: 18px; border: 0; border-radius: 28px; box-shadow: var(--vs-edge); }
