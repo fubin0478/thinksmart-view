@@ -283,12 +283,12 @@ class TestMuseOpsAndPolicy(unittest.TestCase):
                     self.assertIn(v['type'], param_types)
 
         adm_html = _resolve('/usr/local/share/thinksmart-admin/index.html', 'device/admin/web/index.html').read_text(encoding='utf-8')
-        # Muse sits directly below themes and directly above cfg in VIEWS
+        # Muse sits directly below themes and directly above cfg in VIEWS. The user asked for this order
+        # again on 12-23, after two newer pages had come in between.
         v_idx = adm_html.index('const VIEWS = [')
-        v_end = adm_html.index('];', v_idx)
-        v_slice = adm_html[v_idx:v_end]
-        self.assertLess(v_slice.index("id: 'themes'"), v_slice.index("id: 'muse'"))
-        self.assertLess(v_slice.index("id: 'muse'"), v_slice.index("id: 'cfg'"))
+        v_slice = adm_html[v_idx:adm_html.index('];', v_idx)]
+        order = [part.split("'", 1)[0] for part in v_slice.split("{ id: '")[1:]]
+        self.assertEqual(order[-3:], ['themes', 'muse', 'cfg'])
         # Habit-driven sub-tab order: overview -> inbox -> policy -> family -> ops（连接和配对并进第一页）
         st_idx = adm_html.index('id="museSubTabs"')
         st_end = adm_html.index('</div>', st_idx)
