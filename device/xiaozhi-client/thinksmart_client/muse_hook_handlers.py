@@ -142,7 +142,7 @@ _SCENE_ALIASES = {
 }
 
 # Claude r70 (2026-12-14): Muse may say 大宝/二宝/爸/mom etc.; the home board only keeps exact family
-# names (its FAMILY order: dad, mom, first kid, second kid), so map the common aliases onto that list.
+# names (default order: dad, mom, first kid, second kid), so map the common aliases onto that list.
 _WHO_ALIAS_INDEX = {
     '爸': 0, '老爸': 0, '爸爸': 0, '父亲': 0, 'dad': 0, 'daddy': 0, 'father': 0,
     '妈': 1, '老妈': 1, '妈妈': 1, '母亲': 1, 'mom': 1, 'mum': 1, 'mommy': 1, 'mother': 1,
@@ -152,6 +152,15 @@ _WHO_ALIAS_INDEX = {
 # The check-in page calls people by these names, the message board by their own; both lists are in this order.
 _CHECKIN_PEOPLE = ('爸爸', '妈妈', '大宝', '二宝')
 _SCENE_STATE_NAME = 'muse_scene.json'
+_GROWN_UP = set('爸妈爷奶公婆姥姑姨叔舅伯婶')
+
+
+def _by_place(family) -> bool:
+    """r114：名单是「爸爸、妈妈、老大、老二」这个排法吗？默认名单是，把后两位换成自己孩子名字的也是：
+    这时大宝就是第三位、二宝就是第四位。后两位里有长辈，或者小的排在前面，就不按位置猜。"""
+    names = [str(n) for n in family or ()]
+    return (len(names) == 4 and names[:2] == ['爸爸', '妈妈'] and not any(_GROWN_UP & set(n) for n in names[2:])
+            and names[2] not in ('弟弟', '妹妹') and names[3] not in ('哥哥', '姐姐'))
 
 
 def _map_family_who(raw: object, family: list[str], *, custom=False) -> str:
@@ -162,7 +171,7 @@ def _map_family_who(raw: object, family: list[str], *, custom=False) -> str:
     if s in family:
         return s
     idx = _WHO_ALIAS_INDEX.get(s.lower())
-    if custom:
+    if custom and not _by_place(family):
         # A free-form list has no implicit parent or child positions.
         hits = [f for f in family if f.casefold() == s.casefold()]
         if idx is not None and not hits:
@@ -174,23 +183,24 @@ def _map_family_who(raw: object, family: list[str], *, custom=False) -> str:
     return hits[0] if len(hits) == 1 else ''
 
 
-def _person_no(raw: object) -> int | None:
+def _person_no(raw: object, family=None) -> int | None:
     s = str(raw or '').strip().lower()
-    names = [str(n).lower() for n in getattr(_bridge, '_FAMILY', ())[:len(_CHECKIN_PEOPLE)]]
+    family = family or getattr(_bridge, '_FAMILY', ())
+    names = [str(n).lower() for n in family] if _by_place(family) else []
     return names.index(s) if s in names else _WHO_ALIAS_INDEX.get(s)
 
 
-def _checkin_person(raw: object) -> str:
+def _checkin_person(raw: object, family=None) -> str:
     """The name the check-in page has for this person; a name it does not know stays as it was given."""
-    no = _person_no(raw)
+    no = _person_no(raw, family)
     return _CHECKIN_PEOPLE[no] if no is not None else str(raw or '').strip()
 
 
-def _is_for(item: dict, who: str) -> bool:
+def _is_for(item: dict, who: str, family=None) -> bool:
     """Whether a check-in belongs to who, whichever of the person's names either side uses."""
     stored = str(item.get('who') or '').strip()
-    no = _person_no(who)
-    return who.strip().lower() in stored.lower() or (no is not None and no == _person_no(stored))
+    no = _person_no(who, family)
+    return who.strip().lower() in stored.lower() or (no is not None and no == _person_no(stored, family))
 
 
 def _confirm_flag(body: dict) -> tuple[bool, str | None]:
@@ -2953,14 +2963,18 @@ def register_hook_routes(
         today_log = c_json.get('today_log') if isinstance(c_json.get('today_log'), dict) else {}
         due_map = c_json.get('due_map') if isinstance(c_json.get('due_map'), dict) else {}
         brief_items = [_checkin_brief(it, today_log, due_map) for it in raw_items]
+        fam = None   # 这台屏幕留言板上的名单：Muse 说孩子的名字，打卡里存的是大宝、二宝，得对得上
+        if any(str(body.get(k) or '').strip() for k in ('who', 'keyword', 'title')):
+            _, f_json = await _local_http(_home_base(), '/api/home/messages?limit=1', timeout_s=3.0)
+            fam = f_json.get('family') if isinstance(f_json, dict) and isinstance(f_json.get('family'), list) else None
 
         if act in _CHECKIN_READ_ACTIONS:
             kw_q = str(body.get('keyword') or body.get('title') or '').strip().lower()
             who_q = str(body.get('who') or '').strip()
             filtered = [
                 it for it in brief_items
-                if (not kw_q or kw_q in str(it['title']).lower() or _is_for(it, kw_q))
-                and (not who_q or _is_for(it, who_q))
+                if (not kw_q or kw_q in str(it['title']).lower() or _is_for(it, kw_q, fam))
+                and (not who_q or _is_for(it, who_q, fam))
             ]
             sum_parts = []
             for it in filtered[:8]:
@@ -2997,7 +3011,7 @@ def register_hook_routes(
             pay: dict[str, object] = {'action': 'create', 'title': title}
             for sk in ('who', 'cat', 'meal', 'cyc'):
                 if isinstance(body.get(sk), str) and body[sk].strip():
-                    pay[sk] = (_checkin_person(body[sk]) if sk == 'who' else body[sk].strip())[:16]
+                    pay[sk] = (_checkin_person(body[sk], fam) if sk == 'who' else body[sk].strip())[:16]
             if body.get('times') is not None:
                 if not isinstance(body['times'], list) or not all(isinstance(x, str) for x in body['times']):
                     return web.json_response({'ok': False, 'error': 'times 必须是 HH:MM 字符串数组'}, status=400)
@@ -3047,11 +3061,11 @@ def register_hook_routes(
             hits = [x for x in raw_items if x.get('id') == cid_in]
         elif kw_in:
             kw_l = kw_in.lower()
-            pool = [x for x in raw_items if not who_in or _is_for(x, who_in)]
+            pool = [x for x in raw_items if not who_in or _is_for(x, who_in, fam)]
             exact = [x for x in pool if str(x.get('title') or '').strip().lower() == kw_l]
             hits = exact if len(exact) == 1 else [x for x in pool if kw_l in str(x.get('title') or '').lower()]
         elif who_in and act in ('punch', 'unpunch', 'toggle', 'delete', 'remove'):
-            hits = [x for x in raw_items if _is_for(x, who_in)]
+            hits = [x for x in raw_items if _is_for(x, who_in, fam)]
         elif len(raw_items) == 1 and act in ('punch', 'unpunch', 'toggle'):
             hits = list(raw_items)
         else:
@@ -3132,7 +3146,7 @@ def register_hook_routes(
             pay_u['title'] = body['title'].strip()[:20]
         for sk in ('who', 'cat', 'meal', 'cyc'):
             if isinstance(body.get(sk), str) and body[sk].strip():
-                pay_u[sk] = (_checkin_person(body[sk]) if sk == 'who' else body[sk].strip())[:16]
+                pay_u[sk] = (_checkin_person(body[sk], fam) if sk == 'who' else body[sk].strip())[:16]
         if body.get('times') is not None:
             if not isinstance(body['times'], list) or not all(isinstance(x, str) for x in body['times']):
                 return web.json_response({'ok': False, 'error': 'times 必须是 HH:MM 字符串数组'}, status=400)

@@ -760,7 +760,7 @@ MUSIC_TOOLS = [
                 'pedagogy': {
                     'type': 'string',
                     'enum': ['auto', 'elem', 'junior'],
-                    'description': 'auto/elem小学画图(朵朵,禁用x)/junior初中方程(萌萌)',
+                    'description': 'auto/elem小学画图(禁用x)/junior初中方程',
                 },
                 'page': {
                     'type': 'integer',
@@ -1071,7 +1071,7 @@ def _call_home_timer(args_: dict) -> str:
         raise RuntimeError(detail or str(e)) from None
 
 
-_FAMILY = ('爸爸', '妈妈', '萌萌', '朵朵')
+_FAMILY = ('爸爸', '妈妈', '姐姐', '弟弟')   # 主页服务读不到时的默认名单，和 thinksmart-home.py 的 FAMILY 一样
 
 
 def _post_home_tool(body: dict) -> str:
@@ -1219,6 +1219,16 @@ def _home_json(path: str, body: dict | None = None) -> dict:
     return data
 
 
+def _family_names() -> list[str]:
+    """这台屏幕的家庭成员名单（留言板上能改）。主页服务正好在重启、读不到时用默认的。"""
+    try:
+        names = _home_json('/api/home/messages?limit=1').get('family')
+    except Exception:
+        names = None
+    names = [n for n in names if isinstance(n, str) and n] if isinstance(names, list) else []
+    return names or list(_FAMILY)
+
+
 def _local_day(offset: int = 0):
     from . import muse_hook_handlers as mh
     return (mh._local_now_dt() + datetime.timedelta(days=offset)).date()
@@ -1302,12 +1312,13 @@ def _call_home_checkin(args_: dict) -> str:
     log = data.get('today_log') if isinstance(data.get('today_log'), dict) else {}
     due = data.get('due_map') if isinstance(data.get('due_map'), dict) else {}
     today = [it for it in (data.get('items') or []) if isinstance(it, dict) and it.get('enabled', True) and it.get('active_today', True)]
+    fam = _family_names() if kw or who else None
 
     def name(it):
         return f"{it.get('who') or ''}的{it.get('title') or '药'}"
 
     def matches(it):
-        return (not kw or kw in str(it.get('title') or '').lower() or mh._is_for(it, kw)) and (not who or mh._is_for(it, who))
+        return (not kw or kw in str(it.get('title') or '').lower() or mh._is_for(it, kw, fam)) and (not who or mh._is_for(it, who, fam))
 
     if act in ('pause', 'resume'):
         pool = [it for it in (data.get('items') or []) if isinstance(it, dict) and bool(it.get('enabled', True)) == (act == 'pause') and matches(it)]

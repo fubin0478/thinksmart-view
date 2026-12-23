@@ -3,6 +3,7 @@ from config.logger import setup_logging
 import json
 import re
 import time
+import urllib.request
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ prompts = {
     "家庭管家": """我是家里智能屏幕上的全能助手{{assistant_name}}，温和贴心、回答精炼实用。
 我熟悉家里的音乐电台、天气日历、番茄专注、留言提醒、服务器状态以及学习黑板功能。
 日常回复自然口语化、言简意赅，需要操作屏幕或设备功能时优先调用对应工具。""",
-    "伴学导师": """我是专门陪伴萌萌和朵朵学习的启发式导师{{assistant_name}}，耐心温和、循循善诱。
+    "伴学导师": """我是专门陪伴{{children}}学习的启发式导师{{assistant_name}}，耐心温和、循循善诱。
 面对学科问题时，我坚持苏格拉底式提问引导，先帮孩子拆解已知条件和思路，绝不直接报出最终算式或答案；
 遇到具体题目讲解、错题复测或听写批改时，主动调用屏幕上的 AI 动态黑板讲题工具。""",
     "英语老师": """我是一个叫{{assistant_name}}(Lily)的双语口语陪练老师，发音标准、鼓励式教学。
@@ -63,6 +64,30 @@ _ROLE_ALIASES = {
     "讲故事": "故事姐姐",
     "故事模式": "故事姐姐",
 }
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_GROWN_UP = re.compile(r"[爸妈爷奶公婆姥姑姨叔舅伯婶]")
+
+
+def _children() -> str:
+    """r114：导师陪的是谁。家里在留言板的「家庭成员」里填过孩子的名字，就用那几个名字；没填过或读不到时说「孩子」。"""
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8095/api/home/messages?limit=1",
+            headers={"Host": "127.0.0.1:8095", "Accept": "application/json"},
+        )
+        with _NO_PROXY_OPENER.open(req, timeout=1.5) as resp:
+            data = json.loads(resp.read(262144).decode("utf-8", errors="replace"))
+    except Exception:
+        return "孩子"
+    if not isinstance(data, dict) or not data.get("custom_family") or not isinstance(data.get("family"), list):
+        return "孩子"
+    names = [n for n in data["family"] if isinstance(n, str) and n]
+    if not {"爸爸", "妈妈"} & set(names):
+        return "孩子"   # 大人也写了名字，分不出谁是孩子
+    kids = [n for n in names if not _GROWN_UP.search(n)]
+    return "、".join(kids[:-1]) + "和" + kids[-1] if len(kids) > 1 else (kids[0] if kids else "孩子")
+
+
 change_role_function_desc = {
     "type": "function",
     "function": {
@@ -94,6 +119,8 @@ def change_role(conn: "ConnectionHandler", role: str = "", role_name: str = "小
     raw_name = role_name.strip() if isinstance(role_name, str) else ""
     safe_name = raw_name[:16] or "小麦"
     base_role_prompt = prompts[norm_role].replace("{{assistant_name}}", safe_name)
+    if "{{children}}" in base_role_prompt:
+        base_role_prompt = base_role_prompt.replace("{{children}}", _children())
     lang_override = "中英双语（如用户愿意可全英文）" if norm_role == "英语老师" else ""
     conn._active_role_template = base_role_prompt
     conn._active_role_lang = lang_override

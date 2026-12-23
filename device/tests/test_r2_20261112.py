@@ -77,7 +77,7 @@ def at(y, mo, d, h, mi):
 class InboxR2Tests(unittest.TestCase):
     def test_keep_20_and_reminders_apart(self):
         b = box('k1')
-        rem = b.add('带水杯', 'phone', '朵朵', '', time.time() + 3600)
+        rem = b.add('带水杯', 'phone', '弟弟', '', time.time() + 3600)
         for i in range(25):
             b.recent_adds.clear()
             b.add(f'第{i}条', 'phone')
@@ -103,8 +103,8 @@ class InboxR2Tests(unittest.TestCase):
         b = box('r1')
         fri = at(2026, 11, 13, 7, 10)          # a Friday
         with mock.patch.object(H.time, 'time', return_value=fri - 3600):
-            d = b.add('带水杯', 'phone', '朵朵', '', fri, 'workdays')
-            w = b.add('带红领巾', 'phone', '萌萌', '', fri, 'weekly', [1])   # aligned to the Monday
+            d = b.add('带水杯', 'phone', '弟弟', '', fri, 'workdays')
+            w = b.add('带红领巾', 'phone', '姐姐', '', fri, 'weekly', [1])   # aligned to the Monday
         self.assertEqual(d['repeat'], 'workdays')
         self.assertEqual(dt.datetime.fromtimestamp(w['due']).isoweekday(), 1)
         self.assertEqual(w['days'], [1])

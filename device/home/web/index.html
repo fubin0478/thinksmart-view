@@ -2754,7 +2754,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
       <div class="cp-tpl-grid" id="cpStarters">
         <button class="cp-tpl" data-tpl="exam" type="button">
           <div class="cp-tpl-ico"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg></div>
-          <div class="cp-tpl-tx"><b>重要考试 · 目标倒数</b><span>如：萌萌中考、期末考、重要目标倒数</span></div>
+          <div class="cp-tpl-tx"><b>重要考试 · 目标倒数</b><span>如：中考、期末考、重要目标倒数</span></div>
           <em class="cp-tpl-go">+ 添加</em>
         </button>
         <button class="cp-tpl" data-tpl="lunar_bday" type="button">
@@ -9413,6 +9413,12 @@ function getCdWhoChips() {
   }
   return out;
 }
+// 考试模板带上家里第一个孩子的名字（「家庭成员」里填的）；名单上只有爸爸、姐姐这类称呼时不带
+const CD_KIN = /^(爸爸|妈妈|爷爷|奶奶|外公|外婆|姥爷|姥姥|哥哥|姐姐|弟弟|妹妹|叔叔|阿姨|姑姑|舅舅)$/;
+function cdExamTitle() {
+  const kid = msgFamilyList.find(n => !CD_KIN.test(n));
+  return kid ? `${kid}期末考` : '期末考试';
+}
 function nextSmartMonthDay(m, d) {
   const n = new Date(), curY = n.getFullYear();
   const cand = new Date(curY, m - 1, d);
@@ -9503,7 +9509,7 @@ $('cpStarters').onclick = e => {
   const b = e.target.closest('[data-tpl]');
   if (!b) return;
   const tpl = b.dataset.tpl;
-  if (tpl === 'exam') openCdEditModal({ _preset: true, title: '萌萌期末考', kind: 'once', category: 'exam', date: smartExamDate('final') });
+  if (tpl === 'exam') openCdEditModal({ _preset: true, title: cdExamTitle(), kind: 'once', category: 'exam', date: smartExamDate('final') });
   else if (tpl === 'lunar_bday') openCdEditModal({ _preset: true, title: '妈妈生日', kind: 'yearly_lunar', category: 'birthday' });
   else if (tpl === 'solar_anniv') openCdEditModal({ _preset: true, title: '结婚纪念日', kind: 'yearly_solar', category: 'anniv' });
   else if (tpl === 'countup') openCdEditModal({ _preset: true, title: '每日坚持阅读', kind: 'countup', category: 'life' });

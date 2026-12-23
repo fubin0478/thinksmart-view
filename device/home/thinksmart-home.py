@@ -204,7 +204,9 @@ MAX_VOICE_MP3 = 384 * 1024
 MAX_VOICE_SEC = 60.0
 # 2026-11-12 (Claude): who a message is from (or, for a reminder, who it is for), the screen's quick replies,
 # voice transcripts, timed reminders
-FAMILY = ('爸爸', '妈妈', '萌萌', '朵朵')
+# 没有自己改过名单时的默认称呼。每台屏幕自己的名单在「家庭成员」里改，存在 message_family.json（r114：
+# 真实的名字只放在那里，不写进代码）；顺序是爸爸、妈妈、老大、老二，小麦和 Muse 听到「大宝」「二宝」时照这个顺序认人
+FAMILY = ('爸爸', '妈妈', '姐姐', '弟弟')
 QUICK_DEFAULT = ('👌 收到啦', '📚 正在学习', '🍚 马上来', '📞 有空打给我', '🍽️ 吃过饭了', '✍️ 作业写完了', '😴 准备睡觉了')
 MAX_QUICK, MAX_QUICK_CHARS = 8, 14
 MAX_TRANSCRIPT = 400

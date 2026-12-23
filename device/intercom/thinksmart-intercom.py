@@ -1327,12 +1327,12 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
 <div class="msgs cds" id="cdBox">
   <div class="shots-hd"><b>倒数日 · 纪念日</b><div class="msg-hd-r"><span id="cdHint">生日 · 考试 · 正数日</span><button type="button" class="cd-add-btn" id="cdAddBtn" onclick="toggleCdForm()">＋ 添加</button></div></div>
   <div class="cd-form" id="cdForm">
-    <input type="text" class="cd-inp" id="cdTitle" maxlength="24" placeholder="名称，如：萌萌中考、妈妈生日" oninput="previewPhoneCd()">
+    <input type="text" class="cd-inp" id="cdTitle" maxlength="24" placeholder="名称，如：中考、妈妈生日" oninput="previewPhoneCd()">
     <div class="cd-qchips" id="cdQuickChips">
       <button type="button" class="cd-qchip" onclick="cdPickWord('爸爸')">爸爸</button>
       <button type="button" class="cd-qchip" onclick="cdPickWord('妈妈')">妈妈</button>
-      <button type="button" class="cd-qchip" onclick="cdPickWord('萌萌')">萌萌</button>
-      <button type="button" class="cd-qchip" onclick="cdPickWord('朵朵')">朵朵</button>
+      <button type="button" class="cd-qchip" onclick="cdPickWord('姐姐')">姐姐</button>
+      <button type="button" class="cd-qchip" onclick="cdPickWord('弟弟')">弟弟</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('生日','yearly','lunar','birthday')">生日</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('中考','once','solar','exam')">中考</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('纪念日','yearly','solar','anniv')">纪念日</button>
@@ -3157,7 +3157,7 @@ document.addEventListener('visibilitychange', () => {
 const PH_LM = ['','正月','二月','三月','四月','五月','六月','七月','八月','九月','十月','冬月','腊月'];
 const PH_LD = ['','初一','初二','初三','初四','初五','初六','初七','初八','初九','初十','十一','十二','十三','十四','十五','十六','十七','十八','十九','二十','廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
 let phCds = [], phCdEtag = '', phCdMode = 'once', phCdCal = 'solar', phCdEditId = '', phCdBusy = false, phCdDelId = '', phCdDelT = 0;
-let phCdOpenId = '', phCdFam = ['爸爸', '妈妈', '萌萌', '朵朵'], phCdAll = false;
+let phCdOpenId = '', phCdFam = ['爸爸', '妈妈', '姐姐', '弟弟'], phCdAll = false;
 function togglePhoneCdAll() { phCdAll = !phCdAll; phCdOpenId = ''; phCdDelId = ''; renderPhoneCds(); }
 // 2027-06-20 -> 「2027年6月20日 周日」; this year's dates leave the year out (the same wording as the screen at home)
 function phCdDate(iso, long, noYear) {

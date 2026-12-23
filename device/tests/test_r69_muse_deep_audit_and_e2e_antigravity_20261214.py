@@ -262,8 +262,8 @@ class ClientHooksVoiceProactiveTests(unittest.TestCase):
 
                 sched_state = {
                     'kids': [
-                        {'id': 'kid1', 'name': '萌萌', 'periods': 7, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['语文', '数学'] + [''] * 7}},
-                        {'id': 'kid2', 'name': '萌宝', 'periods': 6, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['英语'] + [''] * 8}},
+                        {'id': 'kid1', 'name': '小明', 'periods': 7, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['语文', '数学'] + [''] * 7}},
+                        {'id': 'kid2', 'name': '小红', 'periods': 6, 'am_periods': 4, 'has_sat': False, 'grid': {**{str(d): [''] * 9 for d in range(1, 7)}, '1': ['英语'] + [''] * 8}},
                     ]
                 }
                 checkins_state = {
@@ -409,13 +409,13 @@ class ClientHooksVoiceProactiveTests(unittest.TestCase):
                             self.assertIn(('preview_screensaver', ('classic', 'awake')), calls)
 
                             # 3. home.schedule Sunday list 200, auto-expand periods & has_sat, ambiguous kid 409
-                            s_sun = await hk.post('/home/schedule', json={'action': 'list', 'kid': '萌萌', 'day': '周日'})
+                            s_sun = await hk.post('/home/schedule', json={'action': 'list', 'kid': '小明', 'day': '周日'})
                             self.assertEqual(s_sun.status, 200)
                             s_sun_j = await s_sun.json()
                             self.assertEqual(s_sun_j['summary'], '周日无课')
                             self.assertEqual(s_sun_j['kids'][0]['grid'], {'7': []})
-                            self.assertEqual((await hk.post('/home/schedule', json={'action': 'list', 'kid': '萌'})).status, 409)
-                            s_sat = await hk.post('/home/schedule', json={'action': 'set_cell', 'kid': '萌萌', 'day': '周六', 'period': 8, 'subject': '奥数'})
+                            self.assertEqual((await hk.post('/home/schedule', json={'action': 'list', 'kid': '小'})).status, 409)
+                            s_sat = await hk.post('/home/schedule', json={'action': 'set_cell', 'kid': '小明', 'day': '周六', 'period': 8, 'subject': '奥数'})
                             self.assertEqual(s_sat.status, 200)
                             self.assertEqual(sched_state['kids'][0]['periods'], 8)
                             self.assertTrue(sched_state['kids'][0]['has_sat'])

@@ -911,7 +911,7 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
         msgs_store = [
             {'id': 'a1b2c3d4e501', 'text': '晚上吃饺子', 'who': '妈妈', 'source': 'phone', 'kind': 'text', 'at': 1797120020, 'read_at': None, 'due': None, 'fired': False},
             {'id': 'a1b2c3d4e502', 'text': '记得喝水', 'who': '爸爸', 'source': 'screen', 'kind': 'text', 'at': 1797120010, 'read_at': None, 'due': 1797123600, 'fired': False},
-            {'id': 'a1b2c3d4e503', 'text': '今晚吃什么', 'who': '萌萌', 'source': 'phone', 'kind': 'text', 'at': 1797120000, 'read_at': 1797120005, 'due': None, 'fired': False},
+            {'id': 'a1b2c3d4e503', 'text': '今晚吃什么', 'who': '姐姐', 'source': 'phone', 'kind': 'text', 'at': 1797120000, 'read_at': 1797120005, 'due': None, 'fired': False},
         ]
         home_calls = []
 
