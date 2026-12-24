@@ -6,13 +6,22 @@ Audio travels only on the existing helper pipe. No audio files or network listen
 from __future__ import annotations
 
 import base64
+import contextlib
 import fcntl
 import os
 import re
 import secrets
 import struct
 import time
+import warnings
 from pathlib import Path
+
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore', DeprecationWarning)
+    try:
+        import audioop as _audioop
+    except ImportError:
+        _audioop = None
 
 BUS = 'org.bluez'
 ADAPTER, DEVICE = BUS + '.Adapter1', BUS + '.Device1'
@@ -124,7 +133,11 @@ class Stream:
             self.partial.clear()
 
     def feed(self, data, *, final=False):
-        import audioop  # system Python 3.12 on the target, native decoder
+        audioop = _audioop
+        if audioop is None:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', DeprecationWarning)
+                import audioop  # system Python 3.12 on the target, native decoder
         self.partial.extend(data)
         # IMA stores two complete samples per byte. At a clean release there
         # need not be another notification to complete this transport block.
@@ -327,7 +340,12 @@ class RemoteLink:
             adapter = self.iface(self.h.adapter, ADAPTER)
             adapter.SetDiscoveryFilter({'Transport': self.dbus.String('le', variant_level=1)},
                                        signature='a{sv}', timeout=2)
-            adapter.StartDiscovery(timeout=3)
+            try:
+                adapter.StartDiscovery(timeout=3)
+            except self.dbus.DBusException as exc:
+                err_name = getattr(exc, 'get_dbus_name', lambda: '')() or str(exc)
+                if 'InProgress' not in err_name:
+                    raise
             self.scan_until = time.monotonic() + 45
             self.error = ''
             self.start_timer()
@@ -363,7 +381,8 @@ class RemoteLink:
             path = self.h.device_path(self.address)
             if path:
                 dev = self.h.props(path, DEVICE)
-                if str(dev.get('Address')) != self.address or not (supported(dev) or ATVV in dev.get('UUIDs', [])):
+                has_atvv = any(str(u).lower() == ATVV for u in dev.get('UUIDs', ()))
+                if str(dev.get('Address')) != self.address or not (supported(dev) or has_atvv):
                     raise ValueError('无法确认遥控器身份')
             self.detach()
             if path:
@@ -458,8 +477,8 @@ class RemoteLink:
         if not info.get('ServicesResolved'):
             return
         services = {p for p, obj in objects.items() if str(p).startswith(path + '/')
-                    and obj.get(SERVICE, {}).get('UUID') == ATVV}
-        chars = {str(c['UUID']): str(p) for p, obj in objects.items()
+                    and str(obj.get(SERVICE, {}).get('UUID', '')).lower() == ATVV}
+        chars = {str(c['UUID']).lower(): str(p) for p, obj in objects.items()
                  if (c := obj.get(CHAR)) and c.get('Service') in services}
         if not all(u in chars for u in (TX, RX, CTL)):
             self.error = '未找到遥控器语音服务，请确认遥控器型号'
@@ -479,7 +498,7 @@ class RemoteLink:
             # The two Xiaomi versions share a broadcast name. Only read the
             # selected remote's optional DIS characteristic, never its alias.
             for p, obj in objects.items():
-                if str(p).startswith(path + '/') and obj.get(CHAR, {}).get('UUID') == MODEL_NUMBER:
+                if str(p).startswith(path + '/') and str(obj.get(CHAR, {}).get('UUID', '')).lower() == MODEL_NUMBER:
                     try:
                         raw = self.iface(p, CHAR).ReadValue({}, signature='a{sv}', timeout=2)
                         number = bytes(raw).decode('ascii').strip(' \x00\r\n').lower()
@@ -496,7 +515,7 @@ class RemoteLink:
             # The 8" BlueZ build exposes the battery characteristic directly.
             self.battery_path = next((str(p) for p, obj in objects.items()
                                       if str(p).startswith(path + '/') and
-                                      obj.get(CHAR, {}).get('UUID') == BATTERY_LEVEL), '')
+                                      str(obj.get(CHAR, {}).get('UUID', '')).lower() == BATTERY_LEVEL), '')
             self.next_battery = 0
         self.mode = 'command' if 'write-without-response' in objects[chars[TX]][CHAR]['Flags'] else 'request'
         self.handshake_until = now + 5
@@ -799,13 +818,15 @@ class RemoteLink:
                 return True
         except (OSError, ValueError, self.dbus.DBusException):
             pass
-        self.watches.pop(dev, None)
+        removed = self.watches.pop(dev, None)
         self.dropped.discard(fd)
         self.scan_codes.pop(fd, None)
         self.held.clear()
         self.pressed_codes.clear()
         self.emit('lost')
-        os.close(fd)
+        if removed and removed[0] == fd:
+            with contextlib.suppress(OSError):
+                os.close(fd)
         self.finish(False)
         self.next_attempt = 0
         return False
@@ -816,9 +837,11 @@ class RemoteLink:
         self.finish(False, send_close=False)
         self.path, self.chars, self.stream, self.battery = '', {}, None, None
         self.battery_path = ''
-        for fd, watch in self.watches.values():
-            self.glib.source_remove(watch)
-            os.close(fd)
+        for fd, watch in list(self.watches.values()):
+            with contextlib.suppress(Exception):
+                self.glib.source_remove(watch)
+            with contextlib.suppress(OSError):
+                os.close(fd)
         self.watches.clear()
         self.held.clear()
         self.dropped.clear()

@@ -36,7 +36,7 @@
     },
     "screensaver": {
       "type": "string",
-      "description": "Screensaver action/style: flip, classic, black, photo, muse (preview the Muse desktop only on an awake display), off, or wake."
+      "description": "Screensaver action/style: flip, classic, black, photo, market, muse (preview the Muse desktop only on an awake display), off, or wake."
     }
   },
   "timeout_ms": 10000

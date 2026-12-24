@@ -33,6 +33,11 @@
   const getCache = {};
   const api = async (path, body, opts = {}) => {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), opts.timeoutMs || 25000);
+    const onExtAbort = () => ctl.abort();
+    if (opts.signal) {
+      if (opts.signal.aborted) ctl.abort();
+      else opts.signal.addEventListener('abort', onExtAbort, { once: true });
+    }
     try {
       const prev = !body ? getCache[path] : null;
       const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, keepalive: !!opts.keepalive }
@@ -52,7 +57,10 @@
     } catch (e) {
       if (opts.throwOnNetErr) throw e;
       return { ok: false, error: '没有响应，稍后再试' };
-    } finally { clearTimeout(t); }
+    } finally {
+      clearTimeout(t);
+      if (opts.signal) opts.signal.removeEventListener('abort', onExtAbort);
+    }
   };
   const take = j => { for (const k of ['assistant', 'voice', 'music', 'home', 'study', 'system']) if (k in j && (j.ok || j[k] !== null || D[k] === undefined)) D[k] = j[k]; };
 
@@ -548,8 +556,8 @@
 
   /* ---- 天气：输入搜索找城市（拼音 / 中英文均可，不重建输入框以保住焦点与虚拟键盘） ---- */
   const wxSearch = {
-    main: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0 },
-    extra: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0 },
+    main: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0, ac: null },
+    extra: { q: '', items: [], source: '', reason: '', busy: false, err: '', seq: 0, timer: 0, ac: null },
   };
   async function runCitySearch(slot, immediate) {
     const st = wxSearch[slot];
@@ -559,6 +567,7 @@
     st.q = q;
     if (clr) clr.hidden = !inp || !inp.value.length;
     clearTimeout(st.timer);
+    if (st.ac) { try { st.ac.abort(); } catch (_) {} st.ac = null; }
     if (!q) {
       ++st.seq;
       st.items = [];
@@ -571,10 +580,13 @@
     }
     const exec = async () => {
       const mySeq = ++st.seq;
+      if (st.ac) { try { st.ac.abort(); } catch (_) {} }
+      const ac = st.ac = new AbortController();
       st.busy = true;
       st.err = '';
       paintWeatherResults(slot);
-      const j = await api('/api/settings/cities?q=' + encodeURIComponent(q));
+      const j = await api('/api/settings/cities?q=' + encodeURIComponent(q), null, { signal: ac.signal });
+      if (st.ac === ac) st.ac = null;
       if (mySeq !== st.seq) return;
       st.busy = false;
       if (j && j.ok) {
@@ -602,6 +614,7 @@
   function clearCitySearch(slot) {
     const st = wxSearch[slot];
     clearTimeout(st.timer);
+    if (st.ac) { try { st.ac.abort(); } catch (_) {} st.ac = null; }
     ++st.seq;
     st.q = '';
     st.items = [];

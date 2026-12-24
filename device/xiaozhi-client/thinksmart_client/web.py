@@ -715,13 +715,26 @@ def make_app(client: Client, display_ctl=None):
             if isinstance(wj, dict) and wj.get('ok'):
                 now_w = wj.get('now') or {}
                 air = wj.get('air') if isinstance(wj.get('air'), dict) else {}
-                # 主页服务已经把最严重的排在最前；「解除」的不算预警
-                alert = next((a for a in (wj.get('alerts') or []) if isinstance(a, dict) and not a.get('lifted') and '解除' not in str(a.get('title') or '')), None)
+                now_ts = time.time()
+                # 主页服务已经把最严重的排在最前；「解除」或已过期的不算预警
+                alert = next((
+                    a for a in (wj.get('alerts') or [])
+                    if isinstance(a, dict)
+                    and not a.get('lifted')
+                    and '解除' not in str(a.get('title') or '')
+                    and not (isinstance(a.get('ends'), (int, float)) and not isinstance(a.get('ends'), bool) and a['ends'] > 0 and a['ends'] <= now_ts)
+                ), None)
+                fresh_h = [
+                    h for h in (wj.get('hourly') or [])
+                    if isinstance(h, dict)
+                    and not (isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) and h['ts'] <= now_ts - 3600)
+                ]
                 out['weather'] = {
                     'city': wj.get('city') or city or '本地',
+                    'tz': wj.get('tz') or '',
                     'now': {k: now_w.get(k) for k in ('temp', 'text', 'icon', 'wind_dir', 'wind_scale', 'humidity', 'feels')},
                     'daily': [{k: d.get(k) for k in ('date', 'max', 'min', 'text', 'icon')} for d in (wj.get('daily') or [])[:5] if isinstance(d, dict)],
-                    'hourly': [{k: h.get(k) for k in ('time', 'temp', 'icon', 'pop')} for h in (wj.get('hourly') or [])[:8] if isinstance(h, dict)],
+                    'hourly': [{k: h.get(k) for k in ('time', 'temp', 'icon', 'pop')} for h in fresh_h[:8]],
                     'air': {k: air.get(k) for k in ('aqi', 'category')} if air else None,
                     'alert': str(alert.get('short') or alert.get('title') or '')[:40] if alert else '',
                 }
@@ -741,6 +754,19 @@ def make_app(client: Client, display_ctl=None):
                              for c in (sj.get('carriers') or [])[:3] if isinstance(c, dict)],
                 'traffic': {'used': tr.get('used_bytes'), 'limit': tr.get('limit_bytes')} if tr.get('available') else None,
             }
+            if sj.get('monitor_source') in ('kuma', 'both'):
+                kj = await _fetch_local_json('http://127.0.0.1:8092/api/kuma', '127.0.0.1:8092', timeout_s=2.5)
+                if isinstance(kj, dict):
+                    k_rows = [r for r in (kj.get('rows') or []) if isinstance(r, dict)]
+                    k_rows.sort(key=lambda r: r.get('status') == 1)
+                    out['kuma'] = {
+                        'stale': bool(kj.get('stale')),
+                        'error': str(kj.get('error') or '')[:60],
+                        'total': len(k_rows),
+                        'up': sum(1 for r in k_rows if r.get('status') == 1),
+                        'down': sum(1 for r in k_rows if r.get('status') == 0),
+                        'rows': [{'name': str(r.get('name') or '')[:20], 'status': r.get('status')} for r in k_rows[:8]],
+                    }
         raw = json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         etag = f'"rc-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
         hdrs = {'Cache-Control': 'no-store', 'ETag': etag}

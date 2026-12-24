@@ -2961,6 +2961,8 @@ class Client:
             'sleep': 'sleep', '睡眠': 'sleep', '助眠': 'sleep',
             'muse': 'muse', '缪斯': 'muse', 'muse云电脑': 'muse', '缪斯云电脑': 'muse',
             'photos': 'photos', 'photo': 'photos', 'gallery': 'photos', '相框': 'photos', '电子相框': 'photos', '相册': 'photos', '家庭相册': 'photos',
+            'market': 'market', 'markets': 'market', 'stock': 'market', 'stocks': 'market', 'finance': 'market', 'quote': 'market', 'quotes': 'market',
+            '行情': 'market', '金融行情': 'market', '行情看板': 'market', '股票': 'market', '股市': 'market', '大盘': 'market', '期货': 'market', '自选股': 'market',
             'settings': 'settings', 'setting': 'settings', 'config': 'settings', '设置': 'settings', '系统设置': 'settings',
         }
         sec_shortcuts = {
@@ -2987,6 +2989,7 @@ class Client:
                     ('天气', 'weather'), ('闹钟', 'alarms'), ('留言', 'messages'), ('倒数日', 'countdown'),
                     ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('muse', 'muse'), ('缪斯', 'muse'),
                     ('相框', 'photos'), ('相册', 'photos'), ('照片', 'photos'),
+                    ('行情', 'market'), ('股票', 'market'), ('股市', 'market'), ('大盘', 'market'), ('期货', 'market'), ('自选股', 'market'),
                 ):
                     if kw in raw:
                         target = mapped
@@ -3047,7 +3050,7 @@ class Client:
             'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算', 'worldclock': '世界时钟', 'tide': '潮汐预报',
             'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药提醒', 'countdown': '倒数日页面',
-            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'photos': '电子相框', 'settings': '系统设置页面',
+            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'photos': '电子相框', 'market': '金融行情看板', 'settings': '系统设置页面',
         }
         try:
             self.screen.dim(False)
@@ -3467,6 +3470,8 @@ class Client:
                 cur_owner = getattr(self, '_speaker_owner', None)
                 if owner is not None and cur_owner not in (None, owner):
                     return
+                # Free first: a release cut short with the volume still "held" would leave the volume keys
+                # and the music waiting for the next ring. ring.json puts the volume back at the next start.
                 self._speaker_owner = None
                 if self.held_volume is None:
                     return
@@ -3591,7 +3596,7 @@ class Client:
         fade = min(n, int(OUT_RATE * 0.6))
         sound[n - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
         try:
-            await self._hold_speaker(self.alarm_volume)
+            await self._hold_speaker(self.alarm_volume, owner='preview')
             _interrupt_internal_clip(self)
             self.audio.player.push(sound)
             await asyncio.sleep(n / OUT_RATE + 0.1)
@@ -3602,7 +3607,7 @@ class Client:
             rels = getattr(self, '_preview_releases', None)
             if rels is None:
                 rels = self._preview_releases = set()
-            rel_task = asyncio.create_task(self._release_speaker())
+            rel_task = asyncio.create_task(self._release_speaker(owner='preview'))
             rels.add(rel_task)
             rel_task.add_done_callback(rels.discard)
             await asyncio.shield(rel_task)

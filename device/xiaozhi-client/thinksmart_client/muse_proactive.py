@@ -56,7 +56,7 @@ def _alert_id(badge: dict) -> str:
     """What the trouble is, without numbers that wander: 92% -> 93% is not news, another server is."""
     txt, kind = str(badge.get('text') or '').strip(), str(badge.get('alert_kind') or '')
     names = badge.get('alert_names')
-    if kind not in ('offline', 'disk', 'mem', 'carrier', 'expiry', 'panel') or not isinstance(names, list) or not names:
+    if kind not in ('offline', 'disk', 'mem', 'carrier', 'expiry', 'panel', 'kuma') or not isinstance(names, list) or not names:
         return txt
     return ':'.join([kind, ','.join(sorted(map(str, names)))] + ([txt] if kind in ('offline', 'expiry') else []))
 
@@ -456,19 +456,28 @@ class MuseProactiveReporter:
             self._monitor_bad = False
             self._monitor_last_txt = ''
         failed = set()
-        if bad and badge.get('alert_kind') == 'kuma' and instance:
-            failed = {k for k, v in states.items() if v == 0}
-            if self._kuma_alarm:
-                # The count can stay the same while different services fail.
-                # Do not lose pending IDs when the notification is throttled.
+        if instance and states:
+            cur_down = {k for k, v in states.items() if v == 0}
+            if bad and badge.get('alert_kind') == 'kuma':
+                failed = set(cur_down)
+                if self._kuma_alarm:
+                    # The count can stay the same while different services fail.
+                    # Do not lose pending IDs when the notification is throttled.
+                    pending = self._kuma_alarm[1]
+                    if pending:
+                        failed.update(k for k in pending if states.get(k) != 1)
+                    # If churn exceeds one full dashboard, suppress the all-clear
+                    # instead of keeping an unbounded set of deleted services.
+                    if not pending or len(failed) > 128:
+                        failed.clear()
+                    self._kuma_alarm = (instance, failed)
+            elif self._kuma_alarm and cur_down:
+                # In 'both' mode a Nezha outage can take priority on the badge while
+                # Kuma services remain down; preserve & extend active Kuma tracking.
                 pending = self._kuma_alarm[1]
                 if pending:
-                    failed.update(k for k in pending if states.get(k) != 1)
-                # If churn exceeds one full dashboard, suppress the all-clear
-                # instead of keeping an unbounded set of deleted services.
-                if not pending or len(failed) > 128:
-                    failed.clear()
-                self._kuma_alarm = (instance, failed)
+                    merged = set(cur_down) | {k for k in pending if states.get(k) != 1}
+                    self._kuma_alarm = (instance, merged if len(merged) <= 128 else set())
         if bad:
             if not self._monitor_bad or (ident and ident != self._monitor_last_txt):
                 dedup = f'mon_bad:{ident}'
@@ -487,15 +496,17 @@ class MuseProactiveReporter:
                 if st == 200:
                     self._monitor_bad = True
                     self._monitor_last_txt = ident
-                    self._kuma_alarm = None
                     if alert_kind == 'kuma' and instance:
                         self._kuma_alarm = (instance, failed)
+                    elif not instance:
+                        self._kuma_alarm = None
                     self._mark_sent(dedup, flush=False)
                     await self._save_sent_async()
                     return 1
             return 0
         if self._monitor_bad:
-            if badge.get('probe_fresh') is False and not getattr(self, '_kuma_alarm', None):
+            nezha_fresh = badge.get('nezha_probe_fresh')
+            if badge.get('probe_fresh') is False and not getattr(self, '_kuma_alarm', None) and nezha_fresh is not True:
                 return 0      # the monitor has no fresh numbers itself, so this silence is not an all-clear
             if self._kuma_alarm:
                 failed = self._kuma_alarm[1]
@@ -507,7 +518,7 @@ class MuseProactiveReporter:
                     return 0
                 if not all(states.get(k) == 1 for k in failed):
                     return 0
-            elif badge.get('alert_kind') == 'kuma' and not badge.get('probe_fresh'):
+            elif badge.get('alert_kind') == 'kuma' and not badge.get('probe_fresh') and nezha_fresh is not True:
                 return 0
             dedup = 'mon_recover'
             if not self._can_push(dedup, cooldown_s=60.0, urgent=True):

@@ -26,6 +26,11 @@ import sys
 import threading
 import time
 
+try:
+    threading.stack_size(1048576)
+except ValueError:
+    pass
+
 import dbus
 import dbus.mainloop.glib
 import dbus.service
@@ -45,8 +50,11 @@ AUDIO_AFTER = 3       # seconds after a phone connects: no music channel yet, op
 
 
 def out(obj):
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + '\n')
-    sys.stdout.flush()
+    try:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + '\n')
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
 
 
 class Rejected(dbus.DBusException):
@@ -248,10 +256,14 @@ class Helper:
             out({'remote': dict(event=event, epoch=epoch, **values)})
 
         try:
-            if msg.get('action') == 'configure':
+            action = msg.get('action')
+            if action == 'configure':
+                prev_ep = getattr(self, 'remote_epoch', None)
+                if isinstance(epoch, int) and isinstance(prev_ep, int) and epoch < prev_ep:
+                    return
                 self.remote_epoch = epoch
                 if self.remote:
-                    path = self.remote.path
+                    path = self.remote.path or self.remote.known_path
                     self.remote.close()
                     self.remote = None
                     if path and not msg.get('enabled'):
@@ -261,9 +273,21 @@ class Helper:
                         except dbus.DBusException:
                             pass
                 if msg.get('enabled'):
+                    if not self.adapter:
+                        try:
+                            self.setup()
+                        except dbus.DBusException:
+                            pass
                     from remote_ble import RemoteLink
                     self.remote = RemoteLink(self, emit, msg.get('address', ''), msg.get('model', ''))
-            elif self.remote and epoch == self.remote_epoch:
+            elif self.remote and epoch == getattr(self, 'remote_epoch', None):
+                if not self.adapter:
+                    try:
+                        self.setup()
+                    except dbus.DBusException:
+                        pass
+                if action in ('scan', 'pair', 'forget') and not self.adapter:
+                    raise ValueError('蓝牙适配器未就绪，请稍后再试')
                 self.remote.command(msg)
         except (dbus.DBusException, OSError, ImportError, TypeError, ValueError, KeyError) as exc:
             emit('error', error=str(exc) if type(exc) is ValueError else '蓝牙操作失败，请检查连接并重试')
@@ -350,8 +374,12 @@ class Helper:
             if not d or not (d.get('Paired') or d.get('Connected')):
                 continue
             # A remote is not a phone. Keep it out of the speaker controls.
-            if ('ab5e0001-5a21-4f05-bc7d-af01f617b664' in d.get('UUIDs', ()) or
-                    (self.remote and path in (self.remote.pairing, self.remote.path))):
+            dev_addr = str(d.get('Address') or '').upper()
+            if (any(str(u).lower() == 'ab5e0001-5a21-4f05-bc7d-af01f617b664' for u in d.get('UUIDs', ()))
+                    or (self.remote and (
+                        path in (self.remote.pairing, self.remote.path, self.remote.known_path)
+                        or (self.remote.address and dev_addr == self.remote.address.upper())
+                    ))):
                 continue
             track = players.get(str(path), {}).get('Track') or {}
             devices.append({'address': str(d.get('Address')), 'name': str(d.get('Alias') or d.get('Name') or d.get('Address')),
@@ -407,7 +435,8 @@ class Helper:
                     GLib.source_remove(self.pair_close_timer)
                 self.pair_close_timer = GLib.timeout_add_seconds(2, self._pair_close_over)
         if iface == DEVICE and changed.get('Connected') and path:
-            GLib.timeout_add_seconds(AUDIO_AFTER, lambda p=str(path): self.ensure_audio(p) and False)
+            if not (self.remote and path in (self.remote.pairing, self.remote.path, self.remote.known_path)):
+                GLib.timeout_add_seconds(AUDIO_AFTER, lambda p=str(path): self.ensure_audio(p) and False)
         if iface in (ADAPTER, DEVICE, TRANSPORT, PLAYER) and (_invalidated or self._STATE_PROPS.intersection(changed)):
             self.report()
 

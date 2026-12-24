@@ -1084,6 +1084,17 @@ def _night_recycle_busy(runtime_dir):
                         return True
     except (OSError, ValueError):
         pass
+    nv = os.path.join(runtime_dir, 'thinksmart-night-view')
+    try:
+        if not os.path.islink(nv) and os.path.isfile(nv):
+            with open(nv, 'r', encoding='utf-8', errors='replace') as f:
+                d_nv = json.load(f)
+            if isinstance(d_nv, dict):
+                until_nv = d_nv.get('until')
+                if isinstance(until_nv, (int, float)) and not isinstance(until_nv, bool) and until_nv > now:
+                    return True
+    except (OSError, ValueError):
+        pass
     return False
 
 

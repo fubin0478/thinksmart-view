@@ -1,17 +1,38 @@
 """Optional wireless mic plugin. The local admin interface never accepts or returns audio."""
 from __future__ import annotations
 
+from array import array
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import math
 import os
 import re
 import secrets
+import sys
 import tempfile
 import time
+import warnings
 from pathlib import Path
+
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore', DeprecationWarning)
+    try:
+        import audioop as _audioop
+    except ImportError:
+        _audioop = None
+
+
+def _pcm_peak_s16le(pcm: bytes) -> int:
+    if _audioop is not None:
+        return _audioop.max(pcm, 2)
+    samples = array('h')
+    samples.frombytes(pcm[:len(pcm) // 2 * 2])
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    return max((abs(x) for x in samples), default=0)
 
 log = logging.getLogger(__name__)
 ADDRESS = re.compile(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}')
@@ -117,14 +138,19 @@ def load(path):
 
 
 def save(path, address, keys, model='rc003', profiles=None, xiaomi_model=None):
+    if path.is_symlink():
+        raise OSError('refusing symlink target')
     path.parent.mkdir(exist_ok=True, parents=True)
     fd, tmp = tempfile.mkstemp(prefix='.remote-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump({'address': address, 'keys': keys, 'model': model,
                        'profiles': profiles or {}, 'xiaomi_model': xiaomi_model or model}, f, separators=(',', ':'))
             f.flush()
             os.fsync(f.fileno())
+            if hasattr(os, 'fchmod'):
+                with contextlib.suppress(OSError):
+                    os.fchmod(f.fileno(), 0o600)
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
@@ -179,6 +205,8 @@ class RemoteMic:
         self.sequence = self.learning = self.level = 0
         self.session = None
         self.lock = asyncio.Lock()
+        self._cfg_lock = asyncio.Lock()
+        self._bg_tasks = set()
         self.actions = set()
         self.pending_ui = {}
         self.ui_lock = asyncio.Lock()
@@ -243,15 +271,22 @@ class RemoteMic:
         return await self.client.bt._send(dict(cmd='remote', action=action, epoch=self.epoch, **values))
 
     async def configure(self):
-        self.epoch += 1
-        self.offline()
-        return await self.send('configure', enabled=self.enabled, address=self.address, model=self.model)
+        async with self._cfg_lock:
+            self.epoch += 1
+            self.offline()
+            return await self.send('configure', enabled=self.enabled, address=self.address, model=self.model)
 
     def sync(self, enabled):
         if self.enabled != enabled:
             self.enabled = enabled
             self.offline()
-            asyncio.create_task(self.configure())
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            t = asyncio.create_task(self.configure())
+            self._bg_tasks.add(t)
+            t.add_done_callback(self._bg_tasks.discard)
 
     def reset_gestures(self):
         for _, timer, _ in self.held_keys.values():
@@ -500,6 +535,11 @@ class RemoteMic:
             asyncio.create_task(self.perform(action, repeat, self.epoch))
 
     async def ask_screen(self, key, press=None):
+        # When the screen is physically blanked, WebKit is paused and cannot be
+        # editing a Muse draft; go straight to direct playback / voice instead of
+        # waiting 1.4 s for a guaranteed timeout.
+        if getattr(self.client, 'screen_phase', 'awake') == 'blank':
+            return 'direct'
         # A fresh decision per press avoids retaining Muse focus across a page
         # switch or kiosk restart. No reply means no submission and no playback.
         token = secrets.token_hex(16)
@@ -562,9 +602,10 @@ class RemoteMic:
                         return
                     if volume > 0:
                         self.unmute = volume
-                    elif not self.unmute:
-                        return
-                    volume = await c._apply_volume(0 if volume else self.unmute)
+                        target = 0
+                    else:
+                        target = self.unmute if self.unmute else 35
+                    volume = await c._apply_volume(target)
                 c.events.publish('volume', {'volume': volume, 'source': 'key'})
             elif action == 'end':
                 if self.session:
@@ -587,11 +628,21 @@ class RemoteMic:
             elif action in ('play', 'next', 'prev', 'rewind', 'forward'):
                 import aiohttp
                 url = 'http://127.0.0.1:8091/api/music/'
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as s:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4), trust_env=False) as s:
                     command = action
                     if action == 'play':
                         async with s.get(url + 'status?lite=1') as res:
                             info = await res.json()
+                            if info.get('sleep_session'):
+                                async with s.post(url + 'sleep_session', json={'action': 'stop'}) as sres:
+                                    if sres.status != 200 or not (await sres.json()).get('ok'):
+                                        self.tell('睡眠模式未能停止')
+                                return
+                            if info.get('ambient') and not (info.get('playing') and not info.get('paused')):
+                                async with s.post(url + 'ambient', json={'preset': 'off'}) as ares:
+                                    if ares.status != 200 or not (await ares.json()).get('ok'):
+                                        self.tell('声景未能关闭')
+                                return
                             command = 'pause' if info.get('playing') and not info.get('paused') else 'resume'
                     async with s.post(url + 'control', json={'action': command}) as res:
                         if res.status != 200 or not (await res.json()).get('ok'):
@@ -653,8 +704,7 @@ class Press:
         else:
             self.audio_bytes += len(pcm)
             self.first_audio = self.first_audio or time.monotonic()
-            import audioop
-            self.plugin.level = min(100, audioop.max(pcm, 2) // 150)
+            self.plugin.level = min(100, _pcm_peak_s16le(pcm) // 150)
         self.ended = pcm is None
         self.queue.put_nowait(pcm)
 
@@ -714,15 +764,18 @@ class Press:
         p.level = 0
         # The hub's ASR-only endpoint never starts a chat turn or a local action.
         async with (
-            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=16)) as s,
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=16), trust_env=False) as s,
             s.post('http://127.0.0.1:16688/kiosk/asr', data=pcm,
                    headers={'Content-Type': 'audio/pcm;rate=16000', 'X-Remote-Draft': '1'}) as response,
         ):
-            data = await response.json() if response.status == 200 else {}
+            status = response.status
+            data = await response.json() if status == 200 else {}
         if self.cancelled or self.epoch != p.epoch or not p.mic_allowed() or not c._muse_plugin_enabled():
             return
         text = data.get('text')
-        if not data.get('ok') or not isinstance(text, str) or not text.strip():
+        if status != 200:
+            p.error = '语音识别服务暂时不可用，请重试'
+        elif not data.get('ok') or not isinstance(text, str) or not text.strip():
             p.error = '没有识别到文字，请重试'
         elif not self.result.done():
             self.log_latency('draft')

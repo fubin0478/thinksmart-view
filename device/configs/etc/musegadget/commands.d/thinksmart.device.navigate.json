@@ -1,5 +1,5 @@
 {
-  "description": "Switch the ThinkSmart View touchscreen UI to a specific page (e.g. home, muse, music, radio, weather, tide, photos, alarms, messages, countdown, schedule, checkins, timer, tools, calculator, dictionary, fx, worldclock, sleep, server, tutor, settings).",
+  "description": "Switch the ThinkSmart View touchscreen UI to a specific page (e.g. home, muse, music, radio, weather, tide, photos, market, alarms, messages, countdown, schedule, checkins, timer, tools, calculator, dictionary, fx, worldclock, sleep, server, tutor, settings).",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_navigate"],
   "required": {
     "page": {

@@ -668,7 +668,7 @@ MUSIC_TOOLS = [
     # 2026-11-12 (Antigravity): server health, US-optimized traffic quota, 3-carrier latency, cross-server compare, local tunnels, offline events, and voice screen open
     {
         'name': 'self.server.status',
-        'description': '查询或打开哪吒服务器监控：集群概览/跨机对比/月流量/单机三网延迟波形/隧道Clash/掉线记录/到期年费；要大屏展示时 open_ui=true。',
+        'description': '查询或打开服务器与服务监控（哪吒 / Uptime Kuma）：集群概览/服务状态/跨机对比/月流量/单机三网延迟波形/隧道Clash/掉线记录/到期年费；要大屏展示时 open_ui=true。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -998,6 +998,23 @@ def get_home_desk_timer(include_done: bool = False) -> dict | None:
     return None
 
 
+def _timer_length(args_: dict, default: float) -> float:
+    """Seconds asked for (negative: take time off a running timer). Minutes and seconds together are one
+    length ("1 分 30 秒"), except when the seconds alone already are the whole length: models like to
+    say the same thing twice (minutes=5, seconds=300)."""
+    def number(key):
+        try:
+            v = float(args_.get(key)) if not isinstance(args_.get(key), bool) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return v if math.isfinite(v) else 0.0
+
+    m, s = number('minutes') * 60.0, number('seconds')
+    if not s or not m:
+        return s or m or default
+    return s if abs(s) >= 60.0 or s == m else m + s
+
+
 def _call_home_timer(args_: dict) -> str:
     raw_act = str(args_.get('action') or 'start').strip().lower()
     act = _TIMER_ACT_ALIASES.get(raw_act, raw_act)
@@ -1010,51 +1027,15 @@ def _call_home_timer(args_: dict) -> str:
         if mode == 'stopwatch' or (mode != 'countdown' and any(k in lbl for k in ('正向', '秒表', '测速'))):
             body['mode'] = 'stopwatch'
         else:
-            raw_s = args_.get('seconds')
-            sec = None
-            if raw_s is not None and not isinstance(raw_s, bool):
-                try:
-                    sf = float(raw_s)
-                    if math.isfinite(sf) and sf > 0:
-                        sec = int(round(max(5.0, min(10800.0, sf))))
-                except (TypeError, ValueError, OverflowError):
-                    sec = None
-            if sec is None:
-                raw_m = args_.get('minutes', 15)
-                try:
-                    mf = float(raw_m) if not isinstance(raw_m, bool) else 15.0
-                except (TypeError, ValueError, OverflowError):
-                    mf = 15.0
-                if not math.isfinite(mf) or mf <= 0:
-                    mf = 15.0
-                sec = int(round(max(5.0, min(10800.0, mf * 60.0))))
-            body['seconds'] = sec
+            sec = _timer_length(args_, 900.0)
+            body['seconds'] = int(round(max(5.0, min(10800.0, sec if sec > 0 else 900.0))))
         if lbl:
             body['label'] = lbl
         amb = _norm_ambient_arg(args_.get('ambient'), default='', allow_recipes=True)
         if amb in _AMBIENT_ALL_IDS:
             body['ambient'] = amb
     elif act == 'add':
-        raw_s = args_.get('seconds')
-        delta = None
-        if raw_s is not None and not isinstance(raw_s, bool):
-            try:
-                sf = float(raw_s)
-                if math.isfinite(sf):
-                    delta = int(round(sf))
-            except (TypeError, ValueError, OverflowError):
-                delta = None
-        if delta is None:
-            raw_m = args_.get('minutes', 1)
-            try:
-                mf = float(raw_m) if not isinstance(raw_m, bool) else 1.0
-            except (TypeError, ValueError, OverflowError):
-                mf = 1.0
-            if not math.isfinite(mf):
-                mf = 1.0
-            delta = int(round(mf * 60.0))
-        delta = max(-3600, min(3600, delta))
-        body['seconds'] = delta if delta != 0 else 60
+        body['seconds'] = max(-3600, min(3600, int(round(_timer_length(args_, 60.0))))) or 60
     req = urllib.request.Request(
         f'{_HOME_BASE}/api/home/timer',
         data=json.dumps(body).encode('utf-8'),
@@ -1240,7 +1221,10 @@ def _call_home_schedule(args_: dict) -> str:
     from . import muse_hook_handlers as mh
     from .alarms import _is_china_tz
     from .workdays import is_workday
-    kids = [k for k in (_home_json('/api/home/schedules').get('kids') or []) if isinstance(k, dict)]
+    sched_resp = _home_json('/api/home/schedules')
+    kids = [k for k in (sched_resp.get('kids') or []) if isinstance(k, dict)]
+    off_map = sched_resp.get('off') if isinstance(sched_resp.get('off'), dict) else {}
+    work_set = set(sched_resp.get('work') or []) if isinstance(sched_resp.get('work'), list) else set()
     who = str(args_.get('who') or '').strip()[:12]
     if who and who not in ('都', '全部', '两个', '两个孩子', '孩子', '孩子们', 'all', 'both'):
         _, kid, err = mh._resolve_kid(kids, who)
@@ -1288,12 +1272,19 @@ def _call_home_schedule(args_: dict) -> str:
             return '没听懂是哪一天，说今天、明天或者周几就行'
         head = mh._WEEKDAY_CN[num]
     note = ''
-    if date is not None and _is_china_tz(None):
-        worked = is_workday(date)
-        if int(num) <= 5 and not worked:
-            note = f'{head}放假，不上课。按平时的{mh._WEEKDAY_CN[num]}，本来是：'
-        elif int(num) >= 6 and worked:
+    if date is not None:
+        iso_d = date.isoformat()
+        if iso_d in off_map:
+            h_nm = str(off_map.get(iso_d) or '').strip()
+            note = f'{head}{h_nm}放假，不上课。按平时的{mh._WEEKDAY_CN[num]}，本来是：'
+        elif iso_d in work_set:
             note = f'{head}是调休上班的日子，学校上哪天的课以通知为准。'
+        elif _is_china_tz(None):
+            worked = is_workday(date)
+            if int(num) <= 5 and not worked:
+                note = f'{head}放假，不上课。按平时的{mh._WEEKDAY_CN[num]}，本来是：'
+            elif int(num) >= 6 and worked:
+                note = f'{head}是调休上班的日子，学校上哪天的课以通知为准。'
     rows = [f"{k['name']}{line(k['grid'].get(num) or [])}" for k in kids]
     if note.endswith('。') or not note:
         return f"{note}{head}，{'；'.join(rows)}{tail}"
@@ -1465,12 +1456,20 @@ def _call_home_photos(args_: dict) -> str:
 
 
 _SERVER_LISTS = ('/var/lib/thinksmart-monitor/servers_cache.json', '/usr/local/share/thinksmart-monitor/servers.json')
+_MONITOR_CFG_PATH = '/var/lib/thinksmart-monitor/config.json'
 
 
 def with_server_names(tool: dict) -> dict:
     """「绿云怎么样」 only reaches the monitor when the assistant knows that 绿云 is a server."""
     if tool.get('name') != 'self.server.status':
         return tool
+    try:
+        with open(_MONITOR_CFG_PATH, encoding='utf-8') as cfh:
+            mcfg = json.loads(cfh.read(16384))
+        if isinstance(mcfg, dict) and mcfg.get('monitor_source') == 'kuma':
+            return tool
+    except (OSError, ValueError, TypeError):
+        pass
     for path in _SERVER_LISTS:
         try:
             with open(path, encoding='utf-8') as fh:
@@ -1872,7 +1871,7 @@ def _extract_inline_sleep_timer(args_: dict) -> dict:
     raw_until = args_.get('sleep_until') or args_.get('until')
     if isinstance(raw_until, str) and 0 < len(raw_until.strip()) <= 8:
         return {'until': raw_until.strip()[:8]}
-    raw_min = args_.get('sleep_minutes') if 'sleep_minutes' in args_ else args_.get('minutes')
+    raw_min = args_.get('sleep_minutes') if args_.get('sleep_minutes') is not None else args_.get('minutes')
     if raw_min is not None and not isinstance(raw_min, bool):
         try:
             m = int(float(raw_min))
@@ -1967,7 +1966,7 @@ def _call_music_play_unified(args_: dict) -> str:
     if q_clean in _SLEEP_START_WORDS or q_clean in _SLEEP_SOUND_WORDS or q_clean in _SLEEP_COMBO_WORDS:
         if not sleep_on:
             return sleep_off_json
-        sound = 'last' if q_clean in _SLEEP_START_WORDS else q_arg
+        sound = 'last' if q_clean in _SLEEP_START_WORDS else q_clean
         body = {'action': 'start', 'sound': sound, **timer}
         if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
             body['volume'] = args_['volume']
@@ -1979,7 +1978,7 @@ def _call_music_play_unified(args_: dict) -> str:
         if not sleep_on:
             return sleep_off_json
         try:
-            body = {'action': 'start', 'sound': q_arg, **timer}
+            body = {'action': 'start', 'sound': q_clean or q_arg, **timer}
             if isinstance(args_.get('volume'), int) and not isinstance(args_.get('volume'), bool) and 0 <= args_['volume'] <= 100:
                 body['volume'] = args_['volume']
             s_raw = _call_qqmusic_api('/api/music/sleep_session', body)
@@ -1994,14 +1993,15 @@ def _call_music_play_unified(args_: dict) -> str:
         except Exception:
             p_obj = {}
         if isinstance(p_obj, dict) and p_obj.get('ok'):
-            t_raw = _call_qqmusic_api('/api/music/sleep', {**timer, 'fade': 300})
             try:
+                t_raw = _call_qqmusic_api('/api/music/sleep', {**timer, 'fade': 300})
                 t_obj = json.loads(t_raw)
                 if isinstance(t_obj, dict) and t_obj.get('message'):
                     p_obj['sleep_message'] = t_obj['message']
                     return json.dumps(p_obj, ensure_ascii=False)
-            except Exception:
-                pass
+            except Exception as exc:
+                p_obj['sleep_error'] = str(exc) or '定时设置失败'
+                return json.dumps(p_obj, ensure_ascii=False)
         return p_raw
     return _call_qqmusic_api('/api/music/play', play_req)
 
@@ -2011,6 +2011,8 @@ def _call_music_sleep_unified(args_: dict) -> str:
         return _call_qqmusic_api('/api/music/sleep_session', {'action': 'stop'})
     if _opt_bool(args_.get('extend')) is True:
         timer = _extract_inline_sleep_timer(args_)
+        if 'night' in timer or 'until' in timer:
+            return _call_qqmusic_api('/api/music/sleep', {**timer, 'fade': 300} if 'until' in timer else timer)
         return _call_qqmusic_api('/api/music/sleep_session', {'action': 'extend', 'minutes': timer.get('minutes', 30)})
     return _call_qqmusic_api('/api/music/sleep', _sleep_body(args_))
 
@@ -2024,7 +2026,7 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
         return await loop.run_in_executor(None, _call_music_sleep_unified, args_)
     if name == 'self.study.focus':
         f_body = _focus_body(args_)
-        if _plugins is not None and not _plugins.is_plugin_enabled('qqmusic'):
+        if _plugins is not None and (not _plugins.is_plugin_enabled('qqmusic') or not _plugins.is_plugin_enabled('sleep')):
             f_body.pop('ambient', None)
         if _plugins is not None and not _plugins.is_plugin_enabled('study'):
             f_body['with_study'] = False
@@ -2044,7 +2046,12 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
     if name == 'self.music.ambient':
         return await loop.run_in_executor(None, _call_music_ambient, args_)
     if name == 'self.home.timer':
-        return await loop.run_in_executor(None, _call_home_timer, args_)
+        t_in = args_
+        if _plugins is not None and isinstance(args_, dict) and args_.get('ambient') and (
+            not _plugins.is_plugin_enabled('qqmusic') or not _plugins.is_plugin_enabled('sleep')
+        ):
+            t_in = {k: v for k, v in args_.items() if k != 'ambient'}
+        return await loop.run_in_executor(None, _call_home_timer, t_in)
     if name == 'self.home.message':
         return await loop.run_in_executor(None, _call_home_message, args_)
     if name == 'self.home.reminder':
@@ -2060,6 +2067,8 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
             return '电子相框插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。'
         return await loop.run_in_executor(None, _call_home_photos, args_)
     if name == 'self.server.status':
+        if _plugins is not None and not _plugins.is_plugin_enabled('monitor'):
+            return '服务器监控插件已在「设置 → 插件中心」关闭，如需使用请先在设置或管理后台重新开启。'
         return await loop.run_in_executor(None, _call_server_status, args_)
     if name == 'self.tutor.explain':
         return await loop.run_in_executor(None, _call_tutor_tool, args_)

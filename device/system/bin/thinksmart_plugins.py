@@ -116,7 +116,7 @@ PLUGIN_SPECS = (
         'kind': 'service',
         'group': 'services',
         'name': '服务器监控',
-        'desc': '在大屏上看哪吒面板里的服务器',
+        'desc': '在大屏上看哪吒服务器与 Uptime Kuma 服务监控',
         'scope': 'system',
         'units': ('thinksmart-monitor.service',),
         'est_mb': 29,
@@ -203,7 +203,7 @@ PLUGIN_SPECS = (
         'est_mb': 0,
         'default': False,
         'mcp_tools': (),
-        'nav_pages': (),
+        'nav_pages': ('market',),
         'home_tile': 'market',
         'admin_view': 'market',
         'port': 0,
@@ -569,6 +569,8 @@ _NAV_PAGE_ALIASES = {
     'countdowns': 'countdown', '倒数日': 'countdown',
     'photo': 'photos', 'gallery': 'photos', 'photoframe': 'photos',
     '相框': 'photos', '电子相框': 'photos', '相册': 'photos', '家庭相册': 'photos',
+    'markets': 'market', 'stock': 'market', 'stocks': 'market', 'finance': 'market', 'quote': 'market', 'quotes': 'market',
+    '行情': 'market', '金融行情': 'market', '行情看板': 'market', '股票': 'market', '股市': 'market', '大盘': 'market', '自选股': 'market',
 }
 
 
@@ -589,6 +591,7 @@ def plugin_for_nav_page(page: str) -> str | None:
         ('计时', 'timer'), ('专注', 'timer'), ('睡眠', 'sleep'), ('助眠', 'sleep'),
         ('闹钟', 'alarms'), ('吃药', 'checkins'), ('打卡', 'checkins'), ('倒数日', 'countdown'),
         ('相框', 'photos'), ('相册', 'photos'), ('照片', 'photos'),
+        ('行情', 'market'), ('股票', 'market'), ('股市', 'market'), ('大盘', 'market'), ('期货', 'market'), ('自选股', 'market'),
         ('工具箱', 'tools'),
     ):
         if kw in raw:
