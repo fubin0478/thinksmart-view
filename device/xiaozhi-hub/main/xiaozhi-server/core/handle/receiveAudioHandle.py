@@ -120,7 +120,8 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None, route=None):
     if effective_route == "muse":
         from core.agent import muse_bridge
 
-        conn._wake_route = "default"
+        if not getattr(conn, "_client_listening", False):
+            conn._wake_route = "default"
         conn.client_abort = False
         prev_task = getattr(conn, "_muse_task", None)
         if prev_task is not None and not prev_task.done():

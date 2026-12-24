@@ -204,6 +204,7 @@ class ListenTextMessageHandler(TextMessageHandler):
             # [ThinkSmart r106] 设备静静地停止收音了（聊完后没人接着说、没听清、关了麦克风）。以前它只是不再发声音，
             # 这边一直以为还在听：连接不超时，后台改了音色也不让它重连，下一次唤醒还是旧的。
             # 不识别、不换轮次：已经送去识别的那句照常回答。
+            conn._wake_route = "default"
             from core.handle.abortHandle import _drop_pending_audio
             _drop_pending_audio(conn, "停止收音")
             await conn.reconnect_if_idle()

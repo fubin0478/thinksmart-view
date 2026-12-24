@@ -4102,6 +4102,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       <div class="md-panel">${sections.map(s=>'<section>'+s+'</section>').join('')}</div>
     </div>`);
   }
+  let mdFails=0;
   async function mdRefresh(){
     if(!mdActive()||mdReq||Date.now()-mdLast<25000)return;
     const req=mdReq=new AbortController();
@@ -4110,9 +4111,16 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     try{
       const res=await fetch(HOME+'/api/home/muse/family',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'desktop'}),signal:req.signal,cache:'no-store'});
-      const v=res.ok?await res.json():null;
-      if(mdReq===req)mdData=v?.ok?v:null;
-    }catch(e){if(mdReq===req)mdData=null;}
+      if(res.status===403||res.status===409){
+        if(mdReq===req){mdFails=0;mdData=null;}
+      }else{
+        const v=res.ok?await res.json():null;
+        if(mdReq===req){
+          if(v?.ok){mdFails=0;mdData=v;}
+          else if(++mdFails>=3){mdData=null;}
+        }
+      }
+    }catch(e){if(mdReq===req&&++mdFails>=3)mdData=null;}
     finally{
       clearTimeout(timer);
       if(mdReq===req){mdReq=null;mdPaint(new Date());}

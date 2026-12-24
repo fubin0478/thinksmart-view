@@ -370,13 +370,16 @@ def _cmd_notify(params: dict) -> tuple[int, dict]:
         return 0, {"ok": True, "queued": False, "logged": False}
     display_spoken = f"{title_s}：{body_s}" if (title_s and body_s) else (body_s or title_s)
     tts_text = _clean_for_tts(display_spoken, max_chars=MAX_SPEAK_CHARS) or display_spoken[:MAX_SPEAK_CHARS]
-    say_body: dict[str, object] = {"text": tts_text, "tag": "muse-notify"}
+    say_body: dict[str, object] = {"text": tts_text, "display_text": display_spoken, "tag": "muse-notify"}
     if urgent:
         say_body["urgent"] = True
     st, data = _post_local_json("/api/voice/say", say_body)
     if 200 <= st < 300 and data.get("ok"):
         is_silent = bool(data.get("silent", False))
-        logged = _append_inbox("muse", display_spoken, "notify", source="cloud", silent=is_silent, urgent=urgent)
+        if "logged" in data:
+            logged = bool(data.get("logged"))
+        else:
+            logged = _append_inbox("muse", display_spoken, "notify", source="cloud", silent=is_silent, urgent=urgent)
         out: dict[str, object] = {
             "ok": True,
             "queued": bool(data.get("queued", False)),
@@ -402,12 +405,12 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
         return 1, {"ok": False, "error": "title is required"}
     if not isinstance(body, str) or not body.strip():
         return 1, {"ok": False, "error": "body is required"}
-    if "inbox" in params and type(params["inbox"]) is not bool:
+    if params.get("inbox") is not None and type(params["inbox"]) is not bool:
         return 1, {"ok":False,"error":"inbox must be boolean"}
     if params.get("inbox"):
         if params.get("actions") or params.get("url") or params.get("urgent") or params.get("speak"):
             return 1, {"ok":False,"error":"收件箱使用本机确认按钮和静默展示"}
-        req={k:params[k] for k in ("attachment","attachment_url","attachment_bytes","attachment_sha256","location","revision") if k in params}
+        req={k:params[k] for k in ("attachment","attachment_url","attachment_bytes","attachment_sha256","location","revision") if params.get(k) is not None}
         req.update(action="receive",title=_clean_for_display(title)[:60],body=body[:1200])
         return _post_hook_endpoint("/api/muse/hook/family",req,timeout=68.0)
     payload: dict[str, object] = {"title": _clean_for_display(title)[:80], "body": _clean_for_display(body)[:1200]}
@@ -426,17 +429,18 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
         if not isinstance(params["actions"], list):
             return 1, {"ok": False, "error": "actions must be an array of button objects"}
         payload["actions"] = params["actions"][:3]
-    if "popup" in params and not isinstance(params["popup"], bool):
+    if params.get("popup") is not None and not isinstance(params["popup"], bool):
         return 1, {"ok": False, "error": "popup must be a boolean"}
-    fetch = "attachment_url" in params
-    if not fetch and any(k in params for k in ("attachment_bytes", "attachment_sha256")):
+    has_att = params.get("attachment") is not None
+    fetch = params.get("attachment_url") is not None
+    if not fetch and any(params.get(k) is not None for k in ("attachment_bytes", "attachment_sha256")):
         return 1, {"ok": False, "error": "attachment_url is required for file verification"}
-    if params.get("popup") or "attachment" in params or fetch:
+    if params.get("popup") or has_att or fetch:
         payload["popup"] = True
         payload.setdefault("speak", False)
-    if "attachment" in params or fetch:
+    if has_att or fetch:
         request = {"action": "card_fetch" if fetch else "card_preview"}
-        if "attachment" in params:
+        if has_att:
             path = params["attachment"]
             if not isinstance(path, str) or not path.strip():
                 return 1, {"ok": False, "error": "attachment must be a workspace file path"}
@@ -449,10 +453,10 @@ def _cmd_card(params: dict) -> tuple[int, dict]:
                 return 1, {"ok": False, "error": "下载链接仅可放在 attachment_url"}
             request["attachment_url"] = link
             for param, key in (("attachment_bytes", "expected_size"), ("attachment_sha256", "sha256")):
-                if param in params:
+                if params.get(param) is not None:
                     request[key] = params[param]
         for key in ("location", "revision"):
-            if key in params:
+            if params.get(key) is not None:
                 request[key] = params[key]
         rc, preview = _cmd_storage(request)
         if rc:
@@ -718,19 +722,20 @@ def _cmd_alarm(params: dict) -> tuple[int, dict]:
     st, data = _post_local_json("/api/alarms/create", payload)
     if 200 <= st < 300 and data.get("ok"):
         item = data.get("item") if isinstance(data.get("item"), dict) else {}
-        raw_when = item.get("when")
-        raw_at = item.get("at")
-        when_s = (
-            str(raw_when).strip()
-            if isinstance(raw_when, str) and raw_when.strip()
-            else (
-                str(raw_at).strip()
-                if isinstance(raw_at, str) and raw_at.strip()
-                else str(payload.get("time") or "")
+        if not data.get("logged"):
+            raw_when = item.get("when")
+            raw_at = item.get("at")
+            when_s = (
+                str(raw_when).strip()
+                if isinstance(raw_when, str) and raw_when.strip()
+                else (
+                    str(raw_at).strip()
+                    if isinstance(raw_at, str) and raw_at.strip()
+                    else str(payload.get("time") or "")
+                )
             )
-        )
-        kind_cn = _KIND_LABELS.get(kind, kind)
-        _append_inbox("muse", f"已设置{kind_cn}「{label}」{(' · ' + when_s) if when_s else ''}", "alarm", source="cloud")
+            kind_cn = _KIND_LABELS.get(kind, kind)
+            _append_inbox("muse", f"已设置{kind_cn}「{label}」{(' · ' + when_s) if when_s else ''}", "alarm", source="cloud")
         return 0, {"ok": True, "item": item}
     out_err = {"ok": False, "error": str(data.get("error") or f"HTTP {st}")}
     for k in ("disabled", "forbidden", "permission"):
@@ -1157,7 +1162,11 @@ def _cmd_proxy_clash(params: dict) -> tuple[int, dict]:
         if val is not None and val != "":
             if not isinstance(val, str):
                 return 1, {"ok": False, "error": f"{sk} must be a string"}
-            payload[sk] = val.strip()[:cap]
+            if sk in ("group", "node"):
+                if val.strip():
+                    payload[sk] = val[:cap]
+            else:
+                payload[sk] = val.strip()[:cap]
     if params.get("timeout_ms") is not None and params.get("timeout_ms") != "":
         iv, ierr = _strict_hook_int(params["timeout_ms"], 1000, 6000, "timeout_ms")
         if ierr:
@@ -1306,16 +1315,24 @@ def _fit_answer(out: dict) -> dict:
     out = json.loads(json.dumps(out))
     out["truncated"] = True
     out["note"] = "回答太长，只保留了一部分。请缩小范围再问，或用 file.read 读取 path 指向的文件。"
-    while _answer_size(out) > MAX_ANSWER_BYTES:
+    for _ in range(64):
+        if _answer_size(out) <= MAX_ANSWER_BYTES:
+            return out
         weight, box, key = _heaviest(out, str)
         if weight < 4000:
-            weight, box, key = _heaviest(out, list)
+            l_weight, l_box, l_key = _heaviest(out, list)
+            if l_box is not None:
+                weight, box, key = l_weight, l_box, l_key
+            elif weight < 256:
+                box = None
         if box is None:
             return {"ok": bool(out.get("ok")), "truncated": True, "error": "回答太长，请缩小范围再问"}
         if str(key).endswith("base64"):
             del box[key]          # half a picture is no picture
         else:
             box[key] = box[key][:len(box[key]) // 2]
+    if _answer_size(out) > MAX_ANSWER_BYTES:
+        return {"ok": bool(out.get("ok")), "truncated": True, "error": "回答太长，请缩小范围再问"}
     return out
 
 

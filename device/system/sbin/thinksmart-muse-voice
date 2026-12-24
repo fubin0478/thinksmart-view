@@ -177,6 +177,7 @@ class _TxQueue:
 
         self._loop = loop
         self._items: deque[tuple[int, bytes]] = deque()
+        self._audio_count = 0
         self._event = asyncio.Event()
         self._closed = False
 
@@ -184,17 +185,18 @@ class _TxQueue:
         if self._closed:
             return
         if kind == FRAME_SPK:
-            audio_count = sum(1 for k, _ in self._items if k == FRAME_SPK)
-            if audio_count >= MAX_TX_AUDIO_ITEMS:
+            if self._audio_count >= MAX_TX_AUDIO_ITEMS:
                 # Drop the oldest queued audio chunk while preserving control frames.
                 kept: deque[tuple[int, bytes]] = deque()
                 dropped = False
                 for item in self._items:
                     if not dropped and item[0] == FRAME_SPK:
                         dropped = True
+                        self._audio_count = max(0, self._audio_count - 1)
                         continue
                     kept.append(item)
                 self._items = kept
+            self._audio_count += 1
         self._items.append((kind, payload))
         self._event.set()
 
@@ -213,6 +215,7 @@ class _TxQueue:
         if self._closed:
             return
         self._items = deque(item for item in self._items if item[0] != FRAME_SPK)
+        self._audio_count = 0
         self._items.append((FRAME_FLUSH, b""))
         self._event.set()
 
@@ -230,6 +233,7 @@ class _TxQueue:
             await self._event.wait()
         batch = list(self._items)
         self._items.clear()
+        self._audio_count = 0
         return batch
 
 
@@ -626,6 +630,8 @@ async def _run_worker(args: argparse.Namespace) -> int:
                         break
                     if isinstance(msg, dict) and msg.get("type") == "barge_in":
                         tx.flush_audio()
+                        if cur_state[0] in ("speaking", "thinking"):
+                            cur_state[0] = "listening"
                         c_obj = active_call[0]
                         if c_obj is not None and c_obj.ready.is_set() and not hangup_ev.is_set():
                             bt = asyncio.create_task(c_obj.barge_in())
@@ -746,6 +752,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
             return vm_id, vm_tok, nh, False
 
         cur_resp_id = [""]
+        is_working = [False]
         user_tracker_box = [_UserTranscriptTracker(tx)]
         resp_user_map: dict[str, str] = {}
 
@@ -774,9 +781,10 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 if ev.text:
                     tx.enqueue_json({"type": "transcript_delta", "response_id": ev.response_id or "", "text": ev.text[:16000]})
             elif isinstance(ev, TranscriptDone):
-                ut.flush_pending()
                 rid = ev.response_id or ""
                 uid = resp_user_map.pop(rid, "") or ut.active_item
+                if not uid or ut._live_item == uid:
+                    ut.flush_pending()
                 tx.enqueue_json({
                     "type": "transcript_done",
                     "response_id": rid,
@@ -784,9 +792,11 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     **({"user_item_id": uid} if uid else {}),
                 })
             elif isinstance(ev, PlaybackFlushed):
+                tx.enqueue_json({"type": "playback_flushed"})
                 _emit_state("listening")
             elif isinstance(ev, Working):
-                tx.enqueue_json({"type": "working", "working": bool(ev.working)})
+                is_working[0] = bool(ev.working)
+                tx.enqueue_json({"type": "working", "working": is_working[0]})
                 if ev.working and cur_state[0] == "listening":
                     _emit_state("thinking")
                 elif not ev.working and cur_state[0] == "thinking":
@@ -795,7 +805,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 ut.flush_pending()
                 ut.end_turn()
                 tx.enqueue_json({"type": "response_done", "response_id": ev.response_id or "", "status": ev.status or ""})
-                cur_state[0] = "listening"
+                cur_state[0] = "thinking" if is_working[0] else "listening"
 
         async def _pcm_source():
             while not hangup_ev.is_set():
@@ -901,10 +911,11 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 for wt in (call_ready_task, hang_ready_task):
                     if not wt.done():
                         wt.cancel()
-                if hangup_ev.is_set() and not attempt_call_task.done():
-                    attempt_call_task.cancel()
-                    with contextlib.suppress(BaseException):
-                        await asyncio.wait_for(attempt_call_task, timeout=4.0)
+                if hangup_ev.is_set():
+                    if not attempt_call_task.done():
+                        attempt_call_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await asyncio.wait_for(attempt_call_task, timeout=4.0)
                     _emit_state("ended", reason=hangup_reason[0])
                     terminal_sent = True
                     return 0
@@ -919,7 +930,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
 
                 hang_task = asyncio.create_task(hangup_ev.wait())
                 done, pending = await asyncio.wait(
-                    {attempt_call_task, hang_task},
+                    {attempt_call_task, hang_task, attempt_conn_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for wt in pending:
@@ -929,11 +940,22 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     reason = attempt_call_task.result()
                     _emit_state("ended", reason=str(reason or "completed"))
                     terminal_sent = True
-                else:
-                    attempt_call_task.cancel()
-                    with contextlib.suppress(BaseException):
-                        await asyncio.wait_for(attempt_call_task, timeout=4.0)
+                elif hangup_ev.is_set():
+                    if not attempt_call_task.done():
+                        attempt_call_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await asyncio.wait_for(attempt_call_task, timeout=4.0)
                     _emit_state("ended", reason=hangup_reason[0])
+                    terminal_sent = True
+                else:
+                    if not attempt_call_task.done():
+                        attempt_call_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await asyncio.wait_for(attempt_call_task, timeout=4.0)
+                    conn_exc = attempt_conn_task.exception() if not attempt_conn_task.cancelled() else None
+                    if conn_exc is not None:
+                        raise conn_exc
+                    _emit_state("ended", reason="transport_closed")
                     terminal_sent = True
                 return 0
             except Exception as exc:

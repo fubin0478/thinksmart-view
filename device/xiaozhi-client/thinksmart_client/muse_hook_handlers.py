@@ -424,6 +424,9 @@ def _summarize_music_result(action: str, parsed: dict, raw_out: object) -> tuple
     return (_MUSIC_ACTION_LABELS.get(action) or f'已完成音乐操作：{action}')[:240], title, artist
 
 
+_MUSE_ACTION_KEY = web.RequestKey('muse_action', str) if hasattr(web, 'RequestKey') else 'muse_action'
+
+
 @web.middleware
 async def log_command(request, handler):
     """One line per command from the phone: which one, how it ended, how long it took. Never what it said."""
@@ -431,10 +434,12 @@ async def log_command(request, handler):
     try:
         resp = await handler(request)
         status = resp.status
-        with contextlib.suppress(Exception):
-            word = json.loads(await request.read()).get('action')
-            if isinstance(word, str) and len(word) <= 24 and word.replace('_', '').isalnum() and word.isascii():
-                action = f' {word}'
+        word = request.get(_MUSE_ACTION_KEY)
+        if word is None:
+            with contextlib.suppress(Exception):
+                word = json.loads(await request.read()).get('action')
+        if isinstance(word, str) and len(word) <= 24 and word.replace('_', '').isalnum() and word.isascii():
+            action = f' {word}'
         return resp
     except web.HTTPException as exc:
         status = exc.status
@@ -478,6 +483,7 @@ async def _req_json_dict(request, *, required: bool = True) -> tuple[dict | None
         return None, web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
     if not isinstance(data, dict):
         return None, web.json_response({'ok': False, 'error': '无效参数'}, status=400)
+    request[_MUSE_ACTION_KEY] = data.get('action') if isinstance(data.get('action'), str) else ''
     return data, None
 
 
@@ -1333,15 +1339,19 @@ def register_hook_routes(
         if u_err:
             return web.json_response({'ok': False, 'error': u_err}, status=400)
         dnd = _eval_dnd(urgent=urgent)
+        disp_raw = body.get('display_text')
+        log_txt = str(disp_raw if isinstance(disp_raw, str) and disp_raw.strip() else text).strip()[:400]
         if dnd.get('silent'):
-            return web.json_response({'ok': True, 'queued': False, 'silent': True, 'reason': dnd.get('reason', 'night_dnd')})
+            saved = await _log_inbox(log_txt, 'notify', silent=True, urgent=urgent)
+            return web.json_response({'ok': True, 'queued': False, 'silent': True, 'logged': bool(saved), 'reason': dnd.get('reason', 'night_dnd')})
         raw_tag = str(body.get('tag') or 'muse-notify').strip()
         tag = raw_tag if raw_tag in ('muse-notify', 'muse-card') else 'muse-notify'
         ok_say, say_err = _queue_say(text, tag=tag, urgent=urgent)
         if not ok_say:
             status = 429 if say_err and '队列' in say_err else 503
             return web.json_response({'ok': False, 'error': say_err or '无法播报'}, status=status)
-        return web.json_response({'ok': True, 'queued': True, 'silent': False, 'reason': dnd.get('reason', 'daytime')})
+        saved = await _log_inbox(log_txt, 'notify', silent=False, urgent=urgent)
+        return web.json_response({'ok': True, 'queued': True, 'silent': False, 'logged': bool(saved), 'reason': dnd.get('reason', 'daytime')})
 
     async def _fetch_desk_timer() -> dict | None:
         st_c, st_j = await _local_http(_home_base(), '/api/home/state', timeout_s=2.0)
@@ -1372,7 +1382,23 @@ def register_hook_routes(
             return err
         act = str(body.get('action') or 'create').strip().lower()
         if act in ('create', 'add', 'set'):
-            return await create_alarm_fn(client, body)
+            resp = await create_alarm_fn(client, body)
+            if getattr(resp, 'status', 500) == 200:
+                try:
+                    rj = json.loads(resp.text or '{}')
+                    if isinstance(rj, dict) and rj.get('ok'):
+                        it = rj.get('item') if isinstance(rj.get('item'), dict) else {}
+                        kind_s = str(body.get('kind') or it.get('kind') or 'reminder').strip().lower()
+                        kind_cn = {'alarm': '闹钟', 'reminder': '提醒', 'timer': '倒计时'}.get(kind_s, kind_s)
+                        lbl_s = str(body.get('label') or it.get('label') or '').strip()[:60]
+                        raw_when = it.get('when') or it.get('at') or body.get('time') or ''
+                        when_s = str(raw_when).strip()
+                        saved = await _log_inbox(f"已设置{kind_cn}「{lbl_s}」{(' · ' + when_s) if when_s else ''}", 'alarm')
+                        rj['logged'] = bool(saved)
+                        return web.json_response(rj, status=200)
+                except Exception:
+                    pass
+            return resp
 
         kind = None
         if body.get('kind') not in (None, ''):
@@ -3055,7 +3081,7 @@ def register_hook_routes(
         # Resolve target item for punch / unpunch / update / toggle / delete
         cid_in = str(body.get('id') or '').strip()[:16]
         kw_in = str(body.get('keyword') or ('' if act == 'update' else body.get('title')) or '').strip()
-        who_in = str(body.get('who') or '').strip()
+        who_in = '' if act == 'update' else str(body.get('who') or '').strip()
         hits: list[dict] = []
         if cid_in:
             hits = [x for x in raw_items if x.get('id') == cid_in]
@@ -3238,9 +3264,22 @@ def register_hook_routes(
             return web.json_response({'ok': False, 'error': '语音播报队列已满，请稍后再试'}, status=429)
 
         bcast_fn = getattr(client, 'broadcast_internal', None)
-        bcast_task: asyncio.Task | None = None
+        mic_on = bool(getattr(getattr(client, 'keys', None), 'mic_on', True))
+        mv = getattr(client, 'muse_voice', None)
+        want_listen = bool(listen_after and mic_on and callable(bcast_fn) and mv is not None and callable(getattr(mv, 'start', None)))
         if callable(bcast_fn):
-            bcast_task = asyncio.create_task(bcast_fn(tts_text, volume=vol, repeat=rep, chime=chime, tag='muse-broadcast'))
+            async def _run_bcast_and_optional_listen():
+                spoken_ok = await bcast_fn(tts_text, volume=vol, repeat=rep, chime=chime, tag='muse-broadcast')
+                if not want_listen or spoken_ok is False:
+                    return
+                with contextlib.suppress(Exception):
+                    if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
+                        return
+                    await asyncio.sleep(0.25)
+                    if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
+                        return
+                    await mv.start()
+            bcast_task = asyncio.create_task(_run_bcast_and_optional_listen())
             say_tasks.add(bcast_task)
             bcast_task.add_done_callback(say_tasks.discard)
         else:
@@ -3253,30 +3292,13 @@ def register_hook_routes(
             with contextlib.suppress(Exception):
                 scr.poke()
         await _log_inbox(f'大喇叭广播：{spoken_src}', 'notify', silent=False, urgent=urgent)
-        mic_on = bool(getattr(getattr(client, 'keys', None), 'mic_on', True))
         listening_queued = False
-        if listen_after and mic_on and bcast_task is not None:
+        if want_listen:
             nav_fn = getattr(client, 'navigate_screen', None)
             if callable(nav_fn) and _perm_allowed('device_display'):
                 with contextlib.suppress(Exception):
                     nav_fn(page='muse')
-            mv = getattr(client, 'muse_voice', None)
-            if mv is not None and callable(getattr(mv, 'start', None)):
-                async def _auto_start_call_after_bcast():
-                    with contextlib.suppress(Exception):
-                        spoken_ok = await asyncio.wait_for(asyncio.shield(bcast_task), timeout=18.0)
-                        if spoken_ok is False:
-                            return
-                        if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
-                            return
-                        await asyncio.sleep(0.25)
-                        if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
-                            return
-                        await mv.start()
-                ct = asyncio.create_task(_auto_start_call_after_bcast())
-                say_tasks.add(ct)
-                ct.add_done_callback(say_tasks.discard)
-                listening_queued = True
+            listening_queued = True
         return web.json_response({
             'ok': True,
             'spoken': True,
@@ -3432,6 +3454,13 @@ def register_hook_routes(
         want_weather = act in ('both', 'weather')
         want_tide = act in ('both', 'tide') and _plg_on('tide')
 
+        weather_task: asyncio.Task | None = None
+        if want_weather:
+            q = ''
+            if isinstance(b.get('city'), str) and b['city'].strip():
+                q = '?city=' + quote(b['city'].strip()[:32])
+            weather_task = asyncio.create_task(_local_http(_home_base(), '/api/home/weather/detail' + q, timeout_s=8.0))
+
         tide_sid = ''
         tide_days = 1
         tide_station_err = ''
@@ -3453,11 +3482,8 @@ def register_hook_routes(
 
         tasks = []
         keys: list[str] = []
-        if want_weather:
-            q = ''
-            if isinstance(b.get('city'), str) and b['city'].strip():
-                q = '?city=' + quote(b['city'].strip()[:32])
-            tasks.append(_local_http(_home_base(), '/api/home/weather/detail' + q, timeout_s=8.0))
+        if weather_task is not None:
+            tasks.append(weather_task)
             keys.append('weather')
         if want_tide and not tide_station_err:
             for di in range(tide_days):
@@ -3664,8 +3690,8 @@ def register_hook_routes(
                 except ValueError as exc:
                     return web.json_response({'ok': False, 'error': str(exc)}, status=400)
             _toast('Muse 正在抓拍画面…')
-            st_c, cj = await ops.capture_camera_snapshot(include_base64=inc_b64, max_side=max_side, quality=quality)
-            ops.append_audit('camera', 'local', 'snap', bool(cj.get('ok')), f'bytes={cj.get("bytes", 0)}', str(cj.get('error') or ''))
+            st_c, cj = await ops.capture_camera_snapshot(intercom_ws=f'{_intercom_base()}/ws', include_base64=inc_b64, max_side=max_side, quality=quality)
+            await asyncio.to_thread(ops.append_audit, 'camera', 'local', 'snap', bool(cj.get('ok')), f'bytes={cj.get("bytes", 0)}', str(cj.get('error') or ''))
             return web.json_response(cj, status=st_c)
 
         if act == 'burst':
@@ -3694,8 +3720,8 @@ def register_hook_routes(
                 except ValueError as exc:
                     return web.json_response({'ok': False, 'error': str(exc)}, status=400)
             _toast(f'Muse 正在连拍 {cnt} 张画面…')
-            st_c, cj = await ops.capture_camera_burst(count=cnt, interval_s=itv, include_base64=inc_b64, max_side=max_side, quality=quality)
-            ops.append_audit('camera', 'local', f'burst:{cnt}', bool(cj.get('ok')), f'count={cj.get("count", 0)}', str(cj.get('error') or ''))
+            st_c, cj = await ops.capture_camera_burst(intercom_ws=f'{_intercom_base()}/ws', count=cnt, interval_s=itv, include_base64=inc_b64, max_side=max_side, quality=quality)
+            await asyncio.to_thread(ops.append_audit, 'camera', 'local', f'burst:{cnt}', bool(cj.get('ok')), f'count={cj.get("count", 0)}', str(cj.get('error') or ''))
             return web.json_response(cj, status=st_c)
 
         if act in ('record_clip', 'clip', 'video'):
@@ -3723,8 +3749,8 @@ def register_hook_routes(
                 except ValueError as exc:
                     return web.json_response({'ok': False, 'error': str(exc)}, status=400)
             _toast(f'Muse 正在录制 {int(round(dur))} 秒短视频…')
-            st_c, cj = await ops.record_camera_clip(duration_s=dur, fps=fps, max_side=max_side, with_audio=with_audio)
-            ops.append_audit('camera', 'local', f'clip:{int(round(dur))}s', bool(cj.get('ok')), f'bytes={cj.get("bytes", 0)} audio={cj.get("has_audio", False)}', str(cj.get('error') or ''))
+            st_c, cj = await ops.record_camera_clip(intercom_ws=f'{_intercom_base()}/ws', duration_s=dur, fps=fps, max_side=max_side, with_audio=with_audio)
+            await asyncio.to_thread(ops.append_audit, 'camera', 'local', f'clip:{int(round(dur))}s', bool(cj.get('ok')), f'bytes={cj.get("bytes", 0)} audio={cj.get("has_audio", False)}', str(cj.get('error') or ''))
             return web.json_response(cj, status=st_c)
 
         return web.json_response({'ok': False, 'error': f'不支持的摄像头操作: {act}（支持 snap / burst / record_clip / status）'}, status=400)
@@ -3770,7 +3796,7 @@ def register_hook_routes(
             st_h, hj = await _intercom_http('/api/intercom/hangup', method='POST', payload={}, timeout_s=5.0)
             ok_h = (st_h == 200 and isinstance(hj, dict) and bool(hj.get('ok')))
             was_in = bool((hj or {}).get('was_in_call')) if isinstance(hj, dict) else False
-            ops.append_audit('video_call', 'intercom', 'hangup', ok_h, f'was_in_call={was_in}', '')
+            await asyncio.to_thread(ops.append_audit, 'video_call', 'intercom', 'hangup', ok_h, f'was_in_call={was_in}', '')
             if not ok_h:
                 return web.json_response({'ok': False, 'error': '远程挂断视频通话失败（对讲服务未响应）'}, status=502)
             return web.json_response({'ok': True, 'action': 'hangup', 'was_in_call': was_in, 'message': '已挂断当前视频通话' if was_in else '当前没有进行中的视频通话'})
@@ -3817,7 +3843,11 @@ def register_hook_routes(
                 'dnd_silent': bool(dnd.get('silent')),
             }
             clean_card = pol.sanitize_card(raw_card) if (pol is not None and callable(getattr(pol, 'sanitize_card', None))) else raw_card
-            await _log_inbox(say_txt, 'card', silent=bool(dnd.get('silent')), urgent=urgent, card=clean_card)
+            saved_call_card = await _log_inbox(say_txt, 'card', silent=bool(dnd.get('silent')), urgent=urgent, card=clean_card)
+            evs_c = getattr(client, 'events', None)
+            if saved_call_card and not dnd.get('silent') and evs_c is not None and callable(getattr(evs_c, 'publish', None)):
+                with contextlib.suppress(Exception):
+                    evs_c.publish('muse_card', {'id': saved_call_card['id']})
 
             spoken = False
             if not dnd.get('silent'):
@@ -3836,7 +3866,7 @@ def register_hook_routes(
                         ok_s, _ = _queue_say(tts_call, tag='muse-videocall', urgent=urgent)
                         spoken = ok_s
 
-            ops.append_audit('video_call', 'intercom', act, True, f'shutter_closed={shutter_closed} in_call={in_call}', caller)
+            await asyncio.to_thread(ops.append_audit, 'video_call', 'intercom', act, True, f'shutter_closed={shutter_closed} in_call={in_call} ic_ok={ic_ok}', caller)
             return web.json_response({
                 'ok': True,
                 'action': act,
@@ -3848,12 +3878,16 @@ def register_hook_routes(
                 'dnd_silent': bool(dnd.get('silent')),
                 **urls,
                 'message': (
-                    '当前处于夜间静默勿扰时段，已记录视频来电卡片未唤醒大屏；请点击 call_url 发起视频通话'
-                    if dnd.get('silent')
+                    '注意：对讲服务当前未响应，视频链路可能无法接通；已在大屏留下卡片提示'
+                    if not ic_ok
                     else (
-                        '已唤醒大屏并提醒家里拨开顶部镜头盖；点下方链接即可直接进入视频通话'
-                        if shutter_closed
-                        else '已唤醒家里大屏并响铃呼唤家人，请点击 call_url 立即一键接通双向视频聊天'
+                        '当前处于夜间静默勿扰时段，已记录视频来电卡片未唤醒大屏；请点击 call_url 发起视频通话'
+                        if dnd.get('silent')
+                        else (
+                            '已唤醒大屏并提醒家里拨开顶部镜头盖；点下方链接即可直接进入视频通话'
+                            if shutter_closed
+                            else '已唤醒家里大屏并响铃呼唤家人，请点击 call_url 立即一键接通双向视频聊天'
+                        )
                     )
                 ),
             })
@@ -3900,7 +3934,7 @@ def register_hook_routes(
                     dur = max(1.0, min(5.0, float(b['duration_s'])))
                 except (TypeError, ValueError):
                     return web.json_response({'ok': False, 'error': 'duration_s 须为 1~5 秒'}, status=400)
-            st_m, mj = await ops.capture_mic_audio(duration_s=dur, save_file=False, include_base64=False)
+            st_m, mj = await ops.capture_mic_audio(intercom_ws=f'{_intercom_base()}/ws?video=0', duration_s=dur, save_file=False, include_base64=False)
             return web.json_response(mj, status=st_m)
 
         if act == 'record':
@@ -3922,8 +3956,8 @@ def register_hook_routes(
             if show_toast and evs is not None and callable(getattr(evs, 'publish', None)):
                 with contextlib.suppress(Exception):
                     evs.publish('toast', {'text': f'Muse 正在收音 {int(round(dur))} 秒…'})
-            st_m, mj = await ops.capture_mic_audio(duration_s=dur, save_file=True, include_base64=inc_b64)
-            ops.append_audit('mic', 'local', f'record:{int(round(dur))}s', bool(mj.get('ok')), f'rms={mj.get("rms", 0)} {mj.get("sound_level", "")}', str(mj.get('error') or ''))
+            st_m, mj = await ops.capture_mic_audio(intercom_ws=f'{_intercom_base()}/ws?video=0', duration_s=dur, save_file=True, include_base64=inc_b64)
+            await asyncio.to_thread(ops.append_audit, 'mic', 'local', f'record:{int(round(dur))}s', bool(mj.get('ok')), f'rms={mj.get("rms", 0)} {mj.get("sound_level", "")}', str(mj.get('error') or ''))
             return web.json_response(mj, status=st_m)
 
         if act in ('start_voice', 'stop_voice'):
@@ -3932,10 +3966,10 @@ def register_hook_routes(
                 return web.json_response({'ok': False, 'error': 'Muse 语音通道未就绪'}, status=503)
             if act == 'start_voice':
                 st_v, vj = await mv.start()
-                ops.append_audit('mic', 'muse_voice', 'start_voice', st_v == 200, str(vj.get('error') or 'started'), '')
+                await asyncio.to_thread(ops.append_audit, 'mic', 'muse_voice', 'start_voice', st_v == 200, str(vj.get('error') or 'started'), '')
                 return web.json_response(vj, status=st_v)
             await mv.stop(reason='muse_cmd')
-            ops.append_audit('mic', 'muse_voice', 'stop_voice', True, 'stopped', '')
+            await asyncio.to_thread(ops.append_audit, 'mic', 'muse_voice', 'stop_voice', True, 'stopped', '')
             return web.json_response({'ok': True, 'action': 'stop_voice', 'message': '已关闭 Muse 语音通道'})
 
         return web.json_response({'ok': False, 'error': f'不支持的麦克风操作: {act}（支持 record / level / status / start_voice / stop_voice）'}, status=400)
@@ -4088,15 +4122,13 @@ def register_hook_routes(
             return web.json_response({'ok': False, 'error': '无法连接本机哪吒监控服务（thinksmart-monitor）'}, status=503)
         vs_txt = str(vs_j.get('text') or '') if isinstance(vs_j, dict) else ''
         kuma = None
-        if state_j.get('monitor_source') in ('kuma', 'both'):
-            st_k, kuma_j = await _local_http(_monitor_base(), '/api/kuma', timeout_s=3.0)
-            kuma = kuma_j if st_k == 200 and isinstance(kuma_j, dict) else {'rows': [], 'stale': True}
+        want_kuma = state_j.get('monitor_source') in ('kuma', 'both')
         lat_map: dict[str, object] = {}
         want_lat = act == 'detail' or bool(b.get('include_latency'))
+        target_ids: list[int] = []
         if want_lat:
             raw_srvs = state_j.get('servers') if isinstance(state_j.get('servers'), list) else []
             nf_l = node_f.lower()
-            target_ids: list[int] = []
             for sv in raw_srvs:
                 if not isinstance(sv, dict) or not sv.get('alive'):
                     continue
@@ -4109,19 +4141,26 @@ def register_hook_routes(
                 target_ids.append(sid)
                 if len(target_ids) >= 8:
                     break
-            if target_ids:
-                lat_res = await asyncio.gather(*[
-                    _local_http(_monitor_base(), f'/api/server_latency?id={sid}', timeout_s=4.0)
-                    for sid in target_ids
-                ])
-                for sid, (st_l, lj) in zip(target_ids, lat_res):
-                    if st_l == 200 and isinstance(lj, dict) and lj.get('ok'):
-                        lat_map[str(sid)] = {
-                            'unicom': lj.get('unicom'),
-                            'others': lj.get('others'),
-                            'carriers': lj.get('carriers'),
-                            'updated_at': lj.get('updated_at'),
-                        }
+        sub_calls = []
+        if want_kuma:
+            sub_calls.append(_local_http(_monitor_base(), '/api/kuma', timeout_s=3.0))
+        for sid in target_ids:
+            sub_calls.append(_local_http(_monitor_base(), f'/api/server_latency?id={sid}', timeout_s=4.0))
+        if sub_calls:
+            sub_res = await asyncio.gather(*sub_calls)
+            idx_s = 0
+            if want_kuma:
+                st_k, kuma_j = sub_res[0]
+                kuma = kuma_j if st_k == 200 and isinstance(kuma_j, dict) else {'rows': [], 'stale': True}
+                idx_s = 1
+            for sid, (st_l, lj) in zip(target_ids, sub_res[idx_s:]):
+                if st_l == 200 and isinstance(lj, dict) and lj.get('ok'):
+                    lat_map[str(sid)] = {
+                        'unicom': lj.get('unicom'),
+                        'others': lj.get('others'),
+                        'carriers': lj.get('carriers'),
+                        'updated_at': lj.get('updated_at'),
+                    }
         st_o, out = ops_mod.format_monitor_nodes(
             state_j,
             kuma=kuma,
@@ -4471,21 +4510,31 @@ def register_hook_routes(
             return ''
         # An idle monitor needs up to 4 s for its first numbers.
         status, snapshot = await _local_http(_monitor_base(), '/api/state', timeout_s=6)
-        if status != 200:
+        if status != 200 or not isinstance(snapshot, dict):
             return '服务器监控暂不可用'
-        if snapshot.get('monitor_source') == 'kuma':
+        msrc = snapshot.get('monitor_source')
+        if msrc == 'kuma':
             down = snapshot.get('kuma_down')
             return f'服务监控 · {down} 项异常' if down else ''
-        code, result = _muse_ops().format_monitor_nodes(snapshot, action='offline')
-        if code != 200:
+        ops_m = _muse_ops()
+        if ops_m is None:
             return ''
-        if not result.get('connected'):
-            return '服务器监控暂时连不上面板'
-        gap = snapshot.get('panel_gap') or {}
-        if gap.get('count'):
-            return f"{gap['count']} 台服务器同时没有上报，多半是监控面板的问题"
-        count = result.get('matched_count',0)
-        return f'服务器 · {count} 台离线或负载偏高' if count else ''
+        code, result = ops_m.format_monitor_nodes(snapshot, action='offline')
+        parts_m: list[str] = []
+        if code == 200:
+            if not result.get('connected'):
+                parts_m.append('服务器监控暂时连不上面板')
+            else:
+                gap = snapshot.get('panel_gap') or {}
+                if gap.get('count'):
+                    parts_m.append(f"{gap['count']} 台服务器同时没有上报，多半是监控面板的问题")
+                else:
+                    count = result.get('matched_count', 0)
+                    if count:
+                        parts_m.append(f'服务器 · {count} 台离线或负载偏高')
+        if msrc == 'both' and snapshot.get('kuma_down'):
+            parts_m.append(f"服务监控 · {snapshot['kuma_down']} 项异常")
+        return '；'.join(parts_m)
 
     runtime = FamilyRuntime(client, lambda: _plg_on('muse'),
                             lambda k: callable(getattr(get_policy(),'is_allowed',None)) and _perm_allowed(k),
@@ -4632,9 +4681,9 @@ async def execute_card_action(
                         fail_retryable = fail_status not in (400, 403, 409)
                         if fail_status == 409 and isinstance(rj, dict):
                             err_r = str(rj.get('error') or '')
-                            if rj.get('disabled') or '插件未开启' in err_r:
+                            if rj.get('feature_disabled') or rj.get('disabled') or '未开启' in err_r:
                                 fail_retryable = False
-                                fail_extra = {'feature_disabled': str(rj.get('plugin_disabled') or 'service')}
+                                fail_extra = {'feature_disabled': str(rj.get('feature_disabled') or rj.get('plugin_disabled') or 'service')}
                             elif rj.get('busy'):
                                 fail_retryable = True
                                 fail_extra = {'busy': True}

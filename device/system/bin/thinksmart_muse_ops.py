@@ -112,6 +112,7 @@ _SAFE_RO_SS_LONG_FLAGS = frozenset({
     '--summary', '--ipv4', '--ipv6', '--no-header', '--extended', '--info', '--memory',
     '--state', '--resolve', '--wide',
 })
+_SAFE_RO_SS_SHORT_CHARS = frozenset('nlatupxsm46HeimoO')
 _SAFE_RO_SENSORS_FLAGS = frozenset({'-u', '-j', '-f', '-A', '--fahrenheit', '--no-adapter', '--bus-list', '--version'})
 _SAFE_RO_BTRFS_STATS_FLAGS = frozenset({'-c', '--check', '-T', '--tabular'})
 _SAFE_RO_JOURNALCTL_LONG_FLAGS = frozenset({
@@ -207,15 +208,16 @@ _FORBIDDEN_CATASTROPHIC_RE = re.compile(
     r')'
 )
 _SECRET_REDACT_RE = re.compile(
-    r'(?i)(["\']?(?:authorization|token|access_token|refresh_token|sdk_token|password|passwd|secret|api[_-]?key|cookie|auth_header_value)["\']?\s*[:=]\s*["\']?|\b(?:Bearer|Basic)\s+)([^\s,\'";}\]]+)'
+    r'(?i)(["\']?(?:authorization|token|access_token|refresh_token|sdk_token|password|passwd|secret|api[_-]?key|cookie|auth_header_value)["\']?\s*[:=]\s*["\']?(?:(?:Bearer|Basic)\s+)?|\b(?:Bearer|Basic)\s+)([^\s,\'";}\]]+)'
 )
 _PEM_REDACT_RE = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)')
 _PEM_ORPHAN_END_RE = re.compile(r'[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----')
-_DOCKER_ENV_REDACT_RE = re.compile(r'"Env"\s*:\s*\[[\s\S]*?\]')
+_DOCKER_ENV_REDACT_RE = re.compile(r'"Env"\s*:\s*\[[\s\S]*?(?:\]|$)')
 _URL_CRED_REDACT_RE = re.compile(r'((?:https?|wss?)://)[^/\s@]+@')
 _MGST_REDACT_RE = re.compile(r'\bmgst_[A-Za-z0-9_-]{8,}')
 
 _LOCK = threading.Lock()
+_AUDIT_LOCK = threading.Lock()
 _CLIP_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 
 
@@ -1062,7 +1064,7 @@ def append_audit(
             'detail': redact_secrets(detail)[:220],
         }
         line = json.dumps(entry, ensure_ascii=False)
-        with _LOCK:
+        with _AUDIT_LOCK:
             lfd = _audit_lock_open(p.parent)
             if lfd is None:
                 return
@@ -1095,7 +1097,7 @@ def append_audit(
 
 def clear_audit_log(*, path: str | Path | None = None) -> None:
     p = audit_path(path)
-    with _LOCK:
+    with _AUDIT_LOCK:
         if os.path.islink(p.parent) or os.path.islink(p):
             return
         if not p.parent.is_dir():
@@ -1213,15 +1215,9 @@ def is_safe_readonly_command(cmd: str) -> tuple[bool, str]:
             if arg not in _SAFE_RO_HOSTNAME_FLAGS:
                 return False, f'只读白名单不允许 hostname 参数 {arg!r}'
     if base == 'ss':
-        for arg in toks[1:]:
-            if arg == '--':
-                break
-            if arg.startswith('--'):
-                opt = arg.split('=', 1)[0]
-                if opt not in _SAFE_RO_SS_LONG_FLAGS:
-                    return False, f'只读白名单不允许 ss 参数 {opt!r}'
-            elif _has_short_flag(arg, 'KE'):
-                return False, '只读白名单禁止 ss -K/-E 断开连接或持续监听'
+        bad_f = _check_flag_allowlist(toks[1:], _SAFE_RO_SS_LONG_FLAGS, _SAFE_RO_SS_SHORT_CHARS)
+        if bad_f:
+            return False, f'只读白名单不允许 ss 参数 {bad_f!r}'
     if base == 'sensors':
         for arg in toks[1:]:
             if arg.startswith('-'):
@@ -1317,6 +1313,8 @@ def is_safe_readonly_command(cmd: str) -> tuple[bool, str]:
                     elif st_a.startswith('--property='):
                         p_val = st_a.split('=', 1)[1]
                         si += 1
+                    elif st_a.startswith('-') and not st_a.startswith('--') and 'p' in st_a[1:]:
+                        return False, f'systemctl show -p 必须作为独立参数使用，拒绝 {st_a!r}'
                     else:
                         si += 1
                         continue
@@ -1389,6 +1387,10 @@ def is_safe_readonly_command(cmd: str) -> tuple[bool, str]:
                 return False, 'docker stats 必须携带独立的 --no-stream 参数'
         if base == 'docker' and sub == 'logs' and _has_follow_flag(toks[2:]):
             return False, 'docker logs 不允许持续跟踪 (-f/--follow)'
+        if base == 'docker' and sub == 'top':
+            for arg in toks[3:]:
+                if (not arg.startswith('-') and arg and 'e' in arg) or 'env' in arg.lower():
+                    return False, '只读白名单禁止 docker top 传递会泄露进程环境变量的 ps 参数'
     if base == 'ping':
         c_val: int | None = None
         c_seen = 0
@@ -1645,12 +1647,21 @@ async def run_ssh_action(
     audit_file: str | Path | None = None,
 ) -> tuple[int, dict[str, object]]:
     act = str(params.get('action') or 'list_hosts').strip().lower()
-    ops = load_ops(path)
+    ops = await asyncio.to_thread(load_ops, path)
     if act in ('list_hosts', 'list'):
         if not allow_read and not allow_exec:
             return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
-        snap = public_ops_snapshot(path=path, kdir=kdir, include_audit=False)
-        return 200, {'ok': True, 'action': 'list_hosts', 'hosts': snap['ssh_hosts'], 'count': len(snap['ssh_hosts'])}  # type: ignore[arg-type]
+        snap = await asyncio.to_thread(public_ops_snapshot, path=path, kdir=kdir, include_audit=False)
+        hosts_out = []
+        for h_item in (snap.get('ssh_hosts') or []):  # type: ignore[union-attr]
+            hc = dict(h_item)
+            hc['allowed_scripts'] = [
+                {'name': s.get('name', ''), 'label': s.get('label', '')}
+                for s in (hc.get('allowed_scripts') or [])
+                if isinstance(s, dict)
+            ]
+            hosts_out.append(hc)
+        return 200, {'ok': True, 'action': 'list_hosts', 'hosts': hosts_out, 'count': len(hosts_out)}
 
     target = str(params.get('host') or params.get('target') or '').strip()
     if not target:
@@ -1669,7 +1680,7 @@ async def run_ssh_action(
             return 403, {'ok': False, 'forbidden': True, 'permission': 'ops_ssh_read', 'error': '后台「Muse 云电脑 → 权限」里还没允许「查看服务器」（ops_ssh_read）'}
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, _INSPECT_REMOTE_CMD, timeout_s=timeout_s, kdir=kdir)
         parsed = parse_inspect_output(out_s) if ok else {}
-        append_audit('ssh', hid, 'inspect', ok, f'rc={rc}', err_s or str(parsed.get('load') or ''), path=audit_file)
+        await asyncio.to_thread(append_audit, 'ssh', hid, 'inspect', ok, f'rc={rc}', err_s or str(parsed.get('load') or ''), path=audit_file)
         if not ok:
             return 502, {'ok': False, 'host': hid, 'name': h['name'], 'returncode': rc, 'error': err_s or 'SSH 巡检失败', 'stdout': out_s}
         return 200, {'ok': True, 'action': 'inspect', 'host': hid, 'name': h['name'], 'data': parsed}
@@ -1683,7 +1694,7 @@ async def run_ssh_action(
         tail_n = max(5, min(200, _safe_int(params.get('tail'), 40)))
         rcmd = f'docker logs --tail {tail_n} {shlex.quote(cname)} 2>&1'
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, rcmd, timeout_s=timeout_s, kdir=kdir)
-        append_audit('ssh', hid, f'docker_logs:{cname}', ok, f'rc={rc}', err_s, path=audit_file)
+        await asyncio.to_thread(append_audit, 'ssh', hid, f'docker_logs:{cname}', ok, f'rc={rc}', err_s, path=audit_file)
         return (200 if ok else 502), {
             'ok': ok, 'action': 'docker_logs', 'host': hid, 'container': cname,
             'returncode': rc, 'output': out_s, 'error': '' if ok else (err_s or '读取容器日志失败'),
@@ -1702,7 +1713,7 @@ async def run_ssh_action(
             return 403, {'ok': False, 'error': f'容器「{cname}」不在该主机的允许重启白名单中', 'allowed_containers': allowed_c}
         rcmd = f'docker restart {shlex.quote(cname)}'
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, rcmd, timeout_s=max(timeout_s, 20.0), kdir=kdir)
-        append_audit('ssh', hid, f'docker_restart:{cname}', ok, f'rc={rc}', err_s or out_s, path=audit_file)
+        await asyncio.to_thread(append_audit, 'ssh', hid, f'docker_restart:{cname}', ok, f'rc={rc}', err_s or out_s, path=audit_file)
         return (200 if ok else 502), {
             'ok': ok, 'action': 'docker_restart', 'host': hid, 'name': h['name'], 'container': cname,
             'returncode': rc, 'output': out_s, 'error': '' if ok else (err_s or '重启容器失败'),
@@ -1723,7 +1734,7 @@ async def run_ssh_action(
         if is_catastrophic_command(rcmd):
             return 403, {'ok': False, 'error': '脚本包含被系统禁止的高危指令'}
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, rcmd, timeout_s=timeout_s, kdir=kdir)
-        append_audit('ssh', hid, f'script:{match["name"]}', ok, f'rc={rc}', err_s or out_s[:120], path=audit_file)
+        await asyncio.to_thread(append_audit, 'ssh', hid, f'script:{match["name"]}', ok, f'rc={rc}', err_s or out_s[:120], path=audit_file)
         return (200 if ok else 502), {
             'ok': ok, 'action': 'run_script', 'host': hid, 'name': h['name'], 'script': match['name'],
             'label': match['label'], 'returncode': rc, 'output': out_s, 'stderr': err_s,
@@ -1735,7 +1746,7 @@ async def run_ssh_action(
         if not cmd:
             return 400, {'ok': False, 'error': '缺少要执行的 command'}
         if is_catastrophic_command(cmd):
-            append_audit('ssh', hid, 'exec_blocked', False, 'catastrophic', cmd[:120], path=audit_file)
+            await asyncio.to_thread(append_audit, 'ssh', hid, 'exec_blocked', False, 'catastrophic', cmd[:120], path=audit_file)
             return 403, {'ok': False, 'error': '命令命中高危安全护栏（禁止删根/格式化/直接写块设备/关机重启）'}
         ro_ok, ro_why = is_safe_readonly_command(cmd)
         exec_cmd = cmd
@@ -1751,7 +1762,7 @@ async def run_ssh_action(
             if not (h.get('allow_write') and h.get('allow_free_exec')):
                 return 403, {'ok': False, 'error': f'主机「{h.get("name")}」未开启自由命令模式，仅允许只读命令或白名单容器/脚本（原因：{ro_why}）'}
         ok, rc, out_s, err_s = await _exec_ssh_proc(h, exec_cmd, timeout_s=timeout_s, kdir=kdir)
-        append_audit('ssh', hid, 'exec_ro' if ro_ok else 'exec_write', ok, f'rc={rc} {cmd[:80]}', err_s, path=audit_file)
+        await asyncio.to_thread(append_audit, 'ssh', hid, 'exec_ro' if ro_ok else 'exec_write', ok, f'rc={rc} {cmd[:80]}', err_s, path=audit_file)
         return (200 if ok else 502), {
             'ok': ok, 'action': 'exec', 'host': hid, 'name': h['name'], 'readonly': ro_ok,
             'returncode': rc, 'stdout': out_s, 'stderr': err_s,
@@ -1812,11 +1823,13 @@ async def run_lan_request(
     audit_file: str | Path | None = None,
 ) -> tuple[int, dict[str, object]]:
     if not allow_lan:
-        return 403, {'ok': False, 'error': '后台「Muse 云电脑 → 权限」里还没允许「访问家里别的设备」（lan_webhook）'}
+        return 403, {'ok': False, 'forbidden': True, 'permission': 'lan_webhook', 'error': '后台「Muse 云电脑 → 权限」里还没允许「访问家里别的设备」（lan_webhook）'}
     act = str(params.get('action') or 'request').strip().lower()
-    ops = load_ops(path)
+    if act not in ('list', 'list_rules', 'request'):
+        return 400, {'ok': False, 'error': f'不支持的局域网操作: {act}（支持 list / request）'}
+    ops = await asyncio.to_thread(load_ops, path)
     if act in ('list', 'list_rules'):
-        snap = public_ops_snapshot(path=path, include_audit=False)
+        snap = await asyncio.to_thread(public_ops_snapshot, path=path, include_audit=False)
         return 200, {'ok': True, 'action': 'list', 'rules': snap['lan_rules'], 'count': len(snap['lan_rules'])}  # type: ignore[arg-type]
 
     target = str(params.get('target') or params.get('rule') or '').strip()
@@ -1946,7 +1959,7 @@ async def run_lan_request(
                     with contextlib.suppress(ValueError):
                         json_body = json.loads(text_body)
                 ok_http = 200 <= resp.status < 300
-                append_audit('lan', rid, f'{method} {clean_path}', ok_http, f'HTTP {resp.status}', '', path=audit_file)
+                await asyncio.to_thread(append_audit, 'lan', rid, f'{method} {clean_path}', ok_http, f'HTTP {resp.status}', '', path=audit_file)
                 out: dict[str, object] = {
                     'ok': ok_http,
                     'target': rid,
@@ -1964,7 +1977,7 @@ async def run_lan_request(
                 return (200 if ok_http else 502), out
     except Exception as exc:
         err_s = _scrub_lan(f'{type(exc).__name__}: {exc}')[:200]
-        append_audit('lan', rid, f'{method} {clean_path}', False, 'error', err_s, path=audit_file)
+        await asyncio.to_thread(append_audit, 'lan', rid, f'{method} {clean_path}', False, 'error', err_s, path=audit_file)
         return 502, {'ok': False, 'target': rid, 'name': rule['name'], 'error': f'局域网请求失败: {err_s}'}
 
 
@@ -1976,7 +1989,7 @@ async def probe_lan_tcp(
     audit_file: str | Path | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Non-mutating TCP/TLS reachability check for write-only LAN rules (preserves SSRF guards)."""
-    ops = load_ops(path)
+    ops = await asyncio.to_thread(load_ops, path)
     rule = _find_lan_rule(ops, target)
     if rule is None:
         return 404, {'ok': False, 'error': f'未找到局域网白名单规则「{target}」'}
@@ -2020,7 +2033,7 @@ async def probe_lan_tcp(
         writer.close()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-        append_audit('lan', rid, f'TCP {host}:{port}', True, f'{rtt_ms}ms', '', path=audit_file)
+        await asyncio.to_thread(append_audit, 'lan', rid, f'TCP {host}:{port}', True, f'{rtt_ms}ms', '', path=audit_file)
         return 200, {
             'ok': True,
             'target': rid,
@@ -2033,7 +2046,7 @@ async def probe_lan_tcp(
         }
     except Exception as exc:
         err_s = redact_secrets(f'{type(exc).__name__}: {exc}')[:200]
-        append_audit('lan', rid, f'TCP {host}:{port}', False, 'error', err_s, path=audit_file)
+        await asyncio.to_thread(append_audit, 'lan', rid, f'TCP {host}:{port}', False, 'error', err_s, path=audit_file)
         return 502, {'ok': False, 'target': rid, 'name': rule['name'], 'probe': 'tcp', 'error': f'TCP 连通探测失败: {err_s}'}
 
 
@@ -2166,13 +2179,17 @@ async def capture_camera_snapshot(
     )
 
     saved_path = ''
-    sdir = _ensure_safe_snaps_dir(snaps_dir)
-    if sdir is not None:
+    def _save_snap_sync() -> str:
+        sdir = _ensure_safe_snaps_dir(snaps_dir)
+        if sdir is None:
+            return ''
         ts = int(time.time())
         fname = f'snap_{ts}_{os.getpid()}_{secrets.token_hex(3)}.jpg'
-        saved_path = _write_snap_file_atomic(sdir, fname, final_bytes)
+        sp = _write_snap_file_atomic(sdir, fname, final_bytes)
         with contextlib.suppress(OSError):
             _prune_snaps_pattern(sdir, 'snap_*.jpg', MAX_SNAPS_KEEP)
+        return sp
+    saved_path = await asyncio.to_thread(_save_snap_sync)
     if not saved_path and not include_base64:
         return 500, {'ok': False, 'error': '照片存储目录不可写或权限异常，未能保存抓拍文件'}
 
@@ -2480,11 +2497,13 @@ async def record_camera_clip(
             tmp_wav: Path | None = None
             if has_audio:
                 tmp_wav = work_p / 'audio.wav'
-                with wave.open(str(tmp_wav), 'wb') as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(16000)
-                    wf.writeframes(raw_pcm)
+                def _write_wav_sync() -> None:
+                    with wave.open(str(tmp_wav), 'wb') as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(16000)
+                        wf.writeframes(raw_pcm)
+                await asyncio.to_thread(_write_wav_sync)
 
             argv = [
                 ffmpeg_bin, '-hide_banner', '-loglevel', 'error', '-y',
@@ -2504,7 +2523,31 @@ async def record_camera_clip(
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                _, err_b = await asyncio.wait_for(proc.communicate(b''.join(frames)), timeout=25.0)
+                async def _feed_and_encode() -> bytes:
+                    err_task = asyncio.create_task(proc.stderr.read()) if proc.stderr is not None else None
+                    try:
+                        if proc.stdin is not None:
+                            for idx_f in range(len(frames)):
+                                chunk_f = frames[idx_f]
+                                frames[idx_f] = b''
+                                if not chunk_f:
+                                    continue
+                                try:
+                                    proc.stdin.write(chunk_f)
+                                    await proc.stdin.drain()
+                                except (BrokenPipeError, ConnectionResetError):
+                                    break
+                            with contextlib.suppress(OSError):
+                                proc.stdin.close()
+                                await proc.stdin.wait_closed()
+                        err_out = await err_task if err_task is not None else b''
+                        await proc.wait()
+                        return err_out
+                    except BaseException:
+                        if err_task is not None and not err_task.done():
+                            err_task.cancel()
+                        raise
+                err_b = await asyncio.wait_for(_feed_and_encode(), timeout=25.0)
                 if proc.returncode != 0 or not tmp_mp4.is_file():
                     return 502, {'ok': False, 'error': f'视频编码失败: {err_b.decode("utf-8", errors="replace").strip()[:180]}'}
                 os.chmod(tmp_mp4, 0o644)
@@ -2688,13 +2731,17 @@ async def capture_mic_audio(
     )
     saved_path = ''
     if save_file:
-        sdir = _ensure_safe_snaps_dir(snaps_dir)
-        if sdir is not None:
+        def _save_wav_sync() -> str:
+            sdir = _ensure_safe_snaps_dir(snaps_dir)
+            if sdir is None:
+                return ''
             ts = int(time.time())
             fname = f'mic_{ts}_{os.getpid()}_{secrets.token_hex(3)}.wav'
-            saved_path = _write_snap_file_atomic(sdir, fname, wav_bytes)
+            sp = _write_snap_file_atomic(sdir, fname, wav_bytes)
             with contextlib.suppress(OSError):
                 _prune_snaps_pattern(sdir, 'mic_*.wav', MAX_MIC_CLIPS_KEEP)
+            return sp
+        saved_path = await asyncio.to_thread(_save_wav_sync)
         if not saved_path and not include_base64:
             return 500, {'ok': False, 'error': '录音存储目录不可写或权限异常，未能保存音频文件'}
 
@@ -2900,14 +2947,14 @@ def collect_device_diagnostics() -> dict[str, object]:
 
     _VALID_SYSD_STATES = frozenset({'active', 'inactive', 'activating', 'deactivating', 'failed', 'reloading'})
     sys_svcs = ('thinksmart-client', 'thinksmart-home', 'thinksmart-qqmusic', 'thinksmart-intercom', 'thinksmart-study', 'musegadget', 'thinksmart-intercom-tunnel')
-    services: dict[str, str] = {}
-    for sv in sys_svcs:
-        try:
-            r = subprocess.run(['systemctl', 'is-active', f'{sv}.service'], capture_output=True, text=True, timeout=2)
-            st_s = (r.stdout or '').strip().splitlines()[0].strip() if (r.stdout or '').strip() else ''
+    services: dict[str, str] = {sv: 'unknown' for sv in sys_svcs}
+    try:
+        r = subprocess.run(['systemctl', 'is-active', *(f'{sv}.service' for sv in sys_svcs)], capture_output=True, text=True, timeout=4)
+        lines = [ln.strip() for ln in (r.stdout or '').splitlines()]
+        for sv, st_s in zip(sys_svcs, lines):
             services[sv] = st_s if st_s in _VALID_SYSD_STATES else 'unknown'
-        except Exception:
-            services[sv] = 'unknown'
+    except Exception:
+        pass
     ub_uid = os.getuid()
     run_as_ub = False
     if hasattr(os, 'geteuid') and os.geteuid() == 0:
@@ -2916,17 +2963,20 @@ def collect_device_diagnostics() -> dict[str, object]:
             run_as_ub = True
         except KeyError:
             ub_uid = 1000
-    for usv in ('xiaozhi-hub', 'idle-blanker'):
-        try:
-            env = dict(os.environ, XDG_RUNTIME_DIR=f'/run/user/{ub_uid}')
-            kw_u: dict[str, object] = {'capture_output': True, 'text': True, 'timeout': 2, 'env': env}
-            if run_as_ub:
-                kw_u['user'] = 'ubuntu'
-            r = subprocess.run(['systemctl', '--user', 'is-active', f'{usv}.service'], **kw_u)  # type: ignore[arg-type]
-            st_s = (r.stdout or '').strip().splitlines()[0].strip() if (r.stdout or '').strip() else ''
+    user_svcs = ('xiaozhi-hub', 'idle-blanker')
+    for usv in user_svcs:
+        services[usv] = 'unknown'
+    try:
+        env = dict(os.environ, XDG_RUNTIME_DIR=f'/run/user/{ub_uid}')
+        kw_u: dict[str, object] = {'capture_output': True, 'text': True, 'timeout': 4, 'env': env}
+        if run_as_ub:
+            kw_u['user'] = 'ubuntu'
+        r = subprocess.run(['systemctl', '--user', 'is-active', *(f'{usv}.service' for usv in user_svcs)], **kw_u)  # type: ignore[arg-type]
+        lines_u = [ln.strip() for ln in (r.stdout or '').splitlines()]
+        for usv, st_s in zip(user_svcs, lines_u):
             services[usv] = st_s if st_s in _VALID_SYSD_STATES else 'unknown'
-        except Exception:
-            services[usv] = 'unknown'
+    except Exception:
+        pass
 
     tunnel_up = Path('/run/thinksmart-intercom-tunnel.up').is_file()
     clash_listening = False
@@ -3431,7 +3481,11 @@ def format_monitor_nodes(
                                    for k, v in now.items() if isinstance(v, dict)}
         off_at = _safe_num(since.get(str(sid)), 0.0)
         if alive is False and off_at > 0:
-            item['offline_since'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(off_at))
+            try:
+                import thinksmart_tz as _ts_tz
+                item['offline_since'] = _ts_tz.local_dt(off_at).strftime('%Y-%m-%d %H:%M')
+            except Exception:
+                item['offline_since'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(off_at))
         if alive is False:
             warnings.append(f'{name} 当前离线')
         elif alive is True:

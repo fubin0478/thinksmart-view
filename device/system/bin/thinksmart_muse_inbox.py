@@ -52,35 +52,40 @@ def suggested_time(text, now):
             r'(?::\s*([0-5]\d)(?!\d)|[点时]\s*(半|[0-5]?\d)?(?!\s*\d)分?)',
             text[day.end():end],
         )
-        if clock:
-            break
-    else:
-        return ''
-    year, month, date, rel = day.groups()
-    part, h, m, ch = clock.groups()
-    hour = int(h)
-    if (part in ('下午', '晚上') and 0 < hour < 12) or (part == '中午' and 0 < hour <= 2):
-        hour += 12
-    elif part == '凌晨' and hour == 12:
-        hour = 0
-    try:
-        d = (
-            (now + timedelta(days=['今天', '明天', '后天'].index(rel))).date()
-            if rel
-            else datetime(int(year or now.year), int(month), int(date)).date()
-        )
-        moment = now.replace(
-            year=d.year,
-            month=d.month,
-            day=d.day,
-            hour=hour,
-            minute=int(m or (30 if ch == '半' else ch or 0)),
-            second=0,
-            microsecond=0,
-        )
-    except ValueError:
-        return ''
-    return moment.strftime('%Y-%m-%d %H:%M') if moment > now else ''
+        if not clock:
+            continue
+        year, month, date, rel = day.groups()
+        part, h, m, ch = clock.groups()
+        hour = int(h)
+        if (part in ('下午', '晚上') and 0 < hour < 12) or (part == '中午' and 0 < hour <= 2):
+            hour += 12
+        elif part == '凌晨' and hour == 12:
+            hour = 0
+        try:
+            d = (
+                (now + timedelta(days=['今天', '明天', '后天'].index(rel))).date()
+                if rel
+                else datetime(int(year or now.year), int(month), int(date)).date()
+            )
+            moment = now.replace(
+                year=d.year,
+                month=d.month,
+                day=d.day,
+                hour=hour,
+                minute=int(m or (30 if ch == '半' else ch or 0)),
+                second=0,
+                microsecond=0,
+            )
+        except ValueError:
+            continue
+        if not rel and not year and moment <= now and (now - moment).days > 180:
+            try:
+                moment = moment.replace(year=now.year + 1)
+            except ValueError:
+                continue
+        if moment > now:
+            return moment.strftime('%Y-%m-%d %H:%M')
+    return ''
 
 
 def extract(title, text, now):
@@ -188,7 +193,13 @@ def recognize(raw, ext):
 
         with Image.open(io.BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP', 'GIF']) as img:
             img.thumbnail((1900, 2200))
-            mono = ImageOps.exif_transpose(img).convert('L')
+            norm = ImageOps.exif_transpose(img)
+            if norm.mode in ('RGBA', 'LA') or (norm.mode == 'P' and 'transparency' in norm.info):
+                rgba = norm.convert('RGBA')
+                bg = Image.new('RGB', rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.getchannel('A'))
+                norm = bg
+            mono = norm.convert('L')
             if mono.width < 860 and mono.height < 1500:
                 mono = mono.resize((mono.width * 2, mono.height * 2))
             mono = ImageOps.autocontrast(mono)
@@ -242,6 +253,13 @@ def archive(fs, req):
     if req['folder']:
         ws._parts(req['folder'])
     ext = Path(name).suffix.lower()
+    if 'attachment_sha256' in req:
+        sha = req['attachment_sha256']
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', sha):
+            raise FamilyError('原件校验不匹配')
+    if 'attachment_bytes' in req:
+        if type(req['attachment_bytes']) is not int or not 1 <= req['attachment_bytes'] <= LIMIT:
+            raise FamilyError('文件长度不匹配')
     if 'attachment_url' in req:
         expected = req.get('attachment_bytes')
         if expected is not None:
@@ -372,23 +390,24 @@ def receive(st, p, now, *, processor=None):
     source, rev, folder = context(cfg)
     req = dict(title=clean(p.get('title'), 60), now=now.isoformat(), revision=rev, folder=folder)
     for key in ('attachment', 'attachment_url', 'attachment_bytes', 'attachment_sha256'):
-        if key in p:
+        if p.get(key) is not None:
             req[key] = p[key]
-    if 'attachment' in p:
-        ws._parts(p['attachment'])
-    if 'attachment_url' not in p and 'attachment' not in p:
+    if 'attachment' in req:
+        ws._parts(req['attachment'])
+    if 'attachment_url' not in req and 'attachment' not in req:
         if not isinstance(p.get('body'), str) or not p['body'].strip() or len(p['body']) > 1200:
             raise FamilyError('请提供通知文字或原件')
         req['body'] = p['body']
-    if p.get('location', source) != source:
+    loc = source if p.get('location') is None else p.get('location')
+    if loc != source:
         raise FamilyError('收件位置与本屏设置不一致，请先核对知识库位置')
-    if source == 'nas' and 'revision' in p and p['revision'] != rev:
+    if source == 'nas' and p.get('revision') is not None and p['revision'] != rev:
         raise FamilyError('请核对收件位置的 NAS 授权版本')
-    if 'attachment_url' in p:
-        url = p['attachment_url']
+    if 'attachment_url' in req:
+        url = req['attachment_url']
         if not isinstance(url, str) or not url or url in req['title'] or url in req.get('attachment', ''):
             raise FamilyError('请提供授权的临时 HTTPS 原件直链')
-    elif 'attachment' in p:
+    elif 'attachment' in req:
         if source == 'nas' and p.get('revision') != rev:
             raise FamilyError('请核对原件的 NAS 授权版本')
     result = (processor or process)(source, req)

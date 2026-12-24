@@ -138,7 +138,7 @@ class MuseProactiveReporter:
             for k, v in raw.items():
                 if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
                     ts = float(v)
-                    if 0.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
+                    if -300.0 <= (now_w - ts) <= _PROACTIVE_SENT_TTL_S:
                         self._sent_keys[k] = ts
             self._late = [
                 {k: str(m.get(k) or '') for k in ('text', 'category', 'source')} | {'at': float(m['at'])}
@@ -158,7 +158,7 @@ class MuseProactiveReporter:
 
     def _load_alarm(self, raw: object, now_w: float) -> None:
         """Without this a restart in the middle of an outage swallows the all-clear."""
-        if not isinstance(raw, dict) or not 0.0 <= now_w - float(raw.get('at') or 0) <= _ALARM_KEEP_S:
+        if not isinstance(raw, dict) or not -300.0 <= now_w - float(raw.get('at') or 0) <= _ALARM_KEEP_S:
             return
         self._monitor_bad = True
         self._monitor_last_txt = str(raw.get('text') or '')
@@ -167,29 +167,57 @@ class MuseProactiveReporter:
             self._kuma_alarm = (kuma[0], set(kuma[1]))
         self._alarm_saved = self._open_alarm()
 
-    def _save_sent(self) -> None:
+    def _snapshot_sent_payload(self) -> tuple[Path | None, str]:
         self._alarm_saved = self._open_alarm()
         p = self._sent_store_path()
         if p is None:
-            return
+            return None, ''
+        now_w = time.time()
+        pruned = {
+            k: v for k, v in self._sent_keys.items()
+            if isinstance(v, (int, float)) and -300.0 <= (now_w - float(v)) <= _PROACTIVE_SENT_TTL_S
+        }
+        if self._late:
+            pruned['_late'] = list(self._late)
+        if self._alarm_saved:
+            pruned['_alarm'] = {**self._alarm_saved, 'at': now_w}
+        return p, json.dumps(pruned, ensure_ascii=False, separators=(',', ':'))
+
+    @staticmethod
+    def _write_sent_file(p: Path, data_s: str) -> None:
+        if p.is_symlink() or p.parent.is_symlink():
+            raise OSError(f'refusing symlink proactive store: {p}')
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_n = ''
         try:
-            now_w = time.time()
-            pruned = {
-                k: v for k, v in self._sent_keys.items()
-                if isinstance(v, (int, float)) and 0.0 <= (now_w - float(v)) <= _PROACTIVE_SENT_TTL_S
-            }
-            if self._late:
-                pruned['_late'] = self._late
-            if self._alarm_saved:
-                pruned['_alarm'] = {**self._alarm_saved, 'at': now_w}
-            p.parent.mkdir(parents=True, exist_ok=True)
-            data_s = json.dumps(pruned, ensure_ascii=False, separators=(',', ':'))
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=str(p.parent), prefix='.proactive_sent_', suffix='.tmp', delete=False) as tf:
                 tmp_n = tf.name
                 tf.write(data_s)
+                tf.flush()
+                os.fsync(tf.fileno())
+            os.chmod(tmp_n, 0o600)
             os.replace(tmp_n, str(p))
-            with contextlib.suppress(OSError):
-                os.chmod(str(p), 0o600)
+        except Exception:
+            if tmp_n:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_n)
+            raise
+
+    def _save_sent(self) -> None:
+        p, data_s = self._snapshot_sent_payload()
+        if p is None:
+            return
+        try:
+            self._write_sent_file(p, data_s)
+        except Exception:
+            log.debug('save proactive_sent failed', exc_info=True)
+
+    async def _save_sent_async(self) -> None:
+        p, data_s = self._snapshot_sent_payload()
+        if p is None:
+            return
+        try:
+            await asyncio.to_thread(self._write_sent_file, p, data_s)
         except Exception:
             log.debug('save proactive_sent failed', exc_info=True)
 
@@ -262,7 +290,7 @@ class MuseProactiveReporter:
         if st in (502, 503, 504) or (st == 409 and not (out or {}).get('disabled')):
             self._late.append({'text': (later or text)[:300], 'category': category, 'source': source, 'at': time.time()})
             del self._late[:-_LATE_MAX]
-            self._save_sent()
+            await self._save_sent_async()
         return False
 
     def _late_batch(self) -> tuple[str, list[dict[str, object]]]:
@@ -280,10 +308,10 @@ class MuseProactiveReporter:
     async def flush_late(self) -> int:
         """Send what is waiting. Called about once a minute while Muse is connected."""
         now_w = time.time()
-        fresh = [m for m in self._late if 0.0 <= now_w - float(m['at']) <= _LATE_KEEP_S]
+        fresh = [m for m in self._late if -300.0 <= now_w - float(m['at']) <= _LATE_KEEP_S]
         if len(fresh) != len(self._late):
             self._late = fresh
-            self._save_sent()
+            await self._save_sent_async()
         if self._late_skip > 0:
             self._late_skip -= 1
             return 0
@@ -293,11 +321,11 @@ class MuseProactiveReporter:
             st, _ = await muse_api.push_report(self.client, text, category=str(taken[0]['category']), source=str(taken[0]['source']))
             if st not in (200, 400):
                 self._late_fails += 1
-                self._late_skip = min(15, 2 ** self._late_fails)
+                self._late_skip = min(15, 2 ** min(self._late_fails, 10))
                 break
             self._late = [m for m in self._late if not any(m is t for t in taken)]
             self._late_fails = 0
-            self._save_sent()
+            await self._save_sent_async()
             sent += len(taken)
         return sent
 
@@ -405,7 +433,7 @@ class MuseProactiveReporter:
         if st == 200:
             for dedup, _, _ in due_candidates:
                 self._mark_sent(dedup, flush=False)
-            self._save_sent()
+            await self._save_sent_async()
             return len(due_candidates)
         return 0
 
@@ -457,12 +485,13 @@ class MuseProactiveReporter:
                 alert_kind = str(badge.get('alert_kind') or '').strip()
                 st, _ = await muse_api.push_report(self.client, _alert_text(badge, off_names), category='monitor_alert', source='device')
                 if st == 200:
-                    self._mark_sent(dedup)
                     self._monitor_bad = True
                     self._monitor_last_txt = ident
                     self._kuma_alarm = None
                     if alert_kind == 'kuma' and instance:
                         self._kuma_alarm = (instance, failed)
+                    self._mark_sent(dedup, flush=False)
+                    await self._save_sent_async()
                     return 1
             return 0
         if self._monitor_bad:
@@ -470,7 +499,13 @@ class MuseProactiveReporter:
                 return 0      # the monitor has no fresh numbers itself, so this silence is not an all-clear
             if self._kuma_alarm:
                 failed = self._kuma_alarm[1]
-                if not failed or not all(states.get(k) == 1 for k in failed):
+                if not failed:
+                    # Churn suppressed all-clear; clear open alarm state silently so future outages still alert.
+                    self._monitor_bad = False
+                    self._monitor_last_txt = ''
+                    self._kuma_alarm = None
+                    return 0
+                if not all(states.get(k) == 1 for k in failed):
                     return 0
             elif badge.get('alert_kind') == 'kuma' and not badge.get('probe_fresh'):
                 return 0
@@ -480,10 +515,11 @@ class MuseProactiveReporter:
             recovery = '此前异常的 Kuma 服务已恢复。' if self._kuma_alarm else '服务器监控已恢复正常。'
             st, _ = await muse_api.push_report(self.client, recovery, category='monitor_recover', source='device')
             if st == 200:
-                self._mark_sent(dedup)
                 self._monitor_bad = False
                 self._monitor_last_txt = ''
                 self._kuma_alarm = None
+                self._mark_sent(dedup, flush=False)
+                await self._save_sent_async()
                 return 1
         return 0
 
@@ -528,7 +564,8 @@ class MuseProactiveReporter:
         msg = f'夜间忘关灯提醒：已过 {start_h:02d}:00，桌面环境光仍偏亮（约 {lux_s} lux），请确认是否忘记关灯。'
         st, _ = await muse_api.push_report(self.client, msg, category='late_night_light', source='device')
         if st == 200:
-            self._mark_sent(dedup)
+            self._mark_sent(dedup, flush=False)
+            await self._save_sent_async()
             return 1
         return 0
 
@@ -536,19 +573,19 @@ class MuseProactiveReporter:
         if sess is None:
             sess = await self._ensure_sess()
         counts = {'checkins': 0, 'monitor': 0, 'light': 0}
-        for key, coro in (
-            ('checkins', self.check_overdue_checkins(sess)),
-            ('monitor', self.check_monitor_alert(sess)),
-            ('light', self.check_late_night_light()),
+        for key, fn in (
+            ('checkins', lambda: self.check_overdue_checkins(sess)),
+            ('monitor', lambda: self.check_monitor_alert(sess)),
+            ('light', lambda: self.check_late_night_light()),
         ):
             try:
-                counts[key] = await coro
+                counts[key] = await fn()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.debug('muse proactive %s check error', key, exc_info=True)
         if self._open_alarm() != self._alarm_saved:
-            self._save_sent()
+            await self._save_sent_async()
         return counts
 
     async def poll_once(self) -> None:

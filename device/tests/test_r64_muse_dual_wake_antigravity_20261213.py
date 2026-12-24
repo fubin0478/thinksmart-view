@@ -1201,7 +1201,7 @@ class MuseDualWakeTests(unittest.TestCase):
             'id="museQrModal"',
             '/qrcode.js',
             'dock-9',
-            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide'])",
+            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market'])",
             'openMusePage',
             'closeMusePage',
             "if (a.id === 'muse' && !pluginOn('muse')) return;",
@@ -1956,7 +1956,8 @@ class MuseDualWakeTests(unittest.TestCase):
                 self.assertEqual(len(rows), 2)
                 self.assertEqual(rows[1]['status'], 'done')
                 self.assertEqual(rows[1]['text'], '全部完成了')
-                self.assertEqual(stat.S_IMODE(os.stat(td_p / '.inbox.lock').st_mode), 0o660)
+                # Hardened r112: hook inbox writes moved server-side (ubuntu), so lock & inbox are 0600 owner-only.
+                self.assertEqual(stat.S_IMODE(os.stat(td_p / '.inbox.lock').st_mode), 0o600)
 
                 fake_cli = types.SimpleNamespace(ptt_held=False, _active_route='default')
                 st_off = asyncio.run(muse_api.build_status(fake_cli, force_probe=False))

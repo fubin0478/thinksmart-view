@@ -259,10 +259,10 @@ def _inbox_file_lock(parent: Path):
         raise OSError(f"refusing symlink inbox lock: {lock_p}")
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
     try:
-        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o660)
+        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
         with contextlib.suppress(OSError):
-            if (os.fstat(lfd).st_mode & 0o060) != 0o060:
-                os.chmod(lock_p, 0o660)
+            if (os.fstat(lfd).st_mode & 0o077) != 0:
+                os.fchmod(lfd, 0o600)
     except PermissionError:
         lfd = os.open(lock_p, os.O_RDONLY | o_nofollow)
     try:
@@ -312,7 +312,7 @@ def _write_inbox_unlocked(p: Path, items: list[dict]) -> None:
             tf.flush()
             os.fsync(tf.fileno())
         with contextlib.suppress(OSError):
-            os.chmod(tmp_name, 0o664)
+            os.chmod(tmp_name, 0o600)
         os.replace(tmp_name, p)
     except Exception:
         with contextlib.suppress(OSError):
@@ -575,7 +575,7 @@ async def send_chat_message_async(
         return {"ok": False, "error": "service_not_running", "missing": True}
     except asyncio.TimeoutError:
         return {"ok": False, "error": "timeout"}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, asyncio.LimitOverrunError) as exc:
         return {"ok": False, "error": str(exc)}
     finally:
         if wr is not None:
@@ -701,6 +701,9 @@ class _ChatStreamState:
             if self.user_ids and msg_id:
                 self.seen_other_user = msg_id not in self.user_ids
                 self.after_target = msg_id in self.user_ids
+            elif not self.user_ids and (self.replies or self.done_msgs):
+                self.seen_other_user = True
+                self.after_target = False
             return False, None, ""
 
         if ev_name == "task.status":
@@ -735,6 +738,8 @@ class _ChatStreamState:
             if isinstance(delta, str) and delta:
                 key = msg_id or "_stream"
                 if key not in self.replies:
+                    if len(self.replies) >= 64:
+                        return False, None, ""
                     self.replies[key] = ""
                     self.reply_order.append(key)
                 cur_len = len(self.replies[key])
@@ -752,6 +757,8 @@ class _ChatStreamState:
             full_txt = _extract_assistant_text(payload, msg_id or None, fallback=prev)
             if full_txt:
                 if key not in self.replies:
+                    if len(self.replies) >= 64:
+                        return False, None, ""
                     self.reply_order.append(key)
                 self.replies[key] = full_txt[:32768]
                 self.done_msgs.add(key)
@@ -832,7 +839,7 @@ async def _watch_completion_async(
                 timeout=min(10.0, max(1.0, deadline - time.monotonic())),
             )
             wr.write(json.dumps(state.subscribe_request(), ensure_ascii=False).encode("utf-8") + b"\n")
-            await wr.drain()
+            await asyncio.wait_for(wr.drain(), timeout=min(5.0, max(1.0, deadline - time.monotonic())))
             while True:
                 rem = deadline - time.monotonic()
                 if rem <= 0:
@@ -859,12 +866,12 @@ async def _watch_completion_async(
                     return res_txt, outcome
         except asyncio.CancelledError:
             raise
-        except (OSError, ValueError, asyncio.TimeoutError) as exc:
+        except (OSError, ValueError, asyncio.TimeoutError, asyncio.LimitOverrunError) as exc:
             log.debug("muse async watcher ended: %s", exc)
             eof_hit = True
         finally:
             if wr is not None:
-                with contextlib.suppress(OSError):
+                with contextlib.suppress(OSError, asyncio.TimeoutError):
                     wr.close()
                     await asyncio.wait_for(wr.wait_closed(), timeout=1.0)
         if state.has_done_text() or not eof_hit:
@@ -873,7 +880,8 @@ async def _watch_completion_async(
         if eof_retries >= 3 or rem_after <= 3.0:
             break
         eof_retries += 1
-        await asyncio.sleep(min(1.5, rem_after - 1.0))
+        backoff = (1.5, 3.0, 6.0)[min(eof_retries - 1, 2)]
+        await asyncio.sleep(min(backoff, rem_after - 1.0))
     return state.finish_incomplete()
 
 
@@ -918,13 +926,25 @@ def _friendly_error(err: str) -> str:
     return "Muse 云电脑暂时没法响应，请到管理后台查看状态。"
 
 
-async def _speak_reply(conn: "ConnectionHandler", reply: str, gen: int, *, reserved_sid=None):
+async def _speak_reply(
+    conn: "ConnectionHandler",
+    reply: str,
+    gen: int,
+    *,
+    reserved_sid=None,
+    tts_warm_task: asyncio.Task | None = None,
+):
     from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO
 
     is_closing = getattr(conn, "_is_closing", None)
     deadline = asyncio.get_running_loop().time() + TTS_WAIT_SECONDS
     if turn_gen.stale(conn, gen) or (callable(is_closing) and is_closing()):
         return "aborted"
+    if tts_warm_task is not None and not tts_warm_task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(tts_warm_task), TTS_WAIT_SECONDS)
+        except Exception as exc:
+            log.warning("Muse prewarmed speech wait failed (%s)", type(exc).__name__)
     ensure_tts = getattr(conn, "_ensure_tts_ready", None)
     tts = getattr(conn, "tts", None)
     worker = getattr(tts, "tts_priority_thread", None)
@@ -941,7 +961,9 @@ async def _speak_reply(conn: "ConnectionHandler", reply: str, gen: int, *, reser
         await asyncio.sleep(0.1)
     if turn_gen.stale(conn, gen) or (callable(is_closing) and is_closing()):
         return "aborted"
-    if not getattr(conn, "tts", None):
+    tts = getattr(conn, "tts", None)
+    worker = getattr(tts, "tts_priority_thread", None)
+    if tts is None or (worker is not None and not worker.is_alive()):
         return False
 
     sid = reserved_sid or uuid.uuid4().hex
@@ -1077,17 +1099,27 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
 
             request_started = time.monotonic()
             reserved_sid = None
+            tts_warm_task = None
+            ensure_tts = getattr(conn, "_ensure_tts_ready", None)
+            tts_cur = getattr(conn, "tts", None)
+            tts_worker = getattr(tts_cur, "tts_priority_thread", None)
+            if callable(ensure_tts) and (tts_cur is None or tts_worker is None or not tts_worker.is_alive()):
+                tts_warm_task = asyncio.create_task(asyncio.to_thread(ensure_tts))
+                tts_warm_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             prepare = getattr(getattr(conn, "tts", None), "prepare_muse_prefix", None)
 
             def offer(prefix):
                 nonlocal reserved_sid
                 if turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False):
                     return
+                prep_now = getattr(getattr(conn, "tts", None), "prepare_muse_prefix", None)
+                if not callable(prep_now):
+                    return
                 reserved_sid = uuid.uuid4().hex
-                prepare(reserved_sid, prefix, gen)
+                prep_now(reserved_sid, prefix, gen)
 
             if send_chat_message is _ORIG_SEND_CHAT_MESSAGE:
-                kwargs = {"on_prefix": offer} if _voice_ticket.get() and callable(prepare) else {}
+                kwargs = {"on_prefix": offer} if _voice_ticket.get() and (callable(prepare) or tts_warm_task is not None) else {}
                 resp = await send_chat_message_async(prompt, wait_seconds(), None, sock_path(), **kwargs)
             else:
                 resp = await asyncio.to_thread(send_chat_message, prompt, wait_seconds(), None, sock_path())
@@ -1102,7 +1134,7 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                 if stale_after:
                     return
                 reply_tts = _friendly_error(str(resp.get("error") or ""))
-                res = await _speak_reply(conn, reply_tts, gen)
+                res = await _speak_reply(conn, reply_tts, gen, tts_warm_task=tts_warm_task)
                 if res is False:
                     await _finish_tts_fallback(conn, gen)
                 return
@@ -1119,14 +1151,16 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
                 # overlap the file lock and fsync on the device's eMMC.
                 saving = asyncio.create_task(asyncio.to_thread(
                     _append_voice_turn, prompt, final_body, "done", msg_id))
+                saving.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
                 try:
                     if stale_after or turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False):
                         return
                     spoken = clean_for_tts(final_body) or "Muse 已返回结果，请在大屏或手机 Muse 查看。"
                     extra = {"reserved_sid": reserved_sid} if reserved_sid else {}
-                    res = await _speak_reply(conn, spoken, gen, **extra)
+                    res = await _speak_reply(conn, spoken, gen, tts_warm_task=tts_warm_task, **extra)
                 finally:
-                    await asyncio.shield(saving)
+                    with contextlib.suppress(Exception):
+                        await asyncio.shield(saving)
                 if res is False:
                     await _finish_tts_fallback(conn, gen)
                 return
@@ -1138,7 +1172,7 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
             if stale_after:
                 return
             ack_tts = "收到，Muse 云电脑正在后台帮你处理，完成后我会自动语音播报给你，手机 Muse 也能同步看到进度。"
-            res = await _speak_reply(conn, ack_tts, gen)
+            res = await _speak_reply(conn, ack_tts, gen, tts_warm_task=tts_warm_task)
             if res is False:
                 await _finish_tts_fallback(conn, gen)
         except asyncio.CancelledError:
@@ -1147,5 +1181,5 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
             conn.logger.bind(tag=TAG).error(f"muse_bridge handle error: {exc}")
             await _finish_tts_fallback(conn, gen)
     finally:
-        if not turn_gen.stale(conn, gen):
+        if not turn_gen.stale(conn, gen) and not getattr(conn, "_client_listening", False):
             conn._wake_route = "default"

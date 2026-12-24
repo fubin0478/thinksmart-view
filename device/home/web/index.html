@@ -2616,7 +2616,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
   .ms-head-r { gap: 8px; }
   .ms-call { min-width: 48px; height: 48px; padding: 0 12px; gap: 6px; font-size: 15px; }
   .ms-call-tm { font-size: 15px; }
-  .ms-conn { max-width: 230px; }
+  .ms-conn { max-width: 170px; }
   .ms-body { flex-direction: column; gap: 12px; }
   /* one strip: orb, state, and the four quick replies 2×2 on the right (user 12-14) */
   .ms-side { flex: none; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 88px minmax(0, 1fr) 272px; grid-template-areas: "orb state chips" "relay relay relay"; align-items: center; column-gap: 16px; row-gap: 14px; background: radial-gradient(60% 80% at 0% 0%, var(--ms-glow) 0%, transparent 100%), var(--card); }
@@ -10640,15 +10640,20 @@ function fmtMuseText(raw) {
   const sw = stripHatchWidgets(orig);
   const stripped = sw.text || (sw.hadWidget ? 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' : '');
   const blocks = [];
+  const links = [];
   let s = stripped.replace(/```[A-Za-z0-9_-]*\n?([\s\S]*?)```/g, (_, body) => {
     blocks.push(`<pre><code>${esc(body.replace(/\n+$/, ''))}</code></pre>`);
     return `\x00BLOCK${blocks.length - 1}\x00`;
   });
   s = esc(s);
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, '<span class="ms-link" role="button" tabindex="0" data-muse-qr="$2">$1</span>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, (_, lbl, url) => {
+    links.push(`<span class="ms-link" role="button" tabindex="0" data-muse-qr="${url}">${lbl}</span>`);
+    return `\x00LINK${links.length - 1}\x00`;
+  });
   s = s.replace(/(^|\n)#{1,6}\s+([^\n]+)/g, '$1<span class="ms-h">$2</span>');
   s = s.replace(/`([^`\n]{1,120})`/g, '<code>$1</code>');
   s = s.replace(/\*\*([^\n*]{1,160})\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\x00LINK(\d+)\x00/g, (_, idx) => links[+idx] || '');
   s = s.replace(/\x00BLOCK(\d+)\x00/g, (_, idx) => blocks[+idx] || '');
   return s;
 }
@@ -10684,6 +10689,74 @@ function collapseMuseInbox(inbox) {
   });
 }
 
+const museBusyCards = new Set();
+
+function renderMuseListItemHtml(it, vIdx, stMap) {
+  const isUser = it.role === 'user';
+  const who = isUser ? '我' : 'Muse';
+  const st = String(it.status || '');
+  const card = (!isUser && it.card && typeof it.card === 'object') ? it.card : null;
+  const isSilent = Boolean(it.silent || (card && card.dnd_silent));
+  const isUrgent = Boolean(it.urgent || (card && card.urgent));
+  const stTxt = (card && card.badge) ? String(card.badge) : (stMap[st] || st);
+  const rawTxt = String(it.text || '');
+  const bodyTxt = card ? String(card.body || rawTxt) : rawTxt;
+  const urls = extractMuseUrls(bodyTxt + (card && card.url ? (' ' + card.url) : ''));
+  const explicitUrl = card && card.url ? card.url : '';
+  const primaryUrl = explicitUrl || (!isUser && st !== 'running' && st !== 'error' && st !== 'control' && urls.length ? urls[0].url : '');
+  const inlineQr = primaryUrl ? buildMuseQrSvg(primaryUrl, 3) : null;
+  const qrThumbHtml = (inlineQr && inlineQr.ok)
+    ? `<button class="ms-card-qr" type="button" data-muse-qr="${esc(inlineQr.url)}" aria-label="点击放大二维码">${inlineQr.svg}<span class="ms-card-qr-lbl">${esc((card && card.url_label) || '扫码打开')}</span></button>`
+    : '';
+  const extraUrls = urls.filter(u => !inlineQr || !inlineQr.ok || u.url !== inlineQr.url);
+  const canReplay = !isUser && st !== 'running';
+  // Claude 12-16：重播做成气泡右上角的小按钮，不再单独占一行
+  const replayHtml = canReplay
+    ? `<button class="ms-replay" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}" aria-label="重播这条回复"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>重播</button>`
+    : '';
+  const showActs = extraUrls.length > 0 || (primaryUrl && !(inlineQr && inlineQr.ok));
+  const actsHtml = showActs
+    ? `<div class="ms-acts">`
+      + (primaryUrl && !(inlineQr && inlineQr.ok) ? `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(primaryUrl)}">${esc((card && card.url_label) || '扫码打开')}</button>` : '')
+      + extraUrls.map(u => `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(u.url)}">扫码打开 · ${esc(u.host)}</button>`).join('')
+      + `</div>`
+    : '';
+  let contentHtml = '';
+  if (card) {
+    const kpiHtml = (card.metric || card.delta)
+      ? `<div class="ms-card-kpi">${card.metric ? `<span class="ms-card-metric">${esc(card.metric)}</span>` : ''}${card.delta ? `<span class="ms-card-delta">${esc(card.delta)}</span>` : ''}</div>`
+      : '';
+    let cActsHtml = '';
+    if (card.action_taken && typeof card.action_taken === 'object') {
+      const at = card.action_taken;
+      const okCls = at.ok === false ? ' err' : '';
+      cActsHtml = `<div class="ms-card-done${okCls}">${at.ok === false ? '✕' : '✓'} ${esc(at.label || '已处理')}${at.message ? ' · ' + esc(at.message) : ''}</div>`;
+    } else if (Array.isArray(card.actions) && card.actions.length && it.id) {
+      const cardBusy = museBusyCards.has(String(it.id));
+      cActsHtml = `<div class="ms-card-acts">` + card.actions.map(a => {
+        const stCls = a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '');
+        return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}"${cardBusy ? ' disabled' : ''}>${esc(a.label || a.id || '确认')}</button>`;
+      }).join('') + `</div>`;
+    }
+    contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${museCardFile(card.attachment)}${cActsHtml}</div>${qrThumbHtml}</div>`;
+  } else if (qrThumbHtml) {
+    contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-txt">${fmtMuseText(rawTxt)}</div></div>${qrThumbHtml}</div>`;
+  } else {
+    contentHtml = `<div class="ms-txt">${fmtMuseText(rawTxt)}</div>`;
+  }
+  const toneAttr = card ? ` data-tone="${esc(card.tone || 'info')}"` : '';
+  const cardCls = card ? ' card-item' : '';
+  const flagsHtml = (isUrgent ? '<span class="ms-badge urgent">紧急</span>' : '')
+    + (isSilent ? '<span class="ms-badge silent">夜间静音</span>' : '');
+  return `<article class="ms-item${isUser ? ' user' : ''}${cardCls}${st === 'running' ? ' running' : ''}${st === 'error' ? ' error' : ''}"${toneAttr}>`
+    + `<div class="ms-item-hd">${isUser ? '' : '<i class="ms-av" aria-hidden="true"></i>'}<span class="ms-who">${esc(who)}</span>`
+    + (stTxt && !(isUser && st === 'sent') ? `<span class="ms-badge ${esc(st)}">${esc(stTxt)}</span>` : '')
+    + flagsHtml
+    + `<span class="ms-time num">${esc(fmtMuseTime(it.at))}</span>${replayHtml}</div>`
+    + contentHtml
+    + actsHtml
+    + `</article>`;
+}
 const museQrCache = new Map();
 function buildMuseQrSvg(url, cellSize = 5) {
   let parsed = null;
@@ -10955,7 +11028,7 @@ function renderMuseStatus(forceScroll = false) {
   const hasContent = visibleInbox.length > 0 || !!liveCallTxt || !!liveUserTxt;
   const qrLibReady = typeof window.qrcode === 'function';
   const histSig = hasContent
-    ? JSON.stringify([qrLibReady, visibleInbox.map(x => [x.id, x.status, x.text, x.silent || false, x.urgent || false, x.card || null])])
+    ? JSON.stringify([qrLibReady, Array.from(museBusyCards), visibleInbox.map(x => [x.id, x.status, x.text, x.silent || false, x.urgent || false, x.card || null])])
     : '';
   const liveSig = hasContent
     ? JSON.stringify([!!vc.active, liveUserTxt, liveCallTxt])
@@ -11006,71 +11079,33 @@ function renderMuseStatus(forceScroll = false) {
   if (histSig !== museLastHistSig) {
     museLastHistSig = histSig;
     const stMap = { sent: '已发送', running: '云端执行中…', done: '已完成', call: '语音通话', notify: '云端主动播报', alarm: '已设提醒', card: '情报卡片', control: '远程控制', home: '家庭联动', report: '已同步手机', error: '执行失败' };
-    histEl.innerHTML = visibleInbox.map((it, vIdx) => {
-      const isUser = it.role === 'user';
-      const who = isUser ? '我' : 'Muse';
-      const st = String(it.status || '');
-      const card = (!isUser && it.card && typeof it.card === 'object') ? it.card : null;
-      const isSilent = Boolean(it.silent || (card && card.dnd_silent));
-      const isUrgent = Boolean(it.urgent || (card && card.urgent));
-      const stTxt = (card && card.badge) ? String(card.badge) : (stMap[st] || st);
-      const rawTxt = String(it.text || '');
-      const bodyTxt = card ? String(card.body || rawTxt) : rawTxt;
-      const urls = extractMuseUrls(bodyTxt + (card && card.url ? (' ' + card.url) : ''));
-      const explicitUrl = card && card.url ? card.url : '';
-      const primaryUrl = explicitUrl || (!isUser && st !== 'running' && st !== 'error' && st !== 'control' && urls.length ? urls[0].url : '');
-      const inlineQr = primaryUrl ? buildMuseQrSvg(primaryUrl, 3) : null;
-      const qrThumbHtml = (inlineQr && inlineQr.ok)
-        ? `<button class="ms-card-qr" type="button" data-muse-qr="${esc(inlineQr.url)}" aria-label="点击放大二维码">${inlineQr.svg}<span class="ms-card-qr-lbl">${esc((card && card.url_label) || '扫码打开')}</span></button>`
-        : '';
-      const extraUrls = urls.filter(u => !inlineQr || !inlineQr.ok || u.url !== inlineQr.url);
-      const canReplay = !isUser && st !== 'running';
-      // Claude 12-16：重播做成气泡右上角的小按钮，不再单独占一行
-      const replayHtml = canReplay
-        ? `<button class="ms-replay" type="button" data-muse-replay="${esc(it.id || '')}" data-muse-idx="${vIdx}" aria-label="重播这条回复"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>重播</button>`
-        : '';
-      const showActs = extraUrls.length > 0 || (primaryUrl && !(inlineQr && inlineQr.ok));
-      const actsHtml = showActs
-        ? `<div class="ms-acts">`
-          + (primaryUrl && !(inlineQr && inlineQr.ok) ? `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(primaryUrl)}">${esc((card && card.url_label) || '扫码打开')}</button>` : '')
-          + extraUrls.map(u => `<button class="ms-act-btn qr" type="button" data-muse-qr="${esc(u.url)}">扫码打开 · ${esc(u.host)}</button>`).join('')
-          + `</div>`
-        : '';
-      let contentHtml = '';
-      if (card) {
-        const kpiHtml = (card.metric || card.delta)
-          ? `<div class="ms-card-kpi">${card.metric ? `<span class="ms-card-metric">${esc(card.metric)}</span>` : ''}${card.delta ? `<span class="ms-card-delta">${esc(card.delta)}</span>` : ''}</div>`
-          : '';
-        let cActsHtml = '';
-        if (card.action_taken && typeof card.action_taken === 'object') {
-          const at = card.action_taken;
-          const okCls = at.ok === false ? ' err' : '';
-          cActsHtml = `<div class="ms-card-done${okCls}">${at.ok === false ? '✕' : '✓'} ${esc(at.label || '已处理')}${at.message ? ' · ' + esc(at.message) : ''}</div>`;
-        } else if (Array.isArray(card.actions) && card.actions.length && it.id) {
-          cActsHtml = `<div class="ms-card-acts">` + card.actions.map(a => {
-            const stCls = a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '');
-            return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}">${esc(a.label || a.id || '确认')}</button>`;
-          }).join('') + `</div>`;
-        }
-        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-card-ttl">${esc(card.title || 'Muse 情报卡片')}</div>${kpiHtml}<div class="ms-txt">${fmtMuseText(bodyTxt)}</div>${museCardFile(card.attachment)}${cActsHtml}</div>${qrThumbHtml}</div>`;
-      } else if (qrThumbHtml) {
-        contentHtml = `<div class="ms-card-wrap"><div class="ms-card-main"><div class="ms-txt">${fmtMuseText(rawTxt)}</div></div>${qrThumbHtml}</div>`;
-      } else {
-        contentHtml = `<div class="ms-txt">${fmtMuseText(rawTxt)}</div>`;
+    const existing = new Map();
+    for (const child of Array.from(histEl.children)) {
+      const k = child.dataset && child.dataset.msKey;
+      if (k) existing.set(k, child);
+    }
+    const nextNodes = [];
+    const tpl = document.createElement('template');
+    visibleInbox.forEach((it, vIdx) => {
+      const itemKey = String(it.id || `${it.at || ''}:${vIdx}`);
+      const itemSig = JSON.stringify([qrLibReady, it.status, it.text, it.silent || false, it.urgent || false, it.card || null, museBusyCards.has(String(it.id || ''))]);
+      let node = existing.get(itemKey);
+      if (node && node.dataset.msSig === itemSig) {
+        const rep = node.querySelector('[data-muse-idx]');
+        if (rep) rep.dataset.museIdx = String(vIdx);
+        existing.delete(itemKey);
+        nextNodes.push(node);
+        return;
       }
-      const toneAttr = card ? ` data-tone="${esc(card.tone || 'info')}"` : '';
-      const cardCls = card ? ' card-item' : '';
-      const flagsHtml = (isUrgent ? '<span class="ms-badge urgent">紧急</span>' : '')
-        + (isSilent ? '<span class="ms-badge silent">夜间静音</span>' : '');
-      return `<article class="ms-item${isUser ? ' user' : ''}${cardCls}${st === 'running' ? ' running' : ''}${st === 'error' ? ' error' : ''}"${toneAttr}>`
-        + `<div class="ms-item-hd">${isUser ? '' : '<i class="ms-av" aria-hidden="true"></i>'}<span class="ms-who">${esc(who)}</span>`
-        + (stTxt && !(isUser && st === 'sent') ? `<span class="ms-badge ${esc(st)}">${esc(stTxt)}</span>` : '')
-        + flagsHtml
-        + `<span class="ms-time num">${esc(fmtMuseTime(it.at))}</span>${replayHtml}</div>`
-        + contentHtml
-        + actsHtml
-        + `</article>`;
-    }).join('');
+      tpl.innerHTML = renderMuseListItemHtml(it, vIdx, stMap);
+      node = tpl.content.firstElementChild;
+      if (node) {
+        node.dataset.msKey = itemKey;
+        node.dataset.msSig = itemSig;
+        nextNodes.push(node);
+      }
+    });
+    histEl.replaceChildren(...nextNodes);
   }
   if (liveSig !== museLastLiveSig) {
     museLastLiveSig = liveSig;
@@ -11145,7 +11180,7 @@ async function sendMuseQuick(text) {
   renderMuseStatus(false);
   syncSaverHold();
   try {
-    const j = await museApi('/api/home/muse/send', { text }, 26000);
+    const j = await museApi('/api/home/muse/send', { text }, 32000);
     if (!j.ok) throw new Error(j.error || '发送失败');
     if (museData && Array.isArray(j.inbox)) museData.inbox = j.inbox;
     toast(j.status === 'running' ? '已交给 Muse 云端后台执行' : '已发送给 Muse');
@@ -11368,7 +11403,7 @@ if ($('museReconnBtn')) {
     museReconnBusy = true;
     renderMuseStage(museData);
     try {
-      const j = await museApi('/api/home/muse/reconnect', {}, 28000);
+      const j = await museApi('/api/home/muse/reconnect', {}, 32000);
       toast(j.note || '已发起重新连接，正在连接云端…');
       await loadMuseStatus(true, false);
       for (const delayMs of [3500, 8000]) {
@@ -11471,14 +11506,17 @@ $('museList').onclick = async e => {
     const wrap = cactBtn.closest('.ms-card-acts');
     const btns = wrap ? Array.from(wrap.querySelectorAll('button')) : [cactBtn];
     btns.forEach(b => { b.disabled = true; });
+    if (cid) museBusyCards.add(String(cid));
     try {
-      const r = await museApi('/api/home/muse/card/action', { card_id: cid, action_id: aid }, 30000);
+      const r = await museApi('/api/home/muse/card/action', { card_id: cid, action_id: aid }, 32000);
       toast((r && r.message) || '已执行');
       await loadMuseStatus(true, false);
     } catch (err) {
       btns.forEach(b => { b.disabled = false; });
       if (!handleMuseDisabledErr(err)) toast(err.message || '执行失败');
       loadMuseStatus(true, false);
+    } finally {
+      if (cid) museBusyCards.delete(String(cid));
     }
     return;
   }

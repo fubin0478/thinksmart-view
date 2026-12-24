@@ -635,15 +635,26 @@ class Client:
         # wake word hears (during a reply, echo-cancelled without suppressing the voice; audio.py)
         # (after the hub's VAD said the user stopped, the wake word interrupts the recognition)
         if self._intercom_active() or (self.keys and not getattr(self.keys, 'mic_on', True)):
-            if self._intercom_active() and self._muse_call_active() and not getattr(self.muse_voice, 'is_stopping_or_inactive', lambda: getattr(self.muse_voice, '_stopping', False))():
+            if (
+                self._intercom_active()
+                and self._muse_call_active()
+                and not getattr(self.muse_voice, 'is_stopping_or_inactive', lambda: getattr(self.muse_voice, '_stopping', False))()
+                and not getattr(self, '_muse_intercom_stop_sched', False)
+            ):
                 mv_loop = getattr(self.muse_voice, '_loop', None)
                 if mv_loop is not None and not mv_loop.is_closed():
+                    self._muse_intercom_stop_sched = True
+                    def _sched_muse_stop():
+                        t = mv_loop.create_task(self.muse_voice.stop(reason='intercom'))
+                        def _done_cb(done_t):
+                            self._muse_intercom_stop_sched = False
+                            if not done_t.cancelled():
+                                done_t.exception()
+                        t.add_done_callback(_done_cb)
                     try:
-                        mv_loop.call_soon_threadsafe(
-                            lambda: mv_loop.create_task(self.muse_voice.stop(reason='intercom'))
-                        )
+                        mv_loop.call_soon_threadsafe(_sched_muse_stop)
                     except RuntimeError:
-                        pass
+                        self._muse_intercom_stop_sched = False
             if self.audio.want_mic_level:
                 self.audio.want_mic_level = False
             self._kws_paused = True
@@ -1531,6 +1542,8 @@ class Client:
                           and not (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())):
                         self.set_state('idle')
                         _cleanup_unused_prewarm()
+                    elif not self.ptt_held and callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active():
+                        _cleanup_unused_prewarm()
                 elif ok and (self._intercom_active() or (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active())):
                     log.info('voice_wake suppressed after verification: call active')
                     if self.state == 'connecting' and not (callable(getattr(self, '_muse_call_active', None)) and self._muse_call_active()):
@@ -2172,6 +2185,8 @@ class Client:
                 stt_route = str(msg.get('route') or '').strip().lower()
                 if stt_route == 'muse':
                     self._cur_turn_route = 'muse'
+                    self._cur_turn_had_stt = True
+                    self._cur_turn_had_reply = False
                     self.question = None
                     clean_muse_stt = re.sub(
                         r'^\s*(?:你好[，,\s]*(?:缪斯|谬斯|缪丝|妙斯|妙思|缪思|谋斯|谋思|muse(?![A-Za-z0-9_]))|muse(?![A-Za-z0-9_]))[，,。！!？?\s:：]*',
@@ -2185,6 +2200,8 @@ class Client:
                     self.set_state('thinking')
                 else:
                     self._cur_turn_route = 'default'
+                    self._cur_turn_had_stt = False
+                    self._cur_turn_had_reply = False
                     m = self.question = self.add_message('user', text)
                     self.set_state('thinking')
                     stt_model = msg.get('model')
@@ -2268,8 +2285,10 @@ class Client:
                     self.recognising = self.vad_ended = self.hub_pending = False
                     self.deadline = None
                 if not self.mute_audio:
+                    if text:
+                        self._cur_turn_had_reply = True
                     if getattr(self, '_active_route', 'default') == 'muse' and text.startswith(
-                        ('收到，Muse 云电脑正在后台', 'Muse 尚未', 'Muse 服务', 'Muse 云端', 'Muse 插件', '没有听清')
+                        ('收到，Muse 云电脑正在后台', 'Muse 云电脑', 'Muse 还没有', 'Muse 尚未', 'Muse 服务', 'Muse 云端', 'Muse 插件', '连接 Muse', 'Muse 正在', '没有听清')
                     ):
                         self._suppress_followup_once = True
                     if self.state != 'speaking':
@@ -2288,7 +2307,12 @@ class Client:
                         self.bot_msg['text'] = prev + ('' if prev[-1:] in PUNCT else '，') + text
                         self.publish_message(self.bot_msg)
             elif state == 'stop':
+                was_muse_turn = getattr(self, '_cur_turn_route', 'default') == 'muse'
+                had_muse_stt = bool(getattr(self, '_cur_turn_had_stt', False))
+                had_turn_reply = bool(getattr(self, '_cur_turn_had_reply', False))
                 self._cur_turn_route = 'default'
+                self._cur_turn_had_stt = False
+                self._cur_turn_had_reply = False
                 self._muse_live_stt = ''
                 self._muse_live_stt_at = 0.0
                 # the hub cut the reply off (a newer question); an older hub without vad_end doesn't say so,
@@ -2303,6 +2327,12 @@ class Client:
                     if self.bot_msg:
                         self.bot_msg['interrupted'] = True
                         self.publish_message(self.bot_msg)
+                elif (was_muse_turn and had_muse_stt and not had_turn_reply and not self.mute_audio
+                        and msg.get('reason') not in ('exit', 'quiet')):
+                    log.warning('the muse turn ended without a reply')
+                    self._suppress_followup_once = True
+                    self.events.publish('toast', {'kind': 'error', 'text': '网络还没连上，稍后再试' if not has_default_route()
+                                                  else 'Muse 暂时没有回复，请稍后再试'})
                 elif (self.question is not None and self.bot_msg is None and not self.mute_audio
                         and msg.get('reason') not in ('exit', 'quiet')):   # [Claude r106] meant to be silent
                     # over without a word: the model and the hub's spoken apology both failed to reach

@@ -11730,14 +11730,19 @@ def _read_muse_inbox(limit: int = 20) -> list[dict]:
         for it in raw
         if isinstance(it, dict) and it.get('reply_to') and str(it.get('status') or '') in ('done', 'error')
     }
+    now_s = int(time.time())
     filtered: list[dict] = []
     for it in raw:
         if not isinstance(it, dict):
             continue
         st_s = str(it.get('status') or 'done')
         rto = str(it.get('reply_to') or '')
-        if st_s == 'running' and rto and rto in terminal_ids:
-            continue
+        if st_s == 'running':
+            if rto and rto in terminal_ids:
+                continue
+            item_at = int(it.get('at') or 0) if isinstance(it.get('at'), (int, float)) else 0
+            if item_at and (now_s - item_at) > 600:
+                continue
         has_card = isinstance(it.get('card'), dict)
         if not has_card and st_s.lower() == 'control':
             continue
@@ -11786,10 +11791,10 @@ def _clear_muse_inbox() -> None:
         raise ApiError('拒绝使用符号链接锁文件', 409)
     o_nofollow = getattr(os, 'O_NOFOLLOW', 0)
     try:
-        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o660)
+        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
         with contextlib.suppress(OSError):
-            if (os.fstat(lfd).st_mode & 0o060) != 0o060:
-                os.chmod(lock_p, 0o660)
+            if (os.fstat(lfd).st_mode & 0o077) != 0:
+                os.fchmod(lfd, 0o600)
     except PermissionError:
         lfd = os.open(lock_p, os.O_RDONLY | o_nofollow)
     try:
@@ -11801,12 +11806,19 @@ def _clear_muse_inbox() -> None:
                 tf.flush()
                 os.fsync(tf.fileno())
             with contextlib.suppress(OSError):
-                os.chmod(tmp_name, 0o664)
+                os.chmod(tmp_name, 0o600)
             os.replace(tmp_name, MUSE_INBOX_FILE)
         except Exception:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
             raise
+        previews_dir = parent / 'card-previews'
+        with contextlib.suppress(OSError):
+            if previews_dir.is_dir() and not previews_dir.is_symlink():
+                for jpg in previews_dir.iterdir():
+                    if jpg.suffix == '.jpg' and not jpg.is_symlink():
+                        with contextlib.suppress(OSError):
+                            jpg.unlink()
     finally:
         with contextlib.suppress(OSError):
             fcntl.flock(lfd, fcntl.LOCK_UN)
@@ -12103,6 +12115,9 @@ async def _admin_muse_install(self, request):
 async def _admin_muse_uninstall(self, _request):
     # Allow uninstalling Muse SDK even when Muse plugin toggle is off so users can always reclaim disk space.
     res = await self._run_muse_ctl('uninstall', timeout=60.0)
+    with contextlib.suppress(Exception):
+        from thinksmart_muse_family import Store
+        await asyncio.to_thread(Store().revoke)
     if _ts_muse_storage is not None and _ts_muse_storage.CONFIG.exists():
         try:
             snap = await asyncio.to_thread(_ts_muse_storage.manage, {'action': 'status'})
@@ -12224,7 +12239,7 @@ async def _admin_muse_test(self, request):
             raise ApiError('连 Muse 超时了，过一会儿再试', 504)
         except (FileNotFoundError, ConnectionRefusedError, OSError):
             raise ApiError('Muse 后台服务未运行或 Socket 尚未就绪，请先检查 Token 与配对状态', 502)
-        except ValueError:
+        except (ValueError, asyncio.LimitOverrunError):
             raise ApiError('Muse 后台返回了无效响应', 502)
         finally:
             if wr is not None:
@@ -12307,44 +12322,82 @@ async def _admin_muse_scene(self, request):
 
 
 async def _admin_muse_family(self, request):
-    from thinksmart_muse_family import Store, FamilyError
+    if _ts_muse_storage is None:
+        raise ApiError('Muse 存储模块未就绪', 503)
+    from thinksmart_muse_family import Store, FamilyError, source_key
     from thinksmart_muse_library import resolve, reconcile, check_binding
     _require_muse_plugin()
-    data = {'action':'status'} if request.method == 'GET' else await json_body(request,8192)
+    data = {'action': 'status'} if request.method == 'GET' else await json_body(request, 8192)
+    wake_scan = [False]
+
     def apply():
         store = Store()
         action = data.get('action')
-        cfg = reconcile(store)
-        nas_revision = _ts_muse_storage._load().get('revision', '')
+        try:
+            nas_revision = _ts_muse_storage._load().get('revision', '')
+        except _ts_muse_storage.StorageError:
+            nas_revision = ''
+        try:
+            cfg = reconcile(store)
+        except _ts_muse_storage.StorageError:
+            cfg = store.settings()
         if action == 'save':
             patch = data.get('settings')
-            if not isinstance(patch,dict):
+            if not isinstance(patch, dict):
                 raise FamilyError('请检查设置')
+            old_cfg = dict(cfg)
             location = resolve(patch.get('library_mode', cfg['library_mode']), nas_revision)
-            if patch.get('library', cfg['library']) and any(k in patch for k in ('library','folder','library_mode','cloud')):
+            if patch.get('library', cfg['library']) and any(k in patch for k in ('library', 'folder', 'library_mode', 'cloud')):
                 if not location[1]:
                     raise FamilyError('请先在存储空间授权 NAS 文件夹')
                 if (data.get('source'), data.get('revision')) != location:
                     raise FamilyError('知识库位置已变化，请重新读取并确认')
                 if not (_ts_muse_policy and _ts_muse_policy.is_allowed('storage_read')):
                     raise FamilyError('先在「权限」里允许「看文件」')
-            cfg = store.configure(patch,location)
-            if cfg['library']:
+            cfg = store.configure(patch, location)
+            if cfg['library'] and (
+                not old_cfg.get('library')
+                or source_key(old_cfg) != source_key(cfg)
+                or not store.library_info().get('at')
+            ):
                 store.request_scan()
+                wake_scan[0] = True
         elif action in ('refresh', 'make_folder'):
-            check_binding(store,cfg)
+            check_binding(store, cfg)
             store.request_scan(make_folder=action == 'make_folder')
+            wake_scan[0] = True
         elif action != 'status':
             raise FamilyError('未知设置操作')
         location = resolve(cfg['library_mode'], nas_revision)
-        return dict(settings={k:v for k,v in cfg.items() if k not in ('source','revision')},
-                    source=location[0],revision=location[1],nas_revision=nas_revision,index=store.library_info())
+        return dict(
+            settings={k: v for k, v in cfg.items() if k not in ('source', 'revision')},
+            source=location[0],
+            revision=location[1],
+            nas_revision=nas_revision,
+            index=store.library_info(),
+        )
+
     try:
-        return jok(**await asyncio.to_thread(apply))
-    except (FamilyError,_ts_muse_storage.StorageError) as exc:
-        raise ApiError(str(exc),400) from None
-    except (OSError,ValueError):
-        raise ApiError('无法读取家庭助手设置',503) from None
+        out = await asyncio.to_thread(apply)
+    except (FamilyError, _ts_muse_storage.StorageError) as exc:
+        raise ApiError(str(exc), 400) from None
+    except (OSError, ValueError):
+        raise ApiError('无法读取家庭助手设置', 503) from None
+
+    if wake_scan[0]:
+        async def _wake_client_scan():
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    CLIENT_API + '/api/muse/family',
+                    json={'action': 'refresh'},
+                    headers={'Origin': CLIENT_API, 'X-TS-Internal': '1'},
+                    timeout=aiohttp.ClientTimeout(total=4.0),
+                ) as resp:
+                    await resp.read()
+        t = asyncio.create_task(_wake_client_scan())
+        t.add_done_callback(lambda done_t: done_t.exception() if not done_t.cancelled() else None)
+
+    return jok(**out)
 
 
 async def _admin_muse_storage(self, request):
@@ -12353,13 +12406,21 @@ async def _admin_muse_storage(self, request):
     data = {'action': 'status'} if request.method == 'GET' else await json_body(request, 8192)
     if data.get('action') not in ('status', 'revoke'):
         _require_muse_plugin()
-    try:
-        result = await asyncio.to_thread(_ts_muse_storage.manage, data)
-        if data.get('action') in ('grant','revoke','default'):
+
+    def _run_manage():
+        def _on_change(act, prev_rev):
             from thinksmart_muse_family import Store
             from thinksmart_muse_library import reconcile
-            previous = data.get('revision') if data['action'] == 'default' else None
-            await asyncio.to_thread(reconcile, Store(), previous_default_revision=previous)
+            previous = prev_rev if act == 'default' else None
+            reconcile(Store(), previous_default_revision=previous)
+
+        return _ts_muse_storage.manage(
+            data,
+            on_change=_on_change if data.get('action') in ('grant', 'revoke', 'default') else None,
+        )
+
+    try:
+        result = await asyncio.to_thread(_run_manage)
         return jok(**result)
     except _ts_muse_storage.StorageError as exc:
         raise ApiError(str(exc), 400) from None

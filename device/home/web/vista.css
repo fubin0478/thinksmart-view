@@ -659,6 +659,7 @@ html[data-home-theme="vista"] .mpage .ms-inp { height: 56px; border: 0; backgrou
 html[data-home-theme="vista"] .mpage :is(.ms-send, .ms-ptt) { border-radius: 999px; }
 html[data-home-theme="vista"] .mpage .ms-send:not(:disabled) { background: var(--ctl2); color: var(--t1); }
 html[data-home-theme="vista"] .mpage :is(.ms-ptt:not(.off):not(.rec), .ms-cact-btn.primary, .ms-new-pill) { background: var(--vs-on); color: var(--vs-onk); }
+html[data-home-theme="vista"] .mpage .ms-cact-btn.danger { background: var(--bad); color: #ffffff; }
 html[data-home-theme="vista"] .mpage .ms-ptt.rec { background: var(--ok); color: var(--vs-solid); }
 html[data-home-theme="vista"] .ms-qr-card { background: var(--vs-solid); border: 0; border-radius: 32px; box-shadow: var(--vs-edge); }
 html[data-home-theme="vista"] .ms-qr-close { border-radius: 999px; }

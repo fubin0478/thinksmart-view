@@ -7545,7 +7545,7 @@ def make_app(inbox=None, countdowns=None):
         if not _plg_on('muse') or not re.fullmatch('[a-f0-9]{32}', key):
             raise web.HTTPNotFound()
         try:
-            jpeg = _read_muse_preview(key)
+            jpeg = await asyncio.to_thread(_read_muse_preview, key)
         except OSError:
             raise web.HTTPNotFound() from None
         return web.Response(body=jpeg, content_type='image/jpeg',
@@ -7564,7 +7564,7 @@ def make_app(inbox=None, countdowns=None):
         ph_alb = str(photo_cmd_box['album']) if ph_fresh else ''
         ph_rev = int((await _photos_summary_fast_async()).get('rev') or 0) if ph_on else 0
         tw = await _tutor_wake_token_async()
-        cards = _pending_muse_cards()
+        cards = await asyncio.to_thread(_pending_muse_cards)
         mc = cards[0] if cards else None
         mc_sig = tuple((c['id'], c['at']) for c in cards)
         return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, ph_alb, ph_rev, tw, mc_sig),

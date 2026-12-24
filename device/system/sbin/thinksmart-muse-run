@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import grp
 import json
 import logging
@@ -80,7 +81,7 @@ class ConnectionEvents(logging.Handler):
         if msg == "registered with the Muse":
             kind = "online"
             snap.update(last_online=ts, retry_at=0, wake="", paired=True, down_since=0)
-        elif msg.startswith("could not reach the VM: HTTP") and status in (502, 503, 504):
+        elif msg.startswith("could not reach the VM: HTTP") and status >= 500:
             kind = "unreachable"
         elif msg.startswith("VM fetch failed:") and status != 401:
             # Not even the Muse API answered: the home network or proxy, not a sleeping cloud.
@@ -109,7 +110,7 @@ class ConnectionEvents(logging.Handler):
             self.denied = ""
         if kind.startswith("wake_"):
             snap["wake"] = kind
-        elif kind == "offline":
+        elif kind in ("offline", "refreshing"):
             snap["wake"] = ""
         elif kind == "unreachable" and not snap["wake"]:
             snap["wake"] = self.denied
@@ -160,6 +161,7 @@ def voice_service(base):
         if (tuple(inspect.signature(base._send_and_wait).parameters) !=
                 ("self", "session", "send", "session_id", "wait_s")
                 or tuple(inspect.signature(base._local_request).parameters) != ("self", "line")
+                or tuple(inspect.signature(base._handle_local).parameters) != ("self", "reader", "writer")
                 or not callable(getattr(base, "_routable", None))):
             return base
     except (AttributeError, ValueError, TypeError):
@@ -168,6 +170,7 @@ def voice_service(base):
     ticket = ContextVar("voice_ticket", default=None)
     local_writer = ContextVar("voice_writer", default=None)
     preview = ContextVar("voice_preview", default=False)
+    _EOF = object()
 
     class PreparedChat:
         """Exactly one main-chat subscriber. Nothing is sent on this link."""
@@ -175,6 +178,7 @@ def voice_service(base):
             self.session, self.key = session, key
             self.opened = asyncio.Event()
             self.queue = None
+            self._error = None
             self.reader = self.output = None
             self.created = time.monotonic()
             self.task = asyncio.create_task(self.pump())
@@ -188,9 +192,14 @@ def voice_service(base):
                         # new message. Never cache another user's earlier rows.
                         if self.queue is not None:
                             await self.queue.put(event)
-            except Exception:
-                # A failed pre-open must not fail a subsequent ordinary send.
-                pass
+            except Exception as exc:
+                # Preserve errors once a consumer has attached; pre-open errors stay silent.
+                if self.queue is not None:
+                    self._error = exc
+            finally:
+                if self.queue is not None:
+                    with contextlib.suppress(asyncio.QueueFull):
+                        self.queue.put_nowait(_EOF)
 
         def close(self):
             self.expiry.cancel()
@@ -241,29 +250,36 @@ def voice_service(base):
                 writer.write(json.dumps({"thinksmart_prefix": clause[0]}).encode() + b"\n")
 
         async def subscribe_chat(self, session_id=None, *, opened=None):
+            if session_id is None and not self.task.done() and not self.opened.is_set():
+                wait_open = asyncio.create_task(self.opened.wait())
+                try:
+                    await asyncio.wait((self.task, wait_open), timeout=0.8, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    if not wait_open.done():
+                        wait_open.cancel()
             if session_id is not None or self.task.done() or not self.opened.is_set():
                 async with aclosing(self.session.subscribe_chat(session_id, opened=opened)) as stream:
                     async for event in stream:
                         yield event
                 return
-            self.queue = asyncio.Queue(maxsize=8)
-            opened.set()
+            self.queue = asyncio.Queue(maxsize=16)
+            if opened is not None:
+                opened.set()
             log.info("Voice subscription reused after %dms", round((time.monotonic() - self.created) * 1000))
-            while not self.task.done() or not self.queue.empty():
-                take = asyncio.create_task(self.queue.get())
-                try:
-                    await asyncio.wait((self.task, take), return_when=asyncio.FIRST_COMPLETED)
-                    if take.done():
-                        event = take.result()
-                        if self.output is not None:
-                            try:
-                                self.preview_event(event)
-                            except Exception:
-                                self.output = None
-                        yield event
-                finally:
-                    if not take.done():
-                        take.cancel()
+            while True:
+                if self.task.done() and self.queue.empty():
+                    break
+                event = await self.queue.get()
+                if event is _EOF:
+                    break
+                if self.output is not None:
+                    try:
+                        self.preview_event(event)
+                    except Exception:
+                        self.output = None
+                yield event
+            if self._error is not None:
+                raise self._error
 
     class VoiceService(base):
         _voice_chat = None
@@ -278,7 +294,10 @@ def voice_service(base):
         async def _local_request(self, line):
             if not isinstance(line, bytes) or b'"thinksmart_voice"' not in line:
                 return await super()._local_request(line)
-            req = json.loads(line)
+            try:
+                req = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return await super()._local_request(line)
             key = req.get("thinksmart_voice") if isinstance(req, dict) else None
             if not (isinstance(key, str) and len(key) == 32 and all(c in '0123456789abcdef' for c in key)):
                 return await super()._local_request(line)
@@ -316,7 +335,7 @@ def voice_service(base):
                 return await super()._send_and_wait(session, send, session_id, wait_s)
             self._voice_chat = None
             if (chat.session is not session or self._reply_waits.get("") or
-                    chat.task.done() or not chat.opened.is_set()):
+                    chat.task.done()):
                 chat.close()
                 return await super()._send_and_wait(session, send, session_id, wait_s)
             chat.expiry.cancel()

@@ -6108,7 +6108,7 @@ cfgWideMq.addEventListener && cfgWideMq.addEventListener('change', () => {
   if (cur === 'cfg') { if (!cfgUi.page && cfgWideMq.matches) openCfgPage(cfgPageFromHash('cfg')); syncCfgHead(); syncTopbar(); }
 });
 
-let mfaData = null, mfaBusy = false;
+let mfaData = null, mfaBusy = false, mfaPending = null;
 const mfaSectionNames = {tasks:'正在做的任务', weather:'天气和穿衣', alarms:'闹钟', schedules:'课表', checkins:'吃药和打卡', countdowns:'倒数日', messages:'没看的留言', health:'服务器出问题', news:'资讯'};
 const mfaFields = {morning:'Morning', evening:'Evening', morning_on:'MorningOn', evening_on:'EveningOn',
   speak:'Speak', phone:'Phone', report:'Report', library:'Library', library_mode:'Mode', cloud:'Cloud', folder:'Folder', news_url:'Feed'};
@@ -6154,7 +6154,10 @@ function mfaSync(){
   $('mfaStatus').hidden=$('mfaSkipped').hidden=changed;
 }
 async function mfaRequest(action='status', keep=false) {   // keep：只更新读到的状态，改到一半的不覆盖
-  if (mfaBusy) return;
+  if (mfaBusy) {
+    if (action === 'status') mfaPending = { action, keep };
+    return;
+  }
   const auth = _authGen, body = {action};
   if (action==='save') {
     if (!mfaData) return;
@@ -6180,6 +6183,9 @@ async function mfaRequest(action='status', keep=false) {   // keep：只更新�
         else el.value=r.settings[k]||'';
       }
       mfaChecks.forEach(c=>c.checked=r.settings.sections.includes(c.value));
+    } else if (keep && !r.nas_revision && $('mfaMode').value === 'nas' && !r.settings?.library) {
+      $('mfaLibrary').checked = false;
+      $('mfaCloud').checked = false;
     }
     const scan=r.index||{};
     $('mfaStatus').textContent=!r.settings.library?'':scan.queued?'正在整理，大约要一分钟。':
@@ -6188,9 +6194,17 @@ async function mfaRequest(action='status', keep=false) {   // keep：只更新�
     $('mfaSkipped').textContent=(scan.skipped||[]).map(a=>a.join(' · ')).join('，');
     setTestMsg('mfaResult','','ok');
     if (action==='save') toast('简报和资料已保存');
-    if (action!=='status') mfaPoll();
+    if (action!=='status' || r.index?.queued) mfaPoll();
   } catch(e) { if (auth===_authGen) { setTestMsg('mfaResult',e.message||'操作失败','bad'); if (action==='save') toast('没存上：'+(e.message||'操作失败')); } }
-  finally { mfaBusy=false; mfaSync(); }
+  finally {
+    mfaBusy=false;
+    mfaSync();
+    if (mfaPending && auth===_authGen && cur==='muse') {
+      const next = mfaPending;
+      mfaPending = null;
+      mfaRequest(next.action, next.keep);
+    }
+  }
 }
 let mfaPollT = 0;
 function mfaPoll(n=8) {   // 整理完自己更新，不用手动刷新
@@ -6204,6 +6218,7 @@ function mfaPoll(n=8) {   // 整理完自己更新，不用手动刷新
 }
 $('museSec-family').addEventListener('change',mfaSync);
 $('mfaFolder').addEventListener('input',mfaSync);
+$('mfaFeed').addEventListener('input',mfaSync);
 $('mfaSave').onclick=()=>mfaRequest('save');
 $('mfaReload').onclick=()=>{ setTestMsg('mfaResult','',''); mfaRequest(); };
 $('mfaRefresh').onclick=()=>mfaRequest('refresh');
@@ -12219,7 +12234,13 @@ function renderMuseInbox() {
         : '';
       const safeUrl = (typeof c.url === 'string' && /^https?:\/\//i.test(c.url.trim())) ? c.url.trim() : '';
       const lnk = safeUrl ? `<a class="muse-msg-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.url_label || safeUrl)}</a>` : '';
-      bodyHtml = `<div class="muse-msg-card"><b>${esc(c.title || '卡片')}</b>${kpi}<div class="muse-msg-txt">${esc(c.body || '')}</div>${lnk}</div>`;
+      const att = (c.attachment && typeof c.attachment === 'object' && c.attachment.path)
+        ? `<div class="muse-msg-tag">附件 · ${esc((c.attachment.location === 'nas' ? 'NAS / ' : '本机 / ') + c.attachment.path)}</div>`
+        : '';
+      const act = (c.action_taken && typeof c.action_taken === 'object')
+        ? `<div class="muse-msg-tag">${c.action_taken.ok === false ? '✕' : '✓'} ${esc(c.action_taken.label || '已处理')}${c.action_taken.message ? ' · ' + esc(c.action_taken.message) : ''}</div>`
+        : '';
+      bodyHtml = `<div class="muse-msg-card"><b>${esc(c.title || '卡片')}</b>${kpi}<div class="muse-msg-txt">${esc(c.body || '')}</div>${att}${act}${lnk}</div>`;
     } else {
       const sw = _stripAdmMuseWidgets(it.text || '');
       const cleanTxt = sw.text || (sw.hadWidget ? 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' : String(it.text || ''));

@@ -12,10 +12,39 @@ from aiohttp import web
 import thinksmart_muse_family as family
 import thinksmart_muse_library as library
 import thinksmart_muse_inbox as inbox
+import thinksmart_muse_storage as ws
 import thinksmart_tz as tz
 from . import muse_api
 
 log = logging.getLogger(__name__)
+
+
+class _ForbiddenError(PermissionError):
+    def __init__(self, msg: str, permission: str = ''):
+        super().__init__(msg)
+        self.permission = permission
+
+
+def _client_busy_non_airplay(client) -> bool:
+    intercom_fn = getattr(client, '_intercom_active', None)
+    if callable(intercom_fn) and intercom_fn():
+        return True
+    muse_call_fn = getattr(client, '_muse_call_active', None)
+    if callable(muse_call_fn) and muse_call_fn():
+        return True
+    in_turn_fn = getattr(client, 'in_turn', None)
+    if callable(in_turn_fn) and in_turn_fn():
+        return True
+    prev = getattr(client, 'preview', None)
+    if prev is not None and not prev.done():
+        return True
+    for attr in ('uploading', 'awaiting_text', 'ring', 'ptt_held'):
+        if getattr(client, attr, False):
+            return True
+    st = str(getattr(client, 'state', 'idle') or 'idle').lower()
+    if st in ('listening', 'thinking', 'speaking', 'connecting'):
+        return True
+    return False
 
 
 class FamilyRuntime:
@@ -63,16 +92,19 @@ class FamilyRuntime:
                     log.warning('Muse family %s: %s', fn.__name__, type(exc).__name__)
             await asyncio.sleep(interval)
 
-    async def scan(self, force=False):
+    async def scan(self, force=False, *, stale_s=300):
         if self.scan_task is None or self.scan_task.done():
-            if not force and time.monotonic() - self.last_scan < 12:
+            if not force:
                 info = await asyncio.to_thread(self.store.library_info)
-                if not info.get('queued'):
+                fresh = bool(info.get('at')) and (time.time() - float(info.get('at') or 0) <= stale_s)
+                if not info.get('queued') and (fresh or time.monotonic() - self.last_scan < 12):
                     return info
                 # Another reader may already have started the queued scan.
                 if self.scan_task and not self.scan_task.done():
                     return await asyncio.shield(self.scan_task)
-            self.scan_task = asyncio.create_task(asyncio.to_thread(library.refresh, self.store))
+            task = asyncio.create_task(asyncio.to_thread(library.refresh, self.store))
+            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+            self.scan_task = task
         info = await asyncio.shield(self.scan_task)
         self.last_scan = time.monotonic()
         return info
@@ -124,7 +156,7 @@ class FamilyRuntime:
         return {k: result[k] for k in ('logged', 'id', 'silent', 'popup_queued', 'spoken') if k in result}
 
     async def tick(self, now=None):
-        if not self.permitted('home_read') or muse_api._client_busy_for_speak(self.client):
+        if not self.permitted('home_read') or _client_busy_non_airplay(self.client):
             return
         now = now or tz.local_now()
         st = self.store
@@ -133,18 +165,19 @@ class FamilyRuntime:
             slot = await asyncio.to_thread(st.scheduled, cfg, now)
             if slot:
                 data = await self.digest(slot, now, cfg)
-                if not muse_api._client_busy_for_speak(self.client) and cfg == await asyncio.to_thread(
+                if not _client_busy_non_airplay(self.client) and cfg == await asyncio.to_thread(
                     st.settings
                 ):
                     if await asyncio.to_thread(st.save_edition, data, now):
                         result = {}
+                        speak_ok = bool(cfg['speak']) and not muse_api._client_busy_for_speak(self.client)
                         try:
                             result = await self.present(
                                 data['title'],
                                 '\n'.join('• ' + s for s in data['lines'][:3])
                                 + ('\n更多内容见 Muse 家庭助手' if len(data['lines']) > 3 else ''),
                                 '家庭简报',
-                                cfg['speak'],
+                                speak_ok,
                             )
                         finally:
                             # Also when showing it failed with an error: the next round tries again.
@@ -184,13 +217,20 @@ class FamilyRuntime:
         st = self.store
         if not st.path.exists():
             return dict(tasks=[], total=0, note='', pending=0)
-        with st.db() as c:
+        expired_note = False
+        with st.db(write=False) as c:
             note = st.get(c, 'desk_note', {})
             pending = sum(r.get('state') == 'pending' for r in st.get(c, 'receipts', [])) if self.permitted('storage_read') else 0
             if note and note['expires'] <= time.time():
-                st.put(c, 'desk_note', {})
+                expired_note = True
                 note = {}
-        tasks = st.tasks()
+            tasks = st.tasks_from(c)
+        if expired_note:
+            with contextlib.suppress(Exception):
+                with st.db(write=True) as c:
+                    cur = st.get(c, 'desk_note', {})
+                    if cur and cur.get('expires', 0) <= time.time():
+                        st.put(c, 'desk_note', {})
         # Only the featured checklist takes precedence over upcoming dates.
         tasks[1:] = sorted(tasks[1:], key=lambda t: t['due'] or '9999')
         rows = []
@@ -202,27 +242,37 @@ class FamilyRuntime:
         return dict(tasks=rows, total=len(tasks), note=note.get('text', ''), pending=pending)
 
     async def handle(self, p, *, screen=False):
+        if not self.enabled():
+            return web.json_response(
+                dict(ok=False, error='Muse 插件未开启', disabled=True),
+                status=409,
+                headers={'Cache-Control': 'no-store'},
+                dumps=family.dump,
+            )
+
         async def execute():
             st = self.store
             action = p.get('action', 'list')
             if not isinstance(action, str):
                 raise family.FamilyError('任务操作无效')
             if not self.permitted('home_read'):
-                raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「看课表、打卡、倒数日」')
+                raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看课表、打卡、倒数日」', 'home_read')
             if action == 'desktop':
                 if not screen:
-                    raise PermissionError('桌面概览仅供本机显示')
+                    raise _ForbiddenError('桌面概览仅供本机显示', 'home_read')
                 return await asyncio.to_thread(self.desktop)
             if action == 'desk_note':
                 if not self.permitted('home_write') or not self.permitted('notify_card'):
-                    raise PermissionError('桌面留言要在后台「Muse 云电脑 → 权限」里允许「改课表、打卡、留言」和「主动说话、弹卡片」')
+                    missing = 'home_write' if not self.permitted('home_write') else 'notify_card'
+                    raise _ForbiddenError('桌面留言要在后台「Muse 云电脑 → 权限」里允许「改课表、打卡、留言」和「主动说话、弹卡片」', missing)
                 return await asyncio.to_thread(self.desk_note, p)
             if action in ('receive', 'receipts', 'confirm_file'):
                 if not self.permitted('storage_read'):
-                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「看文件」')
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看文件」', 'storage_read')
                 if action == 'receive' and not screen:
                     if not self.permitted('storage_write') or not self.permitted('notify_card'):
-                        raise PermissionError('收文件要在后台「Muse 云电脑 → 权限」里允许「改文件」和「主动说话、弹卡片」')
+                        missing = 'storage_write' if not self.permitted('storage_write') else 'notify_card'
+                        raise _ForbiddenError('收文件要在后台「Muse 云电脑 → 权限」里允许「改文件」和「主动说话、弹卡片」', missing)
                     if self.inbox_lock.locked():
                         raise family.FamilyError('正在处理上一个文件，请稍后重试')
                     async with self.inbox_lock:
@@ -252,16 +302,16 @@ class FamilyRuntime:
                             spoken=False,
                         )
                 if not screen or action == 'receive':
-                    raise PermissionError('请在本屏核对收件记录')
+                    raise _ForbiddenError('请在本屏核对收件记录', 'storage_read')
                 if action == 'receipts':
                     return dict(
                         receipts=await asyncio.to_thread(inbox.listing, st),
                         editable=self.permitted('home_write'),
                     )
                 if p.get('mode') != 'save' and not self.permitted('home_write'):
-                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」')
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」', 'home_write')
                 if p.get('mode') == 'remind' and not self.permitted('notify_card'):
-                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「主动说话、弹卡片」')
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「主动说话、弹卡片」', 'notify_card')
                 row = await asyncio.to_thread(inbox.confirm, st, p, tz.local_now())
                 mode = row['state']
                 if row.get('cid'):
@@ -293,17 +343,20 @@ class FamilyRuntime:
                 }
             if action in family.MUTATIONS:
                 if not self.permitted('home_write'):
-                    raise PermissionError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」')
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「改课表、打卡、留言」', 'home_write')
                 task, changed = await asyncio.to_thread(st.change, p)
                 out = dict(task=task, changed=changed)
                 if changed and not screen and action in ('create', 'append', 'update', 'restore'):
-                    out.update(
-                        await self.present(
-                            task['title'],
-                            family.summary(task) + '\n打开 Muse → 家庭助手，勾选清单。',
-                            '任务卡',
+                    try:
+                        out.update(
+                            await self.present(
+                                task['title'],
+                                family.summary(task) + '\n打开 Muse → 家庭助手，勾选清单。',
+                                '任务卡',
+                            )
                         )
-                    )
+                    except Exception:
+                        log.debug('Muse family present card failed after mutation', exc_info=True)
                 return out
             cfg = await asyncio.to_thread(st.settings)
             if action == 'list':
@@ -339,12 +392,17 @@ class FamilyRuntime:
                 return dict(edition=data)
             if action in ('search', 'refresh', 'source'):
                 if not self.permitted('storage_read') or not screen and not cfg['cloud']:
-                    raise PermissionError('家里的资料还没授权：后台「Muse 云电脑 → 权限」里允许「看文件」；从手机上搜，还要打开「手机 Muse 也能搜」')
+                    raise _ForbiddenError('家里的资料还没授权：后台「Muse 云电脑 → 权限」里允许「看文件」；从手机上搜，还要打开「手机 Muse 也能搜」', 'storage_read')
                 if not cfg['library']:
                     raise family.FamilyError('先到后台「Muse 云电脑 → 家庭与文件」里打开「让 Muse 能搜家里的资料」')
-                info = await self.scan(action == 'refresh')
+                if action == 'source':
+                    info = await asyncio.to_thread(st.library_info)
+                    if not info.get('at'):
+                        info = await self.scan(False)
+                else:
+                    info = await self.scan(action == 'refresh')
                 if not self.permitted('storage_read'):
-                    raise PermissionError('后台「Muse 云电脑 → 权限」里「看文件」关掉了')
+                    raise _ForbiddenError('后台「Muse 云电脑 → 权限」里「看文件」关掉了', 'storage_read')
                 info = {k: info[k] for k in ('count', 'at', 'partial', 'ignored') if k in info}
                 if action == 'refresh':
                     return dict(info=info)
@@ -363,8 +421,12 @@ class FamilyRuntime:
             result = dict(ok=True, **await execute())
             code = 200
         except PermissionError as exc:
-            code, result = 403, dict(ok=False, error=str(exc))
-        except family.FamilyError as exc:
+            perm = getattr(exc, 'permission', '')
+            result = dict(ok=False, error=str(exc), forbidden=True)
+            if perm:
+                result['permission'] = perm
+            code = 403
+        except (family.FamilyError, ws.StorageError) as exc:
             code, result = 400, dict(ok=False, error=str(exc))
         except Exception as exc:
             log.warning('Muse family request failed: %s', type(exc).__name__)

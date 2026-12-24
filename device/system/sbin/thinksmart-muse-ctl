@@ -8,6 +8,7 @@ tokens or credentials, never restarts audio or tunnel units.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import grp
 import json
@@ -286,6 +287,31 @@ def _atomic_write_text(path: Path, content: str, mode: int = 0o644, dir_mode: in
         raise
 
 
+def _atomic_write_bytes(path: Path, content: bytes, mode: int = 0o644, dir_mode: int = 0o755) -> None:
+    if path.is_symlink():
+        raise OSError(f"refusing symlink target: {path}")
+    if path.parent.is_symlink():
+        raise OSError(f"refusing symlink parent: {path.parent}")
+    path.parent.mkdir(mode=dir_mode, parents=True, exist_ok=True)
+    dfd = os.open(
+        path.parent,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
+    os.close(dfd)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as tf:
+            tf.write(content)
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
 def _read_stdin_json() -> dict:
     raw = sys.stdin.read()
     if not raw or not raw.strip():
@@ -538,8 +564,10 @@ def _probe_socket(timeout: float = 1.2) -> tuple[bool, bool, str, str]:
             return True, True, str(obj.get("muse_name") or "").strip(), ""
         err = str(obj.get("error") or "") if isinstance(obj, dict) else ""
         return True, False, "", err
+    except ConnectionRefusedError as exc:
+        return False, False, "", str(exc)
     except OSError as exc:
-        return True, False, "", str(exc)
+        return (exc.errno not in (errno.ENOENT, errno.ECONNREFUSED)), False, "", str(exc)
     except ValueError:
         return True, False, "", "invalid_reply"
 
@@ -1193,9 +1221,13 @@ def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[boo
                     apt_ok = True
                     break
                 err_src = r_ins if r_ins.returncode != 0 else r_upd
-                last_err = _redact_secrets((err_src.stderr or err_src.stdout or f"exit {err_src.returncode}").strip())[-180:]
+                raw_err = _redact_secrets((err_src.stderr or err_src.stdout or f"exit {err_src.returncode}").strip())
+                last_err = raw_err[-240:]
+                if raw_err:
+                    print(f"thinksmart-muse-ctl apt attempt failed: {raw_err[-2000:]}", file=sys.stderr)
         finally:
             if os.geteuid() == 0:
+                _run_cmd([apt_bin, "clean"], timeout=20.0, env=base_env)
                 _lists_dir = Path("/var/lib/apt/lists")
                 with contextlib.suppress(OSError):
                     if _lists_dir.is_dir() and not _lists_dir.is_symlink():
@@ -1215,8 +1247,9 @@ def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[boo
                                 elif stat.S_ISREG(_st.st_mode):
                                     _ent.unlink(missing_ok=True)
         if not apt_ok and last_err:
-            # Verify whether the needed binaries still became present despite partial warnings
-            pass
+            still_missing = [pkg for pkg in ("python3-dbus", "python3-gi", "python3-cryptography") if not _dpkg_installed(pkg)]
+            if still_missing:
+                return False, f"安装系统依赖失败（缺少 {', '.join(still_missing)}）: {last_err}"
 
     if _nft_bin() is None:
         return False, "缺少 nftables (nft)，Muse 防局域网沙盒无法启动，请检查网络后重试"
@@ -1272,20 +1305,27 @@ if not Path(musegadget.__file__).resolve().is_relative_to(Path(sys.argv[1]).reso
     raise RuntimeError('SDK outside candidate environment')
 tls.client_context()
 path = Path('/etc/musegadget/device_guide.md')
-guide = device_guide.check(path.read_text()) if path.is_file() and not path.is_symlink() else None
+guide = device_guide.check(path.read_text(encoding='utf-8')) if path.is_file() and not path.is_symlink() else None
 cmds = commands.load(Path(sys.argv[2]))
 specs = Executor(Account.lookup(sys.argv[3]), cmds).specs(guide=guide)
 if any(c.name not in specs for c in cmds):
     raise RuntimeError('incomplete device commands')
 """, str(staging), str(_commands_dir()), RUN_AS_USER], timeout=30)
     if check.returncode:
+        chk_detail = _redact_secrets((check.stderr or check.stdout or f"exit {check.returncode}").strip())
+        if chk_detail:
+            print(f"thinksmart-muse-ctl sdk self-check failed: {chk_detail[-2000:]}", file=sys.stderr)
         return False, "新版 SDK、语音接口或设备指令自检失败，已保留原环境"
     _atomic_write_text(staging / ".thinksmart-sdk.json", json.dumps({"commit": revision}))
     if progress_cb:
         progress_cb("switch", 90, "正在切换 SDK 并检查本机服务…")
 
     def service(action: str) -> bool:
-        return _run_cmd(["systemctl", action, _service_name()], timeout=35).returncode == 0
+        ok_s = _run_cmd(["systemctl", action, _service_name()], timeout=35).returncode == 0
+        if not ok_s and action == "start":
+            _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5)
+            ok_s = _run_cmd(["systemctl", action, _service_name()], timeout=35).returncode == 0
+        return ok_s
 
     with _ctl_lock():
         if _read_pair_state().get("active") or _voice_unit_is_active():
@@ -1323,11 +1363,33 @@ if any(c.name not in specs for c in cmds):
     return True, f"已升级至官方 {revision[:8]}，保留原配对和存储配置"
 
 
+def _extract_pkg_error(raw: str, fallback: str = "") -> str:
+    """Pick the actual failure line from pip/uv output instead of trailing notices or URLs."""
+    text = _redact_secrets((raw or "").strip())
+    if not text:
+        return fallback
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    useful = [
+        ln for ln in lines
+        if not ln.startswith(("[notice]", "hint:", "note:", "To update, run:"))
+    ]
+    for ln in reversed(useful):
+        low = ln.lower()
+        if any(k in low for k in ("error:", "oserror:", "no space left", "errno ", "failed", "fatal:", "exception", "could not")):
+            return ln[:220]
+    if useful:
+        return useful[-1][:220]
+    return text[-220:]
+
+
 def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, revision: str = "") -> tuple[bool, str]:
     """Create and populate /opt/musegadget/venv atomically with proxy/archive fallbacks."""
     if venv_dir.is_symlink() or venv_dir.parent.is_symlink():
         return False, f"拒绝符号链接路径: {venv_dir}"
     venv_dir.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        if shutil.disk_usage(venv_dir.parent).free < 150 * 1024 * 1024:
+            return False, "磁盘可用空间不足 150 MB，请先清理空间后再安装或升级 Muse SDK"
 
     staging = venv_dir.parent / ".venv.installing"
     old_bak = venv_dir.parent / ".venv.old"
@@ -1345,11 +1407,16 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
 
     try:
         cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp_dir = cache_dir / "tmp"
+        tmp_dir.mkdir(mode=0o700, exist_ok=True)
         uv_base_env = {
             **os.environ,
             "PYTHONDONTWRITEBYTECODE": "1",
             "UV_CACHE_DIR": str(cache_dir / "uv"),
             "UV_PYTHON_DOWNLOADS": "never",
+            "TMPDIR": str(tmp_dir),
+            "TEMP": str(tmp_dir),
+            "TMP": str(tmp_dir),
         }
         if callable(progress_cb):
             progress_cb("venv", 38, "正在构建 Python 独立运行环境…")
@@ -1360,12 +1427,13 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
                 env=uv_base_env,
             )
         else:
-            r_v = _run_cmd([base_py, "-m", "venv", "--system-site-packages", str(staging)], timeout=60.0)
+            r_v = _run_cmd([base_py, "-m", "venv", "--system-site-packages", str(staging)], timeout=60.0, env=uv_base_env)
             if r_v.returncode != 0:
                 shutil.rmtree(staging, ignore_errors=True)
                 r_v = _run_cmd(
                     [base_py, "-m", "venv", "--without-pip", "--system-site-packages", str(staging)],
                     timeout=60.0,
+                    env=uv_base_env,
                 )
         if r_v.returncode != 0:
             err = _redact_secrets((r_v.stderr or r_v.stdout or f"exit {r_v.returncode}").strip())[:200]
@@ -1376,15 +1444,27 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
             return False, "venv 构建后缺少 python 可执行文件"
 
         raw_spec = _sdk_spec()
+        fresh_commit = ""
         specs = [raw_spec]
         if revision:
             if not re.fullmatch(r"[0-9a-f]{40}", revision):
                 return False, "官方 SDK 提交编号无效"
+            # Prefer lightweight GitHub tarball archive over full git clone for pinned commits
             specs = [DEFAULT_SDK_ARCHIVE_SPEC.replace("refs/heads/main", revision)]
             if shutil.which("git"):
-                specs.insert(0, DEFAULT_SDK_SPEC.replace(".git#", f".git@{revision}#"))
+                specs.append(DEFAULT_SDK_SPEC.replace(".git#", f".git@{revision}#"))
         elif raw_spec == DEFAULT_SDK_SPEC:
-            if not shutil.which("git"):
+            if os.geteuid() == 0 and not _in_test_sandbox():
+                with contextlib.suppress(Exception):
+                    from thinksmart_deps import latest_muse_sdk_commit
+                    cand_sha = latest_muse_sdk_commit(proxy_url)
+                    if re.fullmatch(r"[0-9a-f]{40}", cand_sha):
+                        fresh_commit = cand_sha
+            if fresh_commit:
+                specs = [DEFAULT_SDK_ARCHIVE_SPEC.replace("refs/heads/main", fresh_commit)]
+                if shutil.which("git"):
+                    specs.append(DEFAULT_SDK_SPEC.replace(".git#", f".git@{fresh_commit}#"))
+            elif not shutil.which("git"):
                 specs = [DEFAULT_SDK_ARCHIVE_SPEC]
             else:
                 specs.append(DEFAULT_SDK_ARCHIVE_SPEC)
@@ -1415,18 +1495,24 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
 
         last_err = ""
         installed_ok = False
+        local_fatal = False
         install_deadline = time.monotonic() + 340.0
-        for sp in specs:
-            for px in proxy_routes:
+        for px in proxy_routes:
+            for sp in specs:
                 rem_t = install_deadline - time.monotonic()
                 if rem_t < 15.0:
                     last_err = last_err or "安装超时，请填写可用代理后重试"
                     break
+                _clean_dir_contents(tmp_dir)
                 env = dict(os.environ)
                 env["PYTHONDONTWRITEBYTECODE"] = "1"
                 env["UV_CACHE_DIR"] = str(cache_dir / "uv")
                 env["UV_PYTHON_DOWNLOADS"] = "never"
                 env["PIP_CACHE_DIR"] = str(cache_dir / "pip")
+                env["PIP_PREFER_BINARY"] = "1"
+                env["TMPDIR"] = str(tmp_dir)
+                env["TEMP"] = str(tmp_dir)
+                env["TMP"] = str(tmp_dir)
                 if px:
                     env["HTTP_PROXY"] = px
                     env["HTTPS_PROXY"] = px
@@ -1450,8 +1536,15 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
                 if r_ins.returncode == 0:
                     installed_ok = True
                     break
-                last_err = _redact_secrets((r_ins.stderr or r_ins.stdout or f"exit {r_ins.returncode}").strip())[-200:]
-            if installed_ok:
+                combined = ((r_ins.stderr or "") + "\n" + (r_ins.stdout or "")).strip()
+                if combined:
+                    print(f"thinksmart-muse-ctl pip/uv failed ({'proxy' if px else 'direct'}): {_redact_secrets(combined)[-2500:]}", file=sys.stderr)
+                last_err = _extract_pkg_error(combined, f"exit {r_ins.returncode}")
+                low_c = combined.lower()
+                if any(k in low_c for k in ("no space left on device", "errno 28", "permission denied", "resolutionimpossible")):
+                    local_fatal = True
+                    break
+            if installed_ok or local_fatal:
                 break
         if not installed_ok:
             return False, f"下载或安装 Muse SDK 失败: {last_err}"
@@ -1469,7 +1562,9 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
         if r_chk.returncode != 0:
-            err = _redact_secrets((r_chk.stderr or r_chk.stdout or f"exit {r_chk.returncode}").strip())[:200]
+            raw_chk = (r_chk.stderr or r_chk.stdout or f"exit {r_chk.returncode}").strip()
+            print(f"thinksmart-muse-ctl sdk verify failed: {_redact_secrets(raw_chk)[-2000:]}", file=sys.stderr)
+            err = _extract_pkg_error(raw_chk, f"exit {r_chk.returncode}")
             return False, f"SDK 自检失败: {err}"
 
         bin_dir = staging / "bin"
@@ -1490,28 +1585,42 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
                     if raw.startswith(b"\x7fELF") or old_b not in raw:
                         continue
                     if raw.startswith(b"#!") or entry.name.startswith("activate"):
-                        _atomic_write_text(
+                        _atomic_write_bytes(
                             entry,
-                            raw.replace(old_b, new_b).decode("utf-8", errors="surrogateescape"),
+                            raw.replace(old_b, new_b),
                             mode=stat.S_IMODE(st.st_mode),
                         )
 
         if revision:
             return _activate_sdk(venv_dir, staging, revision, progress_cb)
 
+        if fresh_commit:
+            _atomic_write_text(staging / ".thinksmart-sdk.json", json.dumps({"commit": fresh_commit}))
+
         moved_old = False
-        try:
-            if venv_dir.exists():
-                os.replace(venv_dir, old_bak)
-                moved_old = True
-            os.replace(staging, venv_dir)
-        except Exception as exc:
-            if moved_old and not venv_dir.exists() and old_bak.exists():
-                with contextlib.suppress(OSError):
-                    os.replace(old_bak, venv_dir)
-            return False, f"切换新环境失败: {exc}"
-        if moved_old:
-            shutil.rmtree(old_bak, ignore_errors=True)
+        was_active = False
+        with _ctl_lock():
+            if venv_dir.exists() and os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
+                was_active, _ = _service_state()
+                if was_active:
+                    _run_cmd(["systemctl", "stop", _service_name()], timeout=20.0)
+            try:
+                if venv_dir.exists():
+                    os.replace(venv_dir, old_bak)
+                    moved_old = True
+                os.replace(staging, venv_dir)
+            except Exception as exc:
+                if moved_old and not venv_dir.exists() and old_bak.exists():
+                    with contextlib.suppress(OSError):
+                        os.replace(old_bak, venv_dir)
+                if was_active:
+                    _run_cmd(["systemctl", "start", _service_name()], timeout=20.0)
+                return False, f"切换新环境失败: {exc}"
+            if moved_old:
+                shutil.rmtree(old_bak, ignore_errors=True)
+            if was_active:
+                _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
+                _run_cmd(["systemctl", "start", _service_name()], timeout=20.0)
         return True, "installed"
     finally:
         if staging.exists() and not staging.is_symlink():
@@ -1528,7 +1637,7 @@ def _is_install_worker_pid(pid: int) -> bool:
     except OSError:
         return False
     args = [a.decode("utf-8", errors="ignore") for a in raw.split(b"\x00") if a]
-    return any("thinksmart-muse-ctl" in a for a in args) and "_install-worker" in args
+    return any("thinksmart-muse-ctl" in a for a in args) and any(tok in args for tok in ("_install-worker", "install-sdk"))
 
 
 def _other_sys_job_active() -> str:
@@ -1599,6 +1708,9 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
 
         now = int(time.time())
         _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+        if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
+            _run_cmd(["systemctl", "stop", INSTALL_UNIT_NAME], timeout=5.0)
+            _run_cmd(["systemctl", "reset-failed", INSTALL_UNIT_NAME], timeout=3.0)
         with contextlib.suppress(FileNotFoundError, OSError):
             ip_p = _install_pid_path()
             if not ip_p.is_symlink():
@@ -1621,8 +1733,6 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
             worker_argv.append("--force")
 
         if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
-            _run_cmd(["systemctl", "stop", INSTALL_UNIT_NAME], timeout=5.0)
-            _run_cmd(["systemctl", "reset-failed", INSTALL_UNIT_NAME], timeout=3.0)
             unit_base = INSTALL_UNIT_NAME[:-len(".service")] if INSTALL_UNIT_NAME.endswith(".service") else INSTALL_UNIT_NAME
             cmd = [
                 "systemd-run",
@@ -1661,6 +1771,30 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
 
 def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
     _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
+    lock_fd = -1
+    lock_p = _ctl_run_dir() / ".install.lock"
+    try:
+        if not lock_p.is_symlink():
+            lock_fd = os.open(lock_p, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if lock_fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(lock_fd)
+        print("thinksmart-muse-ctl install already running", file=sys.stderr)
+        return 1
+    except OSError:
+        if lock_fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(lock_fd)
+            lock_fd = -1
+
+    prev_term = signal.getsignal(signal.SIGTERM)
+    def _on_sigterm(_signum, _frame):
+        raise RuntimeError("安装任务被中断或超时终止")
+    with contextlib.suppress(ValueError, OSError):
+        signal.signal(signal.SIGTERM, _on_sigterm)
+
     with contextlib.suppress(OSError):
         _atomic_write_text(_install_pid_path(), str(os.getpid()), mode=0o644)
 
@@ -1762,10 +1896,17 @@ def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:
         print(f"thinksmart-muse-ctl install failed: {err_s}", file=sys.stderr)
         rc = 1
     finally:
+        with contextlib.suppress(ValueError, OSError):
+            signal.signal(signal.SIGTERM, prev_term)
         with contextlib.suppress(OSError):
             pid_p = _install_pid_path()
             if pid_p.is_file() and not pid_p.is_symlink() and pid_p.read_text(encoding="utf-8").strip() == str(os.getpid()):
                 pid_p.unlink()
+        if lock_fd >= 0:
+            with contextlib.suppress(OSError):
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(lock_fd)
     return rc
 
 
@@ -1941,6 +2082,7 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
         paired, _, _ = _read_pairing_summary()
         rst_err = ""
         if (svc_active or (paired and _muse_plugin_enabled())) and shutil.which("systemctl"):
+            _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
             r_rst = _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
             if r_rst.returncode != 0:
                 rst_err = _redact_secrets((r_rst.stderr or r_rst.stdout or f"exit {r_rst.returncode}").strip())[:120]
@@ -1955,6 +2097,8 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
 
 def cmd_clear_token() -> tuple[int, dict]:
     with _ctl_lock():
+        if _read_install_state().get("active"):
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，请稍后再开启语音通话"}
         _stop_voice_worker()
         _clear_voice_lease_cache()
         _stop_pair_worker(restore_bt=True, clear_state_msg="已清除 SDK Token，蓝牙配对已停止")
@@ -2000,6 +2144,7 @@ def cmd_set_proxy(body: dict | None = None) -> tuple[int, dict]:
             _run_cmd(["systemctl", "daemon-reload"], timeout=10.0)
             svc_active, _ = _service_state()
             if svc_active:
+                _run_cmd(["systemctl", "reset-failed", _service_name()], timeout=5.0)
                 _run_cmd(["systemctl", "restart", _service_name()], timeout=22.0)
         st = cmd_status()
         st["note"] = f"已切换代理为 {proxy_url}" if proxy_url else "已切换为直连（无代理）"
@@ -2371,8 +2516,14 @@ def _is_voice_worker_pid(pid: int) -> bool:
 
 def _stop_voice_worker() -> None:
     if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemctl"):
-        _run_cmd(["systemctl", "stop", VOICE_UNIT_NAME], timeout=8.0)
-        _run_cmd(["systemctl", "reset-failed", VOICE_UNIT_NAME], timeout=3.0)
+        r_st = _run_cmd(["systemctl", "is-active", VOICE_UNIT_NAME], timeout=3.0)
+        st_lines = (r_st.stdout or "").strip().splitlines()
+        st_val = st_lines[-1].strip() if st_lines else ""
+        if st_val in ("active", "activating", "deactivating", "reloading"):
+            _run_cmd(["systemctl", "stop", VOICE_UNIT_NAME], timeout=8.0)
+            _run_cmd(["systemctl", "reset-failed", VOICE_UNIT_NAME], timeout=3.0)
+        elif st_val == "failed":
+            _run_cmd(["systemctl", "reset-failed", VOICE_UNIT_NAME], timeout=3.0)
     pid_p = _voice_pid_path()
     pid = 0
     try:
@@ -2463,6 +2614,8 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
         return 1, {"ok": False, "bad_request": True, "error": sock_err or "语音通话端点无效"}
 
     with _ctl_lock():
+        if _read_install_state().get("active"):
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，请稍后再开启语音通话"}
         _stop_voice_worker()
         _ctl_run_dir().mkdir(mode=0o755, parents=True, exist_ok=True)
         auth_p = _voice_auth_path()
@@ -2528,6 +2681,8 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
 
 def cmd_voice_stop() -> tuple[int, dict]:
     with _ctl_lock():
+        if _read_install_state().get("active"):
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，请稍后再开启语音通话"}
         _stop_voice_worker()
     return 0, {"ok": True, "stopped": True}
 
@@ -2843,6 +2998,9 @@ def _mount_bind_nosuid(src: Path, dst: Path) -> tuple[bool, str]:
         return False, (r1.stderr or r1.stdout or f"bind mount failed ({r1.returncode})").strip()[:200]
     r2 = _run_cmd([mount_bin, "-o", "remount,bind,nosuid,nodev", str(dst)], timeout=10.0)
     if r2.returncode != 0:
+        umount_bin = _find_sbin_tool("umount")
+        if umount_bin:
+            _run_cmd([umount_bin, str(dst)], timeout=8.0)
         return False, (r2.stderr or r2.stdout or f"remount nosuid failed ({r2.returncode})").strip()[:200]
     return True, "mounted"
 
@@ -2987,9 +3145,16 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
             if not stat.S_ISREG(st_img.st_mode):
                 return False, f"invalid storage image: {img_path}"
             if (not _is_mountpoint(mount_root)) and st_img.st_size > quota_bytes + 4 * 1024 * 1024:
-                ok_sh, why_sh = _shrink_quota_image(img_path, quota_bytes)
-                if not ok_sh:
-                    print(f"thinksmart-muse-ctl: keeping existing larger storage image ({why_sh})", file=sys.stderr)
+                loop_busy = False
+                losetup_bin = _find_sbin_tool("losetup")
+                if losetup_bin:
+                    r_lo = _run_cmd([losetup_bin, "-j", str(img_path)], timeout=5.0)
+                    if r_lo.returncode == 0 and (r_lo.stdout or "").strip():
+                        loop_busy = True
+                if not loop_busy:
+                    ok_sh, why_sh = _shrink_quota_image(img_path, quota_bytes)
+                    if not ok_sh:
+                        print(f"thinksmart-muse-ctl: keeping existing larger storage image ({why_sh})", file=sys.stderr)
 
         mount_root.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.chmod(mount_root, 0o755)
@@ -3073,13 +3238,14 @@ def _ensure_storage_quota(pw, *, clean_tmp: bool = False) -> tuple[bool, str]:
             os.chmod(shared_dir, 0o3775)
         if not _is_mountpoint(shared_dir):
             _copy_dir_files_if_missing(shared_dir, q_shared)
-            _safe_chown_chmod_reg(q_shared / ".inbox.lock", u_uid, pw.pw_gid, 0o660, create=True)
-            _safe_chown_chmod_reg(q_shared / "inbox.json", u_uid, pw.pw_gid, 0o664, create=False)
+            _safe_chown_chmod_reg(q_shared / ".inbox.lock", u_uid, u_gid, 0o600, create=True)
+            _safe_chown_chmod_reg(q_shared / "inbox.json", u_uid, u_gid, 0o600, create=False)
             ok_bs, why_bs = _mount_bind_nosuid(q_shared, shared_dir)
             if not ok_bs:
                 return False, f"bind shared: {why_bs}"
-        # Also ensure .inbox.lock exists with ubuntu:musegadget 0660 and snaps is ubuntu-only writable (0750)
-        _safe_chown_chmod_reg(shared_dir / ".inbox.lock", u_uid, pw.pw_gid, 0o660, create=True)
+        # Keep inbox.json / .inbox.lock private to ubuntu (0600) and snaps ubuntu-only writable (0750)
+        _safe_chown_chmod_reg(shared_dir / ".inbox.lock", u_uid, u_gid, 0o600, create=True)
+        _safe_chown_chmod_reg(shared_dir / "inbox.json", u_uid, u_gid, 0o600, create=False)
         with contextlib.suppress(OSError):
             os.chown(shared_dir, u_uid, pw.pw_gid, follow_symlinks=False)
             os.chmod(shared_dir, 0o3775)
@@ -3099,9 +3265,18 @@ def _read_storage_status() -> dict:
             home_dir = Path(pw.pw_dir)
     except KeyError:
         pass
-    mounted = _is_mountpoint(mount_root)
-    home_mnt = _is_mountpoint(home_dir)
-    shared_mnt = _is_mountpoint(shared_dir)
+    try:
+        mi_txt = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        mi_txt = None
+    def _is_mp(mp_path: Path) -> bool:
+        try:
+            return _is_mountpoint(mp_path, mi_txt)
+        except TypeError:
+            return _is_mountpoint(mp_path)
+    mounted = _is_mp(mount_root)
+    home_mnt = _is_mp(home_dir)
+    shared_mnt = _is_mp(shared_dir)
     total_b = used_b = avail_b = 0
     try:
         img_exists = img_path.is_file() or (str(img_path) == MUSE_STORAGE_IMG and Path(LEGACY_MUSE_STORAGE_IMG).is_file())
@@ -3244,10 +3419,13 @@ def cmd_fix_sock() -> int:
                         if not stat.S_ISSOCK(st.st_mode):
                             return 1
                         os.chown(sname, 0, ubuntu_gid, dir_fd=dfd, follow_symlinks=False)
-                        target_st = os.lstat(sp)
-                        if not stat.S_ISSOCK(target_st.st_mode):
-                            return 1
-                        os.chmod(sp, 0o660)
+                        try:
+                            os.chmod(sname, 0o660, dir_fd=dfd)
+                        except (NotImplementedError, TypeError):
+                            target_st = os.lstat(sp)
+                            if not stat.S_ISSOCK(target_st.st_mode):
+                                return 1
+                            os.chmod(sp, 0o660)
                         if step == 0:
                             time.sleep(0.2)
                     return 0
@@ -3716,6 +3894,7 @@ def _serve_sock() -> int:
             try:
                 sock_tmp = socket.socket(fileno=dup_fd)
                 sock_tmp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", 5, 0))
+                sock_tmp.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 15, 0))
                 sock_tmp.detach()
             finally:
                 with contextlib.suppress(OSError):

@@ -48,6 +48,9 @@
   #mfPane .mfitem i{font-size:20px;width:29px;height:29px;display:grid;place-items:center;border-radius:9px;border:2px solid var(--t3);font-style:normal;flex:none}
   #mfPane .mfitem[aria-pressed=true]{box-shadow:none;background:var(--ctl);color:var(--t2)}
   #mfPane .mfitem[aria-pressed=true] i{background:var(--ok);color:#09291e;border-color:transparent}
+  html[data-theme="light"] #mfPane .mfitem[aria-pressed=true] i{color:#fff}
+  html[data-home-theme="vista"] #mfPane .mfbox{box-shadow:var(--vs-edge)}
+  html.tskb-open #mfPane{padding-bottom:calc(var(--tskb-height,316px) + 12px)}
   #mfPane .mfitem[aria-pressed=true] span{text-decoration:line-through}
   #mfPane .mfprogress{height:8px;background:var(--ctl);border-radius:9px;overflow:hidden;margin:15px 0}
   #mfPane .mfprogress i{height:100%;display:block;background:var(--ok);border-radius:inherit}
@@ -94,7 +97,7 @@
   }
   entry.hidden=false;
   const body=by('mfBody'), msg=by('mfMsg');
-  const api=p=>museApi('/api/home/muse/family',p,55000);
+  const api=p=>museApi('/api/home/muse/family',p,59000);
   let saving=0;
   const save=async p=>{saving++;try{return await api(p);}finally{saving--;}};
 
@@ -167,7 +170,7 @@
     const note=meta.queued?'待更新索引':meta.error||('已索引 '+(info.count??meta.count??0)+' 份'+((info.partial||meta.partial)?' · 已达上限':'')+
       (meta.at?' · '+new Date(meta.at*1000).toLocaleString('zh-CN'):'')+(meta.ignored?' · 部分文件未完整读取':''));
     return `<div class="mfbox"><div class="mfhead"><b>搜索私人资料</b>${button('scan','更新索引')}</div>
-      <small>${esc(source)} · ${esc(note)}</small>
+      <small id="mfLibMeta">${esc(source)} · ${esc(note)}</small>
       <form class="mfactions" data-form="search"><input type="text" name="query" data-kb-lang="zh" maxlength="100" placeholder="输入关键词，如集合、保修、发票" value="${esc(query)}"><button type="submit" class="major">搜索</button></form></div>
       ${hits.length?hits.map((r,i)=>`<section class="mfbox"><div class="mfhead"><b>${esc(r.file.split('/').pop())}</b><span>第 ${r.page} ${r.unit}</span></div>
       <small>${esc(r.file)}${r.modified?' · '+new Date(r.modified*1000).toLocaleDateString('zh-CN'):''}${r.partial?' · 部分索引':''}</small>
@@ -266,6 +269,7 @@
   }
   function close(){
     if(pane.hidden)return;
+    if(pane.contains(document.activeElement)) document.activeElement.blur();
     files=[];fileId='';choice='';
     version++; pane.hidden=true; by('mfBody').innerHTML=''; hits=[]; data=null; draft=null; info={}; query='';
     view=''; preview=null; msg.textContent=''; busy=false;
@@ -316,13 +320,16 @@
     const res=await api(p);
     if(v!==version)return;
     msg.textContent='';
-    hits=res.hits||[]; info=res.info||{}; display();
+    hits=res.hits||[]; info=res.info||{};
+    if(data&&res.info) data.info={...(data.info||{}),...res.info};
+    display();
   }
   pane.addEventListener('change',e=>{
     if(e.target.name==='target') pane.querySelector('.mfmeta').hidden=!!e.target.value;
   });
   pane.addEventListener('submit',e=>{
     e.preventDefault();
+    window.ThinkSmartKeyboard?.commit?.();
     const form=e.target, values=Object.fromEntries(new FormData(form));
     run(async()=>{
       if(form.dataset.form==='search'){
@@ -363,11 +370,11 @@
       if(a==='pick'){selected=id;view='';}
       if(a==='new'||a==='edit'||a==='cancel')view=a;
       if(a==='dismiss'){view='';draft=null;}
-      if(a==='cancelNow')return change('cancel');
-      if(a==='restore')return change('restore');
-      if(a==='togglePin')return change('update',{pinned:!t.pinned});
-      if(a==='snooze')return change('snooze',{minutes:15});
-      if(a==='check')return change('set',{item_id:id,done:!t.items.find(i=>i.id===id).done});
+      if(a==='cancelNow'){if(!t)return;return change('cancel');}
+      if(a==='restore'){if(!t)return;return change('restore');}
+      if(a==='togglePin'){if(!t)return;return change('update',{pinned:!t.pinned});}
+      if(a==='snooze'){if(!t)return;return change('snooze',{minutes:15});}
+      if(a==='check'){if(!t)return;const it=t.items.find(i=>i.id===id);if(!it)return;return change('set',{item_id:id,done:!it.done});}
       if(a==='archive')preview=data.editions[Number(id)];
       if(a==='morning'||a==='evening'){
         slot=a;msg.textContent='正在生成本地预览…';
@@ -383,12 +390,18 @@
       }
       if(a==='source'){
         const r=hits[Number(id)];
+        if(!r)return;
         return find({action:'source',tag:r.tag,page:r.page});
       }
       if(a==='draft'){
-        draft=hits[Number(id)];tab='tasks';view='draft';
+        const r=hits[Number(id)];
+        if(!r)return;
+        draft=r;tab='tasks';view='draft';
       }
       display();
+      if(window.innerWidth<=960&&['pick','file','archive','morning','evening','new','edit','draft'].includes(a)){
+        body.querySelector('.mfbox')?.scrollIntoView?.({behavior:'smooth',block:'nearest'});
+      }
     });
   });
   document.addEventListener('keydown',e=>{
@@ -397,16 +410,30 @@
   const refreshVisible=async()=>{
     if(!pluginOn('muse')){showPin(false);close();return;}
     if(document.hidden||document.body.classList.contains('paused'))return;
-    if(pane.hidden)return pinned();
+    if(pane.hidden){
+      if(calendar&&calendar.offsetParent!==null)return pinned();
+      return;
+    }
     if(!busy && !view && !pane.contains(document.activeElement?.closest('input,select'))){
       if(tab==='tasks'){
         if(!pane.querySelector('[data-form=append] [name=items]')?.value)await run(reload);
-      }else if(tab==='files'&&!choice)await run(reload);
+      }else if(tab==='files'&&!choice&&!pane.querySelector('details[open]'))await run(reload);
       else if(tab==='library'&&data?.library){
         const v=version;
-        const latest=await api({action:'list'}).catch(()=>null);
-        if(v===version&&tab==='library'&&data&&(!latest||!latest.library||latest.library_scope!==data.library_scope)){
-          hits=[];info={};query='';data=latest||{...data,library:false};display();
+        const latest=await api({action:'list',history:true}).catch(()=>null);
+        if(!latest||v!==version||tab!=='library'||!data)return;
+        if(!latest.library||latest.library_scope!==data.library_scope){
+          hits=[];info={};query='';data=latest;display();
+        }else{
+          data=latest;
+          const metaEl=by('mfLibMeta');
+          if(metaEl){
+            const meta=data.info||{};
+            const source=(data.library_mode==='auto'?'自动 · ':'')+(data.library_source==='nas'?'本屏 NAS':'本机工作区');
+            const note=meta.queued?'待更新索引':meta.error||('已索引 '+(info.count??meta.count??0)+' 份'+((info.partial||meta.partial)?' · 已达上限':'')+
+              (meta.at?' · '+new Date(meta.at*1000).toLocaleString('zh-CN'):'')+(meta.ignored?' · 部分文件未完整读取':''));
+            metaEl.textContent=source+' · '+note;
+          }
         }
       }
     }

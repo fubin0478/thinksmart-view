@@ -248,11 +248,11 @@ def _open_inbox_lock(parent: Path) -> int | None:
         return None
     no_follow = getattr(os, 'O_NOFOLLOW', 0)
     try:
-        fd = os.open(str(lock_p), os.O_CREAT | os.O_RDWR | no_follow, 0o660)
+        fd = os.open(str(lock_p), os.O_CREAT | os.O_RDWR | no_follow, 0o600)
         with contextlib.suppress(OSError):
             st = os.fstat(fd)
-            if (stat.S_IMODE(st.st_mode) & 0o060) != 0o060:
-                os.fchmod(fd, 0o660)
+            if (stat.S_IMODE(st.st_mode) & 0o077) != 0:
+                os.fchmod(fd, 0o600)
         return fd
     except PermissionError:
         try:
@@ -273,7 +273,7 @@ def _read_inbox_unlocked(p: Path, *, strict_os: bool = False) -> list[dict]:
         fd = os.open(str(p), flags)
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
                 return []
             f = os.fdopen(fd, 'r', encoding='utf-8')
             fd = -1
@@ -356,7 +356,7 @@ def _write_inbox_items(items: list[dict], p: Path) -> None:
             tf.flush()
             os.fsync(tf.fileno())
         with contextlib.suppress(OSError):
-            os.chmod(tmp_name, 0o660)
+            os.chmod(tmp_name, 0o600)
         os.replace(tmp_name, p)
         with _INBOX_CACHE_LOCK:
             _INBOX_CACHE.pop(str(p), None)
@@ -480,8 +480,17 @@ def find_inbox_card(card_id: str, path: Path | None = None) -> dict | None:
     cid = str(card_id or '').strip()
     if not cid:
         return None
+    mp = _muse_policy()
+    san = getattr(mp, 'sanitize_card', None) if mp is not None else None
     for it in reversed(read_inbox(path)):
         if str(it.get('id') or '') == cid and isinstance(it.get('card'), dict):
+            if callable(san):
+                clean_card = san(it['card'])
+                if clean_card is None:
+                    return None
+                out = dict(it)
+                out['card'] = clean_card
+                return out
             return it
     return None
 
@@ -865,7 +874,7 @@ def _filtered_inbox() -> list[dict]:
             except OSError:
                 return []
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
                 return []
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
             with _INBOX_CACHE_LOCK:
@@ -907,8 +916,14 @@ async def build_status(client, force_probe: bool = False) -> dict:
         inbox = []
     cfg = getattr(client, 'cfg', {}) or {}
     mp = _muse_policy()
-    dnd_info = mp.evaluate_dnd(client) if mp is not None else {'enabled': False, 'active': False, 'silent': False, 'reason': 'daytime'}
     pol_snap = mp.load_policy() if (mp is not None and callable(getattr(mp, 'load_policy', None))) else {}
+    if mp is not None:
+        try:
+            dnd_info = mp.evaluate_dnd(client, policy=pol_snap if isinstance(pol_snap, dict) and pol_snap else None)
+        except TypeError:
+            dnd_info = mp.evaluate_dnd(client)
+    else:
+        dnd_info = {'enabled': False, 'active': False, 'silent': False, 'reason': 'daytime'}
     pro_info = dict(pol_snap.get('proactive_reports') or {}) if isinstance(pol_snap, dict) else {}
     scene_fn = getattr(client, '_scene_snapshot', None)
     scene_info = {'name': 'normal', 'quiet_remaining_s': 0, 'since': 0}
@@ -1090,7 +1105,7 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
                 timeout=5.0,
             )
             wr.write(json.dumps(req, ensure_ascii=False).encode('utf-8') + b'\n')
-            await wr.drain()
+            await asyncio.wait_for(wr.drain(), timeout=min(5.0, max(1.0, deadline - time.monotonic())))
             stream_error = False
             got_eof = False
             while True:
@@ -1160,8 +1175,9 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
                     if user_ids and msg_id:
                         seen_other_user = msg_id not in user_ids
                         after_target = msg_id in user_ids
-                    elif not user_ids:
+                    elif not user_ids and (replies or done_msgs):
                         seen_other_user = True
+                        after_target = False
                     continue
 
                 if parent_id and parent_id not in user_ids and parent_id not in replies:
@@ -1180,6 +1196,8 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
                     if isinstance(delta, str) and delta:
                         key = msg_id or '_stream'
                         if key not in replies:
+                            if len(replies) >= 64:
+                                continue
                             replies[key] = ''
                             reply_order.append(key)
                         if len(replies[key]) < MAX_STREAM_CHARS:
@@ -1196,6 +1214,8 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
                             reply_order[:] = [key if k == '_stream' else k for k in reply_order]
                             done_msgs.discard('_stream')
                         if key not in replies:
+                            if len(replies) >= 64:
+                                continue
                             reply_order.append(key)
                         replies[key] = ext[:MAX_STREAM_CHARS]
                         done_msgs.add(key)
@@ -1499,6 +1519,8 @@ async def send_message(client, text: str) -> tuple[int, dict]:
     _BG_SEND_TASKS.add(send_task)
 
     def _on_send_done(t: asyncio.Task) -> None:
+        global _SEND_INFLIGHT
+        _SEND_INFLIGHT = False
         _BG_SEND_TASKS.discard(t)
         if not t.cancelled():
             exc = t.exception()

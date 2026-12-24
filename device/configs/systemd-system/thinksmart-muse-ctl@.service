@@ -10,5 +10,5 @@ ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/sbin/thinksmart-m
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-TimeoutStartSec=70
+TimeoutStartSec=120
 Nice=5

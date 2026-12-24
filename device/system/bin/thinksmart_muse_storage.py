@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 CONFIG = Path('/home/ubuntu/.config/thinksmart-client/muse_storage.json')
 WORKER_PYTHON = '/opt/thinksmart-addons/venv/bin/python'
@@ -149,7 +150,9 @@ def _target(d):
     if not isinstance(host, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}', host):
         raise StorageError('请填写局域网 IPv4 地址或主机名')
     share = d.get('share')
-    if len(_parts(share)) != 1 or share.upper() in ('IPC$', 'ADMIN$'):
+    if (len(_parts(share)) != 1
+            or share.upper() in ('IPC$', 'ADMIN$', 'PRINT$')
+            or re.fullmatch(r'[A-Za-z]\$', share)):
         raise StorageError('请填写单个文件共享名')
     folder = d.get('folder', '')
     _parts(folder, root=True)
@@ -198,14 +201,20 @@ def _load():
 
 
 @contextlib.contextmanager
-def _lock():
+def _lock(*, shared: bool = False):
     CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(CONFIG.with_suffix('.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise StorageError('存储操作进行中，请稍后重试') from None
+        op = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        deadline = time.monotonic() + 1.5
+        while True:
+            try:
+                fcntl.flock(fd, op)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise StorageError('存储操作进行中，请稍后重试') from None
+                time.sleep(0.05)
         yield
     finally:
         os.close(fd)
@@ -229,14 +238,17 @@ def _error(exc, changing=False):
         return str(exc)
     if isinstance(exc, UnicodeError):
         return '文本编码无效，请使用 base64'
-    status = getattr(exc, 'ntstatus', None)
-    if status in (0xc0000022, 0xc000006d, 0xc000006a):
+    status = getattr(exc, 'ntstatus', None) or getattr(exc, 'status', None)
+    if status in (0xc0000022, 0xc000006d, 0xc000006a, 0xc0000071, 0xc0000072, 0xc0000234):
         return '拒绝访问，请检查账号、密码和目录权限'
+    if status == 0xc00000cc:
+        return '共享不存在，请检查共享名'
     if status in (0xc000007f, 0xc0000044):
         return 'NAS 空间不足或配额已满'
     if isinstance(exc, OSError):
         msg = {errno.ENOENT: '文件、共享或目录不存在', errno.EEXIST: '目标已存在',
                errno.ENOSPC: '存储空间不足', errno.EDQUOT: '存储配额已满',
+               errno.EAGAIN: '存储操作进行中，请稍后重试', errno.EWOULDBLOCK: '存储操作进行中，请稍后重试',
                errno.EACCES: '拒绝访问，请检查账号和文件夹权限', errno.EPERM: '没有操作权限',
                errno.ENOTEMPTY: '目录非空', errno.ENOTDIR: '路径不是目录',
                errno.EISDIR: '请选择文件', errno.EROFS: '此位置只读'}.get(exc.errno)
@@ -321,7 +333,8 @@ class Files:
                     self._call('copyfile', src, tmp)
                     copied = True
                 except Exception as exc:
-                    if getattr(exc, 'ntstatus', None) not in (0xc0000010, 0xc00000bb, 0xc000000d):
+                    st_cp = getattr(exc, 'ntstatus', None) or getattr(exc, 'status', None)
+                    if st_cp not in (0xc0000002, 0xc0000010, 0xc00000bb, 0xc000000d) and type(exc).__name__ != 'SMBUnsupportedFeature':
                         raise
                     stream = self._open(tmp, 'wb')
             if not copied:
@@ -344,8 +357,21 @@ class Files:
 
     def _move(self, src, dst, overwrite):
         if not self.smb:
-            if not overwrite and os.path.lexists(dst):
-                raise StorageError('目标已存在')
+            if not overwrite:
+                if not os.path.isdir(src):
+                    try:
+                        os.link(src, dst)
+                    except FileExistsError:
+                        raise StorageError('目标已存在') from None
+                    except OSError:
+                        if os.path.lexists(dst):
+                            raise StorageError('目标已存在') from None
+                        self._call('rename', src, dst)
+                    else:
+                        self._call('remove', src)
+                    return
+                if os.path.lexists(dst):
+                    raise StorageError('目标已存在')
             self._call('replace' if overwrite else 'rename', src, dst)
             return
         # smbclient.replace probes the destination with FILE_EXECUTE, which
@@ -375,10 +401,11 @@ class Files:
     def _list(self, path, search, offset, limit):
         items = []
         seen = skipped = 0
-        stack = [path]
+        root_p = self.path(path, root=True)
+        stack = [(path, root_p)]
         while stack:
-            folder = stack.pop()
-            with self._call('scandir', self.path(folder, root=True)) as entries:
+            folder, folder_p = stack.pop()
+            with self._call('scandir', folder_p) as entries:
                 for entry in entries:
                     relative = folder + '/' + entry.name if folder else entry.name
                     try:
@@ -392,13 +419,14 @@ class Files:
                         else:
                             st = self._check(entry.stat(follow_symlinks=False))
                             is_dir, size = stat.S_ISDIR(st.st_mode), st.st_size
-                    except StorageError:
+                    except (StorageError, OSError):
                         skipped += 1
                         continue
                     if search and is_dir:
                         if len(stack) >= 4096:
                             raise StorageError('请缩小查找范围')
-                        stack.append(relative)
+                        child_p = folder_p + self.sep + entry.name
+                        stack.append((relative, child_p))
                     if search and search not in entry.name.casefold():
                         continue
                     seen += 1
@@ -412,18 +440,19 @@ class Files:
     def _tree(self, path):
         """Validate the whole subtree before any recursive mutation."""
         entries = []
-        pending = [path]
+        root_p = self.path(path)
+        pending = [(path, root_p)]
         while pending:
-            rel = pending.pop()
-            p = self.path(rel)
+            rel, p = pending.pop()
             st = self.checked(p)
             directory = stat.S_ISDIR(st.st_mode)
-            entries.append((rel, directory, st.st_size))
+            entries.append((rel, p, directory, st.st_size))
             if directory:
                 for name in self._children(p):
+                    _parts(name)
                     if len(pending) + len(entries) >= 2048:
                         raise StorageError('单次递归最多 2048 项，请分目录操作')
-                    pending.append(rel + '/' + name)
+                    pending.append((rel + '/' + name, p + self.sep + name))
         return entries
 
     @staticmethod
@@ -437,15 +466,26 @@ class Files:
             with Image.open(io.BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP', 'GIF']) as img:
                 if img.width * img.height > 24_000_000:
                     raise StorageError('图片超过 2400 万像素，请先缩小图片')
+                fmt = img.format
+                if fmt == 'JPEG':
+                    with contextlib.suppress(Exception):
+                        img.draft('RGB', (960, 720))
                 # First frame only. Shrink before rotating and discard EXIF/GPS.
                 img.thumbnail((960, 720))
-                thumb = ImageOps.exif_transpose(img).convert('RGB')
+                oriented = ImageOps.exif_transpose(img)
+                if oriented.mode in ('RGBA', 'LA') or (oriented.mode == 'P' and 'transparency' in oriented.info):
+                    rgba = oriented.convert('RGBA')
+                    bg = Image.new('RGB', rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.getchannel('A'))
+                    thumb = bg
+                else:
+                    thumb = oriented.convert('RGB')
                 for width, quality in ((960, 82), (720, 73), (520, 64), (360, 55), (240, 45)):
                     thumb.thumbnail((width, width))
                     buf = io.BytesIO()
                     thumb.save(buf, format='JPEG', quality=quality)
                     if buf.tell() <= 30 * 1024:
-                        return img.format, base64.b64encode(buf.getvalue()).decode('ascii')
+                        return fmt, base64.b64encode(buf.getvalue()).decode('ascii')
                 else:
                     raise StorageError('预览过大，请缩小图片后重试')
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
@@ -528,7 +568,7 @@ class Files:
             query = d.get('query') if action == 'search' else ''
             if not isinstance(query, str) or (action == 'search' and not query.strip()):
                 raise StorageError('请指定要查找的文件名')
-            return self._list(name, query.casefold(), offset, _number(d.get('limit', 30), 1, 80))
+            return self._list(name, query.strip().casefold(), offset, _number(d.get('limit', 30), 1, 80))
         p = self.path(name, new=action in ('write', 'mkdir'), root=action == 'stat')
         if action == 'mkdir':
             self._call('mkdir', p)
@@ -593,19 +633,22 @@ class Files:
             elif is_dir:
                 if not recursive:
                     raise StorageError('复制目录需设置 recursive=true')
-                for child, directory, size in self._tree(name):
+                tree_entries = self._tree(name)
+                total_sz = sum(sz for _, _, is_d, sz in tree_entries if not is_d)
+                self._space(total_sz)
+                for child, src_p, directory, size in tree_entries:
                     new = self.path(target + child[len(name):], new=True)
                     if directory:
                         self._call('mkdir', new)
                     else:
-                        self._stage(new, False, size, src=self.path(child))
+                        self._stage(new, False, size, src=src_p)
             else:
                 self._stage(dst, overwrite, st.st_size, src=p)
             return dict(path=target)
         if action == 'delete':
             if recursive and is_dir:
-                for child, directory, _ in reversed(self._tree(name)):
-                    self._call('rmdir' if directory else 'remove', self.path(child))
+                for _child, child_p, directory, _ in reversed(self._tree(name)):
+                    self._call('rmdir' if directory else 'remove', child_p)
             else:
                 self._call('rmdir' if is_dir else 'remove', p)
             return dict(deleted=name)
@@ -717,7 +760,7 @@ def _worker():
         return dict(error=_error(e, request.get('action') in WRITE))
 
 
-def manage(d):
+def manage(d, *, on_change=None):
     """Admin-only settings. Test before saving, and serialize with file I/O."""
     action = d.get('action')
     if action == 'status':
@@ -730,9 +773,12 @@ def manage(d):
             if d.get('revision') != manage({'action': 'status'})['revision']:
                 raise StorageError('存储设置已变更，请刷新')
             CONFIG.unlink(missing_ok=True)
+            if callable(on_change):
+                on_change('revoke', None)
             return _public({})
         cfg = _load()
-        if d.get('revision') != cfg.get('revision', 'local'):
+        prev_rev = cfg.get('revision', 'local')
+        if d.get('revision') != prev_rev:
             raise StorageError('存储设置已变更，请刷新')
         if action in ('test', 'grant'):
             t = _target(d.get('target'))
@@ -744,6 +790,8 @@ def manage(d):
                 return dict(_public(cfg), tested=info, capacity=capacity)
             cfg = dict(target=t, default='nas')
             _save(cfg)
+            if callable(on_change):
+                on_change('grant', None)
             return dict(_public(cfg), capacity=capacity)
         if not cfg:
             raise StorageError('本机还没有授权 NAS')
@@ -752,6 +800,8 @@ def manage(d):
         if action == 'default' and d.get('default') in ('nas', 'local'):
             cfg['default'] = d['default']
             _save(cfg)
+            if callable(on_change):
+                on_change('default', prev_rev)
             return _public(cfg)
         raise StorageError('未知存储设置')
 
@@ -785,7 +835,7 @@ def dispatch(d):
         return result
     if not cfg:
         raise StorageError('本机未授权 NAS，请明确选择本机位置')
-    with _lock():
+    with _lock(shared=action in READ):
         if _load().get('revision') != revision:
             raise StorageError('授权已变更，请重新核对位置')
         try:
@@ -802,7 +852,8 @@ def dispatch(d):
 def local(d, result):
     """Called only from the SDK command, never as the client service user."""
     try:
-        if d.get('action', 'status') == 'status' and not LOCAL_ROOT.exists():
+        action = d.get('action', 'status')
+        if action == 'status' and not LOCAL_ROOT.exists():
             usage = shutil.disk_usage(LOCAL_ROOT.parent)
             return dict(result, total_bytes=usage.total, avail_bytes=usage.free)
         LOCAL_ROOT.mkdir(mode=0o700, exist_ok=True)
@@ -811,7 +862,16 @@ def local(d, result):
             raise StorageError('本机工作目录无效')
         fd = os.open(fs.root, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            op = (fcntl.LOCK_SH if action in READ else fcntl.LOCK_EX) | fcntl.LOCK_NB
+            deadline = time.monotonic() + 1.5
+            while True:
+                try:
+                    fcntl.flock(fd, op)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise StorageError('存储操作进行中，请稍后重试') from None
+                    time.sleep(0.05)
             return dict(result, **fs.run(d))
         finally:
             os.close(fd)

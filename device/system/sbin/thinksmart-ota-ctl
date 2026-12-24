@@ -1130,13 +1130,13 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
                     os.chown(muse_dir, ids[0], muse_gid, follow_symlinks=False)
                 with contextlib.suppress(OSError):
                     os.chmod(muse_dir, dir_mode)
-                for fname, fmode in (('.inbox.lock', 0o660), ('inbox.json', 0o664)):
+                for fname, fmode in (('.inbox.lock', 0o600), ('inbox.json', 0o600)):
                     fp = os.path.join(muse_dir, fname)
                     with contextlib.suppress(OSError):
                         fd_m = os.open(fp, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
                         try:
                             if stat.S_ISREG(os.fstat(fd_m).st_mode):
-                                os.fchown(fd_m, ids[0], muse_gid)
+                                os.fchown(fd_m, ids[0], ids[1])
                                 os.fchmod(fd_m, fmode)
                         finally:
                             os.close(fd_m)

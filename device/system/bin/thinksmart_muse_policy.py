@@ -382,8 +382,19 @@ def normalize_policy(raw: object) -> dict[str, object]:
     return {'version': 1, 'permissions': perms, 'night_dnd': dnd, 'proactive_reports': pro}
 
 
+def _clone_policy(pol: dict[str, object]) -> dict[str, object]:
+    return {
+        'version': 1,
+        'permissions': dict(pol['permissions']),  # type: ignore[arg-type]
+        'night_dnd': dict(pol['night_dnd']),  # type: ignore[arg-type]
+        'proactive_reports': dict(pol['proactive_reports']),  # type: ignore[arg-type]
+    }
+
+
 def _stat_sig(p: Path) -> tuple[int, int, int] | str:
     try:
+        if os.path.islink(p.parent):
+            return 'INVALID'
         st = os.lstat(p)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             return 'INVALID'
@@ -399,11 +410,12 @@ def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, i
         if os.path.islink(p.parent) or os.path.islink(p):
             log.warning('muse_policy: refusing symlink policy path %s (fail-closed)', p)
             return _fail_closed_policy(), None, 'unreadable'
-        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
         fd = os.open(p, flags)
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_size > 65536:
+            bad_mode = bool(st.st_mode & 0o002) or (bool(st.st_mode & 0o020) and st.st_gid != os.getgid())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 65536 or bad_mode:
                 log.warning('muse_policy: invalid policy file %s (fail-closed)', p)
                 return _fail_closed_policy(), None, 'unreadable'
             actual_sig = (st.st_ino, st.st_mtime_ns, st.st_size)
@@ -417,6 +429,14 @@ def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, i
         if not isinstance(raw, dict):
             log.warning('muse_policy: non-dict policy %s (fail-closed)', p)
             return _fail_closed_policy(), None, 'corrupt'
+        if 'permissions' in raw:
+            rp = raw['permissions']
+            if not isinstance(rp, dict) or any(k in PERMISSION_IDS and not isinstance(v, bool) for k, v in rp.items()):
+                log.warning('muse_policy: malformed permissions in %s (fail-closed)', p)
+                return _fail_closed_policy(), None, 'corrupt'
+        elif not any(sec in raw for sec in ('night_dnd', 'proactive_reports')):
+            log.warning('muse_policy: missing policy sections in %s (fail-closed)', p)
+            return _fail_closed_policy(), None, 'corrupt'
         return normalize_policy(raw), actual_sig, 'ok'
     except FileNotFoundError:
         return _default_policy(), 'MISSING', 'missing'
@@ -428,18 +448,22 @@ def _read_policy_unlocked(p: Path) -> tuple[dict[str, object], tuple[int, int, i
         return _fail_closed_policy(), None, 'unreadable'
 
 
-def load_policy(path: str | Path | None = None) -> dict[str, object]:
+def _load_policy_ref(path: str | Path | None = None) -> dict[str, object]:
     p = policy_path(path)
     p_str = str(p)
     with _LOCK:
         sig = _stat_sig(p)
         if sig != 'INVALID' and _CACHE['path'] == p_str and _CACHE['sig'] is not None and _CACHE['sig'] == sig and isinstance(_CACHE['policy'], dict):
-            return normalize_policy(_CACHE['policy'])
+            return _CACHE['policy']
         data, actual_sig, _state = _read_policy_unlocked(p)
         _CACHE['path'] = p_str
         _CACHE['sig'] = actual_sig
         _CACHE['policy'] = data if actual_sig is not None else None
-        return normalize_policy(data)
+        return data
+
+
+def load_policy(path: str | Path | None = None) -> dict[str, object]:
+    return _clone_policy(_load_policy_ref(path))
 
 
 def _validate_patch(patch: dict) -> tuple[dict[str, bool], dict[str, object], dict[str, object]]:
@@ -511,52 +535,53 @@ def save_policy(patch: dict, path: str | Path | None = None, *, recover: bool = 
         raise OSError(f'拒绝使用符号链接锁文件: {lock_p}')
     o_nofollow = getattr(os, 'O_NOFOLLOW', 0)
 
-    with _LOCK:
-        lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
+    lfd = os.open(lock_p, os.O_CREAT | os.O_RDWR | o_nofollow, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(lfd).st_mode):
+            raise OSError(f'锁文件类型异常: {lock_p}')
+        _chown_ubuntu_if_root(lock_p)
+        fcntl.flock(lfd, fcntl.LOCK_EX)
+        cur, _cur_sig, cur_state = _read_policy_unlocked(p)
+        if cur_state == 'unreadable':
+            raise OSError(f'现有 Muse 策略文件不可读或类型异常，拒绝覆盖: {p}')
+        if cur_state == 'corrupt':
+            full_perm_save = set(perm_patch.keys()) == set(DEFAULT_PERMISSIONS.keys())
+            if not recover and not full_perm_save:
+                raise ValueError('Muse 的权限记录坏了，先到后台「Muse 云电脑 → 权限」里点「全部允许」或「只许看，不许改」，再保存一次')
+            cur = _default_policy()
+        perms = dict(cur['permissions'])  # type: ignore[arg-type]
+        perms.update(perm_patch)
+        dnd = dict(cur['night_dnd'])  # type: ignore[arg-type]
+        dnd.update(dnd_patch)
+        pro = dict(cur['proactive_reports'])  # type: ignore[arg-type]
+        pro.update(pro_patch)
+        updated = normalize_policy({'version': 1, 'permissions': perms, 'night_dnd': dnd, 'proactive_reports': pro})
+        payload = json.dumps(updated, ensure_ascii=False, indent=2) + '\n'
+        fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix='.muse_policy.', suffix='.tmp')
         try:
-            if not stat.S_ISREG(os.fstat(lfd).st_mode):
-                raise OSError(f'锁文件类型异常: {lock_p}')
-            _chown_ubuntu_if_root(lock_p)
-            fcntl.flock(lfd, fcntl.LOCK_EX)
-            cur, _cur_sig, cur_state = _read_policy_unlocked(p)
-            if cur_state == 'unreadable':
-                raise OSError(f'现有 Muse 策略文件不可读或类型异常，拒绝覆盖: {p}')
-            if cur_state == 'corrupt':
-                full_perm_save = set(perm_patch.keys()) == set(DEFAULT_PERMISSIONS.keys())
-                if not recover and not full_perm_save:
-                    raise ValueError('Muse 的权限记录坏了，先到后台「Muse 云电脑 → 权限」里点「全部允许」或「只许看，不许改」，再保存一次')
-                cur = _default_policy()
-            perms = dict(cur['permissions'])  # type: ignore[arg-type]
-            perms.update(perm_patch)
-            dnd = dict(cur['night_dnd'])  # type: ignore[arg-type]
-            dnd.update(dnd_patch)
-            pro = dict(cur['proactive_reports'])  # type: ignore[arg-type]
-            pro.update(pro_patch)
-            updated = normalize_policy({'version': 1, 'permissions': perms, 'night_dnd': dnd, 'proactive_reports': pro})
-            payload = json.dumps(updated, ensure_ascii=False, indent=2) + '\n'
-            fd, tmp_name = tempfile.mkstemp(dir=str(parent), prefix='.muse_policy.', suffix='.tmp')
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as tf:
-                    tf.write(payload)
-                    tf.flush()
-                    os.fsync(tf.fileno())
-                os.chmod(tmp_name, 0o600)
-                _chown_ubuntu_if_root(Path(tmp_name))
-                os.replace(tmp_name, p)
-                _chown_ubuntu_if_root(p)
-            except Exception:
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp_name)
-                raise
+            with os.fdopen(fd, 'w', encoding='utf-8') as tf:
+                tf.write(payload)
+                tf.flush()
+                os.fsync(tf.fileno())
+            os.chmod(tmp_name, 0o600)
+            _chown_ubuntu_if_root(Path(tmp_name))
+            os.replace(tmp_name, p)
+            _chown_ubuntu_if_root(p)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
+        new_sig = _stat_sig(p)
+        with _LOCK:
             _CACHE['path'] = str(p)
-            _CACHE['sig'] = _stat_sig(p)
-            _CACHE['policy'] = normalize_policy(updated)
-            return normalize_policy(updated)
-        finally:
-            with contextlib.suppress(OSError):
-                fcntl.flock(lfd, fcntl.LOCK_UN)
-            with contextlib.suppress(OSError):
-                os.close(lfd)
+            _CACHE['sig'] = new_sig
+            _CACHE['policy'] = updated
+        return _clone_policy(updated)
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(lfd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(lfd)
 
 
 def permission_label(permission: str) -> str:
@@ -564,7 +589,7 @@ def permission_label(permission: str) -> str:
 
 
 def is_allowed(permission: str, path: str | Path | None = None, policy: dict | None = None) -> bool:
-    pol = normalize_policy(policy) if policy is not None else load_policy(path)
+    pol = normalize_policy(policy) if policy is not None else _load_policy_ref(path)
     perms = pol.get('permissions') or {}
     return bool(perms.get(permission, False))
 

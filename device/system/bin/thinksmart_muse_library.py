@@ -94,7 +94,9 @@ def reconcile(store, *, previous_default_revision=None):
 
 def extract(raw, ext):
     if ext == '.pdf':
-        sys.path.insert(0, str(Path(__file__).with_name('thinksmart_pdf_vendor.zip')))
+        pdf_zip = str(Path(__file__).with_name('thinksmart_pdf_vendor.zip'))
+        if pdf_zip not in sys.path:
+            sys.path.insert(0, pdf_zip)
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(raw), strict=False)
@@ -103,7 +105,38 @@ def extract(raw, ext):
         pages = (page.extract_text() for page in reader.pages[:40])
         partial = len(reader.pages) > 40
     else:
-        pages = raw.decode('utf-8-sig').splitlines()
+        raw_lines = raw.decode('utf-8-sig').splitlines()
+        non_empty = [(n, ' '.join((line or '').replace('\x00', ' ').split())) for n, line in enumerate(raw_lines, 1)]
+        non_empty = [(n, t) for n, t in non_empty if t]
+        if len(non_empty) > 600:
+            # Pack dense text files (>600 lines) into ~360-char windows instead of truncating at line 600.
+            out, size, partial = [], 0, False
+            buf, buf_line = '', 0
+            for n, text in non_empty:
+                if size >= MAX_TEXT:
+                    partial = True
+                    break
+                if size + len(text) > MAX_TEXT:
+                    partial = True
+                    text = text[: MAX_TEXT - size]
+                size += len(text)
+                if not buf:
+                    buf, buf_line = text, n
+                elif len(buf) + 1 + len(text) <= 360:
+                    buf = buf + ' ' + text
+                else:
+                    for start in range(0, len(buf), 360):
+                        out.append([buf_line, buf[start : start + 390]])
+                        if len(out) >= 600:
+                            return out, '部分索引'
+                    buf, buf_line = text, n
+            if buf and len(out) < 600:
+                for start in range(0, len(buf), 360):
+                    out.append([buf_line, buf[start : start + 390]])
+                    if len(out) >= 600:
+                        return out, '部分索引'
+            return out, ('部分索引' if partial else '') if out else '无文字层或空文档'
+        pages = raw_lines
         partial = False
     out, size = [], 0
     for n, page in enumerate(pages, 1):
@@ -158,7 +191,7 @@ def scan_files(fs, folder, known, make=False):
     partial = False
     while stack:
         parent, depth = stack.pop()
-        for name in fs._children(fs.path(parent)):
+        for name in sorted(fs._children(fs.path(parent))):
             if name.startswith('.'):
                 continue
             count += 1
@@ -228,6 +261,11 @@ def _worker(mode, req):
     resource.setrlimit(resource.RLIMIT_CPU, (15, 16))
     os.nice(5)
     if mode == 'local':
+        if not ws.LOCAL_ROOT.exists():
+            if req.get('make') is True:
+                ws.LOCAL_ROOT.mkdir(mode=0o700, exist_ok=True)
+            else:
+                raise FolderMissing()
         fs = ws.Files(ws.LOCAL_ROOT)
     elif mode == 'nas':
         cfg = ws._load()
@@ -317,10 +355,11 @@ def refresh(store, *, reader=read_files):
         changed = 0
         for doc in data['updates']:
             value = dump(doc)
-            size += len(value.encode())
-            if size > INDEX_LIMIT:
+            doc_bytes = len(value.encode())
+            if size + doc_bytes > INDEX_LIMIT:
                 data['partial'] = True
-                break
+                continue
+            size += doc_bytes
             c.execute('INSERT OR REPLACE INTO docs VALUES(?,?,?)', (doc['path'], doc['tag'], value))
             changed += 1
         info = dict(
@@ -374,6 +413,8 @@ def search(store, query, *, cloud=False, tag='', page=0):
             continue
         name = Path(doc['path']).name
         title = name.casefold()
+        title_all = bool(terms) and all(t in title for t in terms)
+        doc_hits = []
         for number, content in doc['snippets']:
             if tag and page and number != page:
                 continue
@@ -382,9 +423,9 @@ def search(store, query, *, cloud=False, tag='', page=0):
             score = 5 * matches + sum(t in title for t in terms)
             if query and query.casefold() in body:
                 score += 20
-            if not tag and (not score or (not matches and query.casefold() not in title)):
+            if not tag and (not score or (not matches and query.casefold() not in title and not title_all)):
                 continue
-            hits.append(
+            doc_hits.append(
                 dict(
                     score=score,
                     file=doc['path'],
@@ -396,16 +437,16 @@ def search(store, query, *, cloud=False, tag='', page=0):
                     partial=doc.get('partial', False),
                 )
             )
+        if not tag and len(doc_hits) > 3:
+            doc_hits.sort(key=lambda x: (-x['score'], x['page']))
+            doc_hits = doc_hits[:3]
+        hits.extend(doc_hits)
     if not tag:
         hits.sort(key=lambda x: (-x['score'], -x['modified']))
     return hits[: (5 if cloud else 12)]
 
 
-def news(url):
-    """Optional single public HTTPS feed. No redirects, proxies, credentials or cookies."""
-    import http.client
-    import ipaddress
-    import xml.etree.ElementTree as tree
+def validate_news_url(url):
     from urllib.parse import urlsplit
 
     uri = urlsplit(url)
@@ -421,6 +462,16 @@ def news(url):
         or '.' not in uri.hostname
     ):
         raise FamilyError('请输入公开 HTTPS 订阅地址')
+    return uri
+
+
+def news(url):
+    """Optional single public HTTPS feed. No redirects, proxies, credentials or cookies."""
+    import http.client
+    import ipaddress
+    import xml.etree.ElementTree as tree
+
+    uri = validate_news_url(url)
     addresses = socket.getaddrinfo(uri.hostname, 443, type=socket.SOCK_STREAM)
     for _, _, _, _, addr in addresses:
         ip = ipaddress.ip_address(addr[0])
