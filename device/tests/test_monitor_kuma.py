@@ -219,7 +219,7 @@ class Alerts(unittest.IsolatedAsyncioTestCase):
         reporter = mp.MuseProactiveReporter(None, monitor_url='http://example.org')
         reporter._policy_cfg = lambda: {'enabled': True, 'server_offline': True}
         reporter._can_push = lambda *a, **kw: True
-        reporter._mark_sent = lambda *a: None
+        reporter._mark_sent = lambda *a, **kw: None
         badge = {'ok': True, 'bad': True, 'text': '1异常', 'alert_kind': 'kuma', 'kuma_instance': 'demo',
                  'kuma_status': {'1': 0}, 'offline_names': []}
         reporter._fetch_json = AsyncMock(return_value=badge)

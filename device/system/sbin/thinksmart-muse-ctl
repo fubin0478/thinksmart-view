@@ -1248,6 +1248,8 @@ def _ensure_muse_system_deps(proxy_url: str = "", progress_cb=None) -> tuple[boo
                                     _ent.unlink(missing_ok=True)
         if not apt_ok and last_err:
             still_missing = [pkg for pkg in ("python3-dbus", "python3-gi", "python3-cryptography") if not _dpkg_installed(pkg)]
+            if still_missing and _nft_bin() is None:
+                still_missing.insert(0, "nftables")
             if still_missing:
                 return False, f"安装系统依赖失败（缺少 {', '.join(still_missing)}）: {last_err}"
 
@@ -2098,7 +2100,7 @@ def cmd_set_token(body: dict | None = None) -> tuple[int, dict]:
 def cmd_clear_token() -> tuple[int, dict]:
     with _ctl_lock():
         if _read_install_state().get("active"):
-            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，请稍后再开启语音通话"}
+            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，等它装完再清除"}
         _stop_voice_worker()
         _clear_voice_lease_cache()
         _stop_pair_worker(restore_bt=True, clear_state_msg="已清除 SDK Token，蓝牙配对已停止")
@@ -2680,9 +2682,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
 
 
 def cmd_voice_stop() -> tuple[int, dict]:
-    with _ctl_lock():
-        if _read_install_state().get("active"):
-            return 1, {"ok": False, "busy": True, "error": "Muse SDK 正在升级安装中，请稍后再开启语音通话"}
+    with _ctl_lock():      # hanging up always works, an upgrade in the background included: the microphone is on
         _stop_voice_worker()
     return 0, {"ok": True, "stopped": True}
 

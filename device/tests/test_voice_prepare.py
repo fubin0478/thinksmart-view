@@ -103,6 +103,9 @@ class FakeSDK:
     def _routable(self):
         return self.session
 
+    async def _handle_local(self, reader, writer):
+        raise NotImplementedError      # the wrapper only looks whether the SDK has it
+
     async def _local_request(self, line):
         req = json.loads(line)
         if not req.get('message'):
