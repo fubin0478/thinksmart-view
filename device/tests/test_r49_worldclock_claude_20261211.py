@@ -330,7 +330,7 @@ class Server(AioHTTPTestCase or unittest.TestCase):
             raise ConnectionError('weather fallback offline in fixture')
 
         m.Weather._om_get_json = offline_fallback
-        self.calls, self.bad, self.home_calls = [], set(), 0
+        self.calls, self.bad, self.home_calls, self.home_at = [], set(), 0, int(time.time())      # 「取到的时刻」固定住：两次请求正好跨秒时，内容也得一样
         case = self
 
         async def fake_get(_self, _sess, _host, _key, path, params=None):
@@ -346,7 +346,7 @@ class Server(AioHTTPTestCase or unittest.TestCase):
 
         async def fake_home(_self, _sess, force=False, city=None):
             case.home_calls += 1
-            at = int(time.time())
+            at = case.home_at
             hm = dt.datetime.fromtimestamp(at // 3600 * 3600 + 3600, m.LOCAL_TZ).strftime('%H:%M')
             return {'ok': True, 'city': '某市', 'updated': at, 'now': {'temp': '-14', 'feels': '-17', 'icon': '150', 'text': '晴', 'humidity': '72'},
                     'hourly': [{'time': hm, 'temp': '-15', 'icon': '150', 'text': '晴'}, {'time': 'later', 'temp': '-16', 'icon': '150', 'text': '晴'}],

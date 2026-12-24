@@ -35,7 +35,7 @@ const els = {}, sent = [], toasts = [], document = { hidden: false }, lib = { ta
 let focused = '', _authGen = 0, cur = 'songs', reply = () => ({ ok: true });
 const mk = id => ({ id, value: '', checked: false, hidden: false, type: '', textContent: '', className: '', classList: { toggle() {} }, setAttribute() {}, focus() { focused = id; }, querySelector: sel => $(id + ' ' + sel) });
 const $ = id => /^nasRaw-(?!subsonic)/.test(id) ? null : (els[id] = els[id] || mk(id));
-const ico = () => '', toast = t => toasts.push(t);
+const ico = () => '', toast = t => toasts.push(t), invalidateFindCache = () => {};
 const api = async (path, opts) => { if (opts) sent.push(opts.json); const r = reply(opts && opts.json); if (r && r.boom) throw Object.assign(new Error(r.boom), { status: r.status }); return r; };
 const at = (k, sel) => $(`nasList [data-src="${k}"] ${sel}`);
 '''
