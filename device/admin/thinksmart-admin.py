@@ -1110,7 +1110,7 @@ def clean_song_name(raw: str, keep_ext: str = None) -> str:
         stem, ext = name, keep_ext
     if ext.lower() not in AUDIO_EXTS:
         raise ApiError('只能放 MP3、FLAC、WAV、M4A、AAC、OGG、OPUS、WMA 音乐文件', 415)
-    stem = _trim_bytes(stem.strip(' .'), 180)
+    stem = _trim_bytes(stem.rstrip(' .').lstrip(' .$'), 180)      # 开头是 . 或 $ 的，列表里看不到
     if not stem:
         raise ApiError('文件名不能为空')
     if _WIN_RESERVED.match(stem):
@@ -1185,10 +1185,14 @@ def _safe_meta_dir(base: Path, sub: str, create: bool = False):
         return None
 
 
+_OWN_PARTS: set = set()         # 这次开机以来自己建的临时文件，正在传，cleanup_partials 不能碰
+
+
 def _incoming(base: Path, name: str) -> Path:
     d = _safe_meta_dir(base, INCOMING_DIR, create=True)
     if d is None:
         raise ApiError('路径不对', 400)
+    _OWN_PARTS.add(name)
     return d / name
 
 
@@ -1388,7 +1392,7 @@ def cleanup_partials(max_age: int = 3600) -> None:
             with os.scandir(inc) as it:
                 for entry in it:
                     name = entry.name
-                    if not (name.startswith(('.upload-', '.import-')) and name.endswith('.part')):
+                    if name in _OWN_PARTS or not (name.startswith(('.upload-', '.import-')) and name.endswith('.part')):
                         continue
                     with contextlib.suppress(OSError):
                         if entry.is_symlink():
@@ -2292,7 +2296,7 @@ def _monitor_config_for_write():
 def _nezha_origin(raw) -> str:
     """大屏只用面板网址最前面那一段（https://网址:端口），从浏览器粘进来的整条地址也能用。"""
     s = str(raw or '').strip()
-    if s and not s.lower().startswith(('http://', 'https://')):
+    if s and '://' not in s:
         s = 'https://' + s
     s = check_safe_url(s, '哪吒面板地址', allow_empty=True)
     if not s:
@@ -2320,12 +2324,18 @@ def _nezha_state(h) -> tuple[str, str]:
 
 
 def _monitor_public_settings(cfg):
-    kuma = cfg.get('kuma')
-    if not isinstance(kuma, dict):
-        return {}
-    return {'monitor_source': cfg.get('monitor_source', 'nezha'),
-            'kuma_url': kuma.get('url', ''), 'kuma_kind': kuma.get('kind', 'public'),
-            'kuma_key_saved': bool(kuma.get('key'))}
+    out = {}
+    if isinstance(cfg, dict) and cfg.get('monitor_source') in ('nezha', 'kuma', 'both'):
+        out['monitor_source'] = cfg['monitor_source']
+    kuma = cfg.get('kuma') if isinstance(cfg, dict) else None
+    if isinstance(kuma, dict):
+        out.update({
+            'monitor_source': cfg.get('monitor_source', 'nezha'),
+            'kuma_url': kuma.get('url', ''),
+            'kuma_kind': kuma.get('kind', 'public'),
+            'kuma_key_saved': bool(kuma.get('key')),
+        })
+    return out
 
 
 def _kuma_settings(data, cfg):
@@ -3328,6 +3338,7 @@ class Admin:
         self.auth_sem = asyncio.Semaphore(2)
         self.upload_sem = asyncio.Semaphore(3)
         self.inflight_bytes = {'local': 0, 'usb': 0}
+        self.space_lock = threading.Lock()
         self.fs_lock = threading.Lock()     # 挑名字 + 改名：上传、导入、删除、恢复共用（只在线程里拿，不跨 await）
         self.cfg_lock = threading.RLock()   # 串行读写 .config.yaml 与各服务 JSON 配置
         self.job = None
@@ -3597,7 +3608,7 @@ class Admin:
             raise ApiError('保存同花顺密钥前，请先设置后台登录密码', 400)
         seeking = request.path.endswith('/search')
         url = HOME_API + '/api/home/market/' + ('search' if seeking else 'settings')
-        params = {k: request.query[k][:600] for k in ('q', 'brief') if k in request.query}
+        params = {k: request.query[k][:900] for k in ('q', 'brief') if k in request.query}
         headers = {'X-TS-Internal': '1'}
         if body and body.get('action') == 'saver':
             if body.get('style') not in ('market', 'flip') or type(body.get('enabled')) is not bool:
@@ -3605,18 +3616,39 @@ class Admin:
             url, params = CLIENT_API + '/api/screensaver', None
             body = {'style': body['style'], 'enabled': body['enabled']}
             headers = {'Host': '127.0.0.1:8090'}
+        elif body and body.get('action') == 'preview_saver':
+            if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('market'):
+                raise ApiError('请先启用金融行情', 409)
+            url, params = CLIENT_API + '/api/screensaver/preview', None
+            body = {'style': 'market'}
+            headers = {'Host': '127.0.0.1:8090'}
         try:
             async with self.sess.request(
                 'POST' if body is not None else 'GET', url, headers=headers, json=body, params=params,
                 allow_redirects=False, timeout=aiohttp.ClientTimeout(total=18, sock_connect=2),
             ) as resp:
-                data = await resp.json()
+                raw_txt = await resp.text()
+                try:
+                    data = json.loads(raw_txt) if raw_txt else {}
+                except ValueError:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
                 if resp.status != 200 or not data.get('ok'):
-                    # The page tells a change made elsewhere from a mistake: it repeats what was asked for.
-                    raise ApiError(data.get('error') or '行情操作失败', 409 if resp.status == 409 else 400)
+                    # Preserve upstream status codes (409 conflict, 500/503 transient errors, 413 payload limit)
+                    # so the Admin UI retry queue never silently drops edits on transient 5xx failures.
+                    err_status = (
+                        resp.status if resp.status in (400, 403, 404, 409, 413, 500, 502, 503, 504)
+                        else (502 if resp.status >= 500 else 400)
+                    )
+                    raise ApiError(data.get('error') or '行情操作失败', err_status)
             if 'screensaver' not in data and not seeking and not (params or {}).get('brief'):
                 data['screensaver'] = await self._fetch_client_screensaver()
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
+        except ApiError:
+            raise
+        except asyncio.TimeoutError:
+            raise ApiError('行情服务响应超时，请稍后重试', 504)
+        except (aiohttp.ClientError, ValueError, AttributeError):
             raise ApiError('行情服务暂时不可用，请稍后重试', 502)
         return web.json_response(data, headers=NO_STORE)
 
@@ -3626,11 +3658,15 @@ class Admin:
             async with self.sess.request(
                 'POST' if body is not None else 'GET', CLIENT_API + '/api/remote-mic',
                 headers={'X-ThinkSmart-Admin': 'remote-mic'}, json=body, allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=6, sock_connect=2),
+                timeout=aiohttp.ClientTimeout(total=10, sock_connect=2),
             ) as resp:
                 data = await resp.json()
+                if not isinstance(data, dict):
+                    raise ValueError('invalid json')
                 if resp.status != 200 or not data.get('ok'):
-                    raise ApiError(data.get('error') or '无线麦操作失败', 400)
+                    # 401 留给后台自己的登录：网页看到它会退回登录页
+                    st = resp.status if 400 <= resp.status < 500 and resp.status != 401 else 400
+                    raise ApiError(data.get('error') or '无线麦操作失败', st)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
             raise ApiError('无线麦暂时不可用，请稍后重试', 502)
         return web.json_response(data, headers=NO_STORE)
@@ -3913,6 +3949,12 @@ class Admin:
             style = str(sv_cfg.get('style') or 'flip')
             if style == 'photo' and not _photos_plugin_enabled():
                 style = 'flip'
+            elif style in ('market', 'muse') and _ts_plugins is not None:
+                try:
+                    if not _ts_plugins.is_plugin_enabled(style):
+                        style = 'flip'
+                except Exception:
+                    pass
             return {
                 'enabled': bool(sv_cfg.get('enabled', True)),
                 'minutes': int(sv_cfg.get('minutes') or 3),
@@ -4475,12 +4517,17 @@ class Admin:
             raise ApiError(f'{where}空间不够：还能放 {fmt_size(avail_pre)}，这首 {fmt_size(size)}', 507)
         loop = asyncio.get_running_loop()
         async with self.upload_sem:
-            space_now = await loop.run_in_executor(None, root_space, key, base)
-            avail_now = max(0, space_now['usable'] - self.inflight_bytes.get(key, 0) - job_inf())
-            if size > avail_now:
-                raise ApiError(f'{where}空间不够：还能放 {fmt_size(avail_now)}，这首 {fmt_size(size)}', 507)
+            def _reserve_upload_space():
+                before = self.inflight_bytes.get(key, 0)
+                sp = root_space(key, base)          # 不在锁里量：U 盘不答话时，别的上传和网页不跟着停
+                with self.space_lock:
+                    avail_now = max(0, sp['usable'] - max(before, self.inflight_bytes.get(key, 0)) - job_inf())
+                    if size > avail_now:
+                        raise ApiError(f'{where}空间不够：还能放 {fmt_size(avail_now)}，这首 {fmt_size(size)}', 507)
+                    self.inflight_bytes[key] = self.inflight_bytes.get(key, 0) + size
+
+            await loop.run_in_executor(None, _reserve_upload_space)
             reserved = size
-            self.inflight_bytes[key] = self.inflight_bytes.get(key, 0) + reserved
             tmp = None
             fd_lock = threading.Lock()
             fd_box = [-1]
@@ -4543,7 +4590,8 @@ class Admin:
                     step = min(reserved, len(chunk))
                     if step:
                         reserved -= step
-                        self.inflight_bytes[key] = max(0, self.inflight_bytes.get(key, 0) - step)
+                        with self.space_lock:
+                            self.inflight_bytes[key] = max(0, self.inflight_bytes.get(key, 0) - step)
                 if got != size:
                     raise ApiError('没有传完，请重试')
                 if not checked and not sniff_ok(ext, head):
@@ -4561,7 +4609,8 @@ class Admin:
                 if fd_box[0] >= 0 or not done:
                     await asyncio.shield(loop.run_in_executor(None, _cleanup_upload_part, not done, tmp))
                 if reserved > 0:
-                    self.inflight_bytes[key] = max(0, self.inflight_bytes.get(key, 0) - reserved)
+                    with self.space_lock:
+                        self.inflight_bytes[key] = max(0, self.inflight_bytes.get(key, 0) - reserved)
         _touch_local_sig(key, base)
         self._invalidate_songs_cache()
         log.info('upload ok: %s (%s, %s)', final.name, key, fmt_size(got))
@@ -4600,23 +4649,27 @@ class Admin:
             raw = [{'root': d.get('root', ''), 'path': d.get('path')}]
         if not isinstance(raw, list) or not raw or len(raw) > 5000:
             raise ApiError('没有要删的歌')
-        entries, failed, seen_del = [], [], set()
-        for it in raw:
-            if not isinstance(it, dict):
-                continue
-            key = it.get('root', '')
-            try:
-                base = self._need_writable(key)
-                pf = resolve_file(key, it.get('path'))
-                dk = (key, str(pf))
-                if dk in seen_del:
+        def _do_delete():
+            entries, failed_v, seen_del = [], [], set()
+            for it in raw:
+                if not isinstance(it, dict):
                     continue
-                seen_del.add(dk)
-                entries.append((key, base, pf))
-            except ApiError as e:
-                failed.append({'path': str(it.get('path', ''))[:200], 'error': e.msg})
-        done, more = await asyncio.get_running_loop().run_in_executor(None, self._locked, self.trash.put_many, entries)
-        failed += more
+                key = it.get('root', '')
+                try:
+                    base = self._need_writable(key)
+                    pf = resolve_file(key, it.get('path'))
+                    dk = (key, str(pf))
+                    if dk in seen_del:
+                        continue
+                    seen_del.add(dk)
+                    entries.append((key, base, pf))
+                except ApiError as e:
+                    failed_v.append({'path': str(it.get('path', ''))[:200], 'error': e.msg})
+            with self.fs_lock:
+                done_v, more_v = self.trash.put_many(entries)
+            return done_v, failed_v + more_v
+
+        done, failed = await asyncio.get_running_loop().run_in_executor(None, _do_delete)
         if not done:
             raise ApiError(failed[0]['error'] if failed else '没有要删的歌', 409)
         self._invalidate_songs_cache()
@@ -4696,34 +4749,48 @@ class Admin:
         key = d.get('root', '')
         if key not in ('local', 'usb'):
             raise ApiError('只能在本机或 U 盘里建文件夹')
-        self._need_writable(key)
-        parent = resolve_dir(key, d.get('parent', ''))
-        if len(parent.relative_to(need_base(key)).parts) >= 3:
-            raise ApiError('文件夹层数太多了')
+        parent_arg = d.get('parent', '')
         name = clean_folder_name(d.get('name', ''))
-        p = parent / name
-        if os.path.lexists(p):
-            raise ApiError('已经有这个文件夹了', 409)
-        try:
-            os.mkdir(p, 0o755)
-        except OSError:
-            raise ApiError('新建文件夹失败，请检查存储空间或权限', 409)
+
+        def _do_mkdir():
+            self._need_writable(key)
+            parent = resolve_dir(key, parent_arg)
+            if len(parent.relative_to(need_base(key)).parts) >= 3:
+                raise ApiError('文件夹层数太多了')
+            p = parent / name
+            with self.fs_lock:
+                if os.path.lexists(p):
+                    raise ApiError('已经有这个文件夹了', 409)
+                try:
+                    os.mkdir(p, 0o755)
+                except OSError:
+                    raise ApiError('新建文件夹失败，请检查存储空间或权限', 409)
+            _touch_local_sig(key, root_base(key))
+            return rel_of(key, p)
+
+        rel_p = await asyncio.get_running_loop().run_in_executor(None, _do_mkdir)
         self._invalidate_songs_cache()
-        return jok(dir=rel_of(key, p))
+        return jok(dir=rel_p)
 
     async def rmdir(self, request):
         d = await json_body(request)
         key = d.get('root', '')
-        self._need_writable(key)
-        parts = _check_rel(d.get('dir', ''))
-        p = _walk_no_links(need_base(key), parts)
-        if not p.is_dir():
-            raise ApiError('找不到这个文件夹', 404)
-        try:
-            os.rmdir(p)
-        except OSError:
-            raise ApiError('文件夹里还有东西，先把歌删掉或移走', 409)
-        _touch_local_sig(key, root_base(key))
+        dir_arg = d.get('dir', '')
+
+        def _do_rmdir():
+            self._need_writable(key)
+            parts = _check_rel(dir_arg)
+            p = _walk_no_links(need_base(key), parts)
+            with self.fs_lock:
+                if not p.is_dir():
+                    raise ApiError('找不到这个文件夹', 404)
+                try:
+                    os.rmdir(p)
+                except OSError:
+                    raise ApiError('文件夹里还有东西，先把歌删掉或移走', 409)
+            _touch_local_sig(key, root_base(key))
+
+        await asyncio.get_running_loop().run_in_executor(None, _do_rmdir)
         self._invalidate_songs_cache()
         return jok()
 
@@ -4951,7 +5018,7 @@ class Admin:
             if not isinstance(rels, list) or not rels or len(rels) > 20000:
                 raise ApiError('没有要导入的歌')
 
-        def _collect():
+        def _collect_and_check():
             items = []
             seen_need = set()
             reserved_keys = []
@@ -4973,19 +5040,21 @@ class Admin:
                     seen_need.add(key)
                     reserved_keys.append(key)
                     need += sz
-            return items, need, reserved_keys, root_space('local', MUSIC_LOCAL)['usable']
+            with self.space_lock:
+                if self.job and self.job.state == 'running':
+                    raise ApiError('正在导入上一批，等它导完再来', 409)
+                usable = root_space('local', MUSIC_LOCAL)['usable']
+                usable_eff = max(0, usable - self.inflight_bytes.get('local', 0))
+                if not items:
+                    raise ApiError('选中的歌在 U 盘上找不到了，请刷新', 404)
+                if need > usable_eff:
+                    raise ApiError(f'本机空间不够：还能放 {fmt_size(usable_eff)}，这些歌一共 {fmt_size(need)}，请少选一些', 507)
+                job_v = ImportJob(items, self.fs_lock, self.inflight_bytes, need_bytes=need, reserved_keys=reserved_keys)
+                self.job = job_v
+            return job_v
 
-        items, need, reserved_keys, usable = await loop.run_in_executor(None, _collect)
-        if self.job and self.job.state == 'running':
-            raise ApiError('正在导入上一批，等它导完再来', 409)
-        usable_eff = max(0, usable - self.inflight_bytes.get('local', 0))
-        if not items:
-            raise ApiError('选中的歌在 U 盘上找不到了，请刷新', 404)
-        if need > usable_eff:
-            raise ApiError(f'本机空间不够：还能放 {fmt_size(usable_eff)}，这些歌一共 {fmt_size(need)}，请少选一些', 507)
+        job = await loop.run_in_executor(None, _collect_and_check)
         self._invalidate_songs_cache()
-        job = ImportJob(items, self.fs_lock, self.inflight_bytes, need_bytes=need, reserved_keys=reserved_keys)
-        self.job = job
         th = threading.Thread(target=job.run, name='usb-import', daemon=True)
         self.job_thread = th
         th.start()
@@ -6688,6 +6757,7 @@ class Admin:
                                     'mode': str(tm_o.get('mode') or 'countdown')[:16],
                                     'label': str(tm_o.get('label') or '')[:40],
                                     'remaining': _int_or(tm_o.get('remaining'), 0, 0, 86400),
+                                    'elapsed': _int_or(tm_o.get('elapsed'), 0, 0, 86400),
                                 }
 
             await asyncio.gather(_p_ic(), _p_hm())
@@ -6701,8 +6771,20 @@ class Admin:
                     if r.status == 200:
                         hj = json.loads((await read_resp_bounded(r, 8192)).decode('utf-8'))
                         st, why = _nezha_state(hj)
-                        snap['extra'].update(nezha_state=st, nezha_reason=why,
-                                             nezha_servers=_int_or(hj.get('servers'), 0, 0, 9999))
+                        extra_patch = dict(
+                            nezha_state=st,
+                            nezha_reason=why,
+                            nezha_servers=_int_or(hj.get('servers'), 0, 0, 9999),
+                        )
+                        if isinstance(hj, dict) and 'kuma_configured' in hj:
+                            extra_patch.update(
+                                kuma_configured=bool(hj.get('kuma_configured')),
+                                kuma_total=_int_or(hj.get('kuma_total'), 0, 0, 9999),
+                                kuma_down=_int_or(hj.get('kuma_down'), 0, 0, 9999),
+                                kuma_stale=bool(hj.get('kuma_stale')),
+                                kuma_error=str(hj.get('kuma_error') or '')[:80],
+                            )
+                        snap['extra'].update(extra_patch)
 
         await asyncio.gather(
             _probe_qq(), _probe_display(), _probe_client(), _probe_monitor(),
@@ -8565,6 +8647,9 @@ class Admin:
                 raise ApiError(fmt_net_err(e, '大屏 QQ 音乐服务'), 502)
             prof = rj.get('profile') if isinstance(rj.get('profile'), dict) else {}
             nick_s = str(prof.get('nickname') or 'QQ 音乐用户')[:32]
+            self._qq_lh_cache = None
+            self._qq_lite_memo = None
+            self._ms_http_memo = None
             log.info('settings/extra qq_bind ok (vip=%s)', bool(prof.get('isVip')))
             return jok(note=f'已登录 QQ 音乐：{nick_s}', **(await self._full_settings()))
 
@@ -8585,12 +8670,19 @@ class Admin:
                     async with self.sess.post(QQ_API + '/api/music/qr/check', json={'qrsig': q_sig, 'mode': q_mode}, timeout=aiohttp.ClientTimeout(total=8, sock_connect=2)) as r:
                         rj = json.loads((await read_resp_bounded(r, 65536)).decode('utf-8'))
                         done_ok = bool(rj.get('logged_in') or rj.get('status') == 'done' or rj.get('code') == 0 or rj.get('user_profile'))
+                        if done_ok:
+                            self._qq_lh_cache = None
+                            self._qq_lite_memo = None
+                            self._ms_http_memo = None
                         extra_snap = (await self._full_settings()) if done_ok else {}
                         return jok(qr_res=rj, done=done_ok, **extra_snap)
                 async with self.sess.post(QQ_API + '/api/music/logout', json={}, timeout=aiohttp.ClientTimeout(total=5, sock_connect=2)) as r:
                     rj = json.loads((await read_resp_bounded(r, 16384)).decode('utf-8'))
                     if r.status != 200 or not rj.get('ok'):
                         raise ApiError(str(rj.get('error') or '退出登录失败'), 502)
+                self._qq_lh_cache = None
+                self._qq_lite_memo = None
+                self._ms_http_memo = None
                 return jok(note='已退出 QQ 音乐', **(await self._full_settings()))
             except ApiError:
                 raise
@@ -8604,16 +8696,18 @@ class Admin:
             if s_act == 'start':
                 snd_id = str(d.get('sound') or 'last').strip()[:48]
                 dur_raw = str(d.get('duration') or '45').strip()
-                s_vol = _int_or(d.get('volume'), 25, 5, 60)
-                s_body = {'action': 'start', 'sound': snd_id, 'volume': s_vol}
+                s_body = {'action': 'start', 'sound': snd_id}
+                if 'volume' in d and d.get('volume') is not None and str(d.get('volume')).strip() != '':
+                    s_body['volume'] = _int_or(d.get('volume'), 25, 5, 60)
                 if dur_raw == 'night':
                     s_body['night'] = True
                 else:
                     s_body['minutes'] = _int_or(dur_raw, 45, 5, 480)
                 s_note = '已在大屏启动睡前助眠轻音'
             elif s_act == 'extend':
-                s_body = {'action': 'extend', 'minutes': _int_or(d.get('minutes'), 30, 5, 180)}
-                s_note = '已将助眠播放延长 30 分钟'
+                ext_m = _int_or(d.get('minutes'), 30, 5, 120)
+                s_body = {'action': 'extend', 'minutes': ext_m}
+                s_note = f'已将助眠播放延长 {ext_m} 分钟'
             elif s_act == 'screen_off':
                 s_body = {'action': 'screen_off'}
                 s_note = '已调暗关闭大屏助眠背光'
@@ -8628,7 +8722,8 @@ class Admin:
                 ) as r:
                     rj = json.loads((await read_resp_bounded(r, 16384)).decode('utf-8'))
                     if r.status != 200 or not rj.get('ok'):
-                        raise ApiError(str(rj.get('error') or '助眠控制失败'), 400 if r.status == 400 else 502)
+                        err_st = r.status if r.status in (400, 409) else (400 if 400 <= r.status < 500 else 502)
+                        raise ApiError(str(rj.get('error') or '助眠控制失败'), err_st)
             except ApiError:
                 raise
             except Exception as e:
@@ -8724,7 +8819,8 @@ class Admin:
                     ) as rp:
                         if rp.status != 200:
                             raise ApiError('切换默认播放模式失败', 502)
-                if wake_on is not None or wake_t is not None:
+                sleep_plg_on = _ts_plugins is None or bool(_ts_plugins.is_plugin_enabled('sleep'))
+                if sleep_plg_on and (wake_on is not None or wake_t is not None):
                     wb = {'action': 'wake'}
                     if wake_on is not None:
                         wb['on'] = wake_on
@@ -8736,17 +8832,23 @@ class Admin:
                         timeout=aiohttp.ClientTimeout(total=4, sock_connect=2),
                     ) as rw:
                         if rw.status != 200:
-                            rj_w = json.loads((await read_resp_bounded(rw, 16384)).decode('utf-8'))
-                            raise ApiError(str(rj_w.get('error') or '保存晨间温柔叫醒设置失败'), 400)
-                if sleep_vol is not None:
+                            try:
+                                rj_w = json.loads((await read_resp_bounded(rw, 16384)).decode('utf-8'))
+                            except (ValueError, UnicodeDecodeError):
+                                rj_w = {}
+                            raise ApiError(str((rj_w if isinstance(rj_w, dict) else {}).get('error') or '保存晨间温柔叫醒设置失败'), 400 if rw.status < 500 else 502)
+                if sleep_plg_on and sleep_vol is not None:
                     async with self.sess.post(
                         QQ_API + '/api/music/sleep_session',
                         json={'action': 'default_volume', 'volume': sleep_vol},
                         timeout=aiohttp.ClientTimeout(total=4, sock_connect=2),
                     ) as rs:
                         if rs.status != 200:
-                            rj_s = json.loads((await read_resp_bounded(rs, 16384)).decode('utf-8'))
-                            raise ApiError(str(rj_s.get('error') or '保存助眠音量失败'), 400)
+                            try:
+                                rj_s = json.loads((await read_resp_bounded(rs, 16384)).decode('utf-8'))
+                            except (ValueError, UnicodeDecodeError):
+                                rj_s = {}
+                            raise ApiError(str((rj_s if isinstance(rj_s, dict) else {}).get('error') or '保存助眠音量失败'), 400 if rs.status < 500 else 502)
             except ApiError:
                 raise
             except Exception as e:
@@ -8764,7 +8866,9 @@ class Admin:
         nz_host = _nezha_origin(d.get('nezha_host')) if edit_host else ''
         nz_name = (urllib.parse.urlsplit(nz_host).hostname or '').rstrip('.')
         with contextlib.suppress(ValueError):
-            if ipaddress.ip_address(nz_name).is_loopback:
+            _nz_ip = ipaddress.ip_address(nz_name.split('%', 1)[0])
+            _nz_ip = getattr(_nz_ip, 'ipv4_mapped', None) or _nz_ip
+            if _nz_ip.is_loopback or _nz_ip.is_reserved:
                 nz_name = 'localhost'
         if nz_name == 'localhost' or nz_name.endswith('.localhost'):   # 监控程序不收这种地址，存了也不会生效
             raise ApiError('面板地址要填别的机器能打开的那个，不能填 127.0.0.1')
@@ -9471,10 +9575,11 @@ class Admin:
                 await asyncio.wait_for(ws.close(), 0.2)
 
     async def _test_nezha(self, d, t0):
-        mcfg = read_json(MONITOR_STATE / 'config.json', {})
+        mcfg = await asyncio.get_running_loop().run_in_executor(None, read_json, MONITOR_STATE / 'config.json', {})
         if not isinstance(mcfg, dict):
             mcfg = {}
-        nz_h = _nezha_origin(d.get('nezha_host') or mcfg.get('nezha_host') or DEFAULT_NEZHA_HOST)
+        raw_h = d['nezha_host'] if 'nezha_host' in d else (mcfg.get('nezha_host') or DEFAULT_NEZHA_HOST)
+        nz_h = _nezha_origin(raw_h)
         if _is_example_panel(nz_h):
             raise ApiError('先填上哪吒面板的地址')
         raw_p = str(d['nezha_proxy'] if 'nezha_proxy' in d else (mcfg['nezha_proxy'] if 'nezha_proxy' in mcfg else 'http://127.0.0.1:7890')).strip()
@@ -9544,8 +9649,21 @@ class Admin:
     async def test_settings(self, request):
         d = await json_body(request, 32768)
         kind = str(d.get('kind') or '').strip()
-        merged, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
         t0 = time.monotonic()
+        if kind == 'kuma':
+            from thinksmart_kuma import fetch, KumaError
+            mcfg = await asyncio.get_running_loop().run_in_executor(None, read_json, MONITOR_STATE / 'config.json', {})
+            cfg = _kuma_settings(d, mcfg if isinstance(mcfg, dict) else {})
+            try:
+                rows = await fetch(cfg)
+            except KumaError as exc:
+                raise ApiError(str(exc), 502) from None
+            ms = round((time.monotonic() - t0) * 1000)
+            up = sum(r['status'] == 1 for r in rows)
+            return jok(ms=ms, message=f'连接成功，{len(rows)} 个服务中 {up} 个正常 · {ms} ms')
+        if kind == 'nezha':
+            return await self._test_nezha(d, t0)
+        merged, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
 
         def _same_origin_url(req_u: str, saved_u: str) -> bool:
             if not req_u or not saved_u:
@@ -9876,19 +9994,24 @@ class Admin:
             if not city:
                 city = DEFAULT_HOME_CITY
             q_cands = [city]
-            if len(city) > 2 and city.endswith(('市', '区', '县', '盟', '旗')):
-                q_cands.append(city[:-1])
-            prx_om = _clash_local_proxy(OPEN_METEO_GEO_URL)
+            for _suf in ('特别行政区', '自治州', '自治县', '新区', '市', '区', '县', '盟', '旗'):
+                if city.endswith(_suf) and len(city) - len(_suf) >= 2:
+                    q_cands.append(city[:-len(_suf)])
+                    break
+            prx_om = await asyncio.get_running_loop().run_in_executor(None, _clash_local_proxy, OPEN_METEO_GEO_URL)
             prx_list = (None, prx_om) if prx_om else (None,)
             loc_hit = None
             last_om_err = None
+            _skip_fc = frozenset({'AIRP', 'AIRF', 'AIRH', 'RSTN', 'HTL', 'MALL', 'PK'})
+            _has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in city)
+            _q_stem = q_cands[-1]
             for cand_p in prx_list:
                 got_200 = False
                 for qc in q_cands:
                     try:
                         async with self.sess.get(
                             OPEN_METEO_GEO_URL,
-                            params={'name': qc, 'count': 3, 'language': 'zh', 'format': 'json'},
+                            params={'name': qc, 'count': 8, 'language': 'zh', 'format': 'json'},
                             proxy=cand_p,
                             timeout=aiohttp.ClientTimeout(total=8, sock_connect=4),
                             allow_redirects=False,
@@ -9899,9 +10022,19 @@ class Admin:
                             got_200 = True
                             last_om_err = None
                             gj = json.loads((await read_resp_bounded(rg, 131072)).decode('utf-8', errors='replace'))
-                            res_l = gj.get('results') if isinstance(gj, dict) and isinstance(gj.get('results'), list) else []
-                            if res_l and isinstance(res_l[0], dict):
-                                loc_hit = (res_l[0], cand_p)
+                            res_l = [r for r in (gj.get('results') or []) if isinstance(r, dict) and r.get('name') and r.get('latitude') is not None and r.get('longitude') is not None] if isinstance(gj, dict) else []
+                            if res_l:
+                                settlements = [r for r in res_l if str(r.get('feature_code') or '').upper() not in _skip_fc]
+                                pool = settlements or res_l
+                                pool.sort(
+                                    key=lambda r: (
+                                        1 if str(r.get('name') or '').strip() in (city, _q_stem) else 0,
+                                        1 if (_has_cjk and str(r.get('country_code') or '').upper() in ('CN', 'HK', 'MO', 'TW')) else 0,
+                                        int(r.get('population') or 0) if isinstance(r.get('population'), (int, float)) else 0,
+                                    ),
+                                    reverse=True,
+                                )
+                                loc_hit = (pool[0], cand_p)
                                 break
                     except Exception as ex_g:
                         last_om_err = ex_g
@@ -9934,8 +10067,10 @@ class Admin:
                     if rf.status != 200:
                         raise ApiError(f'Open-Meteo 预报返回 HTTP {rf.status}', 502)
                     fj = json.loads((await read_resp_bounded(rf, 131072)).decode('utf-8', errors='replace'))
+                    if not isinstance(fj, dict) or fj.get('error') is True or not isinstance(fj.get('current'), dict):
+                        raise ApiError('Open-Meteo 返回的数据无效', 502)
                     ms = round((time.monotonic() - t0) * 1000)
-                    cur_w = (fj.get('current') or {}) if isinstance(fj, dict) else {}
+                    cur_w = fj.get('current') or {}
                     w_desc = _WMO_WEATHER_ZH.get(_int_or(cur_w.get('weather_code'), -1, -1, 99), '实时天气')
                     temp_v = cur_w.get('temperature_2m', '')
                     hum_v = cur_w.get('relative_humidity_2m', '')
@@ -10509,21 +10644,6 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '语音合成服务'), 502)
 
-        if kind == 'kuma':
-            from thinksmart_kuma import fetch, KumaError
-            mcfg = read_json(MONITOR_STATE / 'config.json', {})
-            cfg = _kuma_settings(d, mcfg if isinstance(mcfg, dict) else {})
-            try:
-                rows = await fetch(cfg)
-            except KumaError as exc:
-                raise ApiError(str(exc), 502) from None
-            ms = round((time.monotonic() - t0) * 1000)
-            up = sum(r['status'] == 1 for r in rows)
-            return jok(ms=ms, message=f'连接成功，{len(rows)} 个服务中 {up} 个正常 · {ms} ms')
-
-        if kind == 'nezha':
-            return await self._test_nezha(d, t0)
-
         if kind == 'alarm_tone_preview':
             atone = str(d.get('tone') or 'coffee').strip()
             if atone not in ALARM_TONE_IDS:
@@ -10722,6 +10842,10 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'config.json', 'target': HOME_STATE / 'config.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/countdowns.json', 'module': 'home', 'label': '家庭倒数日',
          'src': HOME_STATE / 'countdowns.json', 'target': HOME_STATE / 'countdowns.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'home/kid_schedules.json', 'module': 'home', 'label': '双孩课程表',
+         'src': HOME_STATE / 'kid_schedules.json', 'target': HOME_STATE / 'kid_schedules.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'home/vocab_book.json', 'module': 'home', 'label': '英语生词本',
+         'src': HOME_STATE / 'vocab_book.json', 'target': HOME_STATE / 'vocab_book.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/worldclock.json', 'module': 'home', 'label': '世界时钟城市列表',
          'src': HOME_STATE / 'worldclock.json', 'target': HOME_STATE / 'worldclock.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/tide.json', 'module': 'home', 'label': '潮汐收藏站点',
@@ -10732,6 +10856,10 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'photos' / 'immich.json', 'target': HOME_STATE / 'photos' / 'immich.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'home/photos_immich.json', 'module': 'home', 'label': '电子相框 Immich 同步配置',
          'src': HOME_STATE / 'photos' / 'immich.json', 'target': HOME_STATE / 'photos' / 'immich.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
+        {'arc': 'home/market.json', 'module': 'home', 'label': '金融行情自选与设置',
+         'src': HOME_STATE / 'market.json', 'target': HOME_STATE / 'market.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
+        {'arc': 'home/market.json', 'module': 'home', 'label': '金融行情自选与设置',
+         'src': HOME_STATE / 'market.json', 'target': HOME_STATE / 'market.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
@@ -10772,10 +10900,14 @@ def _backup_specs() -> list[dict]:
          'src': hub_data / 'agent_sessions.json', 'target': hub_data / 'agent_sessions.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'admin/auth.json', 'module': 'admin', 'label': '管理后台口令哈希',
          'src': STATE_DIR / 'auth.json', 'target': STATE_DIR / 'auth.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
+        {'arc': 'client/remote-mic.json', 'module': 'client', 'label': '无线麦遥控器配对与按键配置',
+         'src': CLIENT_CFG.with_name('remote-mic.json'), 'target': CLIENT_CFG.with_name('remote-mic.json'), 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'hub/chat.db', 'module': 'hub', 'label': '对话记录与长期记忆库',
          'src': hub_data / 'chat.db', 'target': hub_data / 'chat.db', 'mode': 0o600, 'kind': 'sqlite_db', 'scopes': ('full',)},
         {'arc': 'home/message_family.json', 'module': 'home', 'label': '留言板家庭成员',
          'src': HOME_STATE / 'message_family.json', 'target': HOME_STATE / 'message_family.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
+        {'arc': 'home/quick_replies.json', 'module': 'home', 'label': '留言板快捷回复',
+         'src': HOME_STATE / 'quick_replies.json', 'target': HOME_STATE / 'quick_replies.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/messages.json', 'module': 'home', 'label': '家庭文字留言',
          'src': HOME_STATE / 'messages.json', 'target': HOME_STATE / 'messages.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'home/qweather_jwt.json', 'module': 'home', 'label': '和风天气 JWT 凭据配置',
@@ -10888,7 +11020,11 @@ def _read_spec_export_bytes(spec: dict) -> bytes | None:
         data = read_json(p, None)
         if data is None:
             return None
-        return (json.dumps(_sanitize_obj(data), ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        clean = _sanitize_obj(data)
+        if spec.get('arc') == 'home/market.json' and isinstance(clean, dict):
+            clean = dict(clean)
+            clean.pop('key', None)
+        return (json.dumps(clean, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     raw = p.read_bytes()
     if spec['mode'] and kind in ('yaml_raw', 'json_raw') and not raw.strip():
         return None
@@ -11172,6 +11308,17 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                 raise ApiError(f'JSON 内容损坏：{arc}', 400)
             if arc in ('client/muse_policy.json', 'client/muse_ops.json') and not isinstance(parsed, dict):
                 raise ApiError(f'JSON 顶层格式无效（需为对象）：{arc}', 400)
+            if arc in ('home/market.json', 'home/config.json', 'home/qweather_jwt.json', 'home/kid_schedules.json', 'home/worldclock.json', 'home/tide.json', 'monitor/config.json', 'monitor/display.json', 'monitor/traffic_ledger.json', 'study/config.json', 'qqmusic/sleep.json', 'qqmusic/config.json', 'client/config.json', 'client/remote-mic.json') and not isinstance(parsed, dict):
+                raise ApiError(f'JSON 顶层格式无效（需为对象）：{arc}', 400)
+            if arc in ('home/messages.json', 'home/message_family.json', 'home/quick_replies.json', 'home/vocab_book.json') and not isinstance(parsed, list):
+                raise ApiError(f'JSON 顶层格式无效（需为列表）：{arc}', 400)
+            if arc == 'home/qweather_jwt.json':
+                if len(data) > 4096:
+                    raise ApiError('备份中的和风天气 JWT 配置过大', 400)
+                for _jk in ('kid', 'sub', 'iss'):
+                    _jv = str(parsed.get(_jk) or '').strip()
+                    if not re.fullmatch(r'[A-Za-z0-9_-]{4,64}', _jv):
+                        raise ApiError(f'备份中的和风天气 JWT 字段无效：{_jk}', 400)
             if arc == 'client/muse_ops.json' and parsed.get('lan_rules') is not None and not isinstance(parsed.get('lan_rules'), list):
                 raise ApiError('client/muse_ops.json 的 lan_rules 格式无效（需为列表）', 400)
             json_dirty = False
@@ -11195,6 +11342,10 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                         # The key was given out by the server it was entered for: never send it to another address.
                         if str(parsed.get('server') or '').rstrip('/').lower() != str(old_obj.get('server') or '').rstrip('/').lower():
                             parsed['api_key'] = ''
+                    elif arc == 'home/market.json':
+                        old_key = str(old_obj.get('key') or '').strip()
+                        if old_key and not str(parsed.get('key') or '').strip():
+                            parsed['key'] = old_key
                     elif arc == 'client/muse_ops.json':
                         old_rules = {
                             str(r.get('id') or ''): r
@@ -11225,14 +11376,91 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                     if not has_explicit_raw_aval:
                                         p_rule['auth_header_value'] = ''
                     json_dirty = True
+            if arc == 'home/market.json' and isinstance(parsed, dict):
+                if parsed.get('source') == 'ths' and not str(parsed.get('key') or '').strip():
+                    parsed['source'] = 'auto'
+                    json_dirty = True
+            if arc == 'monitor/config.json' and isinstance(parsed, dict):
+                if len(json.dumps(parsed, ensure_ascii=False).encode('utf-8')) > 16384:
+                    raise ApiError('备份中的监控配置过大（超过 16 KB）', 400)
+                if 'monitor_source' in parsed and parsed['monitor_source'] not in ('nezha', 'kuma', 'both'):
+                    raise ApiError('备份中的 monitor_source 无效', 400)
+                if 'nezha_host' in parsed and parsed['nezha_host'] is not None:
+                    nz_h = _nezha_origin(parsed['nezha_host'])
+                    nz_hn = (urllib.parse.urlsplit(nz_h).hostname or '').rstrip('.')
+                    with contextlib.suppress(ValueError):
+                        _ip = ipaddress.ip_address(nz_hn.split('%', 1)[0])
+                        _ip = getattr(_ip, 'ipv4_mapped', None) or _ip
+                        if _ip.is_loopback or _ip.is_reserved:
+                            nz_hn = 'localhost'
+                    if nz_hn == 'localhost' or nz_hn.endswith('.localhost'):
+                        raise ApiError('备份中的哪吒面板地址指向本机回环地址，已拒绝恢复', 400)
+                    if nz_h:
+                        parsed['nezha_host'] = nz_h
+                    else:
+                        parsed.pop('nezha_host', None)
+                    json_dirty = True
+                if 'nezha_proxy' in parsed and parsed['nezha_proxy'] is not None:
+                    if not isinstance(parsed['nezha_proxy'], str):
+                        raise ApiError('备份中的哪吒代理地址格式无效', 400)
+                    nz_p = parsed['nezha_proxy'].strip()
+                    if nz_p.lower().startswith(('socks5://', 'socks5h://')):
+                        nz_p = 'http://' + nz_p.split('://', 1)[1]
+                    if nz_p:
+                        check_safe_url(nz_p, '哪吒 HTTP 代理地址', allow_empty=False, schemes=('http', 'https'), allow_local_proxy=True)
+                    parsed['nezha_proxy'] = nz_p
+                    json_dirty = True
+                if 'kuma' in parsed and parsed['kuma'] is not None:
+                    if not isinstance(parsed['kuma'], dict):
+                        raise ApiError('备份中的 Uptime Kuma 配置格式无效', 400)
+                    from thinksmart_kuma import configure as _cfg_kuma, KumaError as _KumaErr
+                    try:
+                        parsed['kuma'] = _cfg_kuma(parsed['kuma'], None)
+                    except _KumaErr as exc:
+                        raise ApiError(f'备份中的 Uptime Kuma 配置无效：{exc}', 400) from None
+                    json_dirty = True
+                elif parsed.get('monitor_source') in ('kuma', 'both'):
+                    parsed['monitor_source'] = 'nezha'
+                    json_dirty = True
             if arc == 'admin/wan_access.json' and isinstance(parsed, dict) and parsed.get('enabled'):
                 if not eff_auth_active:
                     parsed['enabled'] = False
                     json_dirty = True
-            if arc == 'study/config.json' and isinstance(parsed, dict) and (parsed.get('enabled') or parsed.get('enabled_at')):
-                parsed['enabled'] = False
-                parsed['enabled_at'] = 0
-                json_dirty = True
+            if arc == 'study/config.json' and isinstance(parsed, dict):
+                for _surl_k, _surl_lbl in (('vision_url', '学习陪伴视觉服务地址'), ('tts_url', '学习陪伴 TTS 服务地址')):
+                    _sv = parsed.get(_surl_k)
+                    if _sv is not None:
+                        if not isinstance(_sv, str):
+                            raise ApiError(f'备份中的{_surl_lbl}格式无效', 400)
+                        if _sv.strip():
+                            check_safe_url(_sv.strip(), _surl_lbl, allow_empty=False, schemes=('http', 'https'))
+                if parsed.get('enabled') or parsed.get('enabled_at'):
+                    parsed['enabled'] = False
+                    parsed['enabled_at'] = 0
+                    json_dirty = True
+            if arc == 'qqmusic/sleep.json' and isinstance(parsed, dict):
+                for _ephem_k in ('restore', 'last_started', 'wake_done'):
+                    if _ephem_k in parsed:
+                        parsed.pop(_ephem_k, None)
+                        json_dirty = True
+                if 'wake_time' in parsed and parsed['wake_time'] is not None:
+                    wt_r = str(parsed['wake_time']).strip()
+                    if re.match(r'^\d:\d\d$', wt_r):
+                        wt_r = '0' + wt_r
+                    m_wtr = re.match(r'^(\d{2}):(\d{2})$', wt_r)
+                    hm_r = (int(m_wtr.group(1)), int(m_wtr.group(2))) if m_wtr else None
+                    if not hm_r or hm_r[1] > 59 or not ((4, 30) <= hm_r <= (10, 0)):
+                        raise ApiError('备份中的晨间叫醒时间 wake_time 无效（需在 04:30~10:00 之间）', 400)
+                    if parsed['wake_time'] != wt_r:
+                        parsed['wake_time'] = wt_r
+                        json_dirty = True
+                if 'sleep_volume' in parsed and parsed['sleep_volume'] is not None:
+                    sv_r = parsed['sleep_volume']
+                    if isinstance(sv_r, bool) or not isinstance(sv_r, (int, float)) or not math.isfinite(sv_r) or not 5 <= int(sv_r) <= 60:
+                        raise ApiError('备份中的助眠音量 sleep_volume 无效（需在 5~60 之间）', 400)
+                    if parsed['sleep_volume'] != int(sv_r):
+                        parsed['sleep_volume'] = int(sv_r)
+                        json_dirty = True
             if arc == 'hub/.mcp_server_settings.json' and isinstance(parsed, dict):
                 mcp_srvs = parsed.get('mcpServers')
                 if isinstance(mcp_srvs, dict):
@@ -11298,6 +11526,14 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                     for k_llm in [k for k in llm_map if k not in valid_llm_entries]:
                         llm_map.pop(k_llm, None)
                         yaml_dirty = True
+                plg_m = ymap.get('plugins')
+                if isinstance(plg_m, dict) and isinstance(plg_m.get('get_weather'), dict):
+                    gw_raw_h = clean_text_val(plg_m['get_weather'].get('api_host'))
+                    if gw_raw_h:
+                        norm_gw_h = normalize_qweather_host(gw_raw_h)
+                        if norm_gw_h != gw_raw_h:
+                            plg_m['get_weather']['api_host'] = norm_gw_h
+                            yaml_dirty = True
             if yaml_dirty:
                 data = _dump_yaml_bytes(ymap)
         elif kind == 'sqlite_db':
@@ -11553,7 +11789,15 @@ async def _backup_import_ep(self, request):
             await asyncio.get_running_loop().run_in_executor(None, _clear_study_voice_cache)
             scfg = read_json(STUDY_STATE / 'config.json', {})
             if isinstance(scfg, dict):
-                st_patch = {k: scfg[k] for k in ('auto_off_hours', 'interval', 'cooldown', 'min_gap', 'burst_frames', 'burst_gap') if k in scfg}
+                st_patch = {
+                    k: scfg[k]
+                    for k in (
+                        'auto_off_hours', 'interval', 'cooldown', 'min_gap',
+                        'burst_frames', 'burst_gap', 'engine', 'hybrid_vlm_every',
+                        'local_emotion', 'cloud_llm_entry',
+                    )
+                    if k in scfg
+                }
                 if st_patch:
                     async with self.sess.post(
                         STUDY_API + '/api/study/config',
@@ -11561,6 +11805,15 @@ async def _backup_import_ep(self, request):
                         timeout=aiohttp.ClientTimeout(total=3),
                     ) as sr:
                         await sr.read()
+    if 'home' in (res.get('modules') or ()) or 'hub' in (res.get('modules') or ()):
+        with contextlib.suppress(Exception):
+            async with self.sess.post(
+                HOME_API + '/api/home/weather/invalidate',
+                json={},
+                headers={'Host': urllib.parse.urlsplit(HOME_API).netloc or '127.0.0.1:8095'},
+                timeout=aiohttp.ClientTimeout(total=2.5),
+            ) as wr:
+                await wr.read()
     restored_auto_bright = False
     if 'monitor' in (res.get('modules') or ()):
         with contextlib.suppress(Exception):
@@ -11581,6 +11834,10 @@ async def _backup_import_ep(self, request):
                         timeout=aiohttp.ClientTimeout(total=2.0),
                     ) as mr:
                         await mr.read()
+        if _display_api_base() == MONITOR_API:
+            with contextlib.suppress(Exception):
+                async with self.sess.get(MONITOR_API + '/api/state', timeout=aiohttp.ClientTimeout(total=2.0)) as mr2:
+                    await read_resp_bounded(mr2, 1048576)
     if 'client' in (res.get('modules') or ()):
         with contextlib.suppress(Exception):
             cc = read_json(CLIENT_CFG, {})
@@ -12945,8 +13202,9 @@ def make_app(admin: Admin) -> web.Application:
             if is_real_cs else aiohttp.ClientSession(trust_env=False)
         )
         loop = asyncio.get_running_loop()
-        partials_handle = loop.call_later(2.0, lambda: loop.run_in_executor(None, cleanup_partials, 0))
-        app_['_partials_handle'] = partials_handle
+        # 上次没传完的，在后台清：U 盘反应慢的时候，后台也照样先开起来
+        app_['_partials_handle'] = loop.call_later(2.0, lambda: loop.run_in_executor(None, cleanup_partials, 0))
+
         def _trim_admin_heap():
             _trim_admin_heap_now(force=True)
         heap_handle = loop.call_later(1.5, _trim_admin_heap)

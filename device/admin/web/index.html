@@ -664,9 +664,9 @@ input.sw:disabled { opacity: .45; cursor: default; }
 .qr-box img { width: 148px; height: 148px; padding: 6px; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
 .qr-box > div { flex: 1 1 180px; min-width: 0; }
 .qr-box .btn { margin-top: 10px; }
-.cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 14px; }
+.cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-top: 14px; }
 @media (min-width: 700px) { .cfg-grid:has(.lbl-row > .chip:not([hidden])) .f-t { min-height: 40px; display: flex; align-items: center; } }
-.cfg-grid.three { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.cfg-grid.three { grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); }
 
 .chk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 10px; }
 .chk-card {
@@ -1174,17 +1174,26 @@ details.cfg-adv > summary:active, details.trash > summary:active { transform: sc
 #mkPick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
 #mkPick .chip::before{content:"＋"}
 #mkPick .chip.on::before{content:"✓"}
+#mkPick .chip:disabled{opacity:.45;cursor:not-allowed}
 #mkShelves .chip{min-height:36px}
+@media(hover:none){#mkShelves .chip:not(.on):hover,#mkPick .chip:not(.on):hover{border-color:var(--line);color:var(--muted);background:var(--surface-2)}}
+#marketSettings .mk-acts{display:flex;align-items:center;gap:6px;flex:none}
 #marketSettings .mk-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 0}
 #mkResult{white-space:pre-line;font-size:13px;line-height:1.8;color:var(--muted)}
 #marketSettings .mk-key{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 @media(max-width:850px){#marketSettings .mk-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){
-#marketSettings .mk-item{gap:4px}
-#marketSettings .mk-item .btn.sm{min-width:36px;padding:0 6px}
-#marketSettings .mk-main{min-width:44px!important}
-#marketSettings .mk-price{min-width:64px;font-size:14px}
+#marketSettings .mk-item{gap:6px}
+#mkWatch .mk-item{flex-wrap:wrap;padding:8px 0}
+#mkWatch .mk-item .ts-dock-grip{width:34px;min-height:40px;margin-left:-4px}
+#mkWatch .mk-name{flex:1 1 0;min-width:120px}
+#mkWatch .mk-price{min-width:68px;font-size:14px}
+#mkWatch .mk-acts{flex:1 0 100%;justify-content:flex-end;gap:8px;padding-top:2px}
+#mkWatch .mk-item .btn.sm,#mkFound .mk-item .btn.sm{min-width:40px;min-height:40px;padding:0 10px}
+#marketSettings .mk-main{min-width:54px!important}
 #mkWatch .mk-name i{display:none}
+#marketSettings .mk-field{flex-direction:column;align-items:stretch;gap:6px}
+#marketSettings .mk-field select{width:100%;max-width:none}
 }
 /* Wireless remote */
 .rm-head,.rm-row,.rm-tools,.rm-state,.rm-badges { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -1405,14 +1414,14 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
       <nav class="tabs" id="tabs" aria-label="导航"></nav>
     </div>
     <main id="main">
-      <!-- Muse 云电脑（独立顶层板块，置顶最左） -->
+      <!-- 金融行情 -->
       <section class="view" id="marketSettings" data-view="market" hidden>
         <fieldset id="mkFields" disabled>
           <div class="mk-grid">
             <div class="mk-col">
               <div class="card">
                 <div class="card-hd"><h2>我的自选 <span class="sub" id="mkCount"></span></h2><span id="mkNote" role="status">正在读取…</span></div>
-                <div class="mk-seek"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input class="inp" id="mkSearch" type="search" aria-label="搜索要添加的品种" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="900" placeholder="搜名称、拼音或代码来添加"></div>
+                <div class="mk-seek"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input class="inp" id="mkSearch" type="search" aria-label="搜索要添加的品种" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" maxlength="900" placeholder="搜名称、拼音或代码来添加"></div>
                 <div id="mkFound" aria-live="polite" hidden></div>
                 <details id="mkShelf"><summary>从常用品种里挑</summary><div id="mkShelves"></div><div id="mkPick"></div></details>
                 <div id="mkWatch"></div>
@@ -1429,18 +1438,18 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <p class="mk-hint">自动刷新跟着市场走：开盘时约 3 秒，汇率、金银和海外指数按来源放慢，休市和屏保时更慢。</p>
               </div>
               <div class="card">
-                <div class="card-hd"><h2>行情屏保</h2><button type="button" class="btn sm" id="mkSaver">设为屏保</button></div>
+                <div class="card-hd"><h2>行情屏保</h2><div class="mk-acts"><button type="button" class="btn sm ghost" id="mkSaverPreview">预览大屏</button><button type="button" class="btn sm" id="mkSaver">设为屏保</button></div></div>
                 <div class="mk-hint" id="mkSaverInfo"></div>
               </div>
               <div class="card">
                 <div class="card-hd"><h2>数据来源</h2><button type="button" class="btn sm" id="mkTest">检测全部来源</button></div>
-                <label class="mk-field">优先来源<select class="sel" id="mkSource"></select></label>
+                <label class="mk-field">优先来源<select class="sel" id="mkSource"><option value="">读取中…</option></select></label>
                 <div class="mk-hint">自动选择会按品种挑最快的来源，一个没有回应就换下一个。Yahoo 和 Coinbase 走已有的代理。Gold API 只有现价，不算涨跌。行情可能延迟，时间以来源为准。</div>
                 <div id="mkResult"></div>
                 <details id="mkAuth"><summary>同花顺 Financial-API（可选）</summary>
                   <p class="mk-hint">只在优先来源选「同花顺」时使用，支持 A 股和指数快照。密钥只保存在这台设备上。</p>
                   <input type="password" id="mkKey" class="inp" aria-label="同花顺 API Key" autocomplete="new-password" maxlength="512">
-                  <div class="mk-key"><button type="button" class="btn sm" id="mkKeySave">保存密钥</button><button type="button" class="btn sm" id="mkForget">删除已保存的密钥</button></div>
+                  <div class="mk-key"><button type="button" class="btn sm" id="mkKeySave">保存密钥</button><button type="button" class="btn sm" id="mkForget" hidden>删除已保存的密钥</button></div>
                 </details>
               </div>
             </div>
@@ -3423,7 +3432,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
               </div>
               <div class="card" id="cfgKumaCard" hidden>
-                <div class="card-hd"><h2>Uptime Kuma</h2><span class="pill acc"><i></i>只读</span></div>
+                <div class="card-hd"><h2>Uptime Kuma</h2><span class="pill acc" id="kmSrvPill"><i></i>只读</span></div>
                 <div class="cfg-grid">
                   <label class="field">接入方式
                     <select class="sel" id="kmKind">
@@ -3434,10 +3443,15 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <label class="field"><span class="f-t"><span class="f-l" id="kmUrlLabel">公开状态页地址</span></span>
                     <input class="inp" type="url" id="kmUrl" spellcheck="false" autocomplete="off">
                   </label>
-                  <label class="field" id="kmKeyBox" hidden>API Key
-                    <input class="inp" type="password" id="kmKey" autocomplete="new-password" spellcheck="false">
-                  </label>
+                  <div class="field" id="kmKeyBox" style="grid-column:1 / -1" hidden>
+                    <div class="lbl-row"><span>API Key</span></div>
+                    <div class="sec-wrap">
+                      <input class="inp" type="password" id="kmKey" autocomplete="new-password" spellcheck="false">
+                      <button class="sec-eye" type="button" data-eye="kmKey" aria-label="显示或隐藏密钥"><svg class="i s"><use href="#i-eye"/></svg></button>
+                    </div>
+                  </div>
                 </div>
+                <div class="note warn" id="kmWhy" hidden></div>
                 <div class="note" id="kmHelp"></div>
                 <div class="act-bar">
                   <button class="btn sm tint" type="button" id="btnTestKuma"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
@@ -3968,14 +3982,25 @@ async function api(path, opts = {}) {
   if (opts.body !== undefined) o.body = opts.body;
   if (opts.headers) Object.assign(o.headers, opts.headers);
   const ctl = new AbortController();
+  const extSig = opts.signal;
+  const onExtAbort = () => ctl.abort();
+  if (extSig) {
+    if (extSig.aborted) ctl.abort();
+    else extSig.addEventListener('abort', onExtAbort, { once: true });
+  }
   const tid = setTimeout(() => ctl.abort(), opts.timeout || 20000);
   o.signal = ctl.signal;
   let r;
   try { r = await fetch(path, o); } catch (e) {
-    const netErr = new Error(e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络');
-    netErr.isNetwork = true;
+    const cancelled = !!(extSig && extSig.aborted);
+    const netErr = new Error(cancelled ? '请求已取消' : (e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络'));
+    netErr.isNetwork = !cancelled;
+    netErr.aborted = cancelled;
     throw netErr;
-  } finally { clearTimeout(tid); }
+  } finally {
+    clearTimeout(tid);
+    if (extSig) extSig.removeEventListener('abort', onExtAbort);
+  }
   if (r.status === 401 && path.startsWith('api/')) {
     passwordOn = true;
     showLogin();
@@ -4128,6 +4153,11 @@ function applyAdminPluginViews(flags) {
   }
   const wkMuseNote = $('wkMuseNote');
   if (wkMuseNote) wkMuseNote.hidden = adminPluginFlags.muse !== true;
+  if (!adminPluginOn('monitor') && cfgDirty.has('nezha')) {
+    cfgDirty.delete('nezha');
+    delete cfgDirtyPages.nezha;
+    syncCfgDirty();
+  }
   renderCfgList();
   if (cur === 'cfg' && cfgUi.page && !cfgPageAllowed(cfgUi.page)) go('cfg-features');
   if (cur && !adminViewAllowed(cur)) {
@@ -4920,8 +4950,12 @@ function startUpload(q) {
     try { j = JSON.parse(xhr.responseText); } catch (e) {}
     if (xhr.status === 401) {
       q.state = 'fail'; q.msg = '需要重新登录';
-      for (const item of queue) if (item.state === 'wait') { item.state = 'fail'; item.msg = '需要重新登录'; }
       q.xhr = null;
+      for (const item of queue) {
+        if (item === q) continue;
+        if (item.state === 'wait') { item.state = 'fail'; item.msg = '需要重新登录'; }
+        else if (item.state === 'up' && item.xhr) { try { item.xhr.abort(); } catch (e) {} }
+      }
       showLogin();
       renderQueue();
       return;
@@ -6016,8 +6050,17 @@ function cfgRowValue(id) {
     case 'search': return on((ap.web_search || {}).enabled !== false);
     case 'music': { const q = ex.qqmusic || {}; return q.login_expired ? ['要重新登录', true] : [q.logged_in ? '已登录' : '没登录']; }
     case 'study': return on((s.study || {}).enabled);
-    case 'monitor': return ex.monitor_source !== 'kuma' && ex.nezha_state === 'down' ? ['连不上', true]
-      : [ex.monitor_source === 'kuma' ? 'Uptime Kuma' : ex.monitor_source === 'both' ? '哪吒 + Kuma' : ex.nezha_servers ? `${ex.nezha_servers} 台` : ex.nezha_state === 'unset' ? '没设置' : ''];
+    case 'monitor': {
+      const msrc = ex.monitor_source || 'nezha';
+      if (ex.nezha_state === 'off') return ['监控未运行', true];
+      if (msrc !== 'kuma' && ex.nezha_state === 'down') return ['连不上', true];
+      if (msrc !== 'nezha' && ex.kuma_down > 0) return [`${ex.kuma_down} 项异常`, true];
+      if (msrc !== 'nezha' && ex.kuma_configured && ex.kuma_stale) return ['Kuma 待更新', true];
+      return [msrc === 'kuma' ? (ex.kuma_total ? `Kuma ${ex.kuma_total} 项` : 'Uptime Kuma')
+        : msrc === 'both' ? '哪吒 + Kuma'
+        : ex.nezha_servers ? `${ex.nezha_servers} 台`
+        : ex.nezha_state === 'unset' ? '没设置' : ''];
+    }
     case 'screen': return [dv.brightness != null ? `亮度 ${dv.brightness}% · 音量 ${dv.volume != null ? dv.volume : '—'}%` : ''];
     case 'update': {
       const o = _otaData || {}, up = dv.update || {};
@@ -6085,7 +6128,11 @@ function leaveCfgPage(p) {
   stopPreview();
   if (p === 'clash') clashLeave();
   if (p === 'model') stopCallLearnPoll();
-  if (p === 'music') { stopQqQrPoll(); $('qqQrBox').hidden = true; }
+  if (p === 'music') {
+    stopQqQrPoll();
+    if ($('qqQrBox')) $('qqQrBox').hidden = true;
+    if ($('qqBindInp')) { $('qqBindInp').value = ''; $('qqBindInp').type = 'password'; }
+  }
   if (p === 'update') {
     stopOtaPoll();
     stopDepsPoll();
@@ -6371,7 +6418,7 @@ function touchCfg(el) {
     touchCfg(b);
   }, true);
 })();
-window.addEventListener('beforeunload', e => { if (loggedIn && (cfgDirty.size || nasUi.dirty.size || _musePolicyDirty || mfaDirty() || _pfDisplayDirty)) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (loggedIn && (cfgDirty.size || nasUi.dirty.size || _musePolicyDirty || mfaDirty() || _pfDisplayDirty || marketUI.pending())) { e.preventDefault(); e.returnValue = ''; } });
 
 function saveLlmDraft() {
   if (!cfgState || !cfgState.llm || !cfgUi.vendor) return;
@@ -7455,8 +7502,10 @@ function renderSettings(j, keep) {
   const dTimer = dv.desk_timer;
   $('devDeskTimerBar').hidden = !dTimer;
   if (dTimer) {
-    $('devDeskTimerTxt').textContent = '大屏上的计时器' + (dTimer.label ? `「${dTimer.label}」` : '') +
-      (dTimer.phase === 'done' ? '到点了' : dTimer.phase === 'paused' ? '暂停着' : `还剩约 ${Math.max(1, Math.ceil((dTimer.remaining || 0) / 60))} 分钟`);
+    const isSw = dTimer.mode === 'stopwatch';
+    const swMins = Math.max(0, Math.floor((dTimer.elapsed || 0) / 60));
+    $('devDeskTimerTxt').textContent = (isSw ? '大屏上的正向计时' : '大屏上的计时器') + (dTimer.label ? `「${dTimer.label}」` : '') +
+      (dTimer.phase === 'done' ? '到点了' : dTimer.phase === 'paused' ? '暂停着' : isSw ? (swMins >= 1 ? `已计时约 ${swMins} 分钟` : '正在计时') : `还剩约 ${Math.max(1, Math.ceil((dTimer.remaining || 0) / 60))} 分钟`);
   }
   const dTags = [];
   if (dv.online) {
@@ -7599,14 +7648,31 @@ function renderSettings(j, keep) {
   $('nzWhy').textContent = ex.nezha_state === 'down' ? `现在拿不到数据。${ex.nezha_reason || '连不上面板'}。`
     : ex.nezha_state === 'empty' ? '面板连上了，但没有看到服务器。到哪吒面板看一下，是不是都设成了「对游客隐藏」。' : '';
   $('nzWhy').hidden = !$('nzWhy').textContent;
+  const kmPill = $('kmSrvPill'), kmWhy = $('kmWhy');
+  if (kmPill) {
+    let kCls = 'acc', kTxt = '只读', kErr = '';
+    if (ex.nezha_state === 'off') { kCls = ''; kTxt = '监控未运行'; }
+    else if (ex.kuma_configured) {
+      if (ex.kuma_stale) { kCls = 'warn'; kTxt = '待更新'; kErr = ex.kuma_error ? `Kuma 同步失败：${ex.kuma_error}` : 'Kuma 数据暂未刷新'; }
+      else if (ex.kuma_down > 0) { kCls = 'bad'; kTxt = `${ex.kuma_down} 项异常 / ${ex.kuma_total || 0}`; }
+      else if (ex.kuma_total > 0) { kCls = 'ok'; kTxt = `${ex.kuma_total} 项正常`; }
+      else { kCls = 'acc'; kTxt = '正在同步'; }
+    } else if (ex.kuma_url) { kCls = 'acc'; kTxt = '已保存'; }
+    kmPill.className = 'pill ' + kCls;
+    kmPill.innerHTML = `<i></i>${esc(kTxt)}`;
+    if (kmWhy) { kmWhy.textContent = kErr; kmWhy.hidden = !kErr; }
+  }
   if (!keep.has('nezha')) {
   if ($('kmUrl').value !== (ex.kuma_url || '') || $('kmKind').value !== (ex.kuma_kind || 'public')
       || $('monSource').value !== (ex.monitor_source || 'nezha') || $('kmKey').value) clearKumaTest();
   $('monSource').value = ex.monitor_source || 'nezha';
   $('kmKind').value = ex.kuma_kind || 'public';
   $('kmUrl').value = ex.kuma_url || '';
+  $('kmUrl').dataset.saved = ex.kuma_url || '';
   delete $('kmUrl').dataset.public;
   $('kmKey').value = '';
+  $('kmKey').type = 'password';
+  $('kmKey').dataset.saved = ex.kuma_key_saved ? '1' : '';
   $('kmKey').placeholder = ex.kuma_key_saved ? '已保存，原地址留空沿用' : '填写指标接口的 API Key';
   $('kmForget').checked = false;
   $('kmForgetBox').dataset.saved = ex.kuma_url ? '1' : '';
@@ -7985,13 +8051,31 @@ $('kmKind').addEventListener('change', () => {
   }
   syncMonitorForm();
 });
-$('kmUrl').addEventListener('input', () => { $('kmKey').value = ''; });
-let kmFormRevision = 0;
+$('kmUrl').addEventListener('input', () => {
+  const savedU = ($('kmUrl').dataset.saved || '').trim().replace(/\/+$/, '');
+  const curU = $('kmUrl').value.trim().replace(/\/+$/, '');
+  const keySaved = $('kmKey').dataset.saved === '1';
+  $('kmKey').placeholder = (keySaved && savedU && curU === savedU)
+    ? '已保存，原地址留空沿用'
+    : '地址变化后请填写新地址的 API Key';
+});
+let kmFormRevision = 0, nzFormRevision = 0;
 function clearKumaTest() {
   kmFormRevision++;
   setTestMsg('resTestKuma', '', '');
 }
-for (const id of ['kmUrl','kmKind','kmKey','monSource']) $(id).addEventListener('input', clearKumaTest);
+function clearNezhaTest() {
+  nzFormRevision++;
+  setTestMsg('resTestNezha', '', '');
+}
+for (const id of ['kmUrl','kmKind','kmKey','monSource']) {
+  $(id).addEventListener('input', clearKumaTest);
+  $(id).addEventListener('change', clearKumaTest);
+}
+for (const id of ['nzHost','nzProxy','monSource']) {
+  $(id).addEventListener('input', clearNezhaTest);
+  $(id).addEventListener('change', clearNezhaTest);
+}
 function kumaPayload() {
   return { kuma_kind: $('kmKind').value, kuma_url: $('kmUrl').value.trim(),
     kuma_key: $('kmKind').value === 'metrics' ? $('kmKey').value.trim() : '' };
@@ -8068,7 +8152,10 @@ async function saveCfg() {
       }
     }
     toast(list.length === 1 && last && last.note ? last.note : `已保存：${names}`);
-    if (list.some(x => x.g === 'nezha')) setTimeout(() => { if (loggedIn) loadSettings({ silent: true }); }, 6000);   // 新地址要几秒才连上
+    if (list.some(x => x.g === 'nezha')) {
+      const saveGen = _authGen;
+      setTimeout(() => { if (loggedIn && saveGen === _authGen) loadSettings({ silent: true }); }, 6000);   // 新地址要几秒才连上
+    }
   } finally {
     btn.disabled = $('btnCfgDiscard').disabled = $('cfgMain').inert = false;
     btn.innerHTML = orig;
@@ -8077,8 +8164,13 @@ async function saveCfg() {
 }
 function discardCfg() {
   cfgDirty.clear();
+  qwJwtDirty = false;
   cfgUi.llmDrafts = {};
   cfgUi.clearSecrets = {};
+  clearKumaTest();
+  clearNezhaTest();
+  setTestMsg('resTestQw', '', '');
+  setTestMsg('resQwJwt', '', '');
   $('qwAddCityInp').value = '';
   if (cfgState) renderSettings(cfgState, new Set());
   syncCfgDirty();
@@ -8387,6 +8479,7 @@ async function startQqQrLogin(mode) {
   stopQqQrPoll();
   const myQrSeq = cfgUi.qqQrSeq || 0;
   const box = $('qqQrBox'), stEl = $('qqQrStatus'), img = $('qqQrImg');
+  img.removeAttribute('src');
   stEl.textContent = mode === 'wx' ? '正在生成微信登录二维码…' : '正在生成 QQ 登录二维码…';
   box.hidden = false;
   try {
@@ -8397,6 +8490,7 @@ async function startQqQrLogin(mode) {
     cfgUi.qqQrSig = j.qrsig;
     cfgUi.qqQrMode = j.mode || mode;
     const qrStart = Date.now();
+    let qrErrStreak = 0;
     stEl.textContent = mode === 'wx' ? '请用手机微信扫上方二维码' : '用手机 QQ 或 QQ 音乐扫上面的码';
     const pollOnce = async () => {
       if (myQrSeq !== cfgUi.qqQrSeq || !cfgUi.qqQrSig || box.hidden) return;
@@ -8416,6 +8510,7 @@ async function startQqQrLogin(mode) {
           timeout: 10000,
         });
         if (myQrSeq !== cfgUi.qqQrSeq) return;
+        qrErrStreak = 0;
         const qr = cj.qr_res || {};
         if (cj.done || qr.code === 0) {
           stopQqQrPoll();
@@ -8429,8 +8524,25 @@ async function startQqQrLogin(mode) {
           stEl.textContent = qr.message || '码过期了，再点一次「扫码登录」';
           return;
         }
+        if (qr.ok === false) {
+          stopQqQrPoll();
+          stEl.textContent = qr.error || '二维码状态异常，请重新点击扫码登录';
+          return;
+        }
         if (qr.message) stEl.textContent = qr.message;
-      } catch (_e) {}
+      } catch (err) {
+        if (myQrSeq !== cfgUi.qqQrSeq) return;
+        if (err && (err.status === 401 || !loggedIn)) {
+          stopQqQrPoll();
+          return;
+        }
+        qrErrStreak++;
+        if (qrErrStreak >= 4) {
+          stopQqQrPoll();
+          stEl.textContent = (err && err.message) || '二维码检测多次失败，请重新点击扫码登录';
+          return;
+        }
+      }
       if (myQrSeq === cfgUi.qqQrSeq && cfgUi.qqQrSig && !box.hidden) cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
     };
     cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
@@ -8578,26 +8690,29 @@ $('btnClearFoDeepseek').addEventListener('click', e => {
 });
 
 $('btnGenQwPubKey').addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
+  const b = e.currentTarget, gen = _authGen; b.disabled = true;
   try {
     const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'pubkey' }, timeout: 10000 });
+    if (gen !== _authGen || !loggedIn) return;
     cfgState = j;
     if (j.public_key) $('qwJwtPubKey').value = j.public_key;
     renderSettings(j, new Set(cfgDirty));
     toast(j.note || '公钥读好了');
-  } catch (err) { toast(err.message); }
+  } catch (err) { if (gen === _authGen && loggedIn) toast(err.message); }
   finally { b.disabled = false; }
 });
 $('btnCopyQwPubKey').addEventListener('click', async () => {
+  const gen = _authGen;
   let pk = $('qwJwtPubKey').value.trim();
   if (!pk) {
     try {
       const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'pubkey' }, timeout: 10000 });
+      if (gen !== _authGen || !loggedIn) return;
       cfgState = j;
       pk = String(j.public_key || '').trim();
       if (pk) $('qwJwtPubKey').value = pk;
       renderSettings(j, new Set(cfgDirty));
-    } catch (err) { toast(err.message); return; }
+    } catch (err) { if (gen === _authGen && loggedIn) toast(err.message); return; }
   }
   if (!pk) { toast('暂未获取到公钥'); return; }
   try {
@@ -8610,10 +8725,23 @@ $('btnCopyQwPubKey').addEventListener('click', async () => {
   }
 });
 $('qwJwtBox').addEventListener('input', e => {
-  if (e.target && ['qwJwtSub', 'qwJwtKid', 'qwJwtIss'].includes(e.target.id)) qwJwtDirty = true;
+  if (e.target && ['qwJwtSub', 'qwJwtKid', 'qwJwtIss'].includes(e.target.id)) {
+    qwJwtDirty = true;
+    setTestMsg('resQwJwt', '', '');
+  }
 });
+for (const _qwId of ['qwHost', 'qwKey', 'qwCity']) {
+  $(_qwId).addEventListener('input', () => setTestMsg('resTestQw', '', ''));
+}
+$('clrBtn-qwKey').addEventListener('click', () => setTestMsg('resTestQw', '', ''));
 $('btnSaveQwJwt').addEventListener('click', async e => {
-  const b = e.currentTarget, orig = b.innerHTML;
+  const b = e.currentTarget, orig = b.innerHTML, gen = _authGen;
+  const sub = $('qwJwtSub').value.trim(), kid = $('qwJwtKid').value.trim(), iss = $('qwJwtIss').value.trim();
+  const filled = [sub, kid, iss].filter(Boolean).length;
+  if (filled > 0 && filled < 3) {
+    setTestMsg('resQwJwt', '请完整填写项目 ID、凭据 ID 和开发者 ID', 'bad');
+    return;
+  }
   b.disabled = true; b.textContent = '正在测试…';
   setTestMsg('resQwJwt', '', '');
   try {
@@ -8623,21 +8751,23 @@ $('btnSaveQwJwt').addEventListener('click', async e => {
         mode: 'save',
         probe: true,
         qweather_jwt: {
-          sub: $('qwJwtSub').value.trim(),
-          kid: $('qwJwtKid').value.trim(),
-          iss: $('qwJwtIss').value.trim(),
+          sub,
+          kid,
+          iss,
           host: $('qwHost').value.trim(),
           probe_existing: true,
         },
       },
       timeout: 20000,
     });
+    if (gen !== _authGen || !loggedIn) return;
     qwJwtDirty = false;
     applySettings(j);
     const qres = ((j.failover_result || {}).results || {}).qweather_jwt;
     if (qres) setTestMsg('resQwJwt', qres.message || (qres.ok ? '通过，已启用' : '没通过'), qres.ok ? 'ok' : 'bad');
     toast(j.note || '已保存');
   } catch (err) {
+    if (gen !== _authGen || !loggedIn) return;
     setTestMsg('resQwJwt', err.message, 'bad');
     toast(err.message);
   } finally {
@@ -8648,16 +8778,18 @@ $('btnSaveQwJwt').addEventListener('click', async e => {
 $('btnClearQwJwt').addEventListener('click', e => {
   const b = e.currentTarget;
   armTap(b, '再点一次，停用', async () => {
+    const gen = _authGen;
     b.disabled = true;
     try {
       const j = await api('api/settings/failover', { method: 'POST', json: { mode: 'save', probe: false, qweather_jwt: { clear: true } } });
+      if (gen !== _authGen || !loggedIn) return;
       qwJwtDirty = false;
       cfgState = j;
       $('qwJwtSub').value = ''; $('qwJwtKid').value = ''; $('qwJwtIss').value = '';
       setTestMsg('resQwJwt', '', '');
       renderSettings(j, new Set(cfgDirty));
       toast(j.note || '已停用 JWT');
-    } catch (err) { toast(err.message); }
+    } catch (err) { if (gen === _authGen && loggedIn) toast(err.message); }
     finally { b.disabled = false; }
   });
 });
@@ -8832,16 +8964,22 @@ $('asrRecentList').addEventListener('click', e => {
 });
 
 /* 在线连通测试与语音试听 */
-async function runLiveTest(btn, msgId, payload, timeoutMs = 25000) {
-  const orig = btn.innerHTML;
+const _liveTestSeq = {};
+async function runLiveTest(btn, msgId, payload, timeoutMs = 25000, guardFn = null) {
+  const orig = btn.innerHTML, gen = _authGen;
+  const seq = (_liveTestSeq[msgId] = (_liveTestSeq[msgId] || 0) + 1);
   btn.disabled = true;
   setTestMsg(msgId, '正在测试…', '');
   try {
     const j = await api('api/settings/test', { method: 'POST', json: payload, timeout: timeoutMs });
-    setTestMsg(msgId, '✓ ' + (j.message || '能用'), 'ok');
+    if (gen === _authGen && loggedIn && seq === _liveTestSeq[msgId] && (!guardFn || guardFn())) {
+      setTestMsg(msgId, '✓ ' + (j.message || '能用'), 'ok');
+    }
     return j;
   } catch (e) {
-    setTestMsg(msgId, '✕ ' + e.message, 'bad');
+    if (gen === _authGen && loggedIn && seq === _liveTestSeq[msgId] && (!guardFn || guardFn())) {
+      setTestMsg(msgId, '✕ ' + e.message, 'bad');
+    }
     return null;
   } finally {
     btn.disabled = false;
@@ -8945,11 +9083,14 @@ $('btnTestKuma').addEventListener('click', async e => {
   }
 });
 
-$('btnTestNezha').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
-  kind: 'nezha',
-  nezha_host: $('nzHost').value.trim(),
-  nezha_proxy: $('nzProxy').value.trim(),
-}));
+$('btnTestNezha').addEventListener('click', e => {
+  const rev = nzFormRevision;
+  return runLiveTest(e.currentTarget, 'resTestNezha', {
+    kind: 'nezha',
+    nezha_host: $('nzHost').value.trim(),
+    nezha_proxy: $('nzProxy').value.trim(),
+  }, 25000, () => rev === nzFormRevision);
+});
 
 function clearPendingTtsPv() {
   if (cfgUi.pvLoading) { stopPreview(); return; }
@@ -9287,8 +9428,8 @@ $('backupFileInp').addEventListener('change', () => {
 async function logout(all) {
   try { await api('api/logout', { method: 'POST', json: { all } }); } catch (e) {}
   _apiGetCache.clear();
-  Object.keys(frames).forEach(dropFrame);
   showLogin();
+  forgetEdits();
 }
 
 /* ---------------- 弹层 ---------------- */
@@ -9359,6 +9500,7 @@ document.addEventListener('visibilitychange', () => {
     stopIcElapsedTimer();
     stopPfNasPoll();
     stopPfImmichPoll();
+    marketUI.onVisibility(false);
     if (loggedIn && isClashOn()) {
       clashHideT = setTimeout(() => {
         clashHideT = 0;
@@ -9374,6 +9516,7 @@ document.addEventListener('visibilitychange', () => {
     else if (cur === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
     else if (cur === 'photos') { if (_pfData?.sync_status?.running) pfPollNasSync(); else loadPhotos(true); pfImmichLoad(true); }
     else if (cur === 'themes') { if (!_themeHasUnsaved()) loadThemes(true); }
+    else if (cur === 'market') { marketUI.onVisibility(true); }
     else if (cur === 'cfg') {
       if (onClashPage()) { if ($('clashFull').hidden) loadClashSetup(true); }
       else if (isOnInstallCenter()) loadInstallCenter(true);
@@ -9386,7 +9529,7 @@ $('refreshBtn').addEventListener('click', () => {
   else if (cur === 'songs') { loadSongs(); loadNowPlaying(); loadNas(); }
   else if (cur === 'themes') loadThemes(false);
   else if (cur === 'photos') { loadPhotos(false); pfImmichLoad(true); }
-  else if (cur === 'market') marketUI.refresh();
+  else if (cur === 'market') marketUI.refresh(true);
   else if (cur === 'cfg') refreshCfg();
   else if (frames[cur]) { try { frames[cur].el.contentWindow.location.reload(); } catch (e) { dropFrame(cur); openFrame(cur); } }
 });
@@ -9438,6 +9581,9 @@ function teardownBg() {
   pfCancelThumbQueue();
   clearTimeout(_pfUpHideT); _pfUpHideT = 0;
   if (typeof _tsCancelDrag === 'function') _tsCancelDrag();
+  marketUI.onVisibility(false);
+  closeSheet();
+  hideToast();
   if ($('pfEditModal')) $('pfEditModal').hidden = true;
   _depsData = null;
   _clashSetupData = null;
@@ -9524,6 +9670,10 @@ function teardownBg() {
   setTestMsg('resMuseLan', '', '');
   if ($('museDndEqualWarn')) $('museDndEqualWarn').hidden = true;
   if ($('qqQrBox')) $('qqQrBox').hidden = true;
+  if ($('qqQrImg')) $('qqQrImg').removeAttribute('src');
+  if ($('qqBindInp')) { $('qqBindInp').value = ''; $('qqBindInp').type = 'password'; }
+  songsCache = null;
+  if ($('libList')) $('libList').innerHTML = '';
   clearTimeout(jobT); jobT = 0;
   clearTimeout(reloadT); reloadT = 0;
   for (const q of queue) {
@@ -9532,6 +9682,30 @@ function teardownBg() {
   }
   renderQueue();
   Object.keys(frames).forEach(dropFrame);
+}
+/* 自己点的退出：没保存的、填了一半的都不留给下一个人。登录过期不走这里，重新登录后接着改 */
+function forgetEdits() {
+  marketUI.reset();
+  cfgState = null;
+  cfgDirty.clear();
+  qwJwtDirty = false;
+  cfgUi.clearSecrets = {};
+  cfgUi.llmDrafts = {};
+  cfgUi.extraCities = [];
+  renderExtraCities();
+  clearKumaTest();
+  clearNezhaTest();
+  setTestMsg('resTestQw', '', '');
+  setTestMsg('resQwJwt', '', '');
+  for (const id of ['kmKey', 'kmUrl', 'nzHost', 'nzProxy', 'qwKey', 'qwHost', 'qwCity', 'qwAddCityInp', 'qwJwtSub', 'qwJwtKid', 'qwJwtIss', 'qwJwtPubKey']) $(id).value = '';
+  $('kmForget').checked = false;
+  document.querySelectorAll('[data-view="cfg"] input[type="password"], [data-view="cfg"] [data-eye]').forEach(el => {
+    const target = el.matches('input') ? el : $(el.dataset.eye);
+    if (target && target.tagName === 'INPUT') { target.value = ''; target.type = 'password'; }
+  });
+  syncCfgDirty();
+  queue.length = 0;
+  renderQueue();
 }
 function showLogin() {
   const alreadyShown = !$('loginView').hidden && !$('loginForm').hidden;
@@ -10424,40 +10598,67 @@ async function loadPlugins() {
 // 金融行情：每改一处马上保存，不用再点保存按钮
 const marketUI = (() => {
   // d 是设备上的内容，cfg 是这里看到的（可能多几步还没存完的改动），queue 是这几步
-  let d = null, cfg = null, queue = [], saving = false, tries = 0, open = false, busy = false, gen = 0;
+  let d = null, cfg = null, queue = [], saving = false, tries = 0, open = false, busy = false, gen = 0, loadSeq = 0;
   let pollT = 0, hurry = 0, retryT = 0, seekT = 0, seekNo = 0, found = null, cur = 0, eager = false, shelf = '', drag = null;
+  let loadCtl = null, seekCtl = null;
   const known = new Map();
   const FIELDS = { source: 'mkSource', color: 'mkColor', period: 'mkPeriod', refresh: 'mkRefresh', rotate: 'mkRotate' };
-  const limit = () => d.watch_limit || 64;
+  const KEY_RE = /^[!-~]{8,512}$/;
+  const limit = () => (d && d.watch_limit) || 64;
   const info = c => known.get(c) || { code: c, name: c };
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
   const icon = id => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
-  function note(text, bad = false) { const el = $('mkNote'); el.textContent = text; el.classList.toggle('bad', bad); }
-  function button(text, cls, label, act) {
+  function abortLoad() { if (loadCtl) { try { loadCtl.abort(); } catch (_) {} loadCtl = null; } }
+  function abortSeek() { if (seekCtl) { try { seekCtl.abort(); } catch (_) {} seekCtl = null; } }
+  function note(text, bad = false) { const el = $('mkNote'); if (!el) return; el.textContent = text; el.classList.toggle('bad', bad); }
+  function button(text, cls, label, act, isHtml = false) {
     const el = make('button', 'btn sm ' + cls); el.type = 'button';
-    if (text.startsWith('<')) el.innerHTML = text; else el.textContent = text;
+    if (isHtml) el.innerHTML = text; else el.textContent = text;
     if (label) { el.setAttribute('aria-label', label); el.title = label; }
     el.onclick = act; return el;
   }
-  // sh600519 → 600519，nf_RB0 → RB
-  const plain = c => /^nf_/.test(c) ? c.slice(3, -1) : c.replace(/^(sh|sz|bj|hk)(?=[0-9A-Z])|^us[.]?|^hf_/, '');
+  // sh600519 → 600519，nf_RB0 → RB，nf_RB2505 → RB2505
+  const plain = c => /^nf_/.test(c) ? c.replace(/^nf_/, '').replace(/0$/, '') : c.replace(/^(sh|sz|bj|hk)(?=[0-9A-Z])|^us[.]?|^hf_/, '');
   function kind(a) {
     const g = a.group || '', t = a.tag || g;
     return g === '期货' ? ['', t + '期货'] : ['A 股', '港股', '美股'].includes(g) && a.unit === '点' ? [g, '指数'] : ['', t];
   }
   function price(a) {
     const box = make('div', 'mk-price'), n = a.digits ?? 2;
-    if (!a.price) { box.append(make('span', '', '—')); return box; }
+    if (typeof a.price !== 'number' || !Number.isFinite(a.price)) { box.append(make('span', '', '—')); return box; }
     box.append(make('span', '', a.price.toLocaleString('en-US', { minimumFractionDigits: n, maximumFractionDigits: n })));
-    const move = a.prev ? Number(((a.price / a.prev - 1) * 100).toFixed(2)) : NaN;
-    if (Number.isFinite(move)) box.append(make('small', move > 0 ? 'up' : move < 0 ? 'down' : '', (move > 0 ? '+' : move < 0 ? '−' : '') + Math.abs(move).toFixed(2) + '%'));
+    const isBond = a.unit === '%';
+    const move = isBond && typeof a.prev === 'number' && Number.isFinite(a.prev)
+      ? Number(((a.price - a.prev) * 100).toFixed(1))
+      : (typeof a.prev === 'number' && Number.isFinite(a.prev) && a.prev > 0 ? Number(((a.price / a.prev - 1) * 100).toFixed(2)) : NaN);
+    if (Number.isFinite(move)) {
+      const txt = isBond
+        ? (move > 0 ? '+' : move < 0 ? '−' : '') + Math.abs(move).toFixed(1) + ' BP'
+        : (move > 0 ? '+' : move < 0 ? '−' : '') + Math.abs(move).toFixed(2) + '%';
+      box.append(make('small', move > 0 ? 'up' : move < 0 ? 'down' : '', txt));
+    }
     return box;
   }
   function label(a) {
-    const box = make('div', 'mk-name'), small = make('small', '', plain(a.code) + ' · '), [place, what] = kind(a);
-    small.append(make('i', '', place), what + (a.kind === '停牌' ? ' · 停牌' : ''));
+    const box = make('div', 'mk-name'), [place, what] = kind(a);
+    const meta = plain(a.code), hasDesc = !!(place || what || a.kind === '停牌');
+    const small = make('small', '', meta + (hasDesc ? ' · ' : ''));
+    if (place) small.append(make('i', '', place));
+    const tail = what + (a.kind === '停牌' ? (what ? ' · 停牌' : '停牌') : '');
+    if (tail) small.append(tail);
     box.append(make('b', '', a.name), small);
     return box;
+  }
+  function mergeRecent(items) {
+    for (const a of (items || [])) {
+      if (!a || !a.code) continue;
+      const base = known.get(a.code) || {};
+      const next = { ...base, ...a };
+      if (!('price' in a)) delete next.price;
+      if (!('prev' in a)) delete next.prev;
+      if (!('kind' in a)) delete next.kind;
+      known.set(a.code, next);
+    }
   }
 
   /* 改动：先在这里生效，再排队保存。别处同时改过时，在新的内容上重做一遍 */
@@ -10472,56 +10673,93 @@ const marketUI = (() => {
     const w = c.watch.filter(x => x !== code);
     return w.length ? { ...c, watch: w, primary: c.primary === code ? w[0] : c.primary } : c;
   };
-  const set = (k, v) => c => ({ ...c, [k]: v });
-  function change(op, extra) {
+  const set = (k, v) => c => (k === 'primary' && !c.watch.includes(v)) ? c : ({ ...c, [k]: v });
+  const isKeyOp = x => !!(x && x.extra && ('key' in x.extra || 'forget' in x.extra));
+  function change(op, extra, onOk) {
     if (!d) return;
-    queue.push({ op, extra }); cfg = op(cfg); render(); save();
+    queue.push({ op, extra, onOk }); cfg = op(cfg); render(); save();
   }
   async function save() {
-    clearTimeout(retryT);
-    if (saving) return;
-    saving = true;
+    clearTimeout(retryT); retryT = 0;
+    if (saving || !d || !loggedIn) return;
+    const auth = _authGen;
+    saving = true; around();
     let again = 0;
-    while (queue.length) {
-      note('正在保存…');
-      const part = queue.slice(), next = part.reduce((c, x) => x.op(c), d.config);
-      try {
-        const r = await api('api/market?brief=1', { method: 'POST', json: Object.assign({}, next, { rev: d.rev }, ...part.map(x => x.extra || {})), timeout: 15000 });
-        queue.splice(0, part.length); take(r); tries = 0;
-        note('已保存');
-      } catch (e) {
-        if (e.status === 409 && again++ < 4) {
-          try { take(await api('api/market?brief=1', { noEtag: true })); continue; } catch (_) {}
+    try {
+      while (queue.length) {
+        if (auth !== _authGen || !loggedIn || !d) break;
+        note('正在保存…');
+        // 密钥增删单独发一次，不和自选改动混批，避免密钥校验失败连带丢弃自选改动
+        let n = 0;
+        if (isKeyOp(queue[0])) n = 1;
+        else { while (n < queue.length && !isKeyOp(queue[n])) n++; }
+        const part = queue.slice(0, Math.max(1, n));
+        const next = part.reduce((c, x) => x.op(c), d.config);
+        const prevSource = d.config.source;
+        const payload = Object.assign({}, next, { rev: d.rev });
+        for (const x of part) if (x.extra) Object.assign(payload, x.extra);
+        ++loadSeq; abortLoad();
+        try {
+          const r = await api('api/market?brief=1', { method: 'POST', json: payload, timeout: 15000 });
+          if (auth !== _authGen || !loggedIn) break;
+          queue.splice(0, part.length); take(r); tries = 0;
+          if (d.config.source !== prevSource || isKeyOp(part[0])) $('mkResult').textContent = '';
+          note('已保存');
+          for (const x of part) if (typeof x.onOk === 'function') x.onOk();
+          around();
+        } catch (e) {
+          if (auth !== _authGen || !loggedIn) break;
+          if (e.status === 409 && again++ < 4) {
+            try {
+              const latest = await api('api/market?brief=1', { noEtag: true });
+              if (auth !== _authGen || !loggedIn) break;
+              take(latest); continue;
+            } catch (re) {
+              if (re.status === 401 || auth !== _authGen || !loggedIn) break;
+            }
+          }
+          if (e.status === 401) { note('重新登录后会自动保存', true); break; }
+          if (e.isNetwork || e.status >= 500 || e.status === 409) {
+            note('没保存上，稍后自动再试', true);
+            if (!document.hidden && loggedIn) retryT = setTimeout(save, [3000, 6000, 15000, 30000][Math.min(tries++, 3)]);
+            break;
+          }
+          // 设备不接受：放弃这几步，回到设备上的内容
+          queue.splice(0, part.length);
+          const msg = e.message || '没保存上';
+          note(msg, true); toast(msg);
         }
-        if (e.status === 401) { note('重新登录后会自动保存', true); break; }
-        if (e.isNetwork || e.status >= 500 || e.status === 409) {
-          note('没保存上，稍后自动再试', true);
-          retryT = setTimeout(save, [3000, 6000, 15000, 30000][Math.min(tries++, 3)]);
-          break;
-        }
-        // 设备不接受：放弃这几步，回到设备上的内容
-        queue.splice(0, part.length); note(e.message || '没保存上', true);
       }
+    } finally {
+      saving = false;
+      if (auth === _authGen && loggedIn && d) { cfg = queue.reduce((c, x) => x.op(c), d.config); around(); render(); }
     }
-    saving = false;
-    if (d) { cfg = queue.reduce((c, x) => x.op(c), d.config); render(); }
   }
   function take(r) {
-    d = { ...d, ...r };
-    for (const a of [...(r.catalog || []), ...(r.recent || [])]) known.set(a.code, { ...known.get(a.code), ...a });
+    if (!r || typeof r !== 'object') return;
+    const stale = d && typeof r.rev === 'number' && typeof d.rev === 'number' && r.rev < d.rev;
+    if (!stale) d = d ? { ...d, ...r } : { ...r };
+    for (const a of (r.catalog || [])) {
+      if (!a || !a.code) continue;
+      const prev = known.get(a.code);
+      known.set(a.code, prev ? { ...a, ...prev } : { ...a });
+    }
+    mergeRecent(r.recent);
   }
 
   /* 自选列表 */
   let shown = '';
   function render() {
-    if (!d || drag) return;
+    if (!d || !cfg || drag) return;
     $('marketSettings').classList.toggle('mk-flip', cfg.color === 'green');
     $('mkCount').textContent = cfg.watch.length + ' / ' + limit();
     for (const [k, id] of Object.entries(FIELDS)) if ($(id).value !== String(cfg[k])) $(id).value = cfg[k];
-    const list = $('mkWatch'), key = JSON.stringify([cfg.watch, cfg.primary, cfg.watch.map(c => info(c).name)]);
+    const list = $('mkWatch'), key = JSON.stringify([cfg.watch, cfg.primary, cfg.watch.map(c => { const a = info(c); return [a.name, a.kind || '', a.tag || a.group || '']; })]);
     if (key !== shown) {
       shown = key;
-      const focus = document.activeElement?.closest?.('#mkWatch .mk-item') && [document.activeElement.closest('.mk-item').dataset.code, document.activeElement.dataset.act];
+      const actEl = document.activeElement;
+      const focusItem = actEl?.closest?.('#mkWatch .mk-item');
+      const focus = focusItem && actEl?.dataset?.act ? [focusItem.dataset.code, actEl.dataset.act] : null;
       list.replaceChildren(...cfg.watch.map((c, i) => {
         const a = info(c), row = make('div', 'mk-item'), on = c === cfg.primary;
         row.dataset.code = c;
@@ -10529,66 +10767,118 @@ const marketUI = (() => {
         grip.setAttribute('aria-label', '移动 ' + a.name + '，按住拖动，或用上下方向键');
         const main = button('主图', 'mk-main' + (on ? ' on' : ''), on ? '' : '打开行情页先显示 ' + a.name, () => { if (cfg.primary !== c) change(set('primary', c)); });
         main.setAttribute('aria-pressed', String(on)); main.dataset.act = 'main';
-        const top = button(icon('to-top'), 'ghost', '把 ' + a.name + ' 移到最前', () => change(put(c, cfg.watch[0]))); top.disabled = !i; top.dataset.act = 'top';
-        const del = button(icon('x'), 'ghost', '移除 ' + a.name, () => remove(c)); del.disabled = cfg.watch.length === 1; del.dataset.act = 'del';
-        row.append(grip, label(a), price(a), main, top, del);
+        const top = button(icon('to-top'), 'ghost', '把 ' + a.name + ' 移到最前', () => change(put(c, cfg.watch[0])), true); top.disabled = !i; top.dataset.act = 'top';
+        const del = button(icon('x'), 'ghost', '移除 ' + a.name, () => remove(c), true); del.disabled = cfg.watch.length === 1; del.dataset.act = 'del';
+        const acts = make('div', 'mk-acts');
+        acts.append(main, top, del);
+        row.append(grip, label(a), price(a), acts);
         return row;
       }));
-      if (focus) list.querySelector(`[data-code="${focus[0]}"] [data-act="${focus[1]}"]`)?.focus({ preventScroll: true });
+      if (focus) {
+        const escCode = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(focus[0]) : focus[0].replace(/["\\]/g, '\\$&');
+        list.querySelector(`[data-code="${escCode}"] [data-act="${focus[1]}"]`)?.focus({ preventScroll: true });
+      }
     } else prices();
     offer(); picks();
   }
   function prices() {
     for (const row of $('mkWatch').children) {
       const now = price(info(row.dataset.code)), old = row.querySelector('.mk-price');
-      if (old.textContent !== now.textContent || old.lastChild.className !== now.lastChild.className) old.replaceWith(now);
+      if (!old) continue;
+      const oldCls = old.lastChild?.className || '', nowCls = now.lastChild?.className || '';
+      if (old.textContent !== now.textContent || oldCls !== nowCls) old.replaceWith(now);
     }
   }
   function remove(code) {
+    if (!cfg || cfg.watch.length <= 1) return;
+    const auth = _authGen;
     const i = cfg.watch.indexOf(code), next = cfg.watch[i + 1], main = cfg.primary === code;
     change(drop(code));
-    toast('已移除 ' + info(code).name, '撤销', () => change(c => {
-      const back = put(code, next)(add([code])(c));
-      return main && back.watch.includes(code) ? { ...back, primary: code } : back;
-    }), 7000);
+    toast('已移除 ' + info(code).name, '撤销', () => {
+      if (auth !== _authGen || !loggedIn || !d || !cfg) return;
+      if (!cfg.watch.includes(code) && cfg.watch.length >= limit()) {
+        toast('自选已满 ' + limit() + ' 个，无法撤销移除');
+        return;
+      }
+      change(c => {
+        if (!c.watch.includes(code) && c.watch.length >= limit()) return c;
+        const back = put(code, next)(add([code])(c));
+        return main && back.watch.includes(code) ? { ...back, primary: code } : back;
+      });
+    }, 7000);
   }
   // 按住左边的点拖动。被拖的那一行一直留在原处的 DOM 里，只挪旁边的行，手指才不会脱手
+  function edgePull(y) {
+    const top = Math.max(90, ($('topbar')?.getBoundingClientRect().bottom || 0) + 40);
+    return y < top ? y - top : Math.max(0, y - innerHeight + 90);
+  }
   function dragMove(e) {
     if (!drag || e.pointerId !== drag.pid) return;
     if (e.cancelable) e.preventDefault();
     drag.y = e.clientY; settle();
+    if (!drag.frame && edgePull(drag.y)) drag.frame = requestAnimationFrame(glide);
   }
   function settle() {
+    if (!drag) return;
     const { row, y } = drag, list = row.parentNode, half = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+    if (!list) return;
     let el;
     while ((el = row.nextElementSibling) && y > half(el)) list.insertBefore(el, row);
     while ((el = row.previousElementSibling) && y < half(el)) list.insertBefore(el, row.nextElementSibling);
   }
   function glide() {
     if (!drag) return;
-    const pull = drag.y < 90 ? drag.y - 90 : Math.max(0, drag.y - innerHeight + 90);
-    if (pull) { window.scrollBy(0, pull / 6); settle(); }
-    drag.frame = requestAnimationFrame(glide);
+    const pull = edgePull(drag.y);
+    if (pull) {
+      window.scrollBy(0, pull / 6); settle();
+      drag.frame = requestAnimationFrame(glide);
+    } else {
+      drag.frame = 0;
+    }
+  }
+  function clearDragListeners(grip) {
+    window.removeEventListener('pointermove', dragMove);
+    window.removeEventListener('pointerup', dragEnd);
+    window.removeEventListener('pointercancel', dragEnd);
+    window.removeEventListener('blur', cancelDrag);
+    if (grip) grip.removeEventListener('lostpointercapture', dragEnd);
+  }
+  function cancelDrag() {
+    if (!drag) return;
+    const { row, grip, pid, frame } = drag;
+    if (frame) cancelAnimationFrame(frame);
+    drag = null;
+    if (row) row.classList.remove('dragging');
+    if (grip && pid !== undefined) { try { grip.releasePointerCapture(pid); } catch (_) {} }
+    clearDragListeners(grip);
+    shown = '';
+    if (d && open) render();
   }
   function dragEnd(e) {
-    if (!drag || (e && e.pointerId !== drag.pid)) return;
-    const { row, from, frame } = drag, next = row.nextElementSibling?.dataset.code;
-    cancelAnimationFrame(frame); drag = null; row.classList.remove('dragging');
-    window.removeEventListener('pointermove', dragMove); window.removeEventListener('pointerup', dragEnd); window.removeEventListener('pointercancel', dragEnd);
-    if (next !== from) { shown = ''; change(put(row.dataset.code, next)); } else render();
+    if (!drag || (e && typeof e.pointerId === 'number' && e.pointerId !== drag.pid)) return;
+    const { row, grip, pid, from, frame } = drag, next = row.nextElementSibling?.dataset.code;
+    if (frame) cancelAnimationFrame(frame);
+    drag = null; row.classList.remove('dragging');
+    if (grip && pid !== undefined) { try { grip.releasePointerCapture(pid); } catch (_) {} }
+    clearDragListeners(grip);
+    if (next !== from && d) { shown = ''; change(put(row.dataset.code, next)); } else render();
   }
   $('mkWatch').addEventListener('pointerdown', e => {
     const grip = e.target.closest('.ts-dock-grip');
-    if (!grip || drag || (e.pointerType === 'mouse' && e.button)) return;
+    if (!grip || drag || !cfg || cfg.watch.length <= 1 || (e.pointerType === 'mouse' && e.button)) return;
     e.preventDefault(); grip.focus({ preventScroll: true });
     const row = grip.closest('.mk-item');
-    drag = { pid: e.pointerId, row, from: row.nextElementSibling?.dataset.code, y: e.clientY };
+    drag = { pid: e.pointerId, row, grip, from: row.nextElementSibling?.dataset.code, y: e.clientY, frame: 0 };
     try { grip.setPointerCapture(e.pointerId); } catch (_) {}
     row.classList.add('dragging');
-    window.addEventListener('pointermove', dragMove, { passive: false }); window.addEventListener('pointerup', dragEnd); window.addEventListener('pointercancel', dragEnd);
-    drag.frame = requestAnimationFrame(glide);
+    window.addEventListener('pointermove', dragMove, { passive: false });
+    window.addEventListener('pointerup', dragEnd);
+    window.addEventListener('pointercancel', dragEnd);
+    window.addEventListener('blur', cancelDrag);
+    grip.addEventListener('lostpointercapture', dragEnd);
   });
   $('mkWatch').addEventListener('keydown', e => {
+    if (drag || !cfg || cfg.watch.length <= 1) return;
     const step = { ArrowUp: -1, ArrowDown: 1 }[e.key], code = e.target.closest('.ts-dock-grip') && e.target.closest('.mk-item').dataset.code;
     if (!step || !code) return;
     e.preventDefault();
@@ -10599,10 +10889,24 @@ const marketUI = (() => {
   /* 搜索 */
   const fresh = () => found ? found.items.filter(a => !cfg.watch.includes(a.code)) : [];
   function pickUp(items) {
+    if (!cfg || !items || !items.length) return;
+    const seen = new Set(), uniq = [];
+    for (const a of items) {
+      if (!a || !a.code || seen.has(a.code) || cfg.watch.includes(a.code)) continue;
+      seen.add(a.code); uniq.push(a);
+    }
+    if (!uniq.length) return;
     const room = limit() - cfg.watch.length;
-    if (items.length > room) { note(room > 0 ? '只能再加 ' + room + ' 个' : '自选已满 ' + limit() + ' 个，请先移除几个', true); if (room < 1) return; }
-    change(add(items.map(a => a.code)));
-    toast(items.length > 1 ? '已加入 ' + Math.min(items.length, room) + ' 个' : '已加入 ' + items[0].name);
+    if (room < 1) {
+      const fullMsg = '自选已满 ' + limit() + ' 个，请先移除几个';
+      note(fullMsg, true); toast(fullMsg); return;
+    }
+    const partial = uniq.length > room;
+    const added = uniq.slice(0, room);
+    hurry = 0;
+    change(add(added.map(a => a.code)));
+    if (partial) toast('自选已满，只加入了前 ' + added.length + ' 个');
+    else toast(added.length > 1 ? '已加入 ' + added.length + ' 个' : '已加入 ' + added[0].name);
   }
   function offer() {
     const box = $('mkFound');
@@ -10626,29 +10930,42 @@ const marketUI = (() => {
     box.replaceChildren(...parts);
   }
   async function seek() {
-    const q = $('mkSearch').value.trim(), no = ++seekNo;
-    clearTimeout(seekT); cur = 0;
+    const q = $('mkSearch').value.trim(), no = ++seekNo, auth = _authGen;
+    clearTimeout(seekT); seekT = 0; cur = 0; abortSeek();
     if (!q) { found = null; eager = false; offer(); return; }
-    if (!found) { found = { q, items: [], state: '正在搜索…' }; offer(); }
+    found = { q, items: [], state: '正在搜索…' }; offer();
+    const ctl = new AbortController(); seekCtl = ctl;
     try {
-      const r = await api('api/market/search?q=' + encodeURIComponent(q), { noEtag: true, timeout: 12000 });
-      if (no !== seekNo) return;
-      for (const a of r.items) known.set(a.code, { ...known.get(a.code), ...a });
-      found = { q, items: r.items, missing: r.missing || [], several: !!r.several, deaf: !!r.deaf };
+      const r = await api('api/market/search?q=' + encodeURIComponent(q), { noEtag: true, timeout: 12000, signal: ctl.signal });
+      if (no !== seekNo || auth !== _authGen || !loggedIn || !open) return;
+      mergeRecent(r.items);
+      found = { q, items: r.items || [], missing: r.missing || [], several: !!r.several, deaf: !!r.deaf };
     } catch (e) {
-      if (no !== seekNo) return;
+      if (e.aborted || no !== seekNo || auth !== _authGen || !loggedIn || !open) return;
       found = { q, items: [], state: e.isNetwork ? e.message : '搜索暂时用不了，请稍后再试' };
+    } finally {
+      if (seekCtl === ctl) seekCtl = null;
     }
     offer();
     if (eager) { eager = false; enter(); }
   }
   function enter() {
-    const list = fresh();
-    if (!list.length) return;
-    pickUp(found.several ? list : [cfg.watch.includes(found.items[cur]?.code) ? list[0] : found.items[cur]]);
-    $('mkSearch').select();
+    if (!found || !cfg) return;
+    if (found.several) {
+      const list = fresh();
+      if (!list.length) return;
+      pickUp(list); $('mkSearch').select(); return;
+    }
+    const target = found.items[cur];
+    if (!target) return;
+    if (cfg.watch.includes(target.code)) { toast(target.name + ' 已在自选里'); return; }
+    pickUp([target]); $('mkSearch').select();
   }
-  $('mkSearch').oninput = () => { eager = false; clearTimeout(seekT); ++seekNo; if ($('mkSearch').value.trim()) seekT = setTimeout(seek, 260); else seek(); };
+  $('mkSearch').oninput = () => {
+    eager = false; clearTimeout(seekT); seekT = 0; ++seekNo; abortSeek();
+    if ($('mkSearch').value.trim()) seekT = setTimeout(seek, 260);
+    else seek();
+  };
   $('mkSearch').onkeydown = e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
@@ -10656,9 +10973,14 @@ const marketUI = (() => {
       if (found && !found.state && found.q === $('mkSearch').value.trim()) enter();
       else if ($('mkSearch').value.trim()) { eager = true; seek(); }
     } else if (e.key === 'Escape') { $('mkSearch').value = ''; seek(); }
-    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found?.items.length) { e.preventDefault(); cur += e.key === 'ArrowDown' ? 1 : -1; offer(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found?.items.length && !found.several) {
+      e.preventDefault();
+      cur = Math.max(0, Math.min(found.items.length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1)));
+      const rows = $('mkFound').querySelectorAll('.mk-item');
+      rows.forEach((r, i) => r.classList.toggle('cur', i === cur));
+    }
   };
-  // 单行输入框会吞掉换行，一行一个的清单先换成空格隔开
+  // 单行输入框会吞掉换行，一行一个的清单先换成逗号隔开
   $('mkSearch').addEventListener('paste', e => {
     const text = e.clipboardData?.getData('text') || '';
     if (!/[\r\n]/.test(text)) return;
@@ -10671,32 +10993,55 @@ const marketUI = (() => {
     $('mkShelf').hidden = !shelves.length;
     if (!shelves.length || !$('mkShelf').open) return;
     if (!shelves.some(([name]) => name === shelf)) shelf = shelves[0][0];
-    const chip = (text, on, act) => { const el = make('button', 'chip' + (on ? ' on' : ''), text); el.type = 'button'; el.setAttribute('aria-pressed', String(on)); el.onclick = act; return el; };
+    const chip = (text, on, act, disabled = false) => {
+      const el = make('button', 'chip' + (on ? ' on' : ''), text);
+      el.type = 'button'; el.setAttribute('aria-pressed', String(on));
+      el.disabled = !!disabled; el.onclick = act; return el;
+    };
     $('mkShelves').replaceChildren(...shelves.map(([name]) => chip(name, name === shelf, () => { shelf = name; picks(); })));
     $('mkPick').replaceChildren(...shelves.find(([name]) => name === shelf)[1].map(c => {
-      const on = cfg.watch.includes(c);
-      return chip(info(c).name, on, () => on ? cfg.watch.length > 1 && remove(c) : pickUp([info(c)]));
+      const on = cfg.watch.includes(c), lastOne = on && cfg.watch.length <= 1;
+      const el = chip(info(c).name, on, () => on ? cfg.watch.length > 1 && remove(c) : pickUp([info(c)]), lastOne);
+      if (lastOne) el.title = '至少保留 1 个自选品种';
+      return el;
     }));
   }
   $('mkShelf').ontoggle = () => { if (d) picks(); };
-  $('mkCopy').onclick = () => _copyTextWithFallback(cfg.watch.join(' '), '已复制 ' + cfg.watch.length + ' 个代码，粘贴到另一台的搜索框就能全部添加');
+  $('mkCopy').onclick = () => {
+    if (!cfg || !cfg.watch.length) return;
+    _copyTextWithFallback(cfg.watch.join(' '), '已复制 ' + cfg.watch.length + ' 个代码，粘贴到另一台的搜索框就能全部添加', '没复制成，请手动选择复制');
+  };
 
   /* 其他设置 */
   for (const [k, id] of Object.entries(FIELDS)) $(id).onchange = () => {
+    if (!d || !cfg) return;
     const v = ['refresh', 'rotate'].includes(k) ? Number($(id).value) : $(id).value;
     if (v === 'ths' && !d.key_saved) {
-      $(id).value = cfg.source; $('mkAuth').open = true; $('mkKey').focus(); note('先填写并保存同花顺密钥', true); return;
+      $(id).value = cfg.source; $('mkAuth').open = true; $('mkKey').focus();
+      const msg = '先填写并保存同花顺密钥'; note(msg, true); toast(msg); return;
     }
     change(set(k, v));
   };
-  $('mkKeySave').onclick = () => {
+  function saveThsKey() {
+    if (!d || busy || saving) return;
     const key = $('mkKey').value.trim();
-    if (!key) { note('请先填写密钥', true); return; }
-    if (!window.isSecureContext) { note('请通过 HTTPS 连接后台再保存密钥', true); return; }
-    $('mkKey').value = ''; change(c => c, { key });
-  };
+    if (!key) { note('请先填写密钥', true); toast('请先填写密钥'); return; }
+    if (!window.isSecureContext) { note('请通过 HTTPS 连接后台再保存密钥', true); toast('请通过 HTTPS 连接后台再保存密钥'); return; }
+    if (!KEY_RE.test(key)) { note('密钥应为 8～512 位可见 ASCII 字符，不能包含空格或中文', true); toast('密钥格式不对（需 8～512 位可见英文/数字/符号）'); return; }
+    change(c => c, { key }, () => { $('mkKey').value = ''; toast('同花顺密钥已保存'); });
+  }
+  $('mkKeySave').onclick = saveThsKey;
+  $('mkKey').addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); saveThsKey(); }
+  });
   $('mkForget').onclick = async () => {
-    if (await confirmSheet('删除同花顺密钥？', '需要时可以重新填写。优先来源如果是同花顺，会改回自动选择。', '删除')) change(c => c.source === 'ths' ? { ...c, source: 'auto' } : c, { forget: true });
+    if (!d || busy || saving) return;
+    const auth = _authGen;
+    if (await confirmSheet('删除同花顺密钥？', '需要时可以重新填写。优先来源如果是同花顺，会改回自动选择。', '删除')) {
+      if (auth !== _authGen || !loggedIn || !open || !d) return;
+      change(c => c.source === 'ths' ? { ...c, source: 'auto' } : c, { forget: true }, () => { $('mkResult').textContent = ''; toast('已删除同花顺密钥'); });
+    }
   };
   function saver() {
     const sv = d.screensaver || {}, on = sv.enabled && sv.style === 'market';
@@ -10705,59 +11050,179 @@ const marketUI = (() => {
   }
   function around() {
     $('mkFields').disabled = !d;
-    for (const id of ['mkToggle', 'mkSaver', 'mkTest']) $(id).disabled = busy || !d || (id !== 'mkToggle' && !d.enabled);
+    for (const id of ['mkToggle', 'mkSaver', 'mkSaverPreview', 'mkTest']) {
+      if ($(id)) $(id).disabled = busy || !d || (id !== 'mkToggle' && !d.enabled);
+    }
+    if ($('mkKeySave')) $('mkKeySave').disabled = busy || saving || !d;
+    if ($('mkForget')) $('mkForget').disabled = busy || saving || !d;
     if (!d) return;
     $('mkToggle').textContent = d.enabled ? '关闭插件' : '启用插件';
-    const shown = $('mkSource');
-    if (!shown.options.length) for (const [k, v] of Object.entries(d.sources)) if (!['coinbase', 'sge', 'goldapi'].includes(k)) shown.append(new Option(v, k));
+    const sel = $('mkSource');
+    if (d.sources && (!sel.options.length || sel.options[0]?.value === '')) {
+      sel.replaceChildren();
+      for (const [k, v] of Object.entries(d.sources)) if (!['coinbase', 'sge', 'goldapi'].includes(k)) sel.append(new Option(v, k));
+      if (cfg && cfg.source) sel.value = cfg.source;
+    }
     $('mkKey').placeholder = d.key_saved ? '已保存，可替换' : '未配置'; $('mkForget').hidden = !d.key_saved;
     saver();
   }
   async function run(action) {
     if (busy || !d) return;
-    const no = gen;
-    busy = true; around(); note(action === 'test' ? '正在逐个询问来源…' : '正在处理…');
+    if (action === 'toggle' && plgBusy) return;
+    const no = gen, auth = _authGen;
+    busy = true;
+    if (action === 'toggle') plgBusy = true;
+    ++loadSeq; abortLoad();
+    around();
+    note(action === 'test' ? '正在逐个询问来源…' : action === 'preview_saver' ? '正在通知大屏预览…' : '正在处理…');
     try {
       if (action === 'toggle') {
         const r = await api('api/plugins', { method: 'POST', json: { plugins: { market: !d.enabled } }, timeout: 40000 });
+        if (auth !== _authGen || !loggedIn) return;
+        _icCheck.lastAt = 0;
+        _icCheck.mods = { deps: 'idle', clash: 'idle', muse: 'idle', study_local: 'idle' };
         if (r.flags) renderPlugins(r);
-        take(await api('api/market', { noEtag: true })); note(d.enabled ? '插件已启用' : '插件已关闭，设置仍可修改');
+        const m = await api('api/market', { noEtag: true });
+        if (auth !== _authGen || !loggedIn) return;
+        take(m);
+        const msg = d.enabled ? '插件已启用' : '插件已关闭，设置仍可修改';
+        note(msg); toast(d.enabled ? '金融行情已启用' : '金融行情已关闭');
+        if (open && d.enabled) { hurry = 0; schedulePoll(2000); }
+      } else if (action === 'preview_saver') {
+        await api('api/market', { method: 'POST', json: { action: 'preview_saver' }, timeout: 15000 });
+        if (auth !== _authGen || !loggedIn) return;
+        note('大屏已切换为行情屏保预览'); toast('大屏已放出行情屏保，点屏幕即退出');
       } else {
-        const r = await api('api/market', { method: 'POST', json: action === 'test' ? { action } : { action: 'saver', style: d.screensaver?.enabled && d.screensaver.style === 'market' ? 'flip' : 'market', enabled: true }, timeout: 22000 });
-        if (action === 'saver') { d.screensaver = r.screensaver; note('屏保已切换'); }
-        else {
+        const body = action === 'test'
+          ? { action }
+          : { action: 'saver', style: d.screensaver?.enabled && d.screensaver.style === 'market' ? 'flip' : 'market', enabled: true };
+        const r = await api('api/market', { method: 'POST', json: body, timeout: 22000 });
+        if (auth !== _authGen || !loggedIn) return;
+        if (action === 'saver') {
+          d.screensaver = r.screensaver;
+          const isMk = d.screensaver?.enabled && d.screensaver.style === 'market';
+          note(isMk ? '已设为行情屏保' : '已改为翻页时钟屏保');
+          toast(isMk ? '已设为行情屏保' : '屏保已改为翻页时钟');
+        } else {
           take(r); note('每个来源都问过一遍了');
-          $('mkResult').textContent = Object.entries(d.diagnostics || {}).map(([k, x]) => d.sources[k] + ' · ' + (x.status === '已连接' ? '正常 · ' + (x.ms < 1000 ? x.ms + ' 毫秒' : (x.ms / 1000).toFixed(1) + ' 秒') : x.status)).join('\n');
+          const entries = Object.entries(d.diagnostics || {});
+          $('mkResult').textContent = entries.length ? entries.map(([k, x]) => {
+            const name = (d.sources && d.sources[k]) || k;
+            const st = (x && x.status) || '未知';
+            const ms = Number(x && x.ms);
+            const dur = Number.isFinite(ms) ? (ms < 1000 ? Math.round(ms) + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒') : '';
+            return name + ' · ' + (st === '已连接' && dur ? '正常 · ' + dur : st);
+          }).join('\n') : '暂无来源诊断结果';
         }
       }
-    } catch (e) { if (no === gen) note(e.message || '请求失败', true); }
-    finally { busy = false; if (d) { if (!queue.length) cfg = d.config; around(); render(); } }
+    } catch (e) {
+      if (auth === _authGen && loggedIn && no === gen) {
+        const msg = e.message || '请求失败';
+        note(msg, true); toast(msg);
+      }
+    } finally {
+      busy = false;
+      if (action === 'toggle') { plgBusy = false; if (plgData && auth === _authGen) renderPlugins(plgData); }
+      if (auth === _authGen && loggedIn && d) { if (!queue.length) cfg = d.config; around(); render(); }
+    }
   }
-  for (const k of ['Test', 'Toggle', 'Saver']) $('mk' + k).onclick = () => run(k.toLowerCase());
+  for (const [id, act] of [['mkTest', 'test'], ['mkToggle', 'toggle'], ['mkSaver', 'saver'], ['mkSaverPreview', 'preview_saver']]) {
+    if ($(id)) $(id).onclick = () => run(act);
+  }
+
+  function schedulePoll(ms) {
+    clearTimeout(pollT); pollT = 0;
+    if (!open || !loggedIn || document.hidden) return;
+    pollT = setTimeout(() => { pollT = 0; if (open && loggedIn && !document.hidden) load(false, false); }, ms);
+  }
 
   /* 看着这一页时，每 10 秒更新一次报价，也跟上大屏或别处的改动 */
-  async function load() {
-    const no = gen;
-    clearTimeout(pollT);
+  async function load(full = false, manual = false) {
+    const no = gen, seq = ++loadSeq, auth = _authGen;
+    clearTimeout(pollT); pollT = 0; abortLoad();
+    if (!loggedIn || !open) return;
+    const ctl = new AbortController(); loadCtl = ctl;
+    let authErr = false;
     try {
-      const r = await api('api/market' + (d ? '?brief=1' : ''), { noEtag: true });
-      if (no !== gen) return;
-      const first = !d;
-      if (!saving && !queue.length && !drag) { take(r); cfg = d.config; } else { for (const a of r.recent || []) known.set(a.code, { ...known.get(a.code), ...a }); }
-      if (first) { note(d.enabled ? '改动会马上保存' : '插件已关闭，设置仍可修改'); $('mkAuth').open = cfg.source === 'ths'; }
+      const r = await api('api/market' + (full || !d ? '' : '?brief=1'), { noEtag: true, signal: ctl.signal });
+      if (no !== gen || seq !== loadSeq || auth !== _authGen || !loggedIn || !open) return;
+      const first = !d, prevEnabled = d ? d.enabled : null;
+      if (!saving && !queue.length && !drag) { take(r); cfg = d.config; }
+      else { mergeRecent(r.recent); }
+      if (first) {
+        note(d.enabled ? '改动会马上保存' : '插件已关闭，设置仍可修改');
+        $('mkAuth').open = cfg.source === 'ths';
+      } else if (prevEnabled !== null && prevEnabled !== d.enabled && !queue.length && !saving) {
+        note(d.enabled ? '插件已启用，改动会马上保存' : '插件已关闭，设置仍可修改');
+      }
       around(); render();
       if (queue.length) save();
-    } catch (e) { if (no === gen && !d) note(e.message || '请求失败', true); }
-    // 刚打开时有的来源还没答完，先多问几次
-    const early = d && d.enabled && cfg.watch.some(c => !info(c).price) && hurry++ < 4;
-    if (open && no === gen) pollT = setTimeout(tick, early ? 2000 : d ? 10000 : 4000);
+    } catch (e) {
+      if (e.aborted || no !== gen || seq !== loadSeq || auth !== _authGen) return;
+      if (e.status === 401) { authErr = true; return; }
+      if (!d || manual) {
+        const msg = e.message || '请求失败';
+        note(msg, true);
+        if (manual) toast('刷新失败：' + msg);
+      }
+    } finally {
+      if (loadCtl === ctl) loadCtl = null;
+    }
+    if (authErr || !open || !loggedIn || document.hidden || no !== gen || seq !== loadSeq) return;
+    // 刚打开时有的来源还没答完，先多问几次；插件关闭时拉长间隔减少后台请求
+    const early = d && d.enabled && cfg && cfg.watch.some(c => typeof info(c).price !== 'number') && hurry++ < 4;
+    schedulePoll(early ? 2000 : !d ? 4000 : d.enabled ? 10000 : 30000);
   }
-  function tick() { if (document.hidden || !loggedIn) pollT = setTimeout(tick, 2000); else load(); }
   return {
-    refresh() { open = true; ++gen; hurry = 0; around(); load(); },
+    refresh(manual = false) {
+      open = true; ++gen; hurry = 0;
+      around(); load(true, !!manual);
+    },
     leave() {
-      open = false; ++gen; clearTimeout(pollT); $('mkKey').value = '';
-      if (queue.length) toast('金融行情的改动还没保存上，连上后会自动保存');
+      cancelDrag();
+      open = false; ++gen; ++loadSeq; ++seekNo; eager = false;
+      clearTimeout(pollT); pollT = 0;
+      clearTimeout(seekT); seekT = 0;
+      abortLoad(); abortSeek();
+      if ($('mkKey')) $('mkKey').value = '';
+      if (queue.length) toast('金融行情的改动还没保存上，连上后会自动保存', '回去查看', () => go('market'));
+    },
+    onVisibility(vis) {
+      if (!vis) {
+        cancelDrag();
+        clearTimeout(pollT); pollT = 0;
+        clearTimeout(retryT); retryT = 0;
+        abortLoad();
+        return;
+      }
+      if (!loggedIn) return;
+      if (queue.length && !saving) save();
+      if (open) { hurry = 0; load(false, false); }
+    },
+    pending() { return queue.length > 0 || saving; },
+    reset() {
+      cancelDrag();
+      open = false; ++gen; ++loadSeq; ++seekNo;
+      clearTimeout(pollT); pollT = 0;
+      clearTimeout(retryT); retryT = 0;
+      clearTimeout(seekT); seekT = 0;
+      abortLoad(); abortSeek();
+      d = null; cfg = null; found = null; queue = [];
+      saving = false; busy = false; eager = false;
+      tries = 0; hurry = 0; cur = 0; shelf = ''; shown = '';
+      known.clear();
+      if ($('mkKey')) { $('mkKey').value = ''; $('mkKey').placeholder = ''; }
+      if ($('mkSearch')) $('mkSearch').value = '';
+      if ($('mkFound')) { $('mkFound').hidden = true; $('mkFound').replaceChildren(); }
+      if ($('mkWatch')) $('mkWatch').replaceChildren();
+      if ($('mkResult')) $('mkResult').textContent = '';
+      if ($('mkCount')) $('mkCount').textContent = '';
+      if ($('mkSaverInfo')) $('mkSaverInfo').textContent = '';
+      if ($('mkNote')) { $('mkNote').textContent = '正在读取…'; $('mkNote').classList.remove('bad'); }
+      if ($('mkToggle')) $('mkToggle').textContent = '读取中…';
+      if ($('mkForget')) $('mkForget').hidden = true;
+      if ($('mkSource')) $('mkSource').innerHTML = '<option value="">读取中…</option>';
+      if ($('mkFields')) $('mkFields').disabled = true;
     },
   };
 })();
@@ -10911,9 +11376,11 @@ const remoteUI = (() => {
       b.className = 'btn sm ' + (style || '');
       b.textContent = text;
       b.onclick = async () => {
+        if (busy || !data) return;
         if (action === 'forget' && !await confirmSheet('不用这只遥控器了？', '会从大屏删掉它的蓝牙配对，设好的按键留着。', '解除绑定')) return;
         if (action === 'pair' && dirty) return toast('先保存改好的按键，再配对');
         if (action === 'pair' && !await confirmSheet('配对这只遥控器？', '先确认是你手里这只。配对后，它可能和原来的电视或电脑断开。', '配对')) return;
+        if (busy || !data) return;
         send({action, id});
       };
       node.append(b);
@@ -11009,9 +11476,9 @@ const remoteUI = (() => {
         const flags = await api('api/plugins', {method:'POST', json:{plugins:{remote_mic:!data.enabled}}, timeout:40000});
         if (flags.error) throw Error(flags.error);
         if (flags.plugins) renderPlugins(flags);
-        render(await api('api/remote-mic', {noEtag:true}));
+        render(await api('api/remote-mic', {noEtag:true, timeout:7000}));
       } else {
-        const d = await api('api/remote-mic', {method:'POST', json:body, timeout:8000});
+        const d = await api('api/remote-mic', {method:'POST', json:body, timeout:12000});
         if (body.action === 'save') {
           dirty = false;
           toast('保存好了');
@@ -11024,9 +11491,12 @@ const remoteUI = (() => {
   $('rmToggle').onclick = () => send({action:'toggle'});
   $('rmSave').onclick = () => send({action:'save', model, ...config});
   $('rmModel').onchange = async () => {
+    if (busy || !data) return;
     const id = $('rmModel').value;
     $('rmModel').value = model;
+    if (!data.profiles?.[id]) return;
     if (dirty && !await confirmSheet('换一个型号？', '这里还没保存的修改会丢掉。', '换型号')) return;
+    if (busy || !data || !data.profiles?.[id]) return;
     loadEditor(id);
     renderKeys();
     render(data);
@@ -12620,15 +13090,16 @@ document.querySelector('[data-view="muse"]')?.addEventListener('click', e => {
   }
 });
 
-function _copyTextWithFallback(txt, okMsg) {
+function _copyTextWithFallback(txt, okMsg, failMsg) {
   if (!txt) return;
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    navigator.clipboard.writeText(txt).then(() => toast(okMsg)).catch(() => _copyViaTextarea(txt, okMsg));
+    navigator.clipboard.writeText(txt).then(() => toast(okMsg)).catch(() => _copyViaTextarea(txt, okMsg, failMsg));
     return;
   }
-  _copyViaTextarea(txt, okMsg);
+  _copyViaTextarea(txt, okMsg, failMsg);
 }
-function _copyViaTextarea(txt, okMsg) {
+function _copyViaTextarea(txt, okMsg, failMsg) {
+  const errText = failMsg || '没复制成，展开公钥长按复制';
   try {
     const ta = document.createElement('textarea');
     ta.value = txt;
@@ -12638,9 +13109,9 @@ function _copyViaTextarea(txt, okMsg) {
     ta.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    toast(ok ? okMsg : '没复制成，展开公钥长按复制');
+    toast(ok ? okMsg : errText);
   } catch (_) {
-    toast('没复制成，展开公钥长按复制');
+    toast(errText);
   }
 }
 
@@ -13853,8 +14324,8 @@ async function pfUploadFiles(fileList) {
       if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
       if (resp.status === 401) {
         abortedAuth = true;
-        toast('登录过期了，重新登录一下');
         showLogin();
+        toast('登录过期了，重新登录一下');
         break;
       }
       if (resp.status === 409 && j.plugin_enabled === false) {
