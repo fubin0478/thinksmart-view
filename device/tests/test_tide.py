@@ -49,7 +49,7 @@ class TideStaticAndPluginTests(unittest.TestCase):
             'body.no-tide #tlTabs [data-tl="tide"] { display: none; }',
             'data-tl="tide"',
             'id="tlTidePane"',
-            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide'])",
+            "DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market'])",
             "['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide']",
             "document.body.classList.toggle('no-tide', !pluginOn('tide'));",
             'function scrollToolTabIntoView(',
