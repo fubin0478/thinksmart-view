@@ -1180,7 +1180,7 @@
       setAttr(b, 'aria-label', data.liked ? '取消收藏' : '收藏');
       if (change) toast(data.message || (data.liked ? '已收藏' : '已取消收藏'));
     } catch (e) {
-      if (change && seq === favSeq) toast(e.name === 'AbortError' ? '收藏超时' : e.message);
+      if (change && seq === favSeq) toast(e.name === 'AbortError' ? '收藏超时' : e.message, 'error');
     } finally {
       clearTimeout(deadline);
       if (seq === favSeq) favBusy = false;

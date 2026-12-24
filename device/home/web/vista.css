@@ -15,7 +15,7 @@ html[data-home-theme="vista"] {
   --sv-soft: rgba(255, 255, 255, .22); --sv-ink: #ffffff; --fo-soft: rgba(255, 255, 255, .22); --fo-ink: #ffffff; --ms-soft: rgba(255, 255, 255, .22); --ms-ink: #ffffff;
   --info: #cfe6ff; --info-soft: rgba(255, 255, 255, .16); --fest-soft: rgba(255, 212, 138, .14); --fest-ink: #ffd48a; --off-soft: rgba(164, 236, 201, .16); --wkend: #ffd48a;
   --bad-ink: #ffb9ae; --bad-line: rgba(255, 176, 164, .55); --amb-art: rgba(255, 255, 255, .14);
-  --shade: rgba(8, 10, 18, .62); --run-bg: transparent; --toast-bg: #f4f6fb; --toast-fg: #161a28;
+  --shade: rgba(8, 10, 18, .62); --run-bg: transparent;
   --aq1-bg: rgba(164, 236, 201, .20); --aq1-fg: #b9f2d6; --aq2-bg: rgba(255, 212, 138, .15); --aq2-fg: #ffdda3; --aq3-bg: rgba(255, 190, 130, .24); --aq3-fg: #ffd0a4;
   --aq4-bg: rgba(255, 160, 148, .26); --aq4-fg: #ffc4bb; --aq5-bg: rgba(255, 150, 190, .26); --aq5-fg: #ffc7df; --aq6-bg: rgba(255, 150, 190, .30); --aq6-fg: #ffc7df;
   /* 窗景自己的 */
@@ -34,7 +34,7 @@ html[data-home-theme="vista"][data-theme="light"] {
   --sv-soft: rgba(18, 33, 47, .12); --sv-ink: #12212f; --fo-soft: rgba(18, 33, 47, .12); --fo-ink: #12212f; --ms-soft: rgba(18, 33, 47, .12); --ms-ink: #12212f;
   --info: #0f4a78; --info-soft: rgba(18, 33, 47, .08); --fest-soft: rgba(125, 67, 0, .12); --fest-ink: #6b3900; --off-soft: rgba(7, 92, 64, .10); --wkend: #6b3900;
   --bad-ink: #8f170f; --bad-line: rgba(168, 30, 22, .45); --amb-art: rgba(18, 33, 47, .10);
-  --shade: rgba(28, 42, 56, .42); --run-bg: transparent; --toast-bg: #12212f; --toast-fg: #ffffff;
+  --shade: rgba(28, 42, 56, .42); --run-bg: transparent;
   --aq1-bg: rgba(7, 92, 64, .13); --aq1-fg: #075c40; --aq2-bg: rgba(125, 67, 0, .11); --aq2-fg: #6b3900; --aq3-bg: rgba(150, 60, 0, .14); --aq3-fg: #7a3300;
   --aq4-bg: rgba(168, 30, 22, .11); --aq4-fg: #8f170f; --aq5-bg: rgba(150, 20, 80, .13); --aq5-fg: #8e1550; --aq6-bg: rgba(150, 20, 80, .17); --aq6-fg: #8e1550;
   --vs-on: #12212f; --vs-onk: #ffffff; --vs-solid: #f7f9fc;
@@ -316,7 +316,6 @@ html[data-home-theme="vista"] .switch::after { background: #ffffff; }
 html[data-home-theme="vista"] .switch.on::after { background: var(--vs-onk); }
 /* 弹窗：底是实的，后面的字不会透上来 */
 html[data-home-theme="vista"] .modal:not(.msg-page) { background: var(--vs-solid); border: 0; border-radius: 32px; box-shadow: var(--vs-edge), 0 24px 60px rgba(4, 6, 14, .42); }
-html[data-home-theme="vista"] .toast { border-radius: 28px; }
 
 /* 细笔大数字：一页只有一个最大的 */
 html[data-home-theme="vista"] :is(.tp-val b, .tp-swhero b, .tr-in strong, .nt-clock, .cp-h-num b.num, .wp-temp, .wc-time, .td-now b.num, .fx-big) { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; letter-spacing: 0; }

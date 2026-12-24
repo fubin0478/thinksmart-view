@@ -13,7 +13,6 @@
   --ok: #3ddc97; --warn: #f5c04a; --bad: #ff6b6b; --bad-soft: #3a1d20; --bad-ink: #ffb3b3;
   --sel: #5ab8ff; --sel-soft: #17243a; --sel-ink: #a9dcff; --fill: #27476b; --knob: #8fd0ff;
   --solid: #7c8cff; --solid-ink: #0a101c; --shade: rgba(3,6,12,.72); --shadow: 0 14px 40px rgba(0,0,0,.42);
-  --toast-bg: #1b2538; --toast-fg: #f2f5fb;
   --c1: #aab4e6; --c2: #5a66a8;
 }
 html.ts-light {
@@ -26,7 +25,6 @@ html.ts-light {
   --ok: #216e37; --warn: #926400; --bad: #bf2a2a; --bad-soft: #efc9c9; --bad-ink: #a82626;
   --sel: #0b7470; --sel-soft: #c7dfda; --sel-ink: #0b6864; --fill: #b9d9d3; --knob: #0b7470;
   --solid: #3b4c77; --solid-ink: #faf8f4; --shade: rgba(24,22,19,.42); --shadow: 0 10px 30px rgba(28,24,18,.18);
-  --toast-bg: #18191b; --toast-fg: #f8f6f2;
   --c1: #8f9ad0; --c2: #5a66a8;
 }
 body[data-state="connecting"] { --c1: #ffd08a; --c2: #f0962e; }
@@ -56,8 +54,9 @@ h1, h2, p, ul { margin: 0; }
 /* 竖屏：整页转 90°（右边朝上）或 -90°（左边朝上），页面按 800×1280 排 */
 html.ts-portrait .app, html.ts-portrait .sheet, html.ts-portrait #ring, html.ts-portrait #powerOff { inset: auto; left: 0; top: 0; width: 100vh; height: 100vw; transform-origin: 0 0; transform: translateX(100vw) rotate(90deg); }
 html.ts-portrait.ts-rot270 .app, html.ts-portrait.ts-rot270 .sheet, html.ts-portrait.ts-rot270 #ring, html.ts-portrait.ts-rot270 #powerOff { transform: translateY(100vh) rotate(-90deg); }
-html.ts-portrait .toast { left: 150px; top: 50%; bottom: auto; max-width: calc(100vh - 80px); transform: translate(-50%, -50%) rotate(90deg); }
-html.ts-portrait.ts-rot270 .toast { left: calc(100vw - 150px); transform: translate(-50%, -50%) rotate(-90deg); }
+html.ts-portrait body .tsb { --tsb-side: 150px; --tsb-max: 720px; left: var(--tsb-side); top: 50%; bottom: auto; transform-origin: 0 0; transform: rotate(90deg) translate(-50%, -100%); }
+html.ts-portrait.ts-rot270 body .tsb { left: calc(100% - var(--tsb-side)); transform: rotate(-90deg) translate(-50%, -100%); }
+html.ts-portrait.tskb-open body .tsb { --tsb-side: calc(var(--tskb-height, 0px) + 14px); }
 html.ts-portrait .hud { transform: translate(-50%, -50%) rotate(90deg) scale(.94); }
 html.ts-portrait .hud.on { transform: translate(-50%, -50%) rotate(90deg) scale(1); }
 html.ts-portrait.ts-rot270 .hud { transform: translate(-50%, -50%) rotate(-90deg) scale(.94); }
@@ -474,11 +473,7 @@ html.ts-light .ring-snooze, html.ts-light .ring-btns .ring-stop.sub { background
 .power-off.on { display: flex; }
 .power-off b { font-size: 40px; font-weight: 700; color: #f2f5fb; }
 .power-off span { font-size: 22px; }
-.toast { position: fixed; z-index: 30; left: 50%; bottom: 150px; display: flex; align-items: center; gap: 12px; max-width: 760px; padding: 16px 26px; border-radius: 20px; font-size: 19px; line-height: 27px; background: var(--toast-bg); color: var(--toast-fg); box-shadow: var(--shadow); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: transform .2s, opacity .2s; }
-.toast::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
-.toast.on { transform: translate(-50%, 0); opacity: 1; }
-.toast.error::before { background: var(--bad); }
-html.ts-light .toast::before { background: #6fd69a; } html.ts-light .toast.error::before { background: #ff8a8a; }
+.tsb { --tsb-bottom: 150px; --tsb-z: 30; }
 .hud { position: fixed; z-index: 36; left: 50%; top: 50%; width: 400px; display: flex; align-items: center; gap: 18px; padding: 22px 26px; border-radius: 26px; color: var(--t2); background: var(--card); box-shadow: 0 0 0 1px var(--hair), var(--shadow); transform: translate(-50%, -50%) scale(.94); opacity: 0; pointer-events: none; transition: transform .16s, opacity .16s; }
 .hud.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .hud-bar { flex: 1; height: 12px; border-radius: 6px; background: var(--ctl); overflow: hidden; }

@@ -455,7 +455,142 @@
   <p class="ring-hint" id="ringHint">也可以喊「你好小智」停下</p>
 </div>
 <div class="power-off" id="powerOff"><b id="powerOffTitle">正在关机</b><span id="powerOffSub">屏幕变黑后等 10 秒再拔掉电源</span></div>
-<div class="toast" id="toast"></div>
+<!-- tsBubble 开始：全部页面共用的消息弹窗。这一段在每个页面里一字不差，要改就一起改（test_r131 看着）；各页自己只定位置：.tsb { --tsb-bottom … } -->
+<style>
+.tsb { --tsb-bg: #1b2538; --tsb-fg: #f2f5fb; --tsb-line: rgba(255, 255, 255, .12); --tsb-ok: #56dfa3; --tsb-bad: #ff9494; --tsb-info: #9cc0ff; --tsb-love: #ff86a0; --tsb-btn: rgba(255, 255, 255, .16); }
+:where(html[data-theme="light"], html.ts-light) .tsb { --tsb-bg: #18191b; --tsb-fg: #f8f6f2; }
+:where(html[data-spectrum], html[data-home-theme="spectrum"]) .tsb { --tsb-bg: #292945; --tsb-fg: #fafaff; }
+:where(html[data-vista], html[data-home-theme="vista"]) .tsb { --tsb-bg: #f4f6fb; --tsb-fg: #161a28; --tsb-line: transparent; --tsb-ok: #0b7a4e; --tsb-bad: #c02a34; --tsb-info: #2a5cc0; --tsb-love: #c2334d; --tsb-btn: rgba(22, 26, 40, .1); --tsb-r: 27px; }
+:where(html[data-vista]:is([data-theme="light"], .ts-light), html[data-home-theme="vista"][data-theme="light"]) .tsb { --tsb-bg: #12212f; --tsb-fg: #ffffff; --tsb-ok: #56dfa3; --tsb-bad: #ff9494; --tsb-info: #9cc0ff; --tsb-love: #ff86a0; --tsb-btn: rgba(255, 255, 255, .16); }
+.tsb { position: fixed; left: 50%; bottom: var(--tsb-bottom, 132px); z-index: var(--tsb-z, 70); width: max-content; max-width: min(var(--tsb-max, 720px), calc(100% - 32px));
+  display: flex; flex-direction: column; align-items: center; gap: 10px; transform: translateX(-50%); pointer-events: none; }
+html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
+.tsb-i { box-sizing: border-box; display: flex; align-items: center; gap: 12px; max-width: 100%; min-height: 54px; padding: 13px 22px 13px 17px; border-radius: var(--tsb-r, 20px);
+  background: var(--tsb-bg); color: var(--tsb-fg); box-shadow: 0 0 0 1px var(--tsb-line), 0 10px 28px rgba(0, 0, 0, .28); font-size: var(--tsb-fs, 18px); line-height: 1.5; font-weight: 700; text-align: left;
+  opacity: 0; transform: translateY(12px); transition: opacity .16s ease-out, transform .2s ease-out;
+  pointer-events: auto; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.tsb-i.on { opacity: 1; transform: none; }
+.tsb-i > svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; color: var(--tsb-info); }
+.tsb-i[data-kind="ok"] > svg { color: var(--tsb-ok); }
+.tsb-i[data-kind="bad"] > svg { color: var(--tsb-bad); }
+.tsb-i[data-kind="love"] > svg { color: var(--tsb-love); fill: currentColor; }
+.tsb-i[data-kind="unlove"] > svg { color: inherit; }
+.tsb-i > i { flex: none; width: 26px; font-size: 22px; font-style: normal; text-align: center; }
+.tsb-i.swap > :is(svg, i) { animation: tsbPop .22s ease-out; }
+.tsb-i[data-kind="busy"] > svg { color: inherit; animation: tsbTurn 1s steps(8) 12; }
+.tsb-i > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.tsb-i > button { flex: none; min-height: 44px; margin: -7px -12px -7px 4px; padding: 0 16px; border: 0; border-radius: 15px; background: var(--tsb-btn); color: inherit; font: inherit; cursor: pointer; }
+@keyframes tsbTurn { to { transform: rotate(360deg); } }
+@keyframes tsbPop { from { transform: scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+</style>
+<script>
+/* tsBubble('已保存')，或 tsBubble(文字, { kind, ms, act: '撤销', fn, id })。kind 不写就按文字认：ok 成了、bad 没成、info 说明、busy 正在做、love / unlove 收藏；
+   没成的那条路上写 'error'：不管文字怎么说都不会打勾，「请先……」这种还是说明。
+   字多留得久；「正在……」那一条原地变成结果；说同一件事的（或者 id 一样的）只留一条；最多三条；碰一下或划一下就走，按住不走。 */
+const tsBubble = (() => {
+  const EMO = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E3✓✔]+/u, CHEER = /^\s*(🎉|👏|🏆|👑|🏅|👍)/u, TICK = /^\s*[✅✓✔]/u, WARN = /^\s*(?:⚠|❌|⛔|🚫)/u;
+  const WAIT = /正在.*…$|(?:稍等|稍候|马上就好)…$/;
+  const HINT = /插件(?:已关闭|未开启)|均已关闭$|还没保存|连不上时|已经有|已更新，请|哦[，！～~!]|哦$|^(?:请(?!求)|先|再点|正在|录音中|至少|最多|不能|外网能)/;
+  const FAIL = /失败|出错(?![题因词字])|错误|[没未](?:能|成|完成|保存|存|发|打开|放|记|改|撤|删|加上|装|移|建|导|卸|传|补|读到|查到|找到|连|听清|录到|识别)|没有(?:成功|保存|存|发|放|记|改|撤|删|开始|声音|响应|回应|反应|权限|找到)|无法|连不上|超时|重试|稍后再试|再试一次/;
+  const DONE = /^已(?!有|经|满|过|达|到|被|在|是|离线|断)|^(?:好了|好的|完成|收到|开始|答对|算对|密码设好)|成功|完成|(?!不)[\u4e00-\u9fff](?:好|成|齐|上|空|新)了|(?![不断])[\u4e00-\u9fff]开了|(?![不断挂])[\u4e00-\u9fff]掉了|^已在.{0,3}大屏|^能用|连接正常|已(?:保存|删除|发送|发出|添加|加入|移除|收藏|取消|更新|切换|打开|关闭|开启|恢复|清空|清除|复制|设好|记下|停止|启动|生效|同步|投送|生成|启用)/;
+  const WEAK = /不可用|不支持|不能|放不了|播不了|不存在|不正确|不对|不完整|不够|异常|离线(?!看图|导出|安装|包|模型)|断开|断了|拒绝|无效|过期|失效|中断|太大|太长|过大|过长|过高/;
+  const kindOf = t => {
+    const s = t.replace(EMO, '');
+    return WAIT.test(s) ? 'busy' : CHEER.test(t) || TICK.test(t) ? 'ok' : WARN.test(t) ? 'bad' : HINT.test(s) ? 'info' : FAIL.test(s) ? 'bad' : DONE.test(s.replace(/[，。；,;]\s*请.*$/, '')) ? 'ok' : WEAK.test(s) ? 'bad' : 'info';      // 「网络异常，请确认已打开……」的后半句不算成了
+  };
+  const HEART = '<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.4 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>';
+  const ICON = {
+    ok: '<path d="M20 6.5 9.4 17 4 11.7"/>', bad: '<circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.4M12 16.4v.1"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.2v5.4M12 7.6v.1"/>',
+    busy: [1, .9, .75, .6, .48, .36, .26, .18].map((o, i) => `<path d="M12 3v4" opacity="${o}" transform="rotate(${-45 * i} 12 12)"/>`).join(''), love: HEART, unlove: HEART,
+  };
+  const live = [], now = () => performance.now();
+  const stay = (t, kind) => Math.min(9000, Math.max({ bad: 4500, busy: 5000 }[kind] || 2400, 1500 + [...t].length * 150));      // 一秒读六七个字
+  const topic = t => t.replace(/「[^」]*」|《[^》]*》|[\d.:：%]+|已?(?:开启|关闭|打开|关掉|关上)/g, '#');                               // 只有数字、名字、开关不一样，就是同一件事
+  let host = null;
+  const flow = change => {          // 换了排法以后，留下的几条从原来的地方滑过去
+    const was = live.map(b => [b, host.offsetHeight - b.el.offsetTop]);
+    change();
+    for (const [b, y] of was) {
+      const d = b.el.isConnected && !b.drag ? host.offsetHeight - b.el.offsetTop - y : 0;
+      if (d) { b.el.style.transition = 'none'; b.el.style.transform = `translateY(${d}px)`; void b.el.offsetHeight; b.el.style.transition = b.el.style.transform = ''; }
+    }
+  };
+  const close = (b, to = '') => {
+    const i = live.indexOf(b);
+    if (i < 0) return;
+    live.splice(i, 1); clearTimeout(b.timer);
+    b.el.style.transition = ''; b.el.style.pointerEvents = 'none'; b.el.style.transform = to; b.el.classList.remove('on');
+    setTimeout(() => flow(() => b.el.remove()), 170);
+  };
+  const run = (b, ms) => { clearTimeout(b.timer); b.end = now() + ms; b.timer = setTimeout(close, ms, b); };
+  const turned = (x, y) => {        // 屏幕上的方向换成弹窗自己的方向（竖屏时外面一层转了 90 度）
+    let m = new DOMMatrix();
+    for (let n = host; n; n = n.parentElement) { const t = getComputedStyle(n).transform; if (t && t !== 'none') m = new DOMMatrix(t).multiply(m); }
+    m = m.inverse();
+    return [Math.round(m.a * x + m.c * y), Math.round(m.b * x + m.d * y)];
+  };
+  const touch = b => {
+    const el = b.el;
+    let p = null;
+    el.addEventListener('mousedown', e => e.preventDefault());        // 输入框的光标和键盘不动
+    el.addEventListener('pointerdown', e => {
+      if (p || e.target.closest('button')) return;
+      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), left: b.end - now(), v: [0, 0], far: 0 };
+      clearTimeout(b.timer);
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    el.addEventListener('pointermove', e => {
+      if (!p || e.pointerId !== p.id) return;
+      p.v = turned(e.clientX - p.x, e.clientY - p.y); p.far = Math.hypot(...p.v);
+      if (p.far > 8) b.drag = true;
+      if (b.drag) { el.style.transition = 'none'; el.style.transform = `translate(${p.v[0]}px, ${p.v[1]}px)`; }
+    });
+    const up = e => {
+      if (!p || e.pointerId !== p.id) return;
+      const q = p, away = e.type === 'pointerup' && (!b.drag || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45), moved = b.drag;
+      p = null; b.drag = false;
+      if (away) return close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
+      el.style.transition = el.style.transform = '';
+      run(b, Math.max(1200, q.left));
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  const fill = (b, say, kind, key, o, cheer) => {
+    Object.assign(b, { say, kind, key });
+    b.el.dataset.kind = kind;
+    b.el.innerHTML = (cheer ? `<i>${cheer}</i>` : `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind] || ICON.info}</svg>`) + '<span></span>';
+    b.el.lastChild.textContent = say;
+    if (!o.act) return;
+    const x = b.el.appendChild(document.createElement('button'));
+    x.type = 'button'; x.textContent = o.act; x.onclick = () => { close(b); if (o.fn) o.fn(); };
+  };
+  const show = (text, o = {}) => {
+    const raw = String(text == null ? '' : text).trim(), say = raw.replace(EMO, '') || raw;
+    if (!say) return;
+    if (!host || !host.isConnected) {
+      host = document.querySelector('.tsb') || document.body.appendChild(Object.assign(document.createElement('div'), { className: 'tsb' }));
+      host.setAttribute('role', 'status');
+      for (const n of ['click', 'pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown']) host.addEventListener(n, e => e.stopPropagation(), { passive: true });   // 碰弹窗不算碰下面的页面
+    }
+    const kind = o.kind === 'error' ? (HINT.test(say) ? 'info' : 'bad') : o.kind || kindOf(raw), key = o.id || topic(say), cheer = kind === 'ok' && (CHEER.exec(raw) || [])[1];
+    let b = live.find(x => x.key === key) || live.find(x => x.kind === 'busy');
+    if (!b) {
+      b = { el: document.createElement('div') };
+      b.el.className = 'tsb-i';
+      fill(b, say, kind, key, o, cheer); touch(b);
+      flow(() => host.append(b.el));
+      live.push(b); void b.el.offsetHeight; b.el.classList.add('on');
+      if (live.length > 3) close(live[0]);
+    } else if (b.say !== say || b.kind !== kind || o.act) {
+      b.el.classList.remove('swap'); flow(() => fill(b, say, kind, key, o, cheer)); void b.el.offsetHeight; b.el.classList.add('swap');
+    }
+    run(b, Math.max(o.ms || 0, o.act ? 8000 : 0, stay(say, kind)));
+  };
+  return Object.assign(show, { kindOf, stay, hide: () => live.slice().forEach(b => close(b)) });
+})();
+</script>
+<!-- tsBubble 结束 -->
 <div class="hud" id="hud">
   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>

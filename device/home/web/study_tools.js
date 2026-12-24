@@ -2612,7 +2612,7 @@
       }
       return r;
     } catch (e) {
-      if (seq === wcSaveSeq) toast((e && e.message) || '保存世界时钟失败');
+      if (seq === wcSaveSeq) toast((e && e.message) || '保存世界时钟失败', 'error');
       return null;
     }
   }
@@ -3489,7 +3489,7 @@
       }
       return r;
     } catch (e) {
-      if (seq === tideCfgSeq) toast((e && e.message) || '保存潮汐站点失败');
+      if (seq === tideCfgSeq) toast((e && e.message) || '保存潮汐站点失败', 'error');
       return null;
     }
   }

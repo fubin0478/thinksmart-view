@@ -71,12 +71,12 @@
   .app{contain:layout style paint;transition:visibility 0s linear 0s}
   html.ts-homeload .app{visibility:hidden!important;pointer-events:none!important;transition:none!important}
   html.ts-xz-covered .app{visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
-  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsMuseActCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(#toast):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
+  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsMuseActCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(.tsb):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
   #settings,#wifi,#sheet{z-index:9200}
   #wifi{z-index:9205}
   #sheet{z-index:9210}
   #tsSaverLayer{z-index:9350}
-  #toast{z-index:9820}
+  html .tsb{--tsb-z:9820}
   #hud{z-index:9850}
   #powerOff{z-index:9900}
   html.ts-home #settings,html.ts-home #wifi,html.ts-sub #settings,html.ts-sub #wifi{contain:layout style paint;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .115s cubic-bezier(.4,0,.2,1)!important}
@@ -603,10 +603,6 @@
   .rc .bar input{touch-action:none}
   .rc .bar input::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--fill) 0 var(--pos,50%),var(--ctl) var(--pos,50%) 100%)}
   /* 提示条放到下面（和主页一样），音量条居中；竖屏按机器的方向转 */
-  html.ts-portrait #toast{left:150px;top:50%;bottom:auto;width:max-content;max-width:700px;transform-origin:0 0;transform:rotate(90deg) translate(-50%,-100%) translateY(12px)}
-  html.ts-portrait #toast.on{transform:rotate(90deg) translate(-50%,-100%)}
-  html.ts-portrait.ts-rot270 #toast{left:calc(100% - 150px);transform:rotate(-90deg) translate(-50%,-100%) translateY(12px)}
-  html.ts-portrait.ts-rot270 #toast.on{transform:rotate(-90deg) translate(-50%,-100%)}
 /* 光谱 · 页面底色、前景层级与选中状态 */
 html[data-spectrum] {
   --sp-back: radial-gradient(ellipse at 96% 0%,#30183e,transparent 61%),radial-gradient(ellipse at 12% 98%,#11294d,transparent 66%),#080a1a;
@@ -652,7 +648,7 @@ html[data-vista]:root{
   --ms:rgba(255,212,138,.5);--ms-soft:rgba(255,212,138,.15);--ms-ink:#ffd48a;--sv:#fff;--sv-soft:rgba(255,255,255,.18);--sv-ink:#fff;--vi-soft:rgba(255,255,255,.18);--vi-ink:#fff;--gr-soft:rgba(255,255,255,.18);--gr-ink:#fff;
   --ok:#a4ecc9;--warn:#ffd48a;--bad:#ffb0a4;--bad-soft:rgba(255,160,148,.22);--bad-ink:#ffc4bb;
   --sel:#fff;--sel-soft:#fff;--sel-ink:#161a28;--solid:#fff;--solid-ink:#161a28;--fill:rgba(255,255,255,.44);--knob:#fff;
-  --shade:rgba(8,10,18,.62);--shadow:0 18px 48px rgba(4,6,14,.46);--toast-bg:#f4f6fb;--toast-fg:#161a28;--isl-line:rgba(255,255,255,.2);
+  --shade:rgba(8,10,18,.62);--shadow:0 18px 48px rgba(4,6,14,.46);--isl-line:rgba(255,255,255,.2);
   --vs-on:#fff;--vs-onk:#161a28;--vs-solid:#1f2539;--vs-pill:rgba(16,19,33,.5);--vs-edge:inset 0 0 0 1px rgba(255,255,255,.13),inset 0 1px 0 rgba(255,255,255,.22);
 }
 html[data-vista].ts-light:root{
@@ -663,7 +659,7 @@ html[data-vista].ts-light:root{
   --ms:rgba(125,67,0,.4);--ms-soft:rgba(125,67,0,.12);--ms-ink:#6b3900;--sv:#12212f;--sv-soft:rgba(18,33,47,.1);--sv-ink:#12212f;--vi-soft:rgba(18,33,47,.1);--vi-ink:#12212f;--gr-soft:rgba(18,33,47,.1);--gr-ink:#12212f;
   --ok:#075c40;--warn:#6f3b00;--bad:#a81e16;--bad-soft:rgba(168,30,22,.11);--bad-ink:#8f170f;
   --sel:#12212f;--sel-soft:#12212f;--sel-ink:#fff;--solid:#12212f;--solid-ink:#fff;--fill:rgba(18,33,47,.24);--knob:#12212f;
-  --shade:rgba(28,42,56,.42);--shadow:0 16px 40px rgba(24,38,54,.24);--toast-bg:#12212f;--toast-fg:#fff;--isl-line:rgba(18,33,47,.14);
+  --shade:rgba(28,42,56,.42);--shadow:0 16px 40px rgba(24,38,54,.24);--isl-line:rgba(18,33,47,.14);
   --vs-on:#12212f;--vs-onk:#fff;--vs-solid:#f7f9fc;--vs-pill:rgba(255,255,255,.72);--vs-edge:inset 0 0 0 1px rgba(255,255,255,.55),inset 0 1px 0 rgba(255,255,255,.9);
 }
 html[data-vista].ts-portrait:root{--vq:url("http://127.0.0.1:8095/vista/q-mist-p.webp?v=1224b");--vr:url("http://127.0.0.1:8095/vista/dawn-p.webp?v=1224b");--vz:url("http://127.0.0.1:8095/vista/peak-p.webp?v=1224b")}
@@ -1180,7 +1176,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           signal: ctrl ? ctrl.signal : undefined,
         });
         const j = await r.json().catch(() => ({}));
-        if (typeof window.toast === 'function') window.toast((j && (j.message || j.error)) || (r.ok ? '已执行' : '执行失败'));
+        if (typeof window.toast === 'function') window.toast((j && (j.message || j.error)) || (r.ok ? '已执行' : '执行失败'), r.ok && !(j && j.ok === false) ? '' : 'error');
         const shouldDismiss = r.ok || !!(j && (j.already_handled || j.card_missing)) || (r.status === 409 && j && j.retryable === false);
         if (shouldDismiss) {
           forgetMuseCard(cid);

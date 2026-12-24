@@ -1039,8 +1039,6 @@ html[data-home-theme='spectrum'] {
   --sv-ink: #97e3ff;
   --today: #88e0ff;
   --run-bg: #0a0d20;
-  --toast-bg: #292945;
-  --toast-fg: #fafaff;
 }
 html[data-home-theme='spectrum'][data-theme='light'] {
   --bg: #eef2ff;
@@ -1077,8 +1075,6 @@ html[data-home-theme='spectrum'][data-theme='light'] {
   --sv-ink: #2348a1;
   --today: #3551ae;
   --run-bg: #e8edff;
-  --toast-bg: #212742;
-  --toast-fg: #fff;
 }
 html[data-home-theme='spectrum'] body {
   background: var(--sp-back);

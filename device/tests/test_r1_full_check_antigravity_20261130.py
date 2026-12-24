@@ -267,7 +267,7 @@ class TestHubClientKioskSystemFixes(unittest.TestCase):
         self.assertIn("if part == 'assistant' and fresh.get('voice') is None:", set_api)
 
         v2_css = (cli_root / 'web/v2/app.css').read_text('utf-8')
-        self.assertIn('html.ts-portrait .toast', v2_css)
+        self.assertIn('html.ts-portrait body .tsb', v2_css)      # r131：提示条换成全部页面共用的 tsBubble
         self.assertIn('html.ts-portrait .tskb-dock', v2_css)
 
         kiosk_py = _resolve('/usr/local/bin/thinksmart-kiosk.py', 'kiosk/thinksmart-kiosk.py').read_text('utf-8')

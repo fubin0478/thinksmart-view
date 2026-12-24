@@ -2330,14 +2330,7 @@ function renderPending() {
 }
 
 /* ---- overlays ---- */
-let toastTimer = null;
-function toast(text, kind) {
-  const t = $('toast');
-  t.textContent = text;
-  t.className = 'toast on' + (kind === 'error' ? ' error' : '');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.className = 'toast' + (kind === 'error' ? ' error' : ''); }, kind === 'error' ? 4500 : 2500);
-}
+function toast(text, kind) { tsBubble(text, { kind }); }      // kind：'error'、'info'，不写就按文字认
 
 let hudTimer = null;
 function showVolume(v) {
