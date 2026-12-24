@@ -249,7 +249,7 @@ class TestHubClientKioskSystemFixes(unittest.TestCase):
     def test_07_client_abort_deadline_ptt_seq_and_kiosk_userscript_sync(self):
         cli_root = _resolve('/opt/thinksmart/client/current', 'xiaozhi-client')
         app_py = (cli_root / 'thinksmart_client/app.py').read_text('utf-8')
-        self.assertIn("if not self.uploading:\n            self.deadline = None", app_py)
+        self.assertIn("self.uploading = False\n        self.deadline = None", app_py)      # 12-14 起停下来就一定不再收音
         self.assertIn('_ptt_cancelled_seq', app_py)
 
         web_py = (cli_root / 'thinksmart_client/web.py').read_text('utf-8')

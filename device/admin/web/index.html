@@ -3919,7 +3919,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
   </div>
 </div>
 
-<!-- tsBubble 开始：全部页面共用的消息弹窗。这一段在每个页面里一字不差，要改就一起改（test_r131 看着）；各页自己只定位置：.tsb { --tsb-bottom … } -->
+<!-- tsBubble 开始：全部页面共用的消息弹窗。这一段在每个页面里一字不差：只改主页这一份，再跑 tools/sync_bubble.py 换到另外六页（test_r131 看着）；各页自己只定位置：.tsb { --tsb-bottom … } -->
 <style>
 .tsb { --tsb-bg: #1b2538; --tsb-fg: #f2f5fb; --tsb-line: rgba(255, 255, 255, .12); --tsb-ok: #56dfa3; --tsb-bad: #ff9494; --tsb-info: #9cc0ff; --tsb-love: #ff86a0; --tsb-btn: rgba(255, 255, 255, .16); }
 :where(html[data-theme="light"], html.ts-light) .tsb { --tsb-bg: #18191b; --tsb-fg: #f8f6f2; }

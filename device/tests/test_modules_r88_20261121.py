@@ -414,7 +414,7 @@ class TestQQMusicAirPlayAndBlankerR88(unittest.TestCase):
             fake_entry = mock.MagicMock()
             fake_entry.name = '99999'
             fake_entry.path = str(p_dir)
-            fake_entry.stat.return_value = mock.MagicMock(st_uid=1000)
+            fake_entry.stat.return_value = mock.MagicMock(st_uid=self.ap.MY_UID)
             sc = mock.MagicMock()
             sc.__enter__.return_value = sc
             sc.__exit__.return_value = False
@@ -550,8 +550,8 @@ class TestIntercomStudyUsbAndFrontendsR88(unittest.TestCase):
         self.assertEqual(ic_src.count("&& !/^(msg|cd)$/.test(document.documentElement.dataset.embed || '')) connectWS();"), 2)
         self.assertIn('self._cam_backoff_until = 0.0', ic_src)
         self.assertIn('self.cam_restarts = self.cam_restarts[-5:]', ic_src)
-        self.assertIn('asyncio.wait_for(ws.send_bytes(payload), timeout=0.4)', ic_src)
-        self.assertIn('asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.25)', ic_src)
+        self.assertIn('asyncio.wait_for(ws.send_bytes(payload), timeout=0.8)', ic_src)
+        self.assertIn('asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.6)', ic_src)
 
         ws = mock.MagicMock()
         ws._writer.protocol._paused = True

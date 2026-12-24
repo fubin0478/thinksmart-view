@@ -50,10 +50,16 @@ def read(key, _seen={}):
     return _seen[key]
 
 
+# the screens' own engine has no timers and no AbortController
+BARE = """globalThis.clearTimeout ??= () => {};
+globalThis.AbortController ??= class { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } };
+"""
+
+
 class MarketPage(unittest.TestCase):
     def test_a_chart_that_was_called_off_is_asked_for_again(self):
         src = read('market')
-        out = run_js(self, """
+        out = run_js(self, BARE + """
         const activeCtls = new Set(), pendingCharts = new Map(), asked = [], days = new Map(), feed = { turn: 1 };
         let chartCtl = null, updateCtl = null;
         const quoteOf = () => null, keep = () => {}, keepDays = (c, d) => days.set(c, d);
@@ -82,7 +88,7 @@ class MarketPage(unittest.TestCase):
     def test_waking_up_draws_first_and_asks_once(self):
         src = read('market')
         self.assertIn("e.data?.ts==='marketVisible'&&shown!==!!e.data.on){shown=!shown;visibility()}", src)
-        out = run_js(self, """
+        out = run_js(self, BARE + """
         const log = []; let generation = 0, chartSerial = 0, miniRun = 0, loadingChart = 0, held = false, pendingStreak = 0, picked = null, shown = false, disabled = true;
         let refreshTimer, rotationTimer, clockTimer, binTimer, feed = { items: [] }, drawn = [];
         const surface = {}, saver = false, active = () => shown, resetScroll = () => {}, uncross = () => {}, notify = () => {};

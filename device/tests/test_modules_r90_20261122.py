@@ -148,7 +148,7 @@ class TestR90Streamlining(unittest.TestCase):
     def test_05_study_merged_into_focus_and_messages_visible_in_dock(self):
         apps_j = json.loads(_p('/usr/local/share/thinksmart-home/apps.json').read_text('utf-8'))
         apps = apps_j['apps']
-        self.assertEqual(len(apps), 12)   # 含相框、工具箱和 Muse
+        self.assertEqual(len(apps), 13)   # 含相框、工具箱、Muse 和行情
         by_id = {a['id']: a for a in apps}
         self.assertEqual(by_id['tools']['title'], '工具箱')
         self.assertEqual(by_id['focus']['title'], '专注睡眠')
@@ -156,7 +156,7 @@ class TestR90Streamlining(unittest.TestCase):
         self.assertFalse(by_id['messages'].get('hidden', False))
         self.assertEqual(by_id['messages']['title'], '闹钟留言')
         ids = [a['id'] for a in apps]
-        self.assertEqual(ids.index('tutor'), ids.index('server') + 1)
+        self.assertEqual([i for i in ids if i in ('server', 'market', 'tutor')], ['server', 'market', 'tutor'])
 
         home_h = _p('/usr/local/share/thinksmart-home/index.html').read_text('utf-8')
         self.assertEqual(by_id['photos']['icon'], 'photos')

@@ -414,6 +414,8 @@ class TestHomeMonitorStudyIntercomSystemdR83(unittest.TestCase):
             ev = threading.Event()
 
             class FakeProc:
+                pid = 4321
+
                 def poll(self):
                     return None
 

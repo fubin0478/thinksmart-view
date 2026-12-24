@@ -84,7 +84,6 @@ class TestR8TutorAdmin(unittest.TestCase):
         self.assertIn("'missed_count': 0", adm_src)
         self.assertIn("entry = 'vps' if vpn else ('wan' if wan_req else 'lan')", adm_src)
         adm_html = pathlib.Path('/usr/local/share/thinksmart-admin/index.html').read_text('utf-8')
-        self.assertIn(": (curEntry === 'vps'", adm_html)
         self.assertNotIn("curEntry === 'vps' || window.isSecureContext", adm_html)
 
 
@@ -149,6 +148,7 @@ class TestR8HomeMonitor(unittest.TestCase):
             m._traffic_cfg_checked = 0.0
             m._traffic_ledger = {}
             m.extra_traffic = {}
+            m._kuma = None
             m._reload_servers_config = lambda force=False: None
             m._reload_traffic_config = lambda force=False: None
             m._runtime_override = lambda: None

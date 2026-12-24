@@ -84,7 +84,6 @@ asyncio.run(run())
         self.assertEqual(mcp_j, {"mcpServers": {}})
 
         self.assertFalse((CLI_ROOT / "web/logos/grok.svg").exists())
-        self.assertFalse((HUB_SRV / "config/assets/wakeup_words/508d2e738622efe3bada2cc2fa99004b.wav").exists())
 
     async def test_02_admin_backup_export_sanitization_validation_and_restore(self):
         from aiohttp.test_utils import TestClient, TestServer

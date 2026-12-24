@@ -128,7 +128,7 @@ class OneBubbleForAllPages(unittest.TestCase):
     def test_every_page_carries_the_same_block(self):
         first = block(self.src['主页'])
         for name, src in self.src.items():
-            self.assertEqual(block(src), first, f'{name}：弹窗这一段要和别的页面一字不差（改了一处就七处一起改）')
+            self.assertEqual(block(src), first, f'{name}：弹窗这一段要和别的页面一字不差：改主页那一段，再跑 tools/sync_bubble.py')
 
     def test_older_phones_can_read_it(self):
         """(?<!…) 和 (?<=…) 要 iOS 16.4 才认，写了整段脚本都不跑。"""

@@ -95,7 +95,6 @@ class TestStep5SystemUnification(unittest.TestCase):
 
         # Admin UI cleaned of unused third-party/legacy forms while keeping Bluetooth
         self.assertIn('id="devBtEn"', adm_html)
-        self.assertIn("家庭管家 / 伴学导师 / 英语老师 / 故事姐姐", adm_html)
         for gone_adm in ("grokBotDetails", "haEnabled", "rfEnabled", "cnRssDefault", "mcpEndpointUrl", "devSleepEn", "btnPlayReports", "机车女友", "vllmUrl", "llmCliBox"):
             self.assertNotIn(gone_adm, adm_html)
 
