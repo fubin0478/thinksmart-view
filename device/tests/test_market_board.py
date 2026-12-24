@@ -519,6 +519,34 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('qt.gtimg.cn', b.cooldown)
         self.assertNotIn('qq', b.cooldown)
 
+    async def test_a_source_that_was_called_off_is_not_to_blame(self):
+        b = self.board
+        class Transport:
+            def request(self, *args, **kw):
+                return self
+            async def __aenter__(self):
+                await asyncio.sleep(9)
+            async def __aexit__(self, *_):
+                pass
+        b.http = Transport()
+        url, host = 'https://hq.sinajs.cn/list=sh000001', 'hq.sinajs.cn'
+        async def give_up(after):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(b.fetch('sina', url), after)
+        await give_up(.02)                                               # another source was quicker
+        self.assertEqual((b.fails, 'sina' in b.diagnostics), ({}, False))
+        with patch.dict(self.m.PATIENCE, sina=.01):
+            await give_up(.05)                                           # it had been given its time
+        self.assertEqual((b.fails[host][0], b.diagnostics['sina']['status']), (1, '响应太慢'))
+
+    async def test_a_block_that_was_called_off_does_not_break_the_page(self):
+        b = self.board
+        async def slow():
+            await asyncio.sleep(9)
+        b.load_states = slow
+        asyncio.get_running_loop().call_later(.05, lambda: b.flying['states'].cancel())
+        self.assertIsNone(await b.part('states', 60))
+
     async def test_failures_cost_a_source_its_place(self):
         b, order = self.board, []
         async def tried():
@@ -1003,7 +1031,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         const select=c=>{pressed=c}, scheduleRotation=()=>{}, finishSwipe=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
-        const minis=new Map(), pendingCharts=new Map(), unopened=()=>false;
+        const minis=new Map(), pendingCharts=new Map(), unopened=()=>false, quoteTone=()=>'';
         const getChart=c=>{requests.push(c);return new Promise(()=>{})};
         const feed={items:[['one',21],['two',22],['three',23],['four',null]].map(([code,price])=>({code,price,prev:20}))};
         const list={replaceChildren(...el){children=el},append(){},querySelector:()=>null,addEventListener(e,f){heard[e]=f},
@@ -1621,7 +1649,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
                  '招商银行': 'sh~600036~招 商 银 行~zsyh~GP-A^hk~03968~招商银行~zsyh~GP', '沪深300': 'sh~000300~沪深300~hs300~ZS',
                  'apple': 'us~aapl.oq~苹果~pg~GP^us~aapl260116c00200000.oq~x~x~QZ', '中国平安': 'sh~601318~中 国 平 安~zgpa~GP-A'}
 
-        async def fetch(src, url, key=''):
+        async def fetch(src, url, key='', timeout=3.8):
             word = self.m.urlsplit(url).query.rpartition('q=')[2]
             asked.append(bytes.fromhex(re.sub('%(..)|(.)', lambda x: x[1] or x[2].encode().hex(), word)).decode())
             return 'v_hint="' + hints.get(asked[-1], 'N').encode('unicode_escape').decode() + '"'

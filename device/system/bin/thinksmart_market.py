@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import math
+import os
 import re
 import time
 import unicodedata
@@ -414,9 +416,21 @@ def settings(raw, old=None, saved=False):
     if not isinstance(key, str) or (key and not re.fullmatch(r'[!-~]{8,512}', key)):
         raise ValueError('同花顺密钥格式不正确')
     if out['source'] == 'ths' and not key:
-        raise ValueError('请先填写同花顺 API Key')
+        if saved:
+            out['source'] = 'auto'
+        else:
+            raise ValueError('请先填写同花顺 API Key')
     out['key'] = key
     return out
+
+
+def _fnum(value):
+    if isinstance(value, bool):
+        raise ValueError
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError
+    return v
 
 
 def num(value):
@@ -1305,7 +1319,7 @@ def clean_bars(src, a, raw, span):
         if day > today.isoformat():
             continue
         try:
-            o, h, l, c, v = num(o), num(h), num(l), num(c), float(v or 0)
+            o, h, l, c, v = num(o), num(h), num(l), num(c), _fnum(v or 0)
             if h < l or not l*.97 <= c <= h*1.03:
                 raise ValueError
         except (TypeError, ValueError):
@@ -1319,7 +1333,14 @@ def clean_bars(src, a, raw, span):
         # The close is what everything is measured by. The open of a continuous contract is often a little outside the
         # range of the day, on some one day in ten. That is no reason to doubt the rest of the history.
         h, l = max(h, c), min(l, c)
-        rows[day] = [day, min(h, max(l, o)), h, l, c, v if 0 <= v < 1e17 else 0, *(float(x or 0) for x in held)]
+        held_vals = []
+        for x in held:
+            try:
+                xv = _fnum(x or 0)
+            except (TypeError, ValueError):
+                xv = 0.0
+            held_vals.append(xv if 0 <= xv < 1e17 else 0.0)
+        rows[day] = [day, min(h, max(l, o)), h, l, c, v if 0 <= v < 1e17 else 0, *held_vals]
     data = [rows[d] for d in sorted(rows)]
     ready = src == 'qq'
     if not data or (today - dt.date.fromisoformat(data[-1][0])).days > (10 if not ready or span == 'k' else 40):
@@ -1370,9 +1391,10 @@ class Conflict(ValueError):
 
 
 class Board:
-    def __init__(self, session, folder: Path, write, local_tz, local_proxy=None):
+    def __init__(self, session, folder: Path, write, local_tz, local_proxy=None, run_io=None):
         self.http = session
         self.local_proxy = local_proxy
+        self._run_io = run_io or asyncio.to_thread
         self.path = folder / 'market.json'
         self.write = write
         self.local_tz = local_tz
@@ -1390,8 +1412,23 @@ class Board:
         self.names = {}      # of shares outside the catalogue, so that they have one before the first quote
         self.ranked = {}     # shares seen in the ranking lists lately
         self.found = {}
+        self.flying = {}
+        self.batches = {}
         try:
-            saved = json.loads(self.path.read_text('utf-8')) if not self.path.is_symlink() else {}
+            saved = {}
+            if self.path.exists() and not self.path.is_symlink():
+                fd = os.open(self.path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+                try:
+                    st = os.fstat(fd)
+                    if st.st_size <= 262144:
+                        with os.fdopen(fd, 'r', encoding='utf-8') as fh:
+                            fd = -1
+                            raw_saved = json.load(fh)
+                        if isinstance(raw_saved, dict):
+                            saved = raw_saved
+                finally:
+                    if fd >= 0:
+                        os.close(fd)
             self.rev = int(saved.get('rev', 0))
             if saved.get('refresh') == 30 and saved.get('pace') != 'fixed':
                 # 30 seconds used to be the default and the fastest choice. The automatic pace took its place.
@@ -1402,19 +1439,69 @@ class Board:
             self.cfg, self.rev = settings({}), 0
         self.reset()
 
+    @staticmethod
+    def _swallow_done(task):
+        if not task.cancelled():
+            task.exception()
+
+    def _cancel_inflight(self):
+        tasks = list(self.flying.values()) + [job for _, job in self.batches.values()]
+        self.flying = {}
+        self.batches = {}
+        for task in tasks:
+            if not task.done():
+                task.add_done_callback(self._swallow_done)
+                task.cancel()
+        return tasks
+
     def reset(self):
+        self._cancel_inflight()
         self.quotes = {}
         self.expiry = {}
         self.session_state = {}
         self.series = {}
         self.series_version = {}
         self.locks = {}
-        self.flying = {}
-        self.batches = {}
         self.behind = {}
         self.settled = {}
         self.missed = {}
         self.daily = {}
+
+    def purge_caches(self):
+        """Release runtime quote/chart/search caches when the market plugin is disabled."""
+        self.turn += 1
+        self.reset()
+        self.parts.clear()
+        self.past = ('', {})
+        self.ranked.clear()
+        self.found.clear()
+        watch = set(self.cfg['watch'])
+        self.names = {c: n for c, n in self.names.items() if c in watch}
+
+    async def close(self):
+        """Cancel and drain all in-flight tasks before closing the HTTP session."""
+        tasks = self._cancel_inflight()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _prune_ephemeral(self):
+        now = time.monotonic()
+        for k in [k for k, until in self.behind.items() if until <= now]:
+            self.behind.pop(k, None)
+        for k in [k for k, (_, until) in self.settled.items() if until <= now]:
+            self.settled.pop(k, None)
+        for k in [k for k, (until, _) in self.daily.items() if until <= now]:
+            self.daily.pop(k, None)
+        for k in [k for k, (until, _) in self.found.items() if until <= now]:
+            self.found.pop(k, None)
+        if len(self.locks) > 128:
+            watch = set(self.cfg['watch'])
+            for k in list(self.locks):
+                lk = self.locks.get(k)
+                if lk is not None and not lk.locked() and k[0] not in watch:
+                    self.locks.pop(k, None)
+                    if len(self.locks) <= 96:
+                        break
 
     def public(self):
         return {k: v for k, v in self.cfg.items() if k != 'key'}
@@ -1436,6 +1523,8 @@ class Board:
 
     def known(self, code):
         """What may be looked at: this is no open door for any symbol that somebody sends."""
+        if not isinstance(code, str) or not code:
+            return False
         return code in self.cfg['watch'] or code in OVERVIEW or code in CONTRACTS or code in self.ranked
 
     async def save(self, data):
@@ -1450,7 +1539,7 @@ class Board:
         """The star on the screen adds or removes one instrument and leaves everything else alone."""
         async with self.save_lock:
             old = self.cfg['watch']
-            if type(on) is not bool or (on and not self.known(code)):
+            if not isinstance(code, str) or not code or type(on) is not bool or (on and not self.known(code)):
                 raise ValueError('不能加入这个品种')
             if (code in old) == on:
                 return
@@ -1469,8 +1558,8 @@ class Board:
         old = self.cfg
         names = {c: self.names[c] for c in new['watch'] if c in self.names}
         # An older version only knows fixed intervals, so the automatic pace is a second field beside 30.
-        await asyncio.to_thread(self.write, self.path, dict(new, rev=self.rev+1, refresh=new['refresh'] or 30, names=names,
-                                                            pace='fixed' if new['refresh'] else 'auto'))
+        await self._run_io(self.write, self.path, dict(new, rev=self.rev+1, refresh=new['refresh'] or 30, names=names,
+                                                       pace='fixed' if new['refresh'] else 'auto'))
         self.cfg, self.rev = new, self.rev+1
         if new['key'] != old['key']:
             self.barred.pop('ths', None)
@@ -1489,6 +1578,7 @@ class Board:
                 self.series.pop((code, period), None)
         if len(self.names) > 400:
             self.names = names
+        self._prune_ephemeral()
 
     def card(self, a):
         """An instrument without a price."""
@@ -1502,8 +1592,8 @@ class Board:
     async def search(self, text):
         """Instruments by name, pinyin or code. Several at once, one after the other or on lines of their own, give the
         best match of each and say which were not found."""
-        text = unicodedata.normalize('NFKC', str(text or '')).strip()[:600]
-        words = list(dict.fromkeys(w for w in re.split(r'[\s,;、，；|]+', text) if w))[:40]
+        text = unicodedata.normalize('NFKC', str(text or '')).strip()[:900]
+        words = list(dict.fromkeys(w for w in re.split(r'[\s,;、，；|]+', text) if w))[:MAX_WATCH]
         if not words:
             return dict(items=[], missing=[], several=False, deaf=False)
         key = ' '.join(words).lower()
@@ -1547,9 +1637,11 @@ class Board:
         # A complete number needs no search.
         if not (exact and re.search('[0-9]{5}', word)):
             # With something to show already, or when it was silent the last time, it gets little time to answer.
-            patience = 1.2 if own or self.cooldown.get(SEARCH_HOST, 0) > time.monotonic() else 4
+            patience = 1.2 if own or self.cooldown.get(SEARCH_HOST, 0) > time.monotonic() else 4.0
             try:
-                raw = await asyncio.wait_for(self.fetch('qq', f'https://{SEARCH_HOST}/s3/?v=2&t=all&q='+quote(word, safe='')), patience)
+                # The patience counts from the moment the question is sent. In a long list many wait for their turn first.
+                raw = await asyncio.wait_for(self.fetch('qq', f'https://{SEARCH_HOST}/s3/?v=2&t=all&q='+quote(word, safe=''),
+                                                        timeout=patience), 12)
                 for line in json.loads('"'+re.search(r'v_hint="([^"\n]*)"', raw)[1]+'"').split('^'):
                     market, symbol, name, _, kind = (line.split('~') + ['']*5)[:5]
                     if market not in ('sh', 'sz', 'bj', 'hk', 'us') or not kind.startswith(SEARCH_KINDS):
@@ -1585,11 +1677,17 @@ class Board:
                     if a.code not in out and names[0] not in alive and len(names) > i}
             if not jobs:
                 break
-            await asyncio.wait([job for _, job in jobs.values()], timeout=2.5)
-            for code, (first, job) in jobs.items():
-                if job.done() and not job.exception() and job.result():
-                    out[code] = job.result()
-                    alive.add(first)
+            try:
+                await asyncio.wait([job for _, job in jobs.values()], timeout=2.5)
+                for code, (first, job) in jobs.items():
+                    if job.done() and not job.cancelled() and not job.exception() and job.result():
+                        out[code] = job.result()
+                        alive.add(first)
+            finally:
+                for _, job in jobs.values():
+                    if not job.done():
+                        job.add_done_callback(self._swallow_done)
+                        job.cancel()
         if len(self.names) > 600:
             self.names = {c: n for c, n in self.names.items() if c in self.cfg['watch']}
         self.names.update((c, row['name']) for c, row in out.items() if c not in CATALOG)
@@ -1609,7 +1707,7 @@ class Board:
             self.fails[host] = n+1, now
             self.cooldown[host] = now + (min(120, 15 * 2**(n-1)) if n else 0)
 
-    async def fetch(self, src, url, key=''):
+    async def fetch(self, src, url, key='', timeout=3.8):
         # A failed chart server must not silence the independent quote host.
         scope = 'ths' if src == 'ths' else urlsplit(url).hostname
         turn = self.turn
@@ -1633,10 +1731,11 @@ class Board:
                 # Use the screen's existing network route only for these public overseas feeds.
                 proxy = None
                 if self.local_proxy and src in ('coinbase', 'yahoo'):
-                    proxy = await asyncio.to_thread(self.local_proxy, url)
+                    proxy = await self._run_io(self.local_proxy, url)
                 form = {'instid': 'Au99.99'} if src == 'sge' and url.endswith('/Dailyhq') else None
+                req_to = max(0.5, float(timeout or 3.8))
                 async with self.http.request('POST' if form else 'GET', url, data=form, headers=headers,
-                                             proxy=proxy, timeout=aiohttp.ClientTimeout(total=3.8, sock_connect=2.0),
+                                             proxy=proxy, timeout=aiohttp.ClientTimeout(total=req_to, sock_connect=min(2.0, req_to)),
                                              allow_redirects=False) as r:
                     if r.status != 200:
                         result = 'HTTP '+str(r.status)
@@ -1655,15 +1754,20 @@ class Board:
                     return raw.decode('gb18030' if 'hq.sinajs.cn/' in url or 'qt.gtimg.cn/' in url else 'utf-8', 'replace')
             except (OSError, asyncio.TimeoutError, aiohttp.ClientError):
                 raise ValueError from None
+            except asyncio.CancelledError:
+                result = ''
+                raise
             finally:
-                if turn == self.turn:
-                    took = time.monotonic()-started
+                took = time.monotonic()-started
+                # Called off because another source was quicker. That is no fault of this one, unless it had been
+                # given its time already.
+                if turn == self.turn and (result or took > PATIENCE.get(src, 1.0)):
                     # An answer that comes too late to be of use is no better than none.
                     good = result == '已连接' and took <= PATIENCE.get(src, 1.0)
                     if not good or scope != QUOTE_HOST.get(src) or src not in BATCHED:   # else bulk() reads it first
                         self.judge_host(scope, started, good)
                     if scope != SEARCH_HOST:
-                        self.diagnostics[src] = dict(status=result, ms=round(took*1000), at=int(time.time()))
+                        self.diagnostics[src] = dict(status=result or '响应太慢', ms=round(took*1000), at=int(time.time()))
 
     async def race(self, names, host, ask, judge):
         """Ask the sources in turn, but never let a silent one hold up the answer: the next is asked as soon as the
@@ -1673,29 +1777,36 @@ class Board:
         usable = [s for s in names if self.barred.get(host(s), 0) <= now]
         waiting = sorted(usable, key=lambda s: self.cooldown.get(host(s), 0) > now)   # stable: keeps the order
         running, end = {}, now + REQUEST_BUDGET
-        while waiting or running:
-            pause = end - time.monotonic()
-            if pause <= 0:
-                return
-            if waiting:
-                src = waiting.pop(0)
-                task = asyncio.ensure_future(ask(src))
-                task.add_done_callback(lambda t: t.cancelled() or t.exception())   # it may outlive the race
-                running[task] = src
-                pause = min(pause, .25 if self.fails.get(host(src)) else PATIENCE.get(src, 1.0))
-            done, _ = await asyncio.wait(running, timeout=pause, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                src = running.pop(task)
-                error = task.exception()
-                if error is None:
-                    if task.result() is not None and judge(src, task.result()):
-                        return
-                elif not isinstance(error, _BAD):
-                    raise error
+        try:
+            while waiting or running:
+                pause = end - time.monotonic()
+                if pause <= 0:
+                    return
+                if waiting:
+                    src = waiting.pop(0)
+                    task = asyncio.ensure_future(ask(src))
+                    task.add_done_callback(self._swallow_done)
+                    running[task] = src
+                    pause = min(pause, .25 if self.fails.get(host(src)) else PATIENCE.get(src, 1.0))
+                done, _ = await asyncio.wait(running, timeout=pause, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    src = running.pop(task)
+                    error = task.exception()
+                    if error is None:
+                        if task.result() is not None and judge(src, task.result()):
+                            return
+                    elif not isinstance(error, _BAD):
+                        raise error
+        finally:
+            for task in running:
+                if not task.done():
+                    task.cancel()
 
     # ---- quotes ----
 
     async def bulk(self, src, group, assets):
+        if not assets:
+            return {}
         if src == 'qq':
             url = 'https://qt.gtimg.cn/q=' + ','.join(a.qq for a in assets)
         elif src == 'sina':
@@ -1703,8 +1814,11 @@ class Board:
             url = 'https://hq.sinajs.cn/list=' + ','.join(
                 ('rt_'+a.sina+',' if a.group == '港股' else '') + a.sina for a in assets)
         elif src == 'east':
+            secids = [s for a in assets for s in a.secids]
+            if not secids:
+                return {}
             url = ('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f6,f8,f9,f10,f12,f13,f14,'
-                   'f15,f16,f17,f18,f20,f23,f124&secids=' + ','.join(s for a in assets for s in a.secids))
+                   'f15,f16,f17,f18,f20,f23,f124&secids=' + ','.join(secids))
         else:
             kind = 'a-share-index' if group == '点' else 'a-share'
             url = 'https://fuyao.aicubes.cn/api/'+kind+'/prices/snapshot?thscodes='+','.join(a.ths for a in assets)
@@ -1977,11 +2091,13 @@ class Board:
             return True
         done, late = await asyncio.wait(jobs, timeout=patience)
         for job in done:
-            job.result()
+            if not job.cancelled():
+                job.result()
         return not late
 
     async def renew(self, a, started):
         c, turn, flying = a.code, self.turn, self.flying
+        aside = None
         try:
             now = time.time()
             state = self.state(a, now)
@@ -1990,7 +2106,7 @@ class Board:
             row = await self.quote(a)
             if aside:
                 await asyncio.wait({aside}, timeout=.6)
-                other = aside.result() if aside.done() and not aside.exception() else None
+                other = aside.result() if aside.done() and not aside.cancelled() and not aside.exception() else None
                 if row and other and other.get('ext'):
                     row['ext'] = other['ext']
             if turn != self.turn or not self.known(c):
@@ -2036,6 +2152,9 @@ class Board:
             # immediate duplicate requests at short intervals, or long gaps.
             self.expiry[c] = max(started+ttl, time.monotonic()+min(ttl, 1))
         finally:
+            if aside is not None and not aside.done():
+                aside.add_done_callback(self._swallow_done)
+                aside.cancel()
             flying.pop(c, None)
 
     def next_look(self, done=True, codes=None):
@@ -2066,13 +2185,14 @@ class Board:
         """Ask every source once, those that only stand by included, and then look up the watch list again."""
         self.cooldown.clear()
         self.fails.clear()
+        self.barred.clear()
         first = {}
         for code in self.cfg['watch']:
             for src in sources(asset(code), self.cfg['source']):
                 first.setdefault(src, asset(code))
         await asyncio.gather(*(self.ask(src, a) for src, a in first.items()), return_exceptions=True)
         self.expiry.clear()
-        await self.refresh()
+        await self.refresh(patience=6.0)
 
     # ---- charts ----
 
@@ -2185,6 +2305,7 @@ class Board:
             if size <= 30000:
                 break
             size -= len(self.series.pop(old)[1] or ())
+        self._prune_ephemeral()
 
     async def bars(self, code, span):
         """Daily, weekly or monthly bars with open, high, low, close and volume."""
@@ -2250,7 +2371,8 @@ class Board:
             wait = 4.0 if not data else patience if overdue > 30 else 0
             done, _ = await asyncio.wait({self.flying[name]}, timeout=wait if patience else 0)
             for job in done:
-                job.result()
+                if not job.cancelled():     # the source or the key was changed in the meantime
+                    job.result()
             _, data, cached = self.parts.get(name, (0, None, False))
         return dict(data, cached=cached) if data else None
 
@@ -2322,9 +2444,9 @@ class Board:
             return name[:12]
         raw = await self.fetch('qq', f'{RANKING}pt/getRank?board_type={kind}&sort_type=priceRatio'
                                      f'&direct={"down" if down else "up"}&offset=0&count={count}')
-        return [dict(name=brief(str(r['name'])), pct=float(r['zdf']), up=int(r['zgb'].split('/')[0]),
-                     total=int(r['zgb'].split('/')[1]), lead=str(r['lzg']['name'])[:8], lead_pct=float(r['lzg']['zdf']),
-                     d5=float(r['zdf_d5']), d20=float(r['zdf_d20']), ytd=float(r['zdf_y']), flow=float(r['zljlr'])*1e4)
+        return [dict(name=brief(str(r['name'])), pct=_fnum(r['zdf']), up=int(r['zgb'].split('/')[0]),
+                     total=int(r['zgb'].split('/')[1]), lead=str(r['lzg']['name'])[:8], lead_pct=_fnum(r['lzg']['zdf']),
+                     d5=_fnum(r['zdf_d5']), d20=_fnum(r['zdf_d20']), ytd=_fnum(r['zdf_y']), flow=_fnum(r['zljlr'])*1e4)
                 for r in json.loads(raw)['data']['rank_list'] if not str(r.get('stock_type', '')).endswith('FG')]
 
     async def load_sectors(self):
@@ -2339,9 +2461,9 @@ class Board:
         raw = await self.fetch('east', 'https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=40&po=1&np=1&fltt=2&invt=2'
                                        '&fid=f3&fs=m:90+s:2&fields=f3,f14,f25,f62,f104,f105,f106,f109,f110,f128,f136')
         return self.sector_rows('east', [dict(
-            name=str(r['f14'])[:8], pct=float(r['f3']), up=int(r['f104']), total=int(r['f104'])+int(r['f105'])+int(r['f106']),
-            lead=str(r['f128'])[:8], lead_pct=float(r['f136']), d5=float(r['f109']), d20=float(r['f110']),
-            ytd=float(r['f25']), flow=float(r['f62'])) for r in json.loads(raw)['data']['diff']])
+            name=str(r['f14'])[:8], pct=_fnum(r['f3']), up=int(r['f104']), total=int(r['f104'])+int(r['f105'])+int(r['f106']),
+            lead=str(r['f128'])[:8], lead_pct=_fnum(r['f136']), d5=_fnum(r['f109']), d20=_fnum(r['f110']),
+            ytd=_fnum(r['f25']), flow=_fnum(r['f62'])) for r in json.loads(raw)['data']['diff']])
 
     @staticmethod
     def sector_rows(src, rows):
@@ -2362,9 +2484,9 @@ class Board:
         rows = []
         for r in json.loads(raw)['data']['rank_list']:
             code, name = str(r['code']), proper(r['name'])
-            if SHARE.fullmatch(code) and not re.match('[NC][^A-Za-z0-9]', name) and float(r['zxj']) > 0:
-                rows.append(dict(code=code, name=name[:8], pct=float(r['zdf']), price=float(r['zxj']), amount=float(r['turnover'])*1e4,
-                                 rate=float(r['hsl']), flow=float(r['zljlr'])*1e4, d5=float(r['zdf_d5']), d20=float(r['zdf_d20'])))
+            if SHARE.fullmatch(code) and not re.match('[NC][^A-Za-z0-9]', name) and _fnum(r['zxj']) > 0:
+                rows.append(dict(code=code, name=name[:8], pct=_fnum(r['zdf']), price=_fnum(r['zxj']), amount=_fnum(r['turnover'])*1e4,
+                                 rate=_fnum(r['hsl']), flow=_fnum(r['zljlr'])*1e4, d5=_fnum(r['zdf_d5']), d20=_fnum(r['zdf_d20'])))
         if len(rows) < 16 or any(abs(r['pct']) > 31 for r in rows):
             raise ValueError
         for r in rows:   # they can be opened from the page, also a while after they have left the list
@@ -2400,8 +2522,9 @@ class Board:
                     for block in json.loads(raw)['data'][c]['data']:
                         date = _day(dt.datetime.strptime(block['date'], '%Y%m%d').date())
                         if date < day:
-                            past.setdefault(date, []).append(
-                                [(line[:4], float(line.split()[3])) for line in block['data']])
+                            pts = [(line[:4], _fnum(line.split()[3])) for line in (block.get('data') or []) if len(line.split()) >= 4]
+                            if pts:
+                                past.setdefault(date, []).append(pts)
                 self.past = day, {d: v for d, v in sorted(past.items()) if len(v) == 2}
             except _BAD:
                 pass

@@ -19,17 +19,18 @@ font:400 2.6vmin/1.23 "TS Dot","Noto Sans CJK SC","PingFang SC",sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 body{margin:0;background:var(--bg);color:var(--fg);padding:2.2vmin 2.4vmin;height:100vh;display:flex;flex-direction:column;overflow:hidden;font-variant-numeric:tabular-nums}
 button{font:inherit;color:inherit;background:transparent;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible,#list:focus-visible,#rows:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
 button:active{opacity:.7}button>*{pointer-events:none}
 h1,h2,p,dl,dd{margin:0}h1{font-size:3.3vmin}h2{font-size:2.6vmin}
 .up{color:var(--up)}.down{color:var(--down)}
 header{display:flex;align-items:center;gap:1.5vmin;height:7vmin;margin-bottom:1.6vmin;flex:none}
-#back,#rotate{display:flex;align-items:center;justify-content:center;border-radius:2.25vmin;background:var(--card);box-shadow:0 0 0 1px var(--rim);height:100%;padding:0 1.8vmin;gap:1vmin;color:var(--fg);font-size:2.4vmin;white-space:nowrap}#back{width:16.5vmin;padding:0;font-size:2.75vmin;font-weight:700}#back svg{width:3vmin}
-#tabs,#periods{display:flex;gap:.4vmin}#tabs{height:100%;background:var(--card);box-shadow:0 0 0 1px var(--rim);border-radius:2.25vmin;padding:.6vmin}
+#back,#rotate{flex:none;display:flex;align-items:center;justify-content:center;border-radius:2.25vmin;background:var(--card);box-shadow:0 0 0 1px var(--rim);height:100%;padding:0 1.8vmin;gap:1vmin;color:var(--fg);font-size:2.4vmin;white-space:nowrap}#back{width:16.5vmin;padding:0;font-size:2.75vmin;font-weight:700}#back svg{width:3vmin}
+#tabs,#periods{display:flex;gap:.4vmin}#tabs{flex:none;height:100%;background:var(--card);box-shadow:0 0 0 1px var(--rim);border-radius:2.25vmin;padding:.6vmin}
 #tabs button,#periods button{min-width:10.6vmin;border-radius:1.75vmin;color:var(--soft);font-size:2.4vmin;white-space:nowrap}#periods button{height:5.6vmin;min-width:8.6vmin;padding:0 1.2vmin}
 #tabs [aria-pressed=true],#periods [aria-pressed=true]{background:var(--fill);color:var(--ink);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent)}
-#states{display:flex;gap:1.6vmin;margin-left:auto;font-size:2.05vmin;color:var(--soft);white-space:nowrap}
+#states{flex:none;display:flex;gap:1.6vmin;margin-left:auto;font-size:2.05vmin;color:var(--soft);white-space:nowrap}
 #states span{display:flex;align-items:center;gap:.7vmin}#states span:before{content:'';width:1vmin;height:1vmin;border-radius:50%;border:.2vmin solid var(--soft)}#states .on:before{background:var(--accent);border-color:var(--accent)}
-#hint{font-size:2.05vmin;color:var(--soft);white-space:nowrap}#clock{font-size:3.4vmin;font-weight:700}
+#hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;font-size:2.05vmin;color:var(--soft);white-space:nowrap}#clock{flex:none;font-size:3.4vmin;font-weight:700}
 main{flex:1;min-height:0;display:grid;gap:1.8vmin;grid-template-rows:minmax(0,1fr)}
 article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;padding:1.9vmin 2.3vmin}
 .head{display:flex;align-items:baseline;justify-content:space-between;gap:1.2vmin;flex:none}.head span{color:var(--soft);font-size:2.05vmin;white-space:nowrap}
@@ -43,7 +44,8 @@ article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin
 #delta{font-size:2.9vmin;font-weight:700;white-space:nowrap;line-height:1.16}#delta small{display:block;font-size:2.15vmin}
 #stamp{color:var(--soft);font-size:2.05vmin;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(3,1fr);gap:.7vmin 1.4vmin;min-height:15.4vmin}
-#facts dt{color:var(--soft);font-size:1.95vmin;white-space:nowrap}#facts dd{font-size:2.3vmin;font-weight:700;white-space:nowrap;letter-spacing:-.04vmin}
+#facts>div{min-width:0}
+#facts dt{color:var(--soft);font-size:1.95vmin;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#facts dd{font-size:2.3vmin;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.04vmin}
 #spans{display:grid;grid-template-columns:1fr 1fr;gap:3vmin;height:3.6vmin;margin:1.1vmin 0 .7vmin;flex:none;font-size:2.05vmin}
 #spans>div{display:flex;align-items:center;gap:1vmin;white-space:nowrap}#spans em{font-style:normal;color:var(--soft)}
 .track{position:relative;flex:1;height:.8vmin;border-radius:.4vmin;background:var(--mid)}.track i{position:absolute;top:50%;width:1.7vmin;height:1.7vmin;border-radius:50%;background:var(--accent);border:.25vmin solid var(--card);transform:translate(-50%,-50%)}
@@ -67,7 +69,8 @@ article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin
 #list.long.touchList,#rows.touchList{touch-action:none}
 .touchList.panning{scrollbar-color:transparent transparent}
 /* Prepare one layer for the long list before the first move, not one per row. */
-#list.long.touchList #quotes,#rows.touchList #indicesTrack{transform:translateZ(0);will-change:transform}
+#list.long.touchList #quotes{transform:translateZ(0);will-change:transform}
+#rows.touchList.panning #indicesTrack{transform:translateZ(0);will-change:transform}
 .touchList.panning button:active{opacity:1}
 #list.long #quotes{grid-template-rows:none;grid-auto-rows:calc((100% - 2.8vmin) / 8)}
 #list::-webkit-scrollbar,#rows::-webkit-scrollbar{width:.55vmin}#list::-webkit-scrollbar-thumb,#rows::-webkit-scrollbar-thumb{background:var(--press);border-radius:1vmin}
@@ -85,12 +88,12 @@ article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin
 /* the whole market */
 #market{grid-template-columns:minmax(0,.98fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.24fr)}#indices{grid-row:1/3;padding:1.3vmin 1vmin}#sectors{grid-column:2/4}
 #indicesTrack{height:100%;display:grid;grid-auto-rows:calc((100% - 3.9vmin) / 14);align-content:start;gap:.3vmin;transition:opacity .15s}#indicesTrack.old{opacity:.35}
-.row{display:grid;min-width:0;grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.2vmin 9.7vmin;gap:.65vmin;align-items:center;text-align:left;padding:0 .8vmin;border-radius:1.15vmin;font-size:2.31vmin;white-space:nowrap}
+.row{display:grid;min-width:0;grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.6vmin 10vmin;gap:.65vmin;align-items:center;text-align:left;padding:0 .8vmin;border-radius:1.15vmin;font-size:2.25vmin;white-space:nowrap}
 .row:nth-child(even){background:color-mix(in srgb,var(--fg) 4%,transparent)}
 .row small{color:var(--soft);font-size:1.96vmin}.row b{font-weight:500;overflow:hidden;text-overflow:ellipsis}
-.row>:nth-last-child(-n+2){text-align:right;font-weight:700}.row .track{height:.6vmin}.row .track i{width:1.3vmin;height:1.3vmin;background:var(--soft)}
+.row>:nth-last-child(-n+2){text-align:right;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis}.row .track{height:.6vmin}.row .track i{width:1.3vmin;height:1.3vmin;background:var(--soft)}
 /* A page of one market does not repeat its name in every row. */
-.plain .row{grid-template-columns:minmax(0,1fr) 4vmin 12.2vmin 9.7vmin}.plain .row small:empty{display:none}.plain .row.stale{grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.2vmin 9.7vmin}
+.plain .row{grid-template-columns:minmax(0,1fr) 4vmin 12.6vmin 10vmin}.plain .row small:empty{display:none}.plain .row.stale{grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.6vmin 10vmin}
 .row .muted{opacity:.75}.row .track.empty{visibility:hidden}
 #loading{flex:1;display:flex;justify-content:center;align-items:center;color:var(--soft)}
 .count{display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;margin:1vmin 0 .8vmin;flex:none;font-size:2.05vmin;color:var(--soft)}.count b{font-size:3.7vmin;margin-right:.5vmin}.count>:nth-child(2){text-align:center}.count>:last-child{text-align:right}
@@ -110,16 +113,18 @@ main .wait{flex:1;align-self:stretch;display:flex;flex-direction:row;align-items
 .more{padding:1.4vmin 1.3vmin;color:var(--soft);font-size:2.05vmin;line-height:1.5}
 [hidden],.saver :is(#back,.more,#rotate,#tabs,#periods,.filters,#star,#sort),html:not(.saver) #title{display:none!important}
 @media(orientation:portrait){
-body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin}#states{display:none}#hint{margin-left:auto}main{gap:2vmin}
-.top{grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:1.4vmin}#facts{column-gap:.9vmin}
+body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin;gap:1.1vmin}#back{width:14.8vmin}#tabs button{min-width:9.4vmin}#states{display:none}#hint{margin-left:auto}main{gap:2vmin}
+.top{grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:1.4vmin}#facts{column-gap:.9vmin}#facts dd{font-size:2.12vmin}
+#past{font-size:1.9vmin}#past b{font-size:2.12vmin}
 #watch{grid-template-columns:100%;grid-template-rows:minmax(0,1.66fr) minmax(0,1fr)}#quotes{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:.8vmin}
-.quote{grid-template-columns:minmax(0,1fr) 9.6vmin 13.8vmin;gap:.8vmin}.quote small{margin-top:.65vmin}.numbers small{font-size:2.65vmin}
+.quote{grid-template-columns:minmax(0,1fr) 7.4vmin 15.2vmin;gap:.7vmin}.quote small{margin-top:.65vmin}.quote .numbers b{font-size:2.45vmin}.numbers small{font-size:2.45vmin}
 #market{grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1.44fr) minmax(0,1fr) minmax(0,1.42fr)}#indices{grid-row:auto;grid-column:1/3}#sectors{grid-column:1/3}
 #list.long #quotes{grid-auto-rows:calc((100% - 2.4vmin) / 4)}
 #indicesTrack{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.6vmin;grid-auto-rows:calc((100% - 1.8vmin) / 7)}
-.row{grid-template-columns:4.8vmin minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}.plain .row{grid-template-columns:minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}.plain .row.stale{grid-template-columns:4.8vmin minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}
+.row{grid-template-columns:4.8vmin minmax(0,1fr) 2.2vmin 12.4vmin 10vmin;font-size:2.18vmin}.plain .row{grid-template-columns:minmax(0,1fr) 2.2vmin 12.4vmin 10vmin}.plain .row.stale{grid-template-columns:4.8vmin minmax(0,1fr) 2.2vmin 12.4vmin 10vmin}
 .row:nth-child(even){background:none}.row:nth-child(4n+3),.row:nth-child(4n+4){background:color-mix(in srgb,var(--fg) 4%,transparent)}
-.filters button{font-size:2.32vmin}.quote{grid-template-columns:minmax(0,1fr) 8vmin 14vmin}
+.filters button{font-size:2.32vmin}
+#ranks button{padding:0 1.2vmin}#total{margin-right:.8vmin}#scale i{width:8vmin}
 
 }
 /* >>> spectrum */
@@ -156,11 +161,11 @@ html.vista.light {
   --vs-ok: #075c40; --vs-warn: #6b3900; --vs-bad: #97180f; --vs-heart: #c2334d; --vs-dot: #17a673;
   --vs-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .9);
 }
-html.vista body { background: #1b2032 url(/vista/q-wet-l.webp) 0 0 / 100% 100% no-repeat; }
-html.vista.light body { background: #f1f4f8 url(/vista/q-lcloudy-l.webp) 0 0 / 100% 100% no-repeat; }
+html.vista body { background: #1b2032 url(/vista/q-wet-l.webp?v=1224b) 0 0 / 100% 100% no-repeat; }
+html.vista.light body { background: #f1f4f8 url(/vista/q-lcloudy-l.webp?v=1224b) 0 0 / 100% 100% no-repeat; }
 @media (orientation: portrait) {
-  html.vista body { background-image: url(/vista/q-wet-p.webp); }
-  html.vista.light body { background-image: url(/vista/q-lcloudy-p.webp); }
+  html.vista body { background-image: url(/vista/q-wet-p.webp?v=1224b); }
+  html.vista.light body { background-image: url(/vista/q-lcloudy-p.webp?v=1224b); }
 }
 @font-face { font-family: "TS Vista"; src: url(/vista/num.ttf) format("truetype"); font-display: block; unicode-range: U+0020, U+0025, U+002B-002E, U+0030-003A, U+00B0, U+2212; }
 html.vista:root { --card: var(--vs-card); --edge: var(--vs-line); --grid: rgba(255, 255, 255, .11); --fg: var(--vs-1); --soft: var(--vs-3); --accent: var(--vs-1); --ink: var(--vs-1); --fill: var(--vs-ctl); --well: var(--vs-ctl); --rim: transparent; --pop: var(--vs-solid); --press: var(--vs-ctl2); --mid: rgba(255, 255, 255, .13); --red: #ff9d92; --green: #6fe3bd; --redmark: #ff8478; --greenmark: #3fd3a5; --redheat: #a8464a; --greenheat: #177a66; --ma1: #ffc56a; --ma2: #8fc4ff; --ma3: #d3d9e7; }
@@ -187,7 +192,6 @@ html.vista .quote { border-radius: 2.4vmin; }
 html.vista .quote[aria-pressed=true] { background: var(--vs-ctl); box-shadow: none; }
 html.vista .quote:not([aria-pressed=true]) { box-shadow: 0 1px 0 var(--vs-line); border-radius: 0; }
 html.vista .row, html.vista .row:nth-child(even), html.vista .row:nth-child(4n+3), html.vista .row:nth-child(4n+4) { background: none; border-radius: 0; box-shadow: 0 1px 0 var(--vs-line); }
-html.vista .row[aria-pressed=true] { background: var(--vs-ctl); }
 html.vista .row .track i { background: var(--vs-3); }
 html.vista #cells button { border-radius: 1.6vmin; }
 /* <<< vista */
@@ -235,13 +239,13 @@ const api='/api/home/market', MODES={day:'分时','5m':'五日',k:'日K',w:'周K
 const OUNCE=['XAU','XAG'];   // quoted in dollars per ounce
 const START={day:'day','5d':'5m','1mo':'k'};   // the opening period chosen in the settings
 const COLUMNS=[['d5','近 5 日'],['m1','近 1 月'],['m3','近 3 月'],['ytd','今年'],['y1','近 1 年']];
-let shown=true, generation=0, feed, over=null, view='watch', selected='', mode='day', paused=false, offline=false;
-let refreshTimer, rotationTimer, clockTimer, tipTimer, chartSerial=0, chart=null, geo=null, sector='';
+let shown=saver?true:(()=>{try{return parent===window||!parent.document.body.classList.contains('paused')}catch(_){return true}})(), generation=0, feed, over=null, view='watch', selected='', mode='day', paused=false, offline=false, disabled=false;
+let refreshTimer, rotationTimer, clockTimer, tipTimer, chartSerial=0, chart=null, geo=null, sector='', pendingStreak=0;
 let category='常看', region='main', rank='sectors', focusCode='', pendingSelection='', scrollTimer;
 // Each page of futures keeps its own list, selection, period and scroll position.
-const savedTabs={}, markets={};
+const savedTabs={}, markets={}, activeCtls=new Set();
 const slot=()=>view==='futures'?'futures/'+category:view;
-let feedSlot='';
+let feedSlot='', updateCtl=null, chartCtl=null, plotObs=null, themeObs=null;
 let lastDetails=[], loadingChart=0, failures=0, chartAt=0, chartFor='', drawn=[], shownBlocks={};
 const minis=new Map(), days=new Map(), pendingCharts=new Map();
 const shelf=new Map();   // charts seen lately, so that another instrument shows up without a wait
@@ -250,6 +254,23 @@ function keep(code,p,data){
  const key=code+'|'+p;
  shelf.delete(key);shelf.set(key,{at:Date.now(),data,key:requestKey(code,p)});
  if(shelf.size>48)shelf.delete(shelf.keys().next().value);
+}
+function keepDays(code,entry){
+ days.delete(code);days.set(code,entry);
+ if(days.size>48)days.delete(days.keys().next().value);
+}
+function keepMini(code,pts){
+ minis.delete(code);minis.set(code,pts);
+ if(minis.size>96)minis.delete(minis.keys().next().value);
+}
+function abortAllRequests(){
+ for(const ctl of activeCtls)ctl.abort();
+ activeCtls.clear();pendingCharts.clear();updateCtl=chartCtl=null;
+}
+// Nobody may wait for a chart that has been called off: the same one asked for again is a new request.
+function dropChart(){
+ for(const [key,job] of pendingCharts)if(job.ctl===chartCtl)pendingCharts.delete(key);
+ chartCtl?.abort();chartCtl=null;
 }
 const active=()=>shown&&!document.hidden;
 const quoteOf=code=>feed?.items.find(q=>q.code===code)||feed?.related?.find(q=>q.code===code)||over?.items.find(q=>q.code===code);
@@ -275,32 +296,48 @@ const shade=r=>Math.abs(r)>=.005?trend(r):'', tone=(p,b)=>shade(ratio(p,b));
 const pct=(p,b)=>{const r=ratio(p,b);return Number.isFinite(r)?signed(r)+'%':'—'};
 // A yield moves in basis points, everything else in per cent.
 const points=q=>q.price&&q.prev?signed((q.price-q.prev)*100,1)+' BP':'—', gain=q=>q.group==='国债'?points(q):pct(q.price,q.prev);
+const quoteTone=q=>q?.group==='国债'?(q.price&&q.prev&&Math.abs((q.price-q.prev)*100)>=.05?trend(q.price-q.prev):''):tone(q?.price,q?.prev);
 function big(x){
  if(!Number.isFinite(x))return '—';
  const [n,unit]=x>=1e12?[x/1e12,' 万亿']:x>=1e8?[x/1e8,' 亿']:x>=1e4?[x/1e4,' 万']:[x,''];
- return fmt(n,unit===' 万亿'||n<10?2:n<100?1:0)+unit;
+ return fmt(n,unit===' 万亿'?2:unit===''&&Number.isInteger(n)?0:n<10?2:n<100?1:0)+unit;
 }
 function make(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
 const put=(id,...nodes)=>$(id).replaceChildren(...nodes);
 const notify=data=>{if(!saver&&parent!==window)parent.postMessage(data,location.origin)};
 function leave(){notify({ts:'touch',on:false});notify({ts:'closeMarket'})}
 $('back').onclick=leave;
-window.addEventListener('keydown',e=>{if(e.key==='Escape')leave()});
-for(const event of ['pointerdown','pointerup','pointercancel'])document.addEventListener(event,()=>notify({ts:'touch',on:event==='pointerdown'}),true);
+window.addEventListener('keydown',e=>{
+ if(e.key==='Escape'||e.key==='Backspace'||e.key==='BrowserBack'){e.preventDefault();leave();return}
+ if(saver)return;
+ if((e.key==='ArrowDown'||e.key==='ArrowUp')&&view!=='market'&&lineup.length>1){
+  e.preventDefault();
+  const i=Math.max(0,lineup.indexOf(selected)), step=e.key==='ArrowDown'?1:-1;
+  select(lineup[(i+step+lineup.length)%lineup.length],mode);
+  scheduleRotation();
+ }else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&view!=='market'&&feed&&selected){
+  e.preventDefault();
+  const keys=Object.keys(MODES), i=Math.max(0,keys.indexOf(mode)), step=e.key==='ArrowRight'?1:-1;
+  select(selected,keys[(i+step+keys.length)%keys.length],false);
+  scheduleRotation();
+ }
+});
+for(const event of ['pointerdown','pointerup','pointercancel'])document.addEventListener(event,e=>{if(e.isPrimary!==false)notify({ts:'touch',on:event==='pointerdown'})},true);
 function clock(){
  clearTimeout(clockTimer);if(!active())return;
  const now=new Date();$('clock').textContent=now.toTimeString().slice(0,5);
  clockTimer=setTimeout(clock,60500-now.getSeconds()*1000);
 }
-async function request(path,body){
- const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(),16000);
+async function request(path,body,extCtl){
+ const ctl=extCtl||new AbortController(), t=setTimeout(()=>ctl.abort(),16000);
+ activeCtls.add(ctl);
  try{
   const r=await fetch(api+path,{cache:'no-store',signal:ctl.signal,...(body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
-  if(r.status===503) leave();
+  if(r.status===503){disabled=true;leave();const err=Error('金融行情插件已关闭');err.status=503;throw err}
   const d=await r.json().catch(()=>null);
-  if(!r.ok||!d?.ok)throw Error(d?.error||'');
+  if(!r.ok||!d?.ok){const err=Error(d?.error||'');err.status=r.status;throw err}
   return d;
- }finally{clearTimeout(t)}
+ }finally{clearTimeout(t);activeCtls.delete(ctl)}
 }
 // The line in the header. A message stays for a moment, whatever the polls have to say meanwhile.
 let told=0, usual='', toldTimer;
@@ -312,27 +349,27 @@ function say(text){
 // An in-flight response can outlive the trading day or source it belongs to.
 function requestKey(c,p){
  const q=quoteOf(c);
- return [feed.turn,c,p,q?.day,q?.source].join('|');
+ return [feed?.turn,c,p,q?.day,q?.source].join('|');
 }
-function getChart(c,p){
+function getChart(c,p,extCtl){
  const key=requestKey(c,p);
  if(!pendingCharts.has(key)){
-  const job=request('/chart?code='+encodeURIComponent(c)+'&period='+p)
-   .finally(()=>pendingCharts.delete(key));
-  pendingCharts.set(key,job);
+  const job=request('/chart?code='+encodeURIComponent(c)+'&period='+p,null,extCtl)
+   .finally(()=>{if(pendingCharts.get(key)===job)pendingCharts.delete(key)});
+  job.ctl=extCtl;pendingCharts.set(key,job);
  }
  return pendingCharts.get(key);
 }
 // Daily bars also feed the facts and period returns, so keep them for ten minutes.
 async function loadDays(code){
- const hit=days.get(code), turn=feed.turn, key=requestKey(code,'k');
+ const hit=days.get(code), turn=feed?.turn, key=requestKey(code,'k');
  if(hit&&Date.now()-hit.at<(hit.fresh?600000:60000))return hit.bars;
  let r;
- try{r=await getChart(code,'k')}catch(_){}
+ try{r=await getChart(code,'k')}catch(e){if(e?.name==='AbortError')return hit?.bars||null}   // called off: nothing learned
  if(turn!==feed?.turn||r&&r.turn!==turn||requestKey(code,'k')!==key)return null;
  keep(code,'k',r?.chart);
  const found=r?.chart?.bars||hit?.bars||null;
- days.set(code,{at:Date.now(),fresh:!!r?.chart&&!r.chart.cached,bars:found,source:r?.chart?.source||hit?.source});
+ keepDays(code,{at:Date.now(),fresh:!!r?.chart&&!r.chart.cached,bars:found,source:r?.chart?.source||hit?.source});
  return found;
 }
 
@@ -381,8 +418,9 @@ function sameSpan(a,b,span){
 }
 function liveBars(bars,q,span){
  // The evening price of Shanghai gold belongs to the next day's bar, so leave those bars alone.
- if(!bars||!q?.price||!q.day||q.kind==='日线'||q.code==='AU9999')return bars;
- if(unopened(q))return span==='k'?bars.filter(b=>b[0]<q.day):bars;
+ if(!bars?.length)return null;
+ if(!q?.price||!q.day||q.kind==='日线'||q.code==='AU9999')return bars;
+ if(unopened(q)){const kept=span==='k'?bars.filter(b=>b[0]<q.day):bars;return kept.length?kept:null}
  const last=bars[bars.length-1];
  // A fallback quote may be older than the last trade in a weekly or monthly bar.
  if(q.day<last[0])return bars;
@@ -412,7 +450,7 @@ function shift(day,months){
 }
 function returns(q,raw){
  const out={day:ratio(q.price,q.prev)}, bars=liveBars(raw,q,'k');
- if(!bars)return out;
+ if(!bars?.length)return out;
  const n=bars.length-1, today=bars[n][0], now=bars[n][4], ago1=shift(today,1), ago12=shift(today,12);
  const before=day=>{for(let i=n;i>=0;i--)if(bars[i][0]<=day)return i<n?bars[i][4]:NaN;return NaN};
  out.d5=ratio(now,bars[n-5]?.[4]);
@@ -476,7 +514,7 @@ function renderWatch(){
   JSON.stringify([q.more,q.ext]),days.get(selected)?.bars,OUNCE.includes(selected)&&quoteOf('USDCNY')?.price];
  if(details.every((x,i)=>x===lastDetails[i])){graph();return}
  lastDetails=details;
- const d=q.digits, more=q.more||{}, move=q.price&&q.prev?q.price-q.prev:NaN, cls=tone(q.price,q.prev);
+ const d=q.digits, more=q.more||{}, move=q.price&&q.prev?q.price-q.prev:NaN, cls=quoteTone(q);
  const past=returns(q,days.get(selected)?.bars);
  textIfChanged($('name').firstChild,q.name);textIfChanged($('unit'),q.group==='国债'?'收益率':(q.category?'连续':q.group==='A 股'&&q.tag||q.group)+' · '+q.unit);
  textIfChanged($('price'),fmt(q.price,d)+(q.price&&q.group==='国债'?'%':''));
@@ -531,7 +569,7 @@ $('star').onclick=async()=>{
   ++generation;
   if(feed)feed.config=d.config;
   if(mine){
-   mine.config=d.config;mine.items=d.items;mine.related=on?mine.related:[q,...(mine.related||[])];
+   mine.config=d.config;mine.items=d.items;mine.related=on?mine.related:[q,...(mine.related||[]).filter(x=>x.code!==code)];
    if(view==='watch'){focusCode=on||code!==selected?'':code;refreshWatch();sparklines()}
   }
   renderStar();say(on?'已加入自选':'已移出自选');
@@ -543,22 +581,28 @@ $('star').onclick=async()=>{
 /* ---- the chart ---- */
 const keyed=(color,name,value,dashed)=>{const el=make('span'), i=make('i',dashed&&'dashed');i.style.color=color;el.append(i,name+' ',make('b','',value));return el};
 function niceTicks(lo,hi,count){
- const raw=(hi-lo)/count||1, p=10**Math.floor(Math.log10(raw)), step=[1,2,2.5,5,10].map(m=>m*p).find(s=>s>=raw*.75), out=[];
- for(let v=Math.ceil(lo/step)*step;v<=hi+step*1e-6;v+=step)out.push(v);
+ if(!Number.isFinite(lo)||!Number.isFinite(hi))return {out:[],digits:0};
+ if(lo>hi)[lo,hi]=[hi,lo];
+ const minSpan=Math.max(Math.abs(hi),Math.abs(lo),1)*1e-6, span=Math.max(hi-lo,minSpan);
+ const raw=span/Math.max(1,count), p=10**Math.floor(Math.log10(raw)), step=[1,2,2.5,5,10].map(m=>m*p).find(s=>s>=raw*.75)||raw, out=[];
+ for(let v=Math.ceil(lo/step)*step;v<=hi+step*1e-6&&out.length<32;v+=step){out.push(v);if(v+step<=v)break}
  return {out,digits:Math.max(0,-Math.floor(Math.log10(step)+1e-9)+(/^2[.]?5/.test(String(+(step/p).toFixed(1)))&&step<10?1:0))};
 }
 const smooth=pts=>pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join('');
 function frame(q,lo,hi,hasVolume,last,{w,h}){
  // Shared geometry: price labels on the right, volume underneath with its own scale and no second axis on the price.
  const fs=Math.max(13,Math.round(Math.min(innerWidth,innerHeight)*.02));
- const t=niceTicks(lo,hi,Math.max(2,Math.floor(h/64))), label=v=>fmt(v,Math.min(q.digits,t.digits));
+ const pad=(hi-lo)*.05||Math.abs(hi)*.002||1;
+ const tickLo=hi===lo?lo-pad:lo, tickHi=hi===lo?hi+pad:hi;
+ const t=niceTicks(tickLo,tickHi,Math.max(2,Math.floor(h/64))), label=v=>fmt(v,Math.min(q.digits,t.digits));
  const gutter=Math.max(...[...t.out.map(label),fmt(last,q.digits)].map(s=>s.length))*fs*.57+14;
- const top=fs*.9, bottom=h-fs*1.55, vol=hasVolume?Math.round((bottom-top)*.2):0, floor=bottom-(vol?vol+fs*.6:0), pad=(hi-lo)*.05||Math.abs(hi)*.002||1;
+ const top=fs*.9, bottom=h-fs*1.55, vol=hasVolume?Math.round((bottom-top)*.2):0, floor=bottom-(vol?vol+fs*.6:0);
  const y=v=>top+(hi+pad-v)/(hi-lo+2*pad)*(floor-top);
  const g={w,h,fs,gutter,right:w-gutter,top,bottom,vol,floor,y,label,ticks:t.out};
  g.colors=startPlot(g);return g;
 }
 const line1=(x1,y1,x2,y2,color,extra='')=>`<path d="M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}" stroke="${color}" ${extra}/>`;
+const svgEsc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function axes(g,q,last,color){
  let s='';const tag=g.y(last), clear=y=>Math.abs(y-tag)>g.fs*1.25;
  for(const v of g.ticks){const y=g.y(v);if(y<g.top||y>g.floor)continue;s+=line1(0,y,g.right,y,'var(--grid)');if(clear(y))s+=`<text x="${g.w}" y="${y+g.fs*.36}" text-anchor="end">${g.label(v)}</text>`}
@@ -568,9 +612,9 @@ function axes(g,q,last,color){
 function times(g,ticks){
  let used=-1e9;
  return ticks.map(([x,text])=>{
-  const half=text.length*g.fs*.28, at=Math.max(half,Math.min(g.right-half,x));
+  const safe=svgEsc(text), half=String(text).length*g.fs*.28, at=Math.max(half,Math.min(g.right-half,x));
   if(at-half<used+10)return '';used=at+half;
-  return `<text x="${at.toFixed(1)}" y="${(g.h-g.fs*.3).toFixed(1)}" text-anchor="middle">${text}</text>`;
+  return `<text x="${at.toFixed(1)}" y="${(g.h-g.fs*.3).toFixed(1)}" text-anchor="middle">${safe}</text>`;
  }).join('');
 }
 // Retain the dense price/volume layer. WebKit can composite this bitmap while
@@ -585,7 +629,8 @@ function startPlot(g){
  g.theme=root.className;
  if(geo?.g.theme===g.theme)return geo.g.colors;
  const css=getComputedStyle(root), colors={};
- for(const k of ['upmark','downmark','soft','ma1','ma2','ma3','card'])colors[k]=css.getPropertyValue('--'+k).trim();
+ for(const k of ['upmark','downmark','soft','ma1','ma2','ma3','card','pop'])colors[k]=css.getPropertyValue('--'+k).trim();
+ if(root.classList.contains('vista')&&colors.pop)colors.card=colors.pop;
  return colors;
 }
 function curve(g,xs,values,color,width,fill=false){
@@ -629,7 +674,7 @@ function noteOf(q){
  return parts.filter(Boolean).join(' · ');
 }
 function graphLine(q,points,size){
- const five=mode==='5m', placed=five?{points,x:points.map((_,i)=>i/(points.length-1)),ticks:[]}:place(q,points);
+ const five=mode==='5m', placed=five?{points,x:points.map((_,i)=>i/Math.max(1,points.length-1)),ticks:[]}:place(q,points);
  const pts=placed.points, prices=pts.map(p=>p[1]), last=prices[prices.length-1], first=pts[0][3]||pts[0][0].slice(0,10);
  const old=lastSession(q);let base=five||old?NaN:q.prev;
  if(five||old){const known=days.get(selected)?.bars?.filter(b=>b[0]<first);if(known?.length)base=known[known.length-1][4]}
@@ -638,7 +683,7 @@ function graphLine(q,points,size){
  const all=[...prices,...avg,...(base?[base]:[])], g=frame(q,Math.min(...all),Math.max(...all),volume,last,size);
  const xs=placed.x.map(x=>x*g.right), color=(trend(last-(base||prices[0]))||'soft').replace(/^(up|down)$/,'$1mark');
  // Gold and currencies trade into Saturday morning. That still belongs to Friday.
- const weekend=t=>q.group!=='数字货币'&&new Date(t.slice(0,10)+'T00:00Z').getUTCDay()%6===0;
+ const weekend=t=>q.group!=='数字货币'&&new Date(t.slice(0,10)+'T00:00Z').getUTCDay()===6;
  if(five)pts.forEach((p,i)=>{
   const start=i&& (p[3]?p[3]!==pts[i-1][3]:p[0].slice(0,10)!==pts[i-1][0].slice(0,10)&&!weekend(p[0]));
   if(!i||start)placed.ticks.push([xs[i]/g.right,DAY(p[3]||p[0])]);
@@ -651,13 +696,14 @@ function graphLine(q,points,size){
  curve(g,xs,prices,g.colors[color],2.4,true);
  s+=times(g,placed.ticks.map(([x,t])=>[x*g.right,t]));
  put('legend',...(avg.length?[keyed('var(--ma1)','均价',fmt(q.more.avg,q.digits))]:[]),...(base?[keyed('var(--soft)',five?'五日前收盘':old?'前一天收盘':q.basis||(q.group==='贵金属'?'前值':'昨收'),fmt(base,q.digits),true)]:[]));
- geo={g,xs,samples:pts,y:i=>g.y(prices[i]),tip:i=>[five?pts[i][0].slice(5):pts[i][0].slice(11),[['价格',fmt(prices[i],q.digits)],...(base?[['涨跌',pct(prices[i],base),trend(prices[i]-base)]]:[]),...(avg.length?[['均价',fmt(avg[i],q.digits)]]:[]),...(pts[i][2]?[[volumeName(q),volumeText(q,pts[i][2])]]:[])]]};
+ geo={g,xs,samples:pts,y:i=>g.y(prices[i]),tip:i=>[five?pts[i][0].slice(5):pts[i][0].slice(11),[['价格',fmt(prices[i],q.digits)],...(base?[['涨跌',q.group==='国债'?signed((prices[i]-base)*100,1)+' BP':pct(prices[i],base),quoteTone({group:q.group,price:prices[i],prev:base})]]:[]),...(avg.length?[['均价',fmt(avg[i],q.digits)]]:[]),...(pts[i][2]?[[volumeName(q),volumeText(q,pts[i][2])]]:[])]]};
  return [g,s];
 }
 const volumeName=q=>q.group==='港股'&&q.unit==='点'?'成交额':'成交量';
 const volumeText=(q,v)=>big(v)+(q.group==='A 股'||q.category?'手':q.group==='港股'&&q.unit==='点'?'港元':q.stockUnit||q.group==='数字货币'?'':'股');
 function graphBars(q,size){
  const span=chart.few?'k':mode, bars=liveBars(chart.bars,q,span), wide=size.w;
+ if(!bars?.length)return null;
  const count=Math.min(bars.length,chart.few||Math.max(40,Math.min(90,Math.round(wide/9.6)))), from=bars.length-count, seen=bars.slice(from);
  const closes=bars.map(b=>b[4]), means=(chart.few?[]:[[5,'ma1'],[20,'ma2'],[60,'ma3']]).map(([n,color])=>{
   let sum=0;const v=closes.map((c,i)=>{sum+=c-(i>=n?closes[i-n]:0);return i>=n-1?sum/n:NaN});return {n,color,v:v.slice(from)}});
@@ -695,7 +741,7 @@ function graphBars(q,size){
  put('legend',...means.filter(m=>Number.isFinite(m.v[count-1])).map(m=>keyed('var(--'+m.color+')',m.n+' '+word+'均线',fmt(m.v[count-1],q.digits>2?q.digits:last>=1000?0:2))));
  const week='日一二三四五六';
  geo={g,xs,samples:seen,y:i=>g.y(seen[i][4]),tip:i=>{const [t,o,h,l,c,v]=seen[i], b=before(i);return [span==='m'?t.slice(0,7):t+(span==='k'?' 周'+week[new Date(t+'T00:00Z').getUTCDay()]:' 当周'),
-  [['开盘',fmt(o,q.digits)],['最高',fmt(h,q.digits)],['最低',fmt(l,q.digits)],['收盘',fmt(c,q.digits)],['涨跌',pct(c,b),trend(c-b)],...(v?[[volumeName(q),volumeText(q,v)]]:[])]]}};
+  [['开盘',fmt(o,q.digits)],['最高',fmt(h,q.digits)],['最低',fmt(l,q.digits)],['收盘',fmt(c,q.digits)],['涨跌',q.group==='国债'?signed((c-b)*100,1)+' BP':pct(c,b),quoteTone({group:q.group,price:c,prev:b})],...(v?[[volumeName(q),volumeText(q,v)]]:[])]]}};
  return [g,s];
 }
 function graph(){
@@ -705,7 +751,8 @@ function graph(){
  // An out-of-session quote, or a tick while viewing five-day history,
  // may change the header but leave the entire plot untouched.
  textIfChanged($('origin'),noteOf(q));
- const five=mode==='5m', points=chart.bars?null:five?chart.points:liveLine(chart.points,q);
+ const five=mode==='5m', points=chart.bars?null:five?chart.points:chart.points?.length?liveLine(chart.points,q):null;
+ if(!chart.bars&&!points?.length)return;
  const last=points?.[points.length-1];
  const inputs=chart.bars?[q.kind,q.day,q.price,q.prev,q.high,q.low,q.more?.open]:
   five?[days.get(selected)?.bars]:[last[0],last[1],q.prev,q.more?.avg,lastSession(q)&&days.get(selected)?.bars];
@@ -717,10 +764,20 @@ function graph(){
  // The quote and plot can advance together while the released reading is
  // still visible. Match the original timestamp, as rows can shift on refresh.
  const pinned=$('tip')&&geo?.samples[cursorIndex]?.[0];
+ const rendered=chart.bars?graphBars(q,size):graphLine(q,points,size);
+ if(!rendered)return;
  drawn=now;
- const [g,s]=chart.bars?graphBars(q,size):graphLine(q,points,size);
- box.innerHTML=`<svg viewBox="0 0 ${g.w} ${g.h}" fill="none" font-size="${g.fs}">${s}</svg>`;
- box.append(surface);
+ const [g,s]=rendered;
+ const svg=box.firstElementChild?.localName==='svg'?box.firstElementChild:null;
+ if(svg&&typeof svg.setAttribute==='function'){
+  svg.setAttribute('viewBox',`0 0 ${g.w} ${g.h}`);
+  svg.setAttribute('font-size',g.fs);
+  svg.innerHTML=s;
+  if(surface.parentNode!==box)box.append(surface);
+ }else{
+  box.innerHTML=`<svg viewBox="0 0 ${g.w} ${g.h}" fill="none" font-size="${g.fs}">${s}</svg>`;
+  box.append(surface);
+ }
  box.setAttribute('aria-label',q.name+MODES[mode]+'走势');
  if(pinned){
   const i=geo.samples.findIndex(p=>p[0]===pinned);
@@ -804,11 +861,14 @@ const plotBox=$('plot');
 // The quote panel and list change before the plot. Avoid forcing a full layout
 // just to measure the same graph again, especially on release after a price tick.
 let plotSize=null;
-if(window.ResizeObserver)new ResizeObserver(()=>{
- const w=plotBox.clientWidth,h=plotBox.clientHeight;
- plotSize=w&&h?{w,h}:null;
- if(geo&&plotSize&&(geo.g.w!==w||geo.g.h!==h)){drawn=[];graph()}
-}).observe(plotBox);
+if(window.ResizeObserver){
+ plotObs=new ResizeObserver(()=>{
+  const w=plotBox.clientWidth,h=plotBox.clientHeight;
+  plotSize=w&&h?{w,h}:null;
+  if(geo&&plotSize&&(geo.g.w!==w||geo.g.h!==h)){drawn=[];cancelAnimationFrame(resized);resized=requestAnimationFrame(graph)}
+ });
+ plotObs.observe(plotBox);
+}
 plotBox.addEventListener('pointerdown',e=>{
  finishSwipe();
  if(!geo||!chart||dragId!==null||e.button>0||e.isPrimary===false)return;
@@ -835,6 +895,8 @@ function endDrag(e){
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture','pointerleave'])plotBox.addEventListener(event,endDrag);
 addEventListener('blur',()=>{
+ held=false;
+ notify({ts:'touch',on:false});
  const dragging=dragId!==null;
  uncross();
  if(dragging){settle();scheduleRotation()}
@@ -850,12 +912,13 @@ function drawMini(code){
  if(!el||!q)return;
  const box=el._mini;
  const data=q.price&&minis.get(code);
- if(!data||olderDay(q,data)){if(box.firstChild)box.replaceChildren();box._data=null;return}
- const ink=tone(q.price,q.prev)||'soft';
+ if(!data||data.length<2||olderDay(q,data)){if(box.firstChild)box.replaceChildren();box._data=null;return}
+ const ink=quoteTone(q)||'soft';
  if(box._ink!==ink){box._ink=ink;box.style.color='var(--'+ink+')'}
  if(box._data===data&&box._base===q.prev&&box.firstChild)return;
  box._data=data;box._base=q.prev;
  const {points,x}=place(q,data), values=points.map(p=>p[1]), base=q.prev||values[0], lo=Math.min(base,...values), hi=Math.max(base,...values);
+ if(!Number.isFinite(lo)||!Number.isFinite(hi)||!Number.isFinite(base))return;
  const y=v=>hi===lo?22:3+38*(hi-v)/(hi-lo);
  box.innerHTML='<svg viewBox="0 0 104 44" preserveAspectRatio="none" aria-hidden="true" fill="none"><path stroke="var(--soft)" stroke-dasharray="3 4" opacity=".6" vector-effect="non-scaling-stroke" d="M0 '+y(base).toFixed(1)+'H104"/><path stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" d="'+smooth(values.map((v,i)=>[x[i]*104,y(v)]))+'"/></svg>';
 }
@@ -868,7 +931,7 @@ function paintRow(el){
   // An old price needs its date, one of today its time.
   const old=q.cached||offline||status(q)==='延迟', when=q.label&&(old&&q.label.slice(0,5)!==today()?q.label.slice(0,5):q.label.slice(-5));
   textIfChanged(el._time,!q.price?feed.pending?'正在获取':'暂无报价':status(q)==='行情'&&q.ext?q.ext.name+' '+signed(q.ext.pct)+'%':(status(q)==='行情'?(q.category||q.tag||q.group):status(q))+' · '+when);
-  const cls='numbers '+tone(q.price,q.prev);
+  const cls='numbers '+quoteTone(q);
   if(el._numbers.className!==cls)el._numbers.className=cls;
   textIfChanged(el._price,fmt(q.price,q.digits));textIfChanged(el._change,gain(q));
   drawMini(code);
@@ -903,7 +966,7 @@ function renderList(){
   if(el._key==null)el.setAttribute('aria-pressed',String(code===selected));
   if(!nearby||nearby.has(el)||!el._key)paintRow(el);
  }
- const count=way=>feed.items.filter(q=>tone(q.price,q.prev)===way).length;
+ const count=way=>feed.items.filter(q=>quoteTone(q)===way).length;
  textIfChanged($('listLabel'),feed.items.some(q=>q.price)?count('up')+' 涨 '+count('down')+' 跌':'');
  if(!moved)return;
  list.classList.toggle('long',rows.size>8);
@@ -977,13 +1040,16 @@ async function loadChart(same=false){
   chartFor=key;
   renderWatch();
   const current=()=>serial===chartSerial&&active()&&key===chartKey();
-  const wanted=getChart(c,p).catch(()=>null);
+  if(chartCtl)dropChart();
+  const ctl=chartCtl=new AbortController();
+  const wanted=getChart(c,p,ctl).catch(()=>null);
   const daily=p==='k'?null:loadDays(c);
   const response=await wanted;
+  if(chartCtl===ctl)chartCtl=null;
   if(!current()||response&&response.turn!==feed?.turn)return;
   if(response?.chart){
    chart=response.chart;
-   if(p==='k')days.set(c,{at:Date.now(),fresh:!chart.cached,bars:chart.bars,source:chart.source});
+   if(p==='k')keepDays(c,{at:Date.now(),fresh:!chart.cached,bars:chart.bars,source:chart.source});
    if(p!=='day')keep(c,p,chart);
   }else if(chart)chart={...chart,cached:true};
   if(p==='day')setMini(c,response?.chart);
@@ -1016,11 +1082,12 @@ function scheduleRotation(){
  $('rotate').textContent=paused?'继续轮播':'暂停轮播';
  if(!active()||paused||busy()||!delay||!saver&&$('rotate').hidden)return;
  rotationTimer=setTimeout(()=>{
-  const items=lineup.map(quoteOf), i=lineup.indexOf(selected);
+  if(!lineup.length)return;
+  const i=lineup.indexOf(selected);
   // The screen saver ends each round with the whole market.
-  if(saver&&view==='watch'&&i===items.length-1)show('market');
-  else if(view==='market')show('watch',items[0].code);
-  else select(items[(i+1)%items.length].code,mode)
+  if(saver&&view==='watch'&&i===lineup.length-1)show('market');
+  else if(view==='market')show('watch',lineup[0]);
+  else select(lineup[(i+1)%lineup.length],mode);
   scheduleRotation();
  },delay*1000);
 }
@@ -1028,7 +1095,12 @@ let miniRun=0, workers=0;
 const miniDue=new Map(),miniAt=new Map(),miniBusy=new Set();
 function setMini(code,data){
  keep(code,'day',data);
- if(data&&!data.cached){minis.set(code,data.points);miniAt.set(code,Date.now())}
+ if(data&&!data.cached){
+  if(minis.has(code))minis.delete(code);
+  minis.set(code,data.points);
+  if(minis.size>96)for(const k of minis.keys()){if(minis.size<=96)break;if(k!==selected)minis.delete(k)}
+  miniAt.set(code,Date.now());
+ }
  // One failure does not take the line away. The label already says when the price is an old one.
  else if(!(Date.now()-miniAt.get(code)<900000))minis.delete(code);
  miniDue.set(code,Date.now()+(data&&!data.cached?120000:30000));
@@ -1087,7 +1159,7 @@ function resetScroll(){
  finishSwipe();clearTimeout(scrollTimer);scrolling=repaint=false;
 }
 /* ---- the whole market ---- */
-const heat=(p,full)=>{const t=Math.min(1,Math.abs(p)/full)*100;return `color-mix(in srgb,var(--${p>=0?'up':'down'}heat) ${t.toFixed(0)}%,var(--mid))`};
+const heat=(p,full)=>{const v=Number.isFinite(p)?p:0, t=Math.min(1,Math.abs(v)/Math.max(.01,full))*100;return `color-mix(in srgb,var(--${v>=0?'up':'down'}heat) ${t.toFixed(0)}%,var(--mid))`};
 const indexRows=new Map();
 const PLAIN=['cn','hk','us'];
 function renderIndices(){
@@ -1111,7 +1183,7 @@ function renderIndices(){
   el.classList.toggle('stale',stale);price.classList.toggle('muted',stale);
   name.textContent=q.short||q.name;
   el.setAttribute('aria-label',[q.name,q.label,status(q)].filter(Boolean).join(' '));
-  price.textContent=fmt(q.price,q.digits);move.textContent=gain(q);move.className=tone(q.price,q.prev);
+  price.textContent=fmt(q.price,q.digits);move.textContent=gain(q);move.className=quoteTone(q);
   track.classList.toggle('empty',!(q.high>q.low));track.firstChild.style.left=Math.max(0,Math.min(1,(q.price-q.low)/(q.high-q.low)||0))*100+'%';
  }
  const codes=over.items.map(q=>q.code).join();
@@ -1135,7 +1207,7 @@ let picked=null, binTimer;
 const early=()=>{const t=over.states?.markets?.['A 股']?.text||'';return /竞价/.test(t)?'集合竞价':t==='未开盘'?t:''};
 function renderBreadth(){
  // Until 9:25 the count of the auction is newer than the distribution, which is still that of the last session.
- const bell=early(), b=bell==='集合竞价'&&over.breadth?.day.slice(5)!==today()?null:over.breadth, counted=b?[b.bins.slice(12).reduce((s,n)=>s+n,0),b.bins[11],b.bins.slice(0,11).reduce((s,n)=>s+n,0)]:over.states?.count;
+ const bell=early(), b=bell==='集合竞价'&&over.breadth?.day?.slice(5)!==today()?null:over.breadth, counted=b?[b.bins.slice(12).reduce((s,n)=>s+n,0),b.bins[11],b.bins.slice(0,11).reduce((s,n)=>s+n,0)]:over.states?.count;
  const waiting=text=>{put('count');put('share');put('binAxis');put('bins',make('div','wait',text))};
  $('breadthInfo').textContent='';
  if(!counted)return waiting(bell?'开盘后显示涨跌家数':'暂时取不到涨跌家数');
@@ -1156,19 +1228,20 @@ function renderTurnover(){
  $('amountInfo').textContent=(t.cached?'缓存 · ':'')+DAY(t.day)+(t.done?' 全天':' 截至 '+t.clock)+' · 万亿元';
  $('amount').textContent=big(t.amount);
  if(t.same){const more=t.amount-t.same;$('than').textContent=(t.done?'比前一天':'比前一天同一时刻')+(more<0?'少 ':'多 ')+big(Math.abs(more))+'（'+signed(more/t.same*100,1)+'%）'}
- const list=[...t.days,[t.day,t.amount]], top=Math.max(...list.map(d=>d[1])), room=$('days').clientHeight-Math.min(innerWidth,innerHeight)*.066;
- put('days',...list.map(([d,v],k)=>{const el=make('div',k===list.length-1?'now':''), i=make('i');i.style.height=Math.max(3,v/top*room)+'px';el.append(make('span','',fmt(v/1e12)),i,make('span','',DAY(d)));return el}));
+ const list=[...t.days,[t.day,t.amount]], top=Math.max(1,...list.map(d=>d[1]||0)), room=Math.max(0,$('days').clientHeight-Math.min(innerWidth,innerHeight)*.066);
+ put('days',...list.map(([d,v],k)=>{const el=make('div',k===list.length-1?'now':''), i=make('i');i.style.height=Math.max(3,(v||0)/top*room)+'px';el.append(make('span','',fmt(v/1e12)),i,make('span','',DAY(d)));return el}));
 }
 const RANKS={sectors:['行业',4],concepts:['概念',4],movers:['涨跌榜',20],active:['成交榜',10]};
 function renderSectors(){
  const s=over.sectors, box=$('cells'), full=RANKS[s?.rank||rank][1];
  box.classList.remove('old');
  textIfChanged($('cold'),'跌 '+full+'%');textIfChanged($('hot'),'涨 '+full+'%');
- if(!s){$('note').textContent=$('total').textContent='';return put('cells',Object.assign(make('div','wait',(early()?'开盘后显示':'暂时取不到')+RANKS[rank][0]+(rank==='sectors'||rank==='concepts'?'涨跌':'')),{style:'grid-area:1/1/5/9'}))}
+ if(!s?.rows?.length){$('note').textContent=$('total').textContent='';return put('cells',Object.assign(make('div','wait',(early()?'开盘后显示':'暂时取不到')+RANKS[rank][0]+(rank==='sectors'||rank==='concepts'?'涨跌':'')),{style:'grid-area:1/1/5/9'}))}
  if(box.children.length!==s.rows.length||!box.querySelector('button'))put('cells',...s.rows.map((_,k)=>{
   const el=make('button');el.append(make('span'),make('b'));
   el.onclick=()=>{
-   const r=over.sectors.rows[k];
+   const r=over?.sectors?.rows?.[k];
+   if(!r)return;
    if(r.code)return show('watch',r.code);
    sector=sector===r.name?'':r.name;renderSectors();
   };
@@ -1177,7 +1250,8 @@ function renderSectors(){
  s.rows.forEach((r,k)=>{const el=box.children[k];el.firstChild.textContent=r.name;el.firstChild.className=r.name.length>5?'tight':r.name.length>4?'snug':'';el.lastChild.textContent=signed(r.pct)+'%';el.style.background=heat(r.pct,full);el.setAttribute('aria-pressed',String(!r.code&&r.name===sector))});
  const count=way=>s.rows.filter(r=>shade(r.pct)===way).length;
  $('total').textContent=s.rank==='movers'?'':count('up')+' 涨 '+count('down')+' 跌';
- const r=s.rows.find(x=>!x.code&&x.name===sector), first=s.rows[0], last=s.rows[s.rows.length-1], p=x=>signed(x)+'%', from=(s.cached?'缓存 · ':s.day?DAY(s.day)+' · ':early()==='集合竞价'?'集合竞价 · ':'')+(s.source==='qq'?'':over.sources[s.source]+' · ');
+ const srcName=over.sources?.[s.source];
+ const r=s.rows.find(x=>!x.code&&x.name===sector), first=s.rows[0], last=s.rows[s.rows.length-1], p=x=>signed(x)+'%', from=(s.cached?'缓存 · ':s.day?DAY(s.day)+' · ':early()==='集合竞价'?'集合竞价 · ':'')+(s.source==='qq'||!srcName?'':srcName+' · ');
  const line=r?[make('b','',r.name),`　${r.up}/${r.total} 家上涨 · 领涨 ${r.lead} ${p(r.lead_pct)} · 5 日 ${p(r.d5)} · 20 日 ${p(r.d20)}`+(innerWidth>innerHeight?' · 今年 '+p(r.ytd):'')+(r.flow?` · 主力净流${r.flow>0?'入':'出'} ${big(Math.abs(r.flow))}`:'')]:
   s.rank==='active'?[from+'成交最多 ',make('b','',first.name+' '+big(first.amount))]:
   [from+(s.rank==='movers'?'涨幅最大 ':'最强 '),make('b','',first.name+' '+p(first.pct)),s.rank==='movers'?' · 跌幅最大 ':' · 最弱 ',make('b','',last.name+' '+p(last.pct))];
@@ -1188,7 +1262,7 @@ function renderMarket(){
  if(!over){shownBlocks={};for(const id of ['indicesTrack','bins','days'])if(!$(id).firstChild)put(id,make('div','wait','正在获取…'));return}
  if(!indexRows.size)put('indicesTrack');
  renderIndices();
- for(const [name,data,draw] of [['breadth',[over.breadth,over.states?.count,over.states?.markets?.['A 股']?.text],renderBreadth],['turnover',over.turnover,renderTurnover],['sectors',[over.sectors,early()],renderSectors]]){
+ for(const [name,data,draw] of [['breadth',[over.breadth,over.states?.count,over.states?.markets?.['A 股']?.text],renderBreadth],['turnover',[over.turnover,innerWidth,innerHeight],renderTurnover],['sectors',[over.sectors,early(),innerWidth>innerHeight],renderSectors]]){
   const key=JSON.stringify(data)||'-';
   if(shownBlocks[name]!==key){shownBlocks[name]=key;draw()}
  }
@@ -1201,14 +1275,17 @@ function stubOf(code){
 // The watchlist and futures share the chart, but keep their selection, period and scroll position.
 function show(name,code='',kind=category){
  finishSwipe();
- if(view!=='market'&&feed&&feedSlot===slot())savedTabs[slot()]={feed,selected,mode,scroll:$('list').scrollTop};
- ++generation;++miniRun;++chartSerial;resetScroll();loadingChart=0;
- clearTimeout(refreshTimer);clearTimeout(rotationTimer);uncross();
+ if(view!=='market'&&feed&&feedSlot===slot())savedTabs[slot()]={feed,selected,mode,scroll:$('list').scrollTop,focusCode};
+ ++generation;++miniRun;++chartSerial;resetScroll();loadingChart=0;pendingStreak=0;
+ if(updateCtl){try{updateCtl.abort()}catch(_){} updateCtl=null}
+ if(chartCtl)dropChart();
+ clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(binTimer);picked=null;uncross();
  view=name;category=kind;press('contractFilters',category);
  for(const b of $('tabs').children)b.setAttribute('aria-pressed',String(b.dataset.v===name));
  $('market').hidden=name!=='market';$('watch').hidden=name==='market';$('loading').hidden=true;
  $('rotate').hidden=true;
  if(name==='market'){
+  shownBlocks.turnover='';
   renderMarket();
  }else{
   const futures=name==='futures',saved=savedTabs[slot()],other=!saved&&feed;
@@ -1216,7 +1293,7 @@ function show(name,code='',kind=category){
   $('contractFilters').hidden=!futures;
   $('list').setAttribute('aria-label',futures?'期货列表':'自选列表');
   pendingSelection=code||saved?.selected||'';
-  focusCode=!futures&&code?code:'';
+  focusCode=!futures?(code||saved?.focusCode||''):'';
   if(other){
    // A page opened for the first time: what was here stays for the moment it takes, but is no longer meant.
    $('watch').hidden=false;$('quotes').classList.add('old');
@@ -1244,7 +1321,8 @@ function show(name,code='',kind=category){
  update();
 }
 function renderStates(d){
- const m=d?.states?.markets||{}, key=JSON.stringify(m);
+ if(!d?.states?.markets)return;
+ const m=d.states.markets, key=JSON.stringify(m);
  if($('states')._key===key)return;
  $('states')._key=key;
  put('states',...Object.entries(m).map(([name,s])=>make('span',s.open?'on':'',name+' '+s.text)));
@@ -1252,7 +1330,10 @@ function renderStates(d){
 function pause(){
  const data=view==='market'?over:feed;
  if(offline||!data)return Math.min(30,3*2**Math.min(Math.max(failures-1,0),4));
- if(data.pending)return .3;
+ if(data.pending){
+  if(saver)return 1.5;
+  return pendingStreak<=1?.4:pendingStreak===2?.8:1.5;
+ }
  // Nothing to fetch does not mean nothing to say: a list changed in the settings should not take a minute to get here.
  const next=data.next||data.config?.refresh||30;
  return saver?Math.max(15,next):Math.min(15,next);
@@ -1260,7 +1341,9 @@ function pause(){
 async function update(){
  const gen=++generation;
  clearTimeout(refreshTimer);
- if(!active())return;
+ if(!active()||disabled)return;
+ if(updateCtl){try{updateCtl.abort()}catch(_){} updateCtl=null}
+ const ctl=updateCtl=new AbortController();
  let received;
  try{
   const market=view==='market', here=slot(), path=market?'/overview':view==='futures'?'/futures':'', args=new URLSearchParams();
@@ -1269,10 +1352,12 @@ async function update(){
   if(market){args.set('tab',region);args.set('rank',rank)}
   else if(view==='futures')args.set('tab',category);
   if(view==='watch'&&focusCode)args.set('focus',focusCode);
-  const d=await request(path+(args.size||args.toString()?'?'+args:''));
+  const d=await request(path+(args.size||args.toString()?'?'+args:''),null,ctl);
+  if(updateCtl===ctl)updateCtl=null;
   received=performance.now();
   if(gen!==generation||!active())return;
   offline=false;failures=0;
+  pendingStreak=d.pending?pendingStreak+1:0;
   root.classList.toggle('green',d.config.color==='green');
   hint(d.items.some(q=>q.cached||!d.pending&&!q.price)?'部分行情未更新':'行情可能延迟');
   renderStates(d);
@@ -1307,9 +1392,16 @@ async function update(){
    renderList();select(view==='watch'?d.config.primary:lineup[0],mode);
   }
   sparklines();
- }catch(_){
+ }catch(err){
+  if(updateCtl===ctl)updateCtl=null;
   if(gen!==generation)return;
-  failures++;miniRun++;offline=true;
+  if(disabled||err?.status===503){
+   disabled=true;clearTimeout(refreshTimer);clearTimeout(rotationTimer);
+   hint('金融行情插件已关闭');
+   if(!feed&&!over){$('watch').hidden=true;$('market').hidden=true;$('loading').hidden=false;$('loading').textContent='金融行情插件已关闭'}
+   return;
+  }
+  failures++;miniRun++;offline=true;pendingStreak=0;
   if(view!=='market'&&feed&&feedSlot!==slot()){
    // The page asked for never came. Do not leave the one before it under the wrong heading.
    feed=null;clearList();chart=geo=null;$('watch').hidden=true;$('loading').hidden=false;
@@ -1319,10 +1411,11 @@ async function update(){
    const lost=!over?['indicesTrack','bins','days']:[...(over.tab!==region?['indicesTrack']:[]),...(over.sectors&&over.sectors.rank!==rank?['cells']:[])];
    for(const id of lost){$(id)._codes='';$(id).classList.remove('old');put(id,Object.assign(make('div','wait','暂时取不到，稍后自动重试'),{style:id==='cells'?'grid-area:1/1/5/9':''}))}
    if(lost.includes('cells'))$('note').textContent=$('total').textContent='';
+   else if(over?.sectors?.rank===rank){$('cells').classList.remove('old');renderSectors()}
   }else if(feed){if(busy())repaint=true;else{renderList();renderWatch()}}
   else $('loading').textContent='连接中断，稍后自动重试';
  }finally{
-  if(active()&&gen===generation){
+  if(active()&&!disabled&&gen===generation){
    const elapsed=received&&!offline&&!saver?performance.now()-received:0;
    refreshTimer=setTimeout(update,Math.max(250,pause()*1000-elapsed));
   }
@@ -1440,11 +1533,29 @@ for(const [p,label] of Object.entries(MODES)){
  $('periods').append(b);
 }
 function visibility(){
- generation++;chartSerial++;miniRun++;resetScroll();loadingChart=0;clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(clockTimer);uncross();
- if(active()){clock();update();if(feed)scheduleRotation()}
+ generation++;chartSerial++;miniRun++;resetScroll();loadingChart=0;held=false;pendingStreak=0;
+ clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(clockTimer);clearTimeout(binTimer);picked=null;uncross();
+ if(active()){
+  disabled=false;
+  clock();if(feed){graph();scheduleRotation()}   // the last picture first, the new prices are on their way
+  update();
+ }else{
+  notify({ts:'touch',on:false});
+  abortAllRequests();
+  surface.width=surface.height=0;drawn=[];
+ }
 }
+addEventListener('pagehide',()=>{
+ generation++;chartSerial++;miniRun++;
+ clearTimeout(refreshTimer);clearTimeout(rotationTimer);clearTimeout(clockTimer);clearTimeout(tipTimer);clearTimeout(scrollTimer);clearTimeout(toldTimer);clearTimeout(binTimer);
+ cancelAnimationFrame(resized);cancelAnimationFrame(cursorFrame);
+ abortAllRequests();
+ try{plotObs?.disconnect()}catch(_){}
+ try{themeObs?.disconnect()}catch(_){}
+ surface.width=surface.height=0;drawn=[];
+});
 addEventListener('message',e=>{
- if(e.source===parent&&e.origin===location.origin&&e.data?.ts==='marketVisible'){shown=!!e.data.on;visibility()}
+ if(e.source===parent&&e.origin===location.origin&&e.data?.ts==='marketVisible'&&shown!==!!e.data.on){shown=!shown;visibility()}
 });
 document.addEventListener('visibilitychange',visibility);
 let resized;
@@ -1456,7 +1567,7 @@ addEventListener('resize',()=>{
   const dragging=dragId!==null;
   uncross();if(dragging){settle();scheduleRotation()}
   fitPrice();graph();
-  if(view==='market'&&over)renderTurnover();
+  if(view==='market'&&over){shownBlocks.turnover='';renderTurnover();if(over.sectors)renderSectors()}
   else if(feed){reveal(rows.get($('list')._anchor));listRange();sparklines()}
  });
 });
@@ -1469,7 +1580,7 @@ if(!saver&&parent!==window){try{
   for(const k in want)root.classList.toggle(k,want[k]);
   sizeKey='';if(feed)fitPrice();graph();
  };
- sync();new MutationObserver(sync).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme','data-home-theme']});
+ sync();themeObs=new MutationObserver(sync);themeObs.observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme','data-home-theme']});
 }catch(_){}
 }
 clock();show('watch');
