@@ -1244,12 +1244,20 @@ class Market(unittest.IsolatedAsyncioTestCase):
             points = self.m.clean_points('sge', gold, raw, True)
             self.assertEqual([p[0] for p in points], ['2026-12-25 20:00', '2026-12-25 20:01', '2026-12-25 20:09'])
 
+    async def test_overnight_session_of_a_few_brokers_is_not_an_open_market(self):
+        """Tencent says USN_open_交易中 from 9:00 in Beijing. No price here moves then, the exchange closed at 5:00."""
+        said = 'v_marketStat="2026|SH_open_交易中|US_close_已收盘|USA_close_已收盘|USB_close_已收盘|USN_open_交易中";'
+        with patch.object(self.board, 'fetch', AsyncMock(return_value=said)):
+            self.assertEqual((await self.board.load_states())['markets']['美股'], dict(text='已收盘', open=False))
+        with patch.object(self.board, 'fetch', AsyncMock(return_value=said.replace('USA_close_已收盘', 'USA_open_盘后交易'))):
+            self.assertEqual((await self.board.load_states())['markets']['美股'], dict(text='盘后交易', open=False))
+
     async def test_overview_blocks_fail_one_by_one(self):
         b = self.board
         day = dt.datetime.now(self.m.CN).strftime('%Y%m%d')
         sector = lambda i: dict(name=f'行业{i}', zdf=str(i-5), zgb='3/9', lzg=dict(name='甲', zdf='5'), zdf_d5='1', zdf_d20='2', zdf_y='3', zljlr='4')
         answers = dict(
-            marketStat='v_marketStat="2026|HK_close_已收盘|SH_open_交易中|US_close_已收盘|USB_open_盘前交易|USA_close_已收盘";\n'
+            marketStat='v_marketStat="2026|HK_close_已收盘|SH_open_交易中|US_close_已收盘|USB_open_盘前交易|USA_close_已收盘|USN_close_未开盘";\n'
                        'v_bkqtRank_A_sh="1~2~500~20~1700~0";\nv_bkqtRank_A_sz="1~2~200~30~2700~0";',
             getTopicZDFenBu=json.dumps(dict(data=dict(qdate=int(day), fenbu=[{str(i): 100} for i in range(-11, 12)]))),
             getRank=json.dumps(dict(data=dict(rank_list=[sector(i) for i in range(12)]))))

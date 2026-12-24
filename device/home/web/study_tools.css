@@ -10,6 +10,7 @@
 
 /* ===== 1. 桌面底栏适配：横屏 8 格单排，竖屏隐藏音乐保留 7 格大图标单排 ===== */
 html[data-theme="light"] .app[data-app="tools"] .ai { background: #c4e5eb !important; color: #0a5e6d; }
+html[data-theme="light"] .app[data-app="market"] .ai { background: #d3e5c6 !important; color: #2f6321; }   /* 行情：浅色底栏里以前没有颜色 */
 body.tl-open #wIcon * { animation: none !important; will-change: auto !important; }
 body.paused .tool-page { transition: none !important; }
 

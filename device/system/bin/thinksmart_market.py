@@ -2279,9 +2279,10 @@ class Board:
                 re.findall(r'\|([A-Z]+)_(open|close)_([\u4e00-\u9fff]{2,6})', rows['marketStat'])}
         if says.get('HK', ('',))[0] == '暂停交易' and '0900' < dt.datetime.now(HK).strftime('%H%M') < '0931':
             says['HK'] = '等待开盘', False      # the ten minutes between the auction and the opening, no halt
-        extra = [says[k] for k in ('USB', 'USA', 'USN') if says.get(k, ('', False))[1]]
+        # Trading before or after hours: say so, but the exchange itself is not open. Tencent also lists the overnight
+        # session of a few brokers (USN). None of the prices here move in it, so the market counts as closed.
+        extra = [says[k] for k in ('USB', 'USA') if says.get(k, ('', False))[1]]
         if extra and 'US' in says and not says['US'][1]:
-            # Trading before or after hours: say so, but the exchange itself is not open.
             says['US'] = (extra[0][0], False)
         out = {k: dict(text=says[m][0], open=says[m][1]) for k, m in (('A 股', 'SH'), ('港股', 'HK'), ('美股', 'US'))
                if m in says}

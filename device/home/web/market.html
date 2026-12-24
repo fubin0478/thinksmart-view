@@ -7,13 +7,14 @@
 <style>
 /* The screen's Chinese font draws the middle dot as wide as a character. Use the narrow one, as on the other pages. */
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
-/* Red and green keep 8+ colour-blind distance on both backgrounds. Every use also has a sign, a position or a hollow/filled body. */
-:root{color-scheme:dark;--bg:#090f1b;--card:#121d31;--edge:#23314a;--grid:#1f2b43;--fg:#f1f6ff;--soft:#a6b6d0;--accent:#86c7ff;--fill:#1d3450;--press:#26405f;
---red:#ff7468;--green:#30cfab;--redmark:#f0645c;--greenmark:#22b898;--redheat:#b2363a;--greenheat:#0c7a66;--mid:#223149;--ma1:#d08a12;--ma2:#4a93e8;--ma3:#a6b6d0;
+/* Surfaces, inks and the blue accent are those of the home page's own pages (--bg, --card, --line, --t1, --t2, --sv…), so that the page fits the classic, gallery and buddy themes.
+   Red and green keep 8+ colour-blind distance on both backgrounds. Every use also has a sign, a position or a hollow/filled body. */
+:root{color-scheme:dark;--bg:#0a101c;--card:#121a2b;--rim:#121a2b;--edge:#232e45;--grid:#1d2740;--fg:#f2f5fb;--soft:#b4bfd4;--accent:#5ab8ff;--ink:#a9dcff;--fill:#17243a;--well:#0d1524;--pop:#1d2840;--press:#24314d;
+--red:#ff7468;--green:#30cfab;--redmark:#f0645c;--greenmark:#22b898;--redheat:#b2363a;--greenheat:#0c7a66;--mid:#24314d;--ma1:#d08a12;--ma2:#4a93e8;--ma3:#a6b6d0;
 --up:var(--red);--down:var(--green);--upmark:var(--redmark);--downmark:var(--greenmark);--upheat:var(--redheat);--downheat:var(--greenheat);
 font:400 2.6vmin/1.23 "TS Dot","Noto Sans CJK SC","PingFang SC",sans-serif}
-:root.light{color-scheme:light;--bg:#e6e9ef;--card:#fcfdff;--edge:#d7dde6;--grid:#e6eaf0;--fg:#121b2b;--soft:#50617a;--accent:#145b91;--fill:#e4eefa;--press:#cfe0f3;
---red:#c8322f;--green:#007a62;--redmark:#c8322f;--greenmark:#007a62;--redheat:#f0958f;--greenheat:#6fcfb8;--mid:#e9edf3;--ma1:#b07200;--ma2:#2a78d6;--ma3:#6b7a91}
+:root.light{color-scheme:light;--bg:#e3dbce;--card:#f6f2ea;--rim:#d6cdbf;--edge:#d6cdbf;--grid:#e6dfd3;--fg:#18191b;--soft:#46484d;--accent:#2b65bf;--ink:#285498;--fill:#cedbf0;--well:#eee8de;--pop:#fcfaf6;--press:#d3cabc;
+--red:#b3261f;--green:#006650;--redmark:#c23a33;--greenmark:#0a7d64;--redheat:#ee9d93;--greenheat:#7fcab5;--mid:#e2dacc;--ma1:#b07200;--ma2:#2a6cc4;--ma3:#7b7468}
 :root.green{--up:var(--green);--down:var(--red);--upmark:var(--greenmark);--downmark:var(--redmark);--upheat:var(--greenheat);--downheat:var(--redheat)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 body{margin:0;background:var(--bg);color:var(--fg);padding:2.2vmin 2.4vmin;height:100vh;display:flex;flex-direction:column;overflow:hidden;font-variant-numeric:tabular-nums}
@@ -21,16 +22,16 @@ button{font:inherit;color:inherit;background:transparent;border:0;padding:0;curs
 button:active{opacity:.7}button>*{pointer-events:none}
 h1,h2,p,dl,dd{margin:0}h1{font-size:3.3vmin}h2{font-size:2.6vmin}
 .up{color:var(--up)}.down{color:var(--down)}
-header{display:flex;align-items:center;gap:1.5vmin;height:6.6vmin;margin-bottom:1.8vmin;flex:none}
-#back,#rotate{display:flex;align-items:center;justify-content:center;border-radius:1.7vmin;background:var(--card);height:100%;padding:0 1.8vmin;gap:.6vmin;color:var(--accent);font-size:2.4vmin;white-space:nowrap}#back svg{width:3.2vmin}
-#tabs,#periods{display:flex;gap:.4vmin}#tabs{height:100%;background:var(--card);border-radius:1.7vmin;padding:.5vmin}
-#tabs button,#periods button{min-width:10.6vmin;border-radius:1.3vmin;color:var(--soft);font-size:2.4vmin;white-space:nowrap}#periods button{height:5.6vmin;min-width:8.6vmin;padding:0 1.2vmin}
-#tabs [aria-pressed=true],#periods [aria-pressed=true]{background:var(--fill);color:var(--accent);font-weight:700}
+header{display:flex;align-items:center;gap:1.5vmin;height:7vmin;margin-bottom:1.6vmin;flex:none}
+#back,#rotate{display:flex;align-items:center;justify-content:center;border-radius:2.25vmin;background:var(--card);box-shadow:0 0 0 1px var(--rim);height:100%;padding:0 1.8vmin;gap:1vmin;color:var(--fg);font-size:2.4vmin;white-space:nowrap}#back{width:16.5vmin;padding:0;font-size:2.75vmin;font-weight:700}#back svg{width:3vmin}
+#tabs,#periods{display:flex;gap:.4vmin}#tabs{height:100%;background:var(--card);box-shadow:0 0 0 1px var(--rim);border-radius:2.25vmin;padding:.6vmin}
+#tabs button,#periods button{min-width:10.6vmin;border-radius:1.75vmin;color:var(--soft);font-size:2.4vmin;white-space:nowrap}#periods button{height:5.6vmin;min-width:8.6vmin;padding:0 1.2vmin}
+#tabs [aria-pressed=true],#periods [aria-pressed=true]{background:var(--fill);color:var(--ink);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent)}
 #states{display:flex;gap:1.6vmin;margin-left:auto;font-size:2.05vmin;color:var(--soft);white-space:nowrap}
 #states span{display:flex;align-items:center;gap:.7vmin}#states span:before{content:'';width:1vmin;height:1vmin;border-radius:50%;border:.2vmin solid var(--soft)}#states .on:before{background:var(--accent);border-color:var(--accent)}
 #hint{font-size:2.05vmin;color:var(--soft);white-space:nowrap}#clock{font-size:3.4vmin;font-weight:700}
 main{flex:1;min-height:0;display:grid;gap:1.8vmin;grid-template-rows:minmax(0,1fr)}
-article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmin;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;padding:1.9vmin 2.3vmin}
+article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;padding:1.9vmin 2.3vmin}
 .head{display:flex;align-items:baseline;justify-content:space-between;gap:1.2vmin;flex:none}.head span{color:var(--soft);font-size:2.05vmin;white-space:nowrap}
 /* one instrument */
 #watch{grid-template-columns:minmax(0,1.74fr) minmax(0,1fr)}
@@ -53,7 +54,7 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 #plot text{fill:var(--soft)}#plot .tag text{fill:var(--card);font-weight:700}
 #cross{position:absolute;pointer-events:none;left:0;width:1px;background:color-mix(in srgb,var(--fg) 70%,transparent)}
 #cross i{position:absolute;top:-6px;left:-6px;width:12px;height:12px;border-radius:50%;background:var(--fg);border:2px solid var(--card)}
-#tip{position:absolute;top:1vmin;background:var(--fill);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;transform:translateZ(0);white-space:nowrap;min-width:24vmin;contain:layout paint;z-index:2}
+#tip{position:absolute;top:1vmin;background:var(--pop);border:1px solid var(--edge);border-radius:1.4vmin;padding:1vmin 1.4vmin;color:var(--fg);font-size:2.05vmin;pointer-events:none;transform:translateZ(0);white-space:nowrap;min-width:24vmin;contain:layout paint;z-index:2}
 #tip b{display:block;margin-bottom:.4vmin}#tip div{display:flex;justify-content:space-between;gap:2vmin;color:var(--soft);line-height:1.36}#tip div span:last-child{color:var(--fg);font-weight:700}#tip div .up{color:var(--up)!important}#tip div .down{color:var(--down)!important}
 #past{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;gap:1vmin;border-top:1px solid var(--edge);margin-top:.9vmin;padding-top:1.1vmin;flex:none;font-size:2.05vmin;white-space:nowrap}
 #past span{color:var(--soft);margin-right:.8vmin}#past b{font-size:2.3vmin}
@@ -70,22 +71,22 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 .touchList.panning button:active{opacity:1}
 #list.long #quotes{grid-template-rows:none;grid-auto-rows:calc((100% - 2.8vmin) / 8)}
 #list::-webkit-scrollbar,#rows::-webkit-scrollbar{width:.55vmin}#list::-webkit-scrollbar-thumb,#rows::-webkit-scrollbar-thumb{background:var(--press);border-radius:1vmin}
-#listRange{margin-left:1vmin;color:var(--accent);font-weight:500}
-#side .head{align-items:center}#listLabel{margin-left:auto}#sort{flex:none;color:var(--accent);font-size:2.05vmin;white-space:nowrap;padding:1.5vmin 1.3vmin;margin:-1.5vmin -1.3vmin -1.5vmin -.6vmin}
+#listRange{margin-left:1vmin;color:var(--ink);font-weight:400}
+#side .head{align-items:center}#listLabel{margin-left:auto}#sort{flex:none;color:var(--ink);font-size:2.05vmin;white-space:nowrap;padding:1.5vmin 1.3vmin;margin:-1.5vmin -1.3vmin -1.5vmin -.6vmin}
 #quotes{transition:opacity .15s}#quotes.old{opacity:.35}
 .filters{display:flex;gap:.25vmin;flex:none;background:var(--bg);border-radius:1.4vmin;padding:.4vmin;margin:0 .45vmin .9vmin}
 .filters button{flex:1 1 auto;min-width:0;padding:0 .45vmin;font-size:2.2vmin;white-space:nowrap;border-radius:1vmin;height:5.6vmin;color:var(--soft)}
-.filters [aria-pressed=true]{background:var(--fill);color:var(--accent);font-weight:700}
+.filters [aria-pressed=true]{background:var(--fill);color:var(--ink);font-weight:700}
 #contractFilters{margin-top:.3vmin}
-.quote{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 21% 33%;width:100%;align-items:center;gap:1.1vmin;padding:0 1.3vmin;text-align:left;line-height:1.16;border-radius:1.5vmin;overflow:hidden}
-.quote>*{min-width:0}.quote[aria-pressed=true]{background:var(--fill)}.quote[aria-pressed=true]:before{position:absolute;content:'';background:var(--accent);width:.48vmin;left:0;top:23%;bottom:23%;border-radius:2px}
+.quote{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 21% 33%;width:100%;align-items:center;gap:1.1vmin;padding:0 1.3vmin;text-align:left;line-height:1.16;border-radius:1.75vmin;overflow:hidden}
+.quote>*{min-width:0}.quote[aria-pressed=true]{background:var(--well);box-shadow:inset 0 0 0 2px var(--accent)}
 .quote b{display:block;font-size:2.75vmin;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quote small{display:block;margin-top:.45vmin;font-size:2.05vmin;white-space:nowrap;color:var(--soft)}
 .quote .numbers{text-align:right}.numbers small{font-size:2.55vmin;font-weight:700;color:inherit}.numbers b{color:var(--fg)}.mini svg{display:block;overflow:visible;width:100%;height:4.8vmin}
 /* the whole market */
 #market{grid-template-columns:minmax(0,.98fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.24fr)}#indices{grid-row:1/3;padding:1.3vmin 1vmin}#sectors{grid-column:2/4}
 #indicesTrack{height:100%;display:grid;grid-auto-rows:calc((100% - 3.9vmin) / 14);align-content:start;gap:.3vmin;transition:opacity .15s}#indicesTrack.old{opacity:.35}
 .row{display:grid;min-width:0;grid-template-columns:4.8vmin minmax(0,1fr) 4vmin 12.2vmin 9.7vmin;gap:.65vmin;align-items:center;text-align:left;padding:0 .8vmin;border-radius:1.15vmin;font-size:2.31vmin;white-space:nowrap}
-.row:nth-child(even){background:color-mix(in srgb,var(--fill) 34%,transparent)}
+.row:nth-child(even){background:color-mix(in srgb,var(--fg) 4%,transparent)}
 .row small{color:var(--soft);font-size:1.96vmin}.row b{font-weight:500;overflow:hidden;text-overflow:ellipsis}
 .row>:nth-last-child(-n+2){text-align:right;font-weight:700}.row .track{height:.6vmin}.row .track i{width:1.3vmin;height:1.3vmin;background:var(--soft)}
 /* A page of one market does not repeat its name in every row. */
@@ -96,7 +97,7 @@ article{background:var(--card);border:1px solid var(--edge);border-radius:2.4vmi
 .share{display:flex;gap:2px;height:1vmin;flex:none}.share i{border-radius:.5vmin;min-width:3px}
 #bins{flex:1;min-height:0;display:flex;align-items:flex-end;gap:.35vmin;margin-top:1vmin}#bins button{flex:1;height:100%;display:flex;align-items:flex-end}#bins i{display:block;width:100%;border-radius:.4vmin .4vmin 0 0;min-height:2px}
 .axis{display:flex;justify-content:space-between;color:var(--soft);font-size:1.95vmin;margin-top:.5vmin;flex:none;white-space:nowrap}
-#amount{font-size:4.8vmin;font-weight:700;margin-top:.7vmin;line-height:1.16;flex:none}#than{font-size:2.05vmin;color:var(--soft);flex:none;white-space:nowrap}
+#amount{font-size:4.8vmin;font-weight:700;margin-top:.7vmin;line-height:1.16;flex:none}#than{margin-top:.5vmin;font-size:2.05vmin;color:var(--soft);flex:none;white-space:nowrap}
 #days{flex:1;min-height:0;display:flex;align-items:stretch;gap:1.6vmin;margin-top:.9vmin}#days div:not(.wait){flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:1.95vmin;color:var(--soft);white-space:nowrap}
 #days i{width:100%;max-width:4.6vmin;border-radius:.5vmin .5vmin 0 0;background:var(--mid);margin:.3vmin 0 .5vmin;flex:none}#days .now i{background:var(--accent)}#days div.now{color:var(--fg);font-weight:700}
 #cells.old{opacity:.35}#cells{transition:opacity .15s;flex:1;min-height:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:.5vmin;margin-top:1vmin}
@@ -117,10 +118,28 @@ body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin}#states{dis
 #list.long #quotes{grid-auto-rows:calc((100% - 2.4vmin) / 4)}
 #indicesTrack{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.6vmin;grid-auto-rows:calc((100% - 1.8vmin) / 7)}
 .row{grid-template-columns:4.8vmin minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}.plain .row{grid-template-columns:minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}.plain .row.stale{grid-template-columns:4.8vmin minmax(0,1fr) 2.4vmin 12vmin 9.7vmin}
-.row:nth-child(even){background:none}.row:nth-child(4n+3),.row:nth-child(4n+4){background:color-mix(in srgb,var(--fill) 34%,transparent)}
+.row:nth-child(even){background:none}.row:nth-child(4n+3),.row:nth-child(4n+4){background:color-mix(in srgb,var(--fg) 4%,transparent)}
 .filters button{font-size:2.32vmin}.quote{grid-template-columns:minmax(0,1fr) 8vmin 14vmin}
 
 }
+/* >>> spectrum */
+/* 光谱（2026-12-24 Claude r120）：和这套主题的其他页面同一套颜色（spectrum.css）：底是不动的渐变，卡片是很淡的一层玻璃加一根细线，上面的页签只有一根光带，没有别的装饰 */
+html.spectrum:root { --bg: #0a0d20; --card: #10152c; --rim: #bdc6ff28; --edge: #bdc6ff28; --grid: #bdc6ff17; --fg: #f6f6ff; --soft: #bec5e1; --accent: #86deff; --ink: #97e3ff; --fill: #142940; --well: #10142b; --pop: #202743; --press: #2a3356; --mid: #2a3356; --ma1: #e0a13a; --ma2: #6da9ff; --ma3: #a2a9ca;
+  --glass: #c2d0ff0c; --ribbon: linear-gradient(105deg, #48dfff, #5885ff 33%, #b084fa 66%, #fc8da7);
+  --back: radial-gradient(ellipse at 96% 0%, #30183e 0%, transparent 61%), radial-gradient(ellipse at 12% 98%, #11294d 0%, transparent 66%), #080a1a; }
+html.spectrum.light:root { --bg: #eef2ff; --card: #f9faff; --rim: #30467d26; --edge: #30467d26; --grid: #30467d17; --fg: #131a38; --soft: #35415f; --accent: #3551ae; --ink: #2348a1; --fill: #dce6ff; --well: #eceffd; --pop: #fdfdff; --press: #cbd6f6; --mid: #dfe4f7; --redheat: #f2a09b; --greenheat: #7ed0bb; --ma1: #a56a00; --ma2: #2a6cc4; --ma3: #6f7a99;
+  --glass: #ffffff90; --back: radial-gradient(ellipse at 6% 97%, #d3edff 0%, transparent 60%), linear-gradient(115deg, #f4f9ff, #edeaff 59%, #fcedf8); }
+html.spectrum body { background: var(--back); }
+html.spectrum header { border-bottom: 1px solid var(--edge); }
+html.spectrum :is(#back, #tabs) { background: none; box-shadow: none; }
+html.spectrum #rotate { background: var(--glass); border-radius: 5vmin; }
+html.spectrum #tabs [aria-pressed=true] { background: var(--ribbon) center bottom / 100% .5vmin no-repeat; border-radius: 0; box-shadow: none; color: var(--fg); }
+html.spectrum #periods button { border-radius: 4vmin; }
+html.spectrum #periods [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+html.spectrum .filters { background: var(--glass); border-radius: 2.2vmin; }
+html.spectrum .filters button { border-radius: 1.8vmin; }
+html.spectrum article { background: var(--glass); border-radius: 3.25vmin; }
+/* <<< spectrum */
 /* >>> vista */
 /* 窗景（2026-12-23 Claude r116）：底是风景照片的颜色和光，已经虚化好，不在大屏上现算；内容放在磨砂玻璃上，选中的是一颗实心按钮，列表用细线分开。只在这套主题开着时生效 */
 html.vista {
@@ -144,13 +163,13 @@ html.vista.light body { background: #f1f4f8 url(/vista/q-lcloudy-l.webp) 0 0 / 1
   html.vista.light body { background-image: url(/vista/q-lcloudy-p.webp); }
 }
 @font-face { font-family: "TS Vista"; src: url(/vista/num.ttf) format("truetype"); font-display: block; unicode-range: U+0020, U+0025, U+002B-002E, U+0030-003A, U+00B0, U+2212; }
-html.vista:root { --card: var(--vs-card); --edge: var(--vs-line); --grid: rgba(255, 255, 255, .11); --fg: var(--vs-1); --soft: var(--vs-3); --accent: var(--vs-1); --fill: var(--vs-ctl); --press: var(--vs-ctl2); --mid: rgba(255, 255, 255, .13); --red: #ff9d92; --green: #6fe3bd; --redmark: #ff8478; --greenmark: #3fd3a5; --redheat: #a8464a; --greenheat: #177a66; --ma1: #ffc56a; --ma2: #8fc4ff; --ma3: #d3d9e7; }
+html.vista:root { --card: var(--vs-card); --edge: var(--vs-line); --grid: rgba(255, 255, 255, .11); --fg: var(--vs-1); --soft: var(--vs-3); --accent: var(--vs-1); --ink: var(--vs-1); --fill: var(--vs-ctl); --well: var(--vs-ctl); --rim: transparent; --pop: var(--vs-solid); --press: var(--vs-ctl2); --mid: rgba(255, 255, 255, .13); --red: #ff9d92; --green: #6fe3bd; --redmark: #ff8478; --greenmark: #3fd3a5; --redheat: #a8464a; --greenheat: #177a66; --ma1: #ffc56a; --ma2: #8fc4ff; --ma3: #d3d9e7; }
 html.vista.light:root { --grid: rgba(18, 33, 47, .09); --mid: rgba(18, 33, 47, .08); --red: #ab1f1b; --green: #00604b; --redmark: #c23a33; --greenmark: #0a7d64; --redheat: #efa099; --greenheat: #7fd2bd; --ma1: #8a5600; --ma2: #1d5fb4; --ma3: #596776; }
 
 html.vista :is(#back, #rotate) { border-radius: 99px; box-shadow: var(--vs-edge); color: var(--vs-1); font-weight: 700; }
 html.vista #tabs { padding: 0; border-radius: 99px; box-shadow: var(--vs-edge); }
 html.vista :is(#tabs, #periods, .filters) button { border-radius: 99px; color: var(--vs-2); }
-html.vista :is(#tabs, #periods, .filters) [aria-pressed=true] { background: var(--vs-on); color: var(--vs-onk); }
+html.vista :is(#tabs, #periods, .filters) [aria-pressed=true] { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
 html.vista #tabs button { padding: 0 2.6vmin; }
 html.vista :is(#periods, .filters) { gap: 0; padding: 0; border-radius: 99px; background: var(--vs-ctl); }
 html.vista #clock { font-size: 3.6vmin; }
@@ -159,13 +178,13 @@ html.vista :is(#hint, #states) { color: var(--vs-2); }
 html.vista article { border: 0; border-radius: 3.6vmin; box-shadow: var(--vs-edge); }
 html.vista #price { font-family: "TS Vista", "TS Dot", "Noto Sans CJK SC", sans-serif; font-weight: 400; letter-spacing: 0; }
 html.vista .track i { background: var(--vs-1); border: 0; }
-html.vista #tip { background: var(--vs-solid); border: 0; box-shadow: var(--vs-edge); }
+html.vista #tip { border: 0; box-shadow: var(--vs-edge); }
 html.vista #plot .tag text { fill: var(--vs-onk); }
 html.vista #cross i { border-color: var(--vs-solid); }
 
 /* 列表：一根细线分开，选中的一行垫一层 */
 html.vista .quote { border-radius: 2.4vmin; }
-html.vista .quote[aria-pressed=true]:before { display: none; }
+html.vista .quote[aria-pressed=true] { background: var(--vs-ctl); box-shadow: none; }
 html.vista .quote:not([aria-pressed=true]) { box-shadow: 0 1px 0 var(--vs-line); border-radius: 0; }
 html.vista .row, html.vista .row:nth-child(even), html.vista .row:nth-child(4n+3), html.vista .row:nth-child(4n+4) { background: none; border-radius: 0; box-shadow: 0 1px 0 var(--vs-line); }
 html.vista .row[aria-pressed=true] { background: var(--vs-ctl); }
@@ -176,7 +195,7 @@ html.vista #cells button { border-radius: 1.6vmin; }
 </head>
 <body>
 <header>
-<button id="back" aria-label="返回主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 5l-7 7 7 7"/></svg>主页</button>
+<button id="back" aria-label="返回主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>主页</button>
 <h1 id="title">行情看板</h1>
 <nav id="tabs" aria-label="页面"><button data-v="watch">自选</button><button data-v="market">大盘</button><button data-v="futures">期货</button></nav>
 <div id="states"></div><span id="hint" role="status">正在获取行情…</span>
@@ -1443,9 +1462,12 @@ addEventListener('resize',()=>{
 });
 if(!saver&&parent!==window){try{
  const sync=()=>{
-  const {theme,homeTheme}=parent.document.documentElement.dataset, light=theme==='light', vista=homeTheme==='vista';
-  if(root.classList.contains('light')===light&&root.classList.contains('vista')===vista)return;
-  root.classList.toggle('light',light);root.classList.toggle('vista',vista);sizeKey='';if(feed)fitPrice();graph();
+  // Classic, gallery and buddy share one look for all their pages. Vista and spectrum have their own, see the marked blocks above.
+  const {theme,homeTheme}=parent.document.documentElement.dataset;
+  const light=theme==='light', vista=homeTheme==='vista', spectrum=homeTheme==='spectrum', want={light,vista,spectrum};
+  if(Object.keys(want).every(k=>root.classList.contains(k)===want[k]))return;
+  for(const k in want)root.classList.toggle(k,want[k]);
+  sizeKey='';if(feed)fitPrice();graph();
  };
  sync();new MutationObserver(sync).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme','data-home-theme']});
 }catch(_){}
