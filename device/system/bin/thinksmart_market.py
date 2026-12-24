@@ -792,7 +792,9 @@ def stale(a, row, now):
     quiet = QUIET.get(a.group) or QUIET.get(a.unit, 300)
     if a.unit == '点' and a.group == 'A 股':
         quiet = QUIET['点']
-    return (start is not None and row['kind'] in ('行情', '快照', '仅现价')
+    if row['kind'] in BEFORE:
+        quiet = 60      # it has not even noticed the opening
+    return (start is not None and row['kind'] in ('行情', '快照', '仅现价', *BEFORE)
             and now - max(row['ts'], start) > quiet + LATE.get(a.group, 0)*60)
 
 
@@ -800,6 +802,18 @@ def gold_closed(now):
     local = dt.datetime.fromtimestamp(now, CN)
     # A Friday night trade may be newer than Friday's daytime close.
     return local.weekday() < 5 and dt.time(15, 30) <= local.time() < dt.time(20, 0)
+
+
+def traded_by(minutes, t):
+    """How much had been traded at this second. The row of 0931 is the total at 9:31:00, the first row the auction."""
+    now, before = t.hour*3600 + t.minute*60 + t.second, None
+    for n, (clock, total) in enumerate(minutes):
+        at = int(clock[:2])*3600 + int(clock[2:])*60
+        if at > now:
+            # The first minute is no even flow, so nothing is compared before 9:31.
+            return before[1] + (total-before[1]) * (now-before[0]) / (at-before[0]) if n > 1 else 0
+        before = at, total
+    return before[1] if before else 0
 
 
 def whole(a, row, others):
@@ -2246,6 +2260,8 @@ class Board:
             data, cached = await getattr(self, 'load_'+name)(), False
             if name in RANKS and not any(r['amount' if name == 'active' else 'pct'] for r in data['rows']):
                 raise Idle
+            if name == 'states':
+                ttl = min(ttl, 308 - time.time() % 300)     # exchanges open and close on a multiple of five minutes
         except _BAD as e:
             data, cached, ttl = self.parts.get(name, (0, None, False))[1], True, 15
             if isinstance(e, Idle):
@@ -2399,7 +2415,7 @@ class Board:
             return dict(source='qq', day=day, amount=total, days=days[-4:], same=days[-1][1] if days else None,
                         clock='15:00', done=True)
         last = next(reversed(known.values()), [])
-        same = sum(max((v for t, v in minutes if t <= clock), default=0) for minutes in last)
+        same = sum(traded_by(minutes, dt.datetime.fromtimestamp(q['ts'], CN)) for q, minutes in zip(now, last))
         return dict(source='qq', day=day, amount=sum(amount), days=days[-4:],
                     same=same or None, clock=clock[:2]+':'+clock[2:], done=clock >= '1500')
 

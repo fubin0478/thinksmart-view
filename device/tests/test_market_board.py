@@ -1301,13 +1301,16 @@ class Market(unittest.IsolatedAsyncioTestCase):
 
     async def test_turnover_compares_the_same_minute(self):
         b = self.board
-        today = dt.datetime.now(self.m.CN).replace(hour=10, minute=30, second=5)
+        today = dt.datetime.now(self.m.CN).replace(hour=10, minute=30, second=30, microsecond=0)
+        rows = [('0930', 100), ('0931', 500), ('0932', 740), ('1130', 7000), ('1300', 7000), ('1301', 7120), ('1500', 13000)]
+        for clock, total in (('09:29:50', 0), ('09:30:20', 0), ('09:31:00', 500), ('09:31:45', 680), ('12:10:00', 7000), ('13:00:30', 7060), ('15:00:05', 13000)):
+            self.assertEqual(self.m.traded_by(rows, dt.datetime.fromisoformat('2026-12-24 '+clock)), total, clock)
         for code, amount in (('sh000001', 6e11), ('sz399001', 7e11)):
             b.quotes[code] = dict(ts=today.timestamp(), more=dict(amount=amount))
 
         def past(code):
             block = lambda ago, *rows: dict(date=(today-dt.timedelta(days=ago)).strftime('%Y%m%d'), data=[f'{t} 1 1 {v}' for t, v in rows])
-            return json.dumps(dict(data={code: dict(data=[block(0, ('0930', 1)), block(1, ('0930', 1e11), ('1030', 5e11), ('1500', 9e11)),
+            return json.dumps(dict(data={code: dict(data=[block(0, ('0930', 1)), block(1, ('0930', 1e11), ('1030', 4e11), ('1031', 6e11), ('1500', 9e11)),
                                                           block(2, ('0930', 1e11), ('1500', 8e11))])}))
         with patch.object(b, 'fetch', AsyncMock(side_effect=[past('sh000001'), past('sz399001')])):
             r = await b.load_turnover()
@@ -1445,6 +1448,29 @@ class Market(unittest.IsolatedAsyncioTestCase):
                     await real(0)
                 await stop(app)
         self.assertEqual(looks, ['24 15:07', '25 15:07', '26 15:07'])        # and nothing while the market is open
+
+    async def test_a_feed_that_missed_the_opening(self):
+        """Tencent gets Hong Kong a quarter of an hour late and still says "not open yet" while others have live prices."""
+        m, b, a = self.m, self.board, self.m.asset('hkHSI')
+        at = lambda s: dt.datetime.fromisoformat('2026-12-24 '+s).replace(tzinfo=m.CN).timestamp()
+        row = lambda kind, clock: dict(ts=at(clock), kind=kind)
+        for kind, clock, now, late in (('未开盘', '09:14', '09:29', False), ('未开盘', '09:15', '09:30:50', False), ('未开盘', '09:16', '09:31:10', True),
+                                       ('集合竞价', '09:16', '09:31:10', True), ('停牌', '09:16', '09:40', False)):
+            self.assertIs(m.stale(a, row(kind, clock), at(now)), late, (kind, now))
+        full = dict(self.quote(a), name='恒生指数')
+        answers = dict(qq=dict(full, source='qq', kind='未开盘', ts=at('09:16')), sina=dict(full, source='sina', ts=at('09:31:05')))
+        b.ask = AsyncMock(side_effect=lambda src, a: answers.get(src))
+        with patch.object(m.time, 'time', lambda: at('09:31:10')):
+            q = await b.quote(a)
+        self.assertEqual((q['source'], q['kind'], q['fallback']), ('sina', '行情', True))
+
+    async def test_the_state_is_read_again_right_after_a_bell(self):
+        b, at = self.board, lambda s: dt.datetime.fromisoformat('2026-12-24 '+s).replace(tzinfo=self.m.CN).timestamp()
+        with patch.object(b, 'load_states', AsyncMock(return_value=dict(at=0, markets={}, count=None))):
+            for clock, wait in (('09:27:00', 60), ('09:29:30', 38), ('09:29:59', 9), ('09:30:08', 60)):
+                with patch.object(self.m.time, 'time', lambda: at(clock)):
+                    await b.load('states', 60)
+                self.assertAlmostEqual(b.parts['states'][0]-time.monotonic(), wait, delta=.5, msg=clock)
 
     def test_the_onshore_dollar_rate_may_take_a_moment_to_start(self):
         m, a = self.m, self.m.asset('USDCNY')
