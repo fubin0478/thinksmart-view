@@ -584,7 +584,8 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   width: 36px; height: 36px; border: none; border-radius: 10px; background: none;
   color: var(--dim); font-size: 20px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
-.cfg-find-clr:hover { color: var(--text); background: var(--surface-2); }
+.cfg-find-clr::after { content: ''; position: absolute; inset: -5px -4px; }      /* 手指点得着的地方比看见的大一圈 */
+@media (hover: hover) { .cfg-find-clr:hover { color: var(--text); background: var(--surface-2); } }
 .cfg-hits .cfg-rows { margin-top: 2px; }
 .cfg-hit { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px 8px 14px; border: none; background: none; color: var(--text); font-size: 16px; line-height: 1.35; text-align: left; }
 .cfg-hit + .cfg-hit { border-top: 1px solid var(--line); }
@@ -593,6 +594,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .cfg-hit small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
 .cfg-hit mark { padding: 0; background: none; color: var(--acc-ink); font-weight: 700; }
 @media (hover: hover) { .cfg-hit.on { background: var(--surface-2); } }
+@media (max-width: 599px) { #devTzFold .inp-row { flex-wrap: wrap; } #devTzFilter { flex: 1 1 100%; } }      /* 手机上搜索框单独一行，不然提示字和时区名都显示不全 */
 .cfg-hit.else { cursor: default; }
 .cfg-hit-tip { margin: 10px 6px 0; font-size: 14px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
 .cfg-hit-tip:first-child { margin: 4px 6px 8px; }
@@ -1653,7 +1655,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <details class="cfg-adv" id="museProxyDetails">
                 <summary>Muse 走代理（可选）</summary>
                 <div class="inp-row">
-                  <input class="inp" type="url" id="museProxyUrl" placeholder="http://127.0.0.1:7890，留空直连" aria-label="Muse 代理地址" spellcheck="false">
+                  <input class="inp" type="url" id="museProxyUrl" placeholder="http://127.0.0.1:7890 留空直连" aria-label="Muse 代理地址" spellcheck="false">
                   <button class="btn sm tint" type="button" id="btnMuseSaveProxy">保存</button>
                 </div>
               </details>
@@ -3258,7 +3260,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <div class="field">QQ 号或完整 Cookie
                     <div class="inp-row">
                       <div class="sec-wrap">
-                        <input class="inp" type="password" id="qqBindInp" autocomplete="off" placeholder="QQ 号，或带 qm_keyst 的 Cookie" spellcheck="false">
+                        <input class="inp" type="password" id="qqBindInp" autocomplete="off" placeholder="QQ 号或 Cookie" spellcheck="false">
                         <button class="sec-eye" type="button" data-eye="qqBindInp" aria-label="显示或隐藏输入"><svg class="i s"><use href="#i-eye"/></svg></button>
                       </div>
                       <button class="btn sm" type="button" id="btnQqBind">登录</button>
@@ -3935,7 +3937,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 :where(html[data-spectrum], html[data-home-theme="spectrum"]) .tsb { --tsb-bg: #292945; --tsb-fg: #fafaff; }
 :where(html[data-vista], html[data-home-theme="vista"]) .tsb { --tsb-bg: #f4f6fb; --tsb-fg: #161a28; --tsb-line: transparent; --tsb-ok: #0b7a4e; --tsb-bad: #c02a34; --tsb-info: #2a5cc0; --tsb-love: #c2334d; --tsb-btn: rgba(22, 26, 40, .1); --tsb-r: 27px; }
 :where(html[data-vista]:is([data-theme="light"], .ts-light), html[data-home-theme="vista"][data-theme="light"]) .tsb { --tsb-bg: #12212f; --tsb-fg: #ffffff; --tsb-ok: #56dfa3; --tsb-bad: #ff9494; --tsb-info: #9cc0ff; --tsb-love: #ff86a0; --tsb-btn: rgba(255, 255, 255, .16); }
-.tsb { position: fixed; left: 50%; bottom: var(--tsb-bottom, 132px); z-index: var(--tsb-z, 70); width: max-content; max-width: min(var(--tsb-max, 720px), calc(100% - 32px));
+.tsb { position: fixed; left: 50%; bottom: max(var(--tsb-bottom, 132px), var(--tsb-kb, 0px)); z-index: var(--tsb-z, 70); width: max-content; max-width: min(var(--tsb-max, 720px), calc(100% - 32px));
   display: flex; flex-direction: column; align-items: center; gap: 10px; transform: translateX(-50%); pointer-events: none; }
 html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
 .tsb-i { box-sizing: border-box; display: flex; align-items: center; gap: 12px; max-width: 100%; min-height: 54px; padding: 13px 22px 13px 17px; border-radius: var(--tsb-r, 20px);
@@ -3986,6 +3988,16 @@ const tsBubble = (() => {
   const stay = (t, kind) => Math.min(9000, Math.max({ bad: 4500, busy: 5000 }[kind] || 2400, 1500 + [...t].length * 150));      // 一秒读六七个字
   const topic = t => t.replace(/「[^」]*」|《[^》]*》|[\d.:：%]+|已?(?:开启|关闭|打开|关掉|关上)/g, '#');                               // 只有数字、名字、开关不一样，就是同一件事
   let host = null;
+  /* 手机的键盘盖在页面上，页面自己不变矮：底边被盖住多少，弹窗就停到那上面。「拍题」「学习」嵌在后台里，键盘的事要问外面那一层。大屏上算出来总是 0 */
+  const lift = e => {
+    const w = typeof window !== 'object' ? null : window.frameElement ? window.parent : window, v = w && w.visualViewport;
+    if (!v) return;
+    if (e && (!live.length || window.closed)) return e.currentTarget.removeEventListener(e.type, lift);
+    const all = Math.max(w.innerHeight, w.document.documentElement.clientHeight);                       // iPhone 把页面往上推的时候 innerHeight 会跟着变小，clientHeight 不变；安卓收起地址栏时反过来
+    const hid = Math.abs(v.scale - 1) < .02 ? Math.round(all - v.offsetTop - v.height) : 0;             // 两根手指放大着看，不算
+    host.style.setProperty('--tsb-kb', hid > 0 ? hid + 12 + 'px' : '0px');
+    if (!e) for (const n of ['resize', 'scroll']) v.addEventListener(n, lift);
+  };
   const flow = change => {          // 换了排法以后，留下的几条从原来的地方滑过去
     const was = live.map(b => [b, host.offsetHeight - b.el.offsetTop]);
     change();
@@ -4081,6 +4093,7 @@ const tsBubble = (() => {
       host.setAttribute('role', 'status');
       for (const n of ['click', 'pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown']) host.addEventListener(n, e => e.stopPropagation(), { passive: true });   // 碰弹窗不算碰下面的页面
     }
+    lift();
     const kind = o.kind === 'error' ? (HINT.test(say) ? 'info' : 'bad') : o.kind || kindOf(raw), key = o.id || topic(say), cheer = kind === 'ok' && (CHEER.exec(raw) || [])[1];
     const act = o.act || '', fn = o.fn || null;
     let b = live.find(x => x.key === key) || (o.id ? null : live.find(x => x.kind === 'busy' && !x.id));
@@ -5491,7 +5504,7 @@ buildNas();
   list.addEventListener('focusout', e => { const k = keyOf(e.target); if (k && e.target === nasIn('Url', k)) e.target.value = nasUrlShown(k, e.target.value); });
   list.addEventListener('keydown', e => {
     const k = keyOf(e.target);
-    if (e.key !== 'Enter' || e.isComposing || !k || !e.target.matches('.inp')) return;
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !k || !e.target.matches('.inp')) return;
     e.preventDefault();
     const miss = nasForm(k).miss, next = miss && nasIn(miss, k);
     if (next && next !== e.target) { next.focus(); return; }      // 还有没填的：跳到那一格
@@ -6173,7 +6186,7 @@ function syncClearSecretUi(id) {
     el.value = '';
     el.placeholder = '保存后删除';
   } else if (!el.value) {
-    el.placeholder = meta.isSet ? `已保存（${meta.hint || '••••'}），留空保持不变` : (meta.fallback || '请输入密钥');
+    el.placeholder = meta.isSet ? `已保存（${meta.hint || '••••'}），留空不变` : (meta.fallback || '请输入密钥');
   }
 }
 
@@ -7528,7 +7541,7 @@ function addExtraCity() {
   renderExtraCities();
 }
 $('qwAddCityBtn').addEventListener('click', addExtraCity);
-$('qwAddCityInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addExtraCity(); } });
+$('qwAddCityInp').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addExtraCity(); } });
 
 /* 账号与外网：表单只在没动过的时候回填 */
 function renderAccount() {
