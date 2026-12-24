@@ -610,15 +610,32 @@ class Market(unittest.IsolatedAsyncioTestCase):
             asked.append(src)
             return answers.get(src)
         b.ask = ask
-        q = await b.quote(gold)
-        self.assertEqual((q['source'], q['prev'], asked), ('sina', 40, ['east', 'sina', 'qq', 'goldapi']))
-        b.quotes['XAU'] = dict(row, source='east', ts=int(now-20), fallback=False)
-        self.assertEqual((await b.quote(gold))['source'], 'east')         # and the known one is newer still
-        answers['sina'] = None
-        self.assertIsNone(await b.quote(gold))
-        b.quotes['XAU']['ts'] -= 600
-        q = await b.quote(gold)                                          # better than nothing in the end
-        self.assertEqual((q['source'], q['kind'], q['prev']), ('goldapi', '仅现价', None))
+        with patch.object(self.m, 'session_day', lambda a, ts: ts):       # the clock has just struck, no price of today is known
+            q = await b.quote(gold)
+            self.assertEqual((q['source'], q['prev'], asked), ('sina', 40, ['east', 'sina', 'qq', 'goldapi']))
+            b.quotes['XAU'] = dict(row, source='east', ts=int(now-20), fallback=False)
+            self.assertEqual((await b.quote(gold))['source'], 'east')     # and the known one is newer still
+            answers['sina'] = None
+            self.assertIsNone(await b.quote(gold))
+            b.quotes['XAU']['ts'] -= 600
+            q = await b.quote(gold)                                      # better than nothing in the end
+            self.assertEqual((q['source'], q['kind'], q['prev']), ('goldapi', '仅现价', None))
+
+    async def test_a_bare_price_gets_the_previous_close_of_its_day(self):
+        """Two of three gold feeds stood ten minutes behind. The third has the price only, the rest is known."""
+        b, gold = self.board, self.m.asset('XAU')
+        row, now = self.quote(gold), time.time()
+        answers = dict(sina=dict(row, source='sina', ts=int(now-660), high=44, low=39, more=dict(open=41)),
+                       goldapi=dict(row, source='goldapi', kind='仅现价', ts=int(now-30), price=44.5, prev=None, high=None, low=None))
+        b.ask = AsyncMock(side_effect=lambda src, a: answers.get(src))
+        keys = 'source', 'kind', 'price', 'prev', 'high', 'low', 'more'
+        with patch.object(self.m, 'session_day', lambda a, ts: 0):
+            q = await b.quote(gold)
+            self.assertEqual([q[k] for k in keys], ['goldapi', '快照', 44.5, 40, 44.5, 39, dict(open=41)])
+            b.quotes['XAU'], answers['sina'] = q, None                    # it is remembered as long as the day lasts
+            answers['goldapi'] = dict(answers['goldapi'], price=38, ts=int(now))
+            q = await b.quote(gold)
+            self.assertEqual([q[k] for k in keys[1:6]], ['快照', 38, 40, 44.5, 38])
 
     async def test_only_a_daily_bar_left(self):
         b, a = self.board, self.m.asset('USDCNY')
@@ -660,9 +677,9 @@ class Market(unittest.IsolatedAsyncioTestCase):
 
     def test_suspended_share_and_opening_auction(self):
         m, a = self.m, self.m.asset('sz000016')
-        def read(moment, code='sz000016', stamp_day='20261223'):
+        def read(moment, code='sz000016', stamp_day='20261223', price='2.46'):
             v = [''] * 88
-            v[1], v[2], v[3], v[4], v[5], v[30], v[33], v[34] = '甲', code[2:], '2.46', '2.46', '0.00', stamp_day+'090000', '0.00', '0.00'
+            v[1], v[2], v[3], v[4], v[5], v[30], v[33], v[34] = '甲', code[2:], price, '2.46', '0.00', stamp_day+'090000', '0.00', '0.00'
             with patch.object(m.time, 'time', lambda: dt.datetime(2026, 12, 23, *moment, tzinfo=m.CN).timestamp()):
                 return m.parse_batch('qq', f'v_{code}="{"~".join(v)}";', [m.asset(code)]).get(code)
         q = read((14, 0))
@@ -671,6 +688,12 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read((9, 10))['kind'], '未开盘')
         self.assertEqual(read((9, 10), stamp_day='20261222')['kind'], '停牌')
         self.assertEqual(read((9, 10), 'sh000001')['kind'], '未开盘')
+        # In the auction a share has the price it would open at, an index does not.
+        q = read((9, 16), price='2.50')
+        self.assertEqual((q['kind'], q['price'], q['prev'], q['high'], q['low']), ('集合竞价', 2.5, 2.46, 2.5, 2.5))
+        q = read((9, 16), 'sh000001', price='2.45')
+        self.assertEqual((q['kind'], q['price']), ('未开盘', 2.46))
+        self.assertEqual(read((9, 16), price='0.00')['kind'], '未开盘')
         self.assertIsNone(read((14, 0), 'sh000001'))                     # an index is never suspended
 
     async def test_pace_follows_the_market(self):
@@ -852,7 +875,8 @@ class Market(unittest.IsolatedAsyncioTestCase):
         const times=[], days=new Map(), MODES={}, graphLine=(q,pts)=>{times.push(pts.at(-1)[1]);return [{},'']};
         """
         js += src[src.index('const minutes='):src.index('const hm=')]
-        js += src[src.index('function liveLine('):src.index('function shift(')]
+        js += src[src.index('function olderDay('):src.index('function shift(')]
+        js += src[src.index('const lastSession='):src.index('function noteOf(')]
         js += src[src.index('function graph()'):src.index('// The line, dot')]
         js += """
         graph();q.price=51;graph();
@@ -861,12 +885,32 @@ class Market(unittest.IsolatedAsyncioTestCase):
         dragId=null;graph();
         offline=true;graph();offline=false;graph();
         mode='5m';graph();q.price=54;graph();
+        // Before the opening: the line of yesterday is drawn again once its own close of the day before is known.
+        mode='day';Object.assign(q,{kind:'未开盘',group:'A 股',day:'2026-12-22',at:'2026-12-22 09:15'});graph();graph();
+        days.set('test',{bars:[]});graph();
         var __out=JSON.stringify([times,repaint]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
-        self.assertEqual(result, [[49, 51, 52, 53, 49, 53, 49], True])
+        self.assertEqual(result, [[49, 51, 52, 53, 49, 53, 49, 49, 49], True])
+
+    def test_before_the_opening_the_last_session_counts(self):
+        runner, src = self._market_display()
+        js = "let mode='day', chart={points:[['2026-12-23 09:30',9],['2026-12-23 15:00',10]]};\n"
+        js += src[src.index('function sameSpan('):src.index('/* ---- the selected instrument')]
+        js += src[src.index('const lastSession='):src.index('function noteOf(')]
+        js += """
+        const q={kind:'未开盘',group:'A 股',day:'2026-12-24',price:10,prev:10,high:10,low:10}, bars=[['2026-12-22',8,8.4,7.9,8,1],['2026-12-23',8,10.4,8,10,1],['2026-12-24',9,9,9,9,1]];
+        const r=returns(q,bars), out=[liveBars(bars,q,'k').length, liveBars(bars,q,'w').length, r.last.map(Math.round), r.run, lastSession(q), lastSession({...q,day:'2026-12-23'}), lastSession({...q,group:'期货'})];
+        q.kind='行情';out.push(liveBars(bars,q,'k').length, returns(q,bars).last===undefined);
+        var __out=JSON.stringify(out);
+        """
+        js = '\n'.join(src[src.index(f'const {name}='):].split('\n', 1)[0] for name in ('minutes', 'ratio')) + '\n' + js
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [2, 3, [25, 30], 1, '2026-12-23', '', '', 3, True])
 
     def test_released_reading_follows_its_time_not_its_index(self):
         runner, src = self._market_display()
@@ -959,7 +1003,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         const select=c=>{pressed=c}, scheduleRotation=()=>{}, finishSwipe=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
-        const minis=new Map(), pendingCharts=new Map();
+        const minis=new Map(), pendingCharts=new Map(), unopened=()=>false;
         const getChart=c=>{requests.push(c);return new Promise(()=>{})};
         const feed={items:[['one',21],['two',22],['three',23],['four',null]].map(([code,price])=>({code,price,prev:20}))};
         const list={replaceChildren(...el){children=el},append(){},querySelector:()=>null,addEventListener(e,f){heard[e]=f},
@@ -1270,6 +1314,13 @@ class Market(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((r['amount'], r['same'], r['done'], r['clock']), (1.3e12, 1e12, False, '10:30'))
             self.assertEqual([d[1] for d in r['days']], [1.6e12, 1.8e12])
             self.assertEqual((await b.load_turnover())['same'], 1e12)    # finished days are asked for once
+            # Shortly before the opening the indices are dated today, without a turnover: the last session stands.
+            for code in ('sh000001', 'sz399001'):
+                b.quotes[code] = dict(ts=today.timestamp())
+            r = await b.load_turnover()
+            self.assertEqual((r['day'], r['amount'], r['same'], r['done']), ((today-dt.timedelta(days=1)).date().isoformat(), 1.8e12, 1.6e12, True))
+            for code, amount in (('sh000001', 6e11), ('sz399001', 7e11)):
+                b.quotes[code] = dict(ts=today.timestamp(), more=dict(amount=amount))
         # Without the days before, today's total still stands, and the history is tried again after a minute.
         b.past = '', {}
         b.expiry.clear()
@@ -1281,6 +1332,156 @@ class Market(unittest.IsolatedAsyncioTestCase):
         b.quotes['sz399001'] = dict(ts=today.timestamp()-86400, more=dict(amount=7e11))
         with self.assertRaises(ValueError):
             await b.load_turnover()
+
+    async def test_last_session_stands_until_the_next_one_begins(self):
+        """From midnight on the source of the distribution only has zeros, from ten past nine on every share is "unchanged"."""
+        b, real, now = self.board, dt.datetime, [None]
+
+        class Clock(real):
+            @classmethod
+            def now(cls, tz=None):
+                return now[0].astimezone(tz) if tz else now[0].replace(tzinfo=None)
+
+        def spread(day, n):
+            return json.dumps(dict(data=dict(qdate=day, fenbu=[{str(i): n} for i in range(-11, 12)])))
+        counted = lambda *n: 'v_marketStat="2026|SH_close_未开盘";\nv_bkqtRank_A_sh="1~2~%d~%d~%d~0";\nv_bkqtRank_A_sz="1~2~0~0~0~0";' % n
+        at = lambda day, hour, minute: real(2026, 12, day, hour, minute, tzinfo=self.m.CN)
+
+        async def look(when, *answers):
+            now[0] = when
+            with patch.object(b, 'fetch', AsyncMock(side_effect=answers)):
+                await asyncio.gather(b.load('states', 60), b.load('breadth', 60))
+            return b.parts['states'][1]['count'], (b.parts.get('breadth') or (0, None, 0))[1:]
+        with patch.object(self.m.dt, 'datetime', Clock), patch.object(self.m.time, 'time', lambda: now[0].timestamp()):
+            async def shown(day):
+                async def part(name, *_):
+                    _, data, cached = b.parts.get(name, (0, None, False))
+                    return dict(day=day) if name == 'turnover' else dict(data, cached=cached) if data else None
+                with patch.object(b, 'part', part), patch.object(b, 'refresh', AsyncMock()):
+                    return (await b.overview())['breadth']
+            # Read while trading: no result of the day, so it is gone as soon as the source has forgotten the day.
+            self.assertEqual((await look(at(23, 11, 0), counted(700, 50, 4400), spread(20261223, 90)))[0], [700, 50, 4400])
+            self.assertEqual((await shown('2026-12-23'))['cached'], False)
+            self.assertEqual((await look(at(24, 0, 30), counted(696, 50, 4478), spread(20261224, 0)))[1][1], 'idle')
+            self.assertIsNone(await shown('2026-12-23'))
+            # Read after the close: the result of the last session stands all night.
+            await look(at(23, 15, 6), counted(696, 50, 4478), spread(20261223, 100))
+            self.assertEqual((await look(at(24, 8, 0), counted(696, 50, 4478), spread(20261224, 0)))[0], [696, 50, 4478])
+            r = await shown('2026-12-23')
+            self.assertEqual((r['day'], sum(r['bins']), r['cached']), ('2026-12-23', 2300, False))
+            self.assertGreater(b.parts['breadth'][0], time.monotonic()+500)     # and is not asked for every few seconds
+            self.assertEqual((await look(at(24, 9, 12), counted(0, 5224, 0), spread(20261224, 0)))[0], [696, 50, 4478])
+            self.assertLess(b.parts['breadth'][0], time.monotonic()+30)
+            self.assertIsNone(await shown('2026-12-24'))     # the indices are already in the new session
+            self.assertIsNone((await look(at(25, 9, 12), counted(0, 5224, 0), spread(20261225, 0)))[0])    # not that of yesterday
+
+    async def test_day_line_before_the_opening(self):
+        """The minutes are cleared some time before the opening. The last session is still among the five days."""
+        b, a = self.board, self.m.asset('sh000001')
+        today = dt.datetime.now(self.m.CN).replace(hour=9, minute=15, second=0, microsecond=0)
+        row = lambda ago, clock, price: (f'{(today-dt.timedelta(days=ago)).date()} {clock}', price, price, price, 5)
+        five = [row(2, '15:00', 9), row(1, '09:30', 10), row(1, '15:00', 11)]
+        asked = []
+
+        async def candles(src, asked_for, intra):
+            asked.append(intra)
+            if intra is True:
+                raise ValueError        # not a single minute yet
+            return five
+        with patch.object(b, 'candles', candles):
+            b.quotes[a.code] = dict(self.quote(a), ts=today.timestamp(), kind='未开盘')
+            r = await b.chart(a.code, 'day')
+            self.assertEqual([p[0] for p in r['points']], [five[1][0], five[2][0]])
+            self.assertIn('5d', asked)
+            self.assertLess(b.series[(a.code, 'day')][0], time.monotonic()+31)      # the first minute must not wait
+            b.series.clear()
+            b.quotes[a.code]['prev'] = 10
+            with patch.object(b, 'candles', AsyncMock(return_value=five+[row(1, '15:05', 10), row(1, '15:10', 12)])):
+                self.assertEqual((await b.chart(a.code, 'day'))['points'][-1][1], 10)     # the 12 is of today's auction
+            b.series.clear()
+            b.quotes[a.code]['kind'] = '行情'
+            self.assertIsNone(await b.chart(a.code, 'day'))
+
+    async def test_the_finished_day_is_read_once_more(self):
+        b, seen = self.board, []
+
+        async def load(name, ttl):
+            seen.append(name)
+            b.flying.pop(name, None)
+            b.parts[name] = (time.monotonic()+ttl, dict(at=time.time(), rows=[]), False)
+        with patch.object(b, 'load', load), patch.object(b, 'refresh', AsyncMock()):
+            await b.part('breadth', 600)          # read a moment ago, perhaps just before the close
+            await b.evening()
+        self.assertEqual(sorted(seen), sorted(['breadth', 'states', 'breadth', *self.m.RANKS]))
+
+    async def test_the_home_service_keeps_every_finished_day(self):
+        if not (ROOT / 'home').exists():
+            self.skipTest('requires source tree')
+        flags = self.dir/'flags.json'
+        flags.write_text('{"plugins":{"market":true}}')
+        env = {'STATE_DIRECTORY': str(self.dir), 'HOME_SHARE': str(ROOT/'home/web'), 'THINKSMART_PLUGINS_FILE': str(flags)}
+        clock, naps, looks = [dt.datetime(2026, 12, 24, 13, 0, tzinfo=self.m.CN).timestamp()], [], []
+        real = asyncio.sleep
+
+        async def nap(seconds):
+            naps.append(seconds)
+            clock[0] += seconds
+            await real(3600 if len(naps) == 5 else 0)
+
+        async def evening(board):
+            looks.append(dt.datetime.fromtimestamp(clock[0], self.m.CN).strftime('%d %H:%M'))
+            if len(looks) == 2:
+                raise ValueError                 # a bad evening must not end the habit
+        with patch.dict(os.environ, env), patch.dict(sys.modules, {'thinksmart_market': self.m}), patch.object(sys, 'path', [str(BIN), *sys.path]):
+            home = load('evening_test_home', ROOT/'home/thinksmart-home.py')
+            app = home.make_app()
+            app[home.SESSION] = None
+            boot, stop = (next(f for f in fs if f.__name__ == name)
+                          for fs, name in ((app.on_startup, '_boot_market'), (app.on_cleanup, '_stop_market')))
+            with patch.object(home.asyncio, 'sleep', nap), patch.object(home.time, 'time', lambda: clock[0]), \
+                    patch.object(home.secrets, 'randbelow', lambda n: 60), patch.object(self.m.Board, 'evening', evening):
+                await boot(app)
+                for _ in range(200):
+                    await real(0)
+                await stop(app)
+        self.assertEqual(looks, ['24 15:07', '25 15:07', '26 15:07'])        # and nothing while the market is open
+
+    def test_the_onshore_dollar_rate_may_take_a_moment_to_start(self):
+        m, a = self.m, self.m.asset('USDCNY')
+        at = lambda s: dt.datetime.fromisoformat('2026-12-'+s).replace(tzinfo=m.CN).timestamp()
+        for now, last, late in (('24 09:31', '24 03:00', False), ('24 09:46', '24 03:00', True), ('24 14:00', '24 13:40', True),
+                                ('24 02:00', '24 01:55', False), ('24 02:00', '24 01:30', True), ('28 09:31', '26 03:00', False),
+                                ('27 12:00', '26 03:00', False)):
+            self.assertIs(m.stale(a, dict(ts=at(last), kind='行情'), at(now)), late, now)
+
+    async def test_the_pause_before_the_opening_in_hong_kong_is_no_halt(self):
+        b, real, now = self.board, dt.datetime, [None]
+
+        class Clock(real):
+            @classmethod
+            def now(cls, tz=None):
+                return now[0].astimezone(tz)
+        text = []
+        for hour, minute in ((9, 25), (10, 40)):
+            now[0] = real(2026, 12, 24, hour, minute, tzinfo=self.m.CN)
+            with patch.object(self.m.dt, 'datetime', Clock), patch.object(b, 'fetch', AsyncMock(return_value='v_marketStat="2026|HK_close_暂停交易|SH_open_交易中";')):
+                r = await b.load_states()
+            text.append((r['markets']['港股']['text'], r['markets']['A 股']['open'], r['count']))
+        self.assertEqual(text, [('等待开盘', True, None), ('暂停交易', True, None)])
+
+    async def test_rankings_that_have_been_cleared(self):
+        b, rows = self.board, [dict(name='银行', pct=1.3, amount=5), dict(name='通信', pct=-4, amount=9)]
+        b.load_sectors = AsyncMock(side_effect=lambda: dict(source='qq', at=time.time(), rows=rows))
+        b.load_active = AsyncMock(side_effect=lambda: dict(source='qq', at=time.time(), rows=rows))
+        await asyncio.gather(b.load('sectors', 60), b.load('active', 60))
+        self.assertEqual([b.parts[n][2] for n in ('sectors', 'active')], [False, False])
+        rows = [dict(r, pct=0 if r['pct'] > 0 else 0) for r in rows]
+        await asyncio.gather(b.load('sectors', 60), b.load('active', 60))
+        self.assertEqual([b.parts[n][2] for n in ('sectors', 'active')], ['idle', False])     # the auction has prices, but no turnover
+        self.assertEqual(b.parts['sectors'][1]['rows'][0]['pct'], 1.3)
+        rows = [dict(r, amount=0) for r in rows]
+        await b.load('active', 60)
+        self.assertEqual(b.parts['active'][2], 'idle')
 
     async def test_overview_instruments_can_be_charted(self):
         b = self.board
@@ -1552,6 +1753,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
                 ('hf_S', m.US, ((17, '09:30'), (17, '20:00'), (18, '08:00'), (20, '20:00')), ((17, '08:50'), (17, '15:00'), (18, '20:30'), (19, '02:00'))),
                 ('hf_OIL', m.US, ((17, '17:59'), (20, '20:00')), ((17, '19:00'), (18, '20:00'))),
                 ('hf_CL', m.US, ((17, '10:00'), (17, '18:00'), (20, '18:00')), ((17, '17:30'), (18, '18:00'), (19, '10:00'))),
+                ('USDCNY', m.CN, ((17, '09:30'), (17, '23:59'), (18, '02:59'), (19, '02:00')), ((17, '03:00'), (17, '09:29'), (19, '09:40'), (21, '02:00'))),
                 ('US10Y', m.US, ((17, '12:00'), (20, '19:00')), ((17, '18:00'), (18, '20:00'))),
                 ('CN10Y', m.CN, ((17, '09:00'), (17, '18:59')), ((17, '20:00'), (19, '10:00')))):
             with self.subTest(code=code):

@@ -160,7 +160,7 @@ QUOTE_HOST = {'qq': 'qt.gtimg.cn', 'sina': 'hq.sinajs.cn', 'east': 'push2.eastmo
               'goldapi': 'api.gold-api.com'}
 # Minutes of the local day in which prices have to move. trading() adds the auctions around them.
 HOURS = {'A 股': ((570, 690), (780, 900)), '港股': ((570, 720), (780, 960)), '美股': ((570, 960),),
-         'AU9999': ((0, 150), (540, 690), (810, 930), (1200, 1440))}
+         'AU9999': ((0, 150), (540, 690), (810, 930), (1200, 1440)), 'USDCNY': ((0, 180), (570, 1440))}
 # After so many seconds of trading without a new price the next source is asked for a second opinion. Others: 300.
 QUIET = {'A 股': 180, '外汇': 900, '国债': 1800, '期货': 300, '点': 90}
 # Sina gets some exchanges a quarter of an hour late. That is its normal state and not worth asking around for.
@@ -514,6 +514,10 @@ _BAD = (IndexError, ValueError, TypeError, KeyError, OverflowError, AttributeErr
         OSError, RecursionError, aiohttp.ClientError, asyncio.TimeoutError)
 
 
+class Idle(ValueError):
+    """The source has been cleared for the next session, and nothing has been traded in it yet."""
+
+
 def sina_us_time(fields):
     # v[3] tracks updates, including premarket. v[1] is the *regular* price
     # and its trading date and time are in v[25]. Infer the year across Jan 1.
@@ -545,13 +549,19 @@ def beyond_hours(fields, regular):
     return dict(name='盘前' if local.hour < 10 else '盘后', price=price, pct=move, ts=clock) if abs(move) < 90 else None
 
 
+BEFORE = '未开盘', '集合竞价'     # kinds of a quote that is already dated today, though nothing has been traded
+
+
 def untraded(a, price, prev, ts):
-    """Before the opening bell and for a suspended share the sources only send the last close."""
+    """Before the opening bell and for a suspended share the sources only send the last close. In the opening auction
+    the price of a share is what it would open at right now."""
     now = dt.datetime.fromtimestamp(time.time(), a.local)
     today = dt.datetime.fromtimestamp(ts, a.local).date() == now.date()
     kind = '未开盘' if today and now.time() < dt.time(9, 35) else '停牌'
     if a.group not in ('A 股', '港股') or (a.unit == '点' and kind == '停牌'):
         raise ValueError
+    if kind == '未开盘' and a.unit != '点' and now.time() >= dt.time(9, 15 if a.group == 'A 股' else 0) and not _blank(price):
+        return (price, prev, price, price), '集合竞价'
     return (num(prev),)*4, kind
 
 
@@ -695,6 +705,10 @@ def trading(a, now):
     if a.code == 'AU9999':
         return ((t.weekday() < 5 and (540 <= m <= 690 or 810 <= m <= 930 or m >= 1200)) or
                 (1 <= t.weekday() <= 5 and m <= 150))
+    if a.code == 'USDCNY':     # the onshore market runs from half past nine until three in the morning
+        t = t.astimezone(CN)
+        m = t.hour * 60 + t.minute
+        return (t.weekday() < 5 and m >= 570) or (1 <= t.weekday() <= 5 and m < 180)
     if not a.stock:
         t = t.astimezone(CN)
         return t.weekday() != 6 and (t.weekday() != 5 or t.hour < 7)
@@ -743,7 +757,9 @@ def expected_day(a, now):
     if a.group == '数字货币':
         return day
     opening = WORLD[a.group][2][0][0] if a.group in WORLD else 570
-    if (a.stock and local.hour*60+local.minute < opening) or (
+    if a.code == 'USDCNY':
+        opening += 15      # its first price of the day comes a minute or two after the opening
+    if ((a.stock or a.code == 'USDCNY') and local.hour*60+local.minute < opening) or (
             not a.stock and local.hour < (9 if a.group == '国债' else 7)):
         day -= dt.timedelta(days=1)
     while day.weekday() >= 5:
@@ -784,6 +800,16 @@ def gold_closed(now):
     local = dt.datetime.fromtimestamp(now, CN)
     # A Friday night trade may be newer than Friday's daytime close.
     return local.weekday() < 5 and dt.time(15, 30) <= local.time() < dt.time(20, 0)
+
+
+def whole(a, row, others):
+    """A bare price together with the previous close another source has given for the same trading day."""
+    ref = next((r for r in others if r and r.get('prev') and session_day(a, r['ts']) == session_day(a, row['ts'])), None)
+    if not ref:
+        return row
+    p = row['price']
+    return dict(row, kind='快照', prev=ref['prev'], high=max(ref['high'] or p, p), low=min(ref['low'] or p, p),
+                **({'more': ref['more']} if ref.get('more') else {}))
 
 
 def quote_order(a, row):
@@ -1775,8 +1801,7 @@ class Board:
                 tick = dt.datetime.fromisoformat(spot['updatedAt'].replace('Z', '+00:00'))
                 if tick.tzinfo is None or not time.time() - 10*86400 < tick.timestamp() <= time.time()+60:
                     return {}
-                # This feed has no session reference or range. Never borrow
-                # another provider's baseline to calculate a percentage.
+                # This feed has no previous close and no range. See whole().
                 row = dict(**a.info(), source=src, ts=int(tick.timestamp()), price=num(spot['price']),
                            prev=None, low=None, high=None, kind='仅现价')
                 return {a.code: row}
@@ -1828,8 +1853,10 @@ class Board:
         def judge(src, row):
             nonlocal answer
             now, clock = time.time(), time.monotonic()
-            if row.get('prev') is None and any(r and r.get('prev') and now - r['ts'] < 600 for r in (old, *seen)):
-                return False   # a bare price is worth less than one a few minutes older that has its percentage
+            if row.get('prev') is None:
+                row = whole(a, row, (old, *seen))
+                if row['prev'] is None and any(r and r.get('prev') and now - r['ts'] < 600 for r in (old, *seen)):
+                    return False   # a bare price is worth less than one a few minutes older that has its percentage
             seen.append(row)
             if not self.lagging(a, row, now):
                 for other in seen[:-1]:
@@ -2083,15 +2110,19 @@ class Board:
                 try:
                     if data and fresh[-1][0] < data[-1][0]:
                         return False
-                    summary = summarize(fresh, period, candidate, False)
                     ref = self.quotes.get(code)
+                    if intra is True and ref and ref['kind'] in BEFORE:
+                        # Yahoo writes the price of the auction into the last minutes of the day before.
+                        off = [abs(r[1]/ref['prev']-1) > 1e-4 for r in fresh[-2:]]
+                        fresh = fresh[:-1] if off == [False, True] else fresh
+                    summary = summarize(fresh, period, candidate, False)
                     if ref and a.stock:
                         ref_day = quote_day(a, ref)
                         if ref['source'] == 'ths':
                             ref_day = min(ref_day, expected_day(a, time.time()))
-                        if fresh[-1][0][:10] < ref_day.isoformat():
+                        if fresh[-1][0][:10] < ref_day.isoformat() and ref['kind'] not in BEFORE:
                             return False
-                    if intra is True and ref and not ref.get('cached') and ref['kind'] != '日线':
+                    if intra is True and ref and not ref.get('cached') and ref['kind'] not in ('日线', *BEFORE):
                         last = stamp(fresh[-1][0], a.local)
                         if trading(a, time.time()) and ref['ts'] - last > 1800:
                             return False
@@ -2111,6 +2142,11 @@ class Board:
             if best:
                 rank, data, src = best
                 cached = False
+            elif not data and intra is True and (self.quotes.get(code) or {}).get('kind') in BEFORE:
+                # The minutes are cleared before the opening. The last session is still among the five days.
+                await self.chart(code, '5m')
+                _, five, src, _ = self.series.get((code, '5m'), (0, None, '', True))
+                data = [r for r in five if r[0][:10] == five[-1][0][:10]] if five else None
             ttl = max(60 if intra else (3600 if a.group in ('贵金属', '外汇') else 600), self.cfg['refresh'])
             if not self.live(a, time.time()):
                 ttl = max(ttl, 600)
@@ -2118,6 +2154,8 @@ class Board:
                 ttl = 15
             elif src != candidates[0] or rank[1] < 0:
                 ttl = min(ttl, 120)
+            if intra is True and data and a.stock and code in self.quotes and data[-1][0] < quote_day(a, self.quotes[code]).isoformat():
+                ttl = min(ttl, 30)      # still the line of the session before
             self.shelve(k, (time.monotonic()+ttl, data, src, cached))
             try:
                 return summarize(data, period, src, cached) if data else None
@@ -2206,8 +2244,13 @@ class Board:
         flying = self.flying
         try:
             data, cached = await getattr(self, 'load_'+name)(), False
-        except _BAD:
+            if name in RANKS and not any(r['amount' if name == 'active' else 'pct'] for r in data['rows']):
+                raise Idle
+        except _BAD as e:
             data, cached, ttl = self.parts.get(name, (0, None, False))[1], True, 15
+            if isinstance(e, Idle):
+                # That may last all night. Ask often only when it is about to end.
+                cached, ttl = 'idle', 20 if '0910' <= dt.datetime.now(CN).strftime('%H%M') < '0945' else 600
         finally:
             flying.pop(name, None)
         self.parts[name] = (time.monotonic()+ttl, data, cached)
@@ -2218,6 +2261,8 @@ class Board:
         rows = dict(re.findall(r'v_(\w+)="([^"\n]+)"', raw))
         says = {m: (text, state == 'open') for m, state, text in
                 re.findall(r'\|([A-Z]+)_(open|close)_([\u4e00-\u9fff]{2,6})', rows['marketStat'])}
+        if says.get('HK', ('',))[0] == '暂停交易' and '0900' < dt.datetime.now(HK).strftime('%H%M') < '0931':
+            says['HK'] = '等待开盘', False      # the ten minutes between the auction and the opening, no halt
         extra = [says[k] for k in ('USB', 'USA', 'USN') if says.get(k, ('', False))[1]]
         if extra and 'US' in says and not says['US'][1]:
             # Trading before or after hours: say so, but the exchange itself is not open.
@@ -2229,7 +2274,14 @@ class Board:
             up, flat, down = (int(sh[i])+int(sz[i]) for i in (2, 3, 4))
         except (IndexError, ValueError):
             up = flat = down = 0
-        return dict(at=time.time(), markets=out, count=[up, flat, down] if up+flat+down > 1000 else None)
+        now, count = time.time(), [up, flat, down] if up+flat+down > 1000 else None
+        if count and not up+down:
+            # From about ten past nine until the opening every share counts as unchanged. What was read earlier
+            # this morning is still the count of the last session.
+            old = self.parts.get('states', (0, None))[1] or {}
+            same = old and dt.datetime.fromtimestamp(old['at'], CN).date() == dt.datetime.fromtimestamp(now, CN).date()
+            count = old.get('count') if same else None
+        return dict(at=now, markets=out, count=count)
 
     async def load_breadth(self):
         """How many A shares moved by how much. Bucket 11 is limit up, -11 limit down, 1 is 0 to 1 %."""
@@ -2243,8 +2295,8 @@ class Board:
         found = {int(k): int(n) for item in data['fenbu'] for k, n in item.items()}
         bins = [max(0, found.get(i, 0)) for i in range(-11, 12)]
         if sum(bins) < 1000:
-            raise ValueError
-        return dict(source='east', day=day.isoformat(), bins=bins)
+            raise ValueError if any(bins) else Idle     # nothing but zeros from midnight until the opening
+        return dict(source='east', at=time.time(), day=day.isoformat(), bins=bins)
 
     async def boards(self, kind, down=True, count=40):
         """Industries or concepts as Tencent ranks them."""
@@ -2320,7 +2372,7 @@ class Board:
         day, *other = {quote_day(asset(c), q).isoformat() for c, q in zip(codes, now)}
         if other:
             raise ValueError
-        amount = sum(q['more']['amount'] for q in now)
+        amount = [(q.get('more') or {}).get('amount') for q in now]
         if self.past[0] != day and self.expiry.get('past', 0) <= time.monotonic():
             # Finished sessions never change, so one look a day is enough. Today's total does not need them.
             self.expiry['past'] = time.monotonic() + 60
@@ -2339,10 +2391,36 @@ class Board:
         clock = dt.datetime.fromtimestamp(min(q['ts'] for q in now), CN).strftime('%H%M')
         known = self.past[1] if self.past[0] == day else {}
         days = [[d, sum(minutes[-1][1] for minutes in both)] for d, both in known.items()]
+        if not all(amount):
+            # The indices are already dated today, but nothing has been traded: the last session stands.
+            day, total = days.pop() if days else (None, 0)
+            if not total:
+                raise ValueError
+            return dict(source='qq', day=day, amount=total, days=days[-4:], same=days[-1][1] if days else None,
+                        clock='15:00', done=True)
         last = next(reversed(known.values()), [])
         same = sum(max((v for t, v in minutes if t <= clock), default=0) for minutes in last)
-        return dict(source='qq', day=day, amount=amount, days=days[-4:],
+        return dict(source='qq', day=day, amount=sum(amount), days=days[-4:],
                     same=same or None, clock=clock[:2]+':'+clock[2:], done=clock >= '1500')
+
+    async def evening(self):
+        """One look at the finished day. Its distribution is gone at midnight, its rankings before the next opening."""
+        names = 'states', 'breadth', *RANKS
+        for name in names:
+            if name in self.parts:
+                self.parts[name] = (0, *self.parts[name][1:])
+        await asyncio.gather(self.refresh(('sh000001', 'sz399001'), 8), *(self.part(name, 600, 8) for name in names))
+
+    @staticmethod
+    def lasting(block, session):
+        """What is left of a block while its source has nothing new. Session is the latest day with any turnover."""
+        if not block or not block['cached'] or not session:
+            return block
+        read = dt.datetime.fromtimestamp(block['at'], CN).isoformat()
+        if block['cached'] == 'idle':
+            # Cleared for the next session. If it was read after the last close, it is the result of that day.
+            return dict(block, cached=False, day=session) if read >= session+'T15:05' else None
+        return block if read >= session else None
 
     async def overview(self, tab='main', rank='sectors', patience=1.2):
         """One page of the market view. Only its own instruments and its own ranking are looked up."""
@@ -2355,10 +2433,11 @@ class Board:
         states, breadth, sectors, done, _ = await asyncio.gather(
             self.part('states', 60), self.part('breadth', ttl), self.part(rank, ttl), self.refresh(codes, patience),
             self.refresh(('sh000001', 'sz399001'), patience))
+        # Only sums up quotes that are already here.
+        turnover = await self.part('turnover', self.pace(first, live) if live else 60)
+        breadth, sectors = (self.lasting(block, turnover and turnover['day']) for block in (breadth, sectors))
         return dict(tab=tab, items=self.items(codes), states=states, breadth=breadth, sectors=sectors and dict(sectors, rank=rank),
-                    # Only sums up quotes that are already here.
-                    turnover=await self.part('turnover', self.pace(first, live) if live else 60),
-                    pending=not done, next=self.next_look(done, codes))
+                    turnover=turnover, pending=not done, next=self.next_look(done, codes))
 
     async def futures(self, tab='常看', patience=1.2):
         """One page of futures, with the indices some of them are measured against."""

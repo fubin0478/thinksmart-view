@@ -8784,8 +8784,37 @@ def make_app(inbox=None, countdowns=None):
     # Market lives in a separate frame. Settings (including optional credentials) are admin-only.
     market_board = None
 
-    async def market_api(request):
+    def the_board():
         nonlocal market_board
+        if market_board is None:
+            from thinksmart_market import Board
+            market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
+        return market_board
+
+    async def market_evenings():
+        """Keep the result of each trading day, so that the market page is not empty on the next morning."""
+        await asyncio.sleep(90)
+        while True:
+            clock = int(time.time()/60 + 480) % 1440      # minutes of the day in China
+            if not 540 <= clock < 906 and _ts_plugins is not None and _plg_on('market'):      # not from 9:00 to 15:06
+                with contextlib.suppress(Exception):
+                    await the_board().evening()
+            wait = (906 - clock) % 1440 or 1440
+            await asyncio.sleep(wait*60 + secrets.randbelow(150))
+    market_task = []
+
+    async def _boot_market(_app):
+        market_task.append(asyncio.create_task(market_evenings()))
+
+    async def _stop_market(_app):
+        for t in market_task:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+    app.on_startup.append(_boot_market)
+    app.on_cleanup.append(_stop_market)
+
+    async def market_api(request):
         what = request.path.rpartition('/')[2]
         admin = what in ('settings', 'search')
         if admin:
@@ -8793,10 +8822,8 @@ def make_app(inbox=None, countdowns=None):
         enabled = _ts_plugins is not None and _plg_on('market')
         if not admin and not enabled:
             return _plg_off_resp('金融行情插件已关闭')
-        from thinksmart_market import Board, Conflict, SOURCES
-        if market_board is None:
-            market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
-        board, query = market_board, request.query
+        from thinksmart_market import Conflict, SOURCES
+        board, query = the_board(), request.query
 
         def answer(**data):
             return web.json_response(dict(ok=True, **data))

@@ -235,7 +235,7 @@ function keep(code,p,data){
 const active=()=>shown&&!document.hidden;
 const quoteOf=code=>feed?.items.find(q=>q.code===code)||feed?.related?.find(q=>q.code===code)||over?.items.find(q=>q.code===code);
 const starred=code=>!!feed?.config.watch.includes(code);
-const status=q=>offline?'缓存':q.status;
+const status=q=>offline?'缓存':q.status==='快照'?'行情':q.status;
 const today=()=>{const d=new Date();return [d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')};
 const trend=n=>n>0?'up':n<0?'down':'';
 const formats=new Map();
@@ -363,6 +363,7 @@ function sameSpan(a,b,span){
 function liveBars(bars,q,span){
  // The evening price of Shanghai gold belongs to the next day's bar, so leave those bars alone.
  if(!bars||!q?.price||!q.day||q.kind==='日线'||q.code==='AU9999')return bars;
+ if(unopened(q))return span==='k'?bars.filter(b=>b[0]<q.day):bars;
  const last=bars[bars.length-1];
  // A fallback quote may be older than the last trade in a weekly or monthly bar.
  if(q.day<last[0])return bars;
@@ -370,6 +371,13 @@ function liveBars(bars,q,span){
  if(sameSpan(last[0],q.day,span))out[out.length-1]=[q.day,last[1],Math.max(last[2],q.price,q.high||0),Math.min(last[3],q.price,q.low||Infinity),q.price,last[5]];
  else if(q.day>last[0]&&q.high)out.push([q.day,q.more?.open||q.prev||q.price,q.high,q.low,q.price,0]);
  return out;
+}
+// Dated today already, though nothing has been traded: the last close, or in the auction what the opening would be.
+const unopened=q=>q?.kind==='未开盘'||q?.kind==='集合竞价';
+// The day of a line, if the quote has already moved on to the next session.
+function olderDay(q,points){
+ const day=['A 股','港股','美股'].includes(q.group)?points[points.length-1][0].slice(0,10):'';
+ return day&&day<q.day?day:'';
 }
 // The minutes come once a minute. Until then the newest price ends the line.
 function liveLine(points,q){
@@ -399,7 +407,9 @@ function returns(q,raw){
  const month=bars.filter(b=>b[0]>ago1);out.top=Math.max(...month.map(b=>b[2]));out.bottom=Math.min(...month.map(b=>b[3]));out.month=before(today.slice(0,8)+'00');
  out.open=today===q.day?bars[n][1]:NaN;
  let run=0;for(let i=n;i>0;i--){const s=Math.sign(bars[i][4]-bars[i-1][4]);if(!s||run&&s!==Math.sign(run))break;run+=s}
- out.run=run;return out;
+ out.run=run;
+ if(unopened(q)&&n){const [,,h,l,c]=bars[n],p=bars[n-1][4];out.last=[ratio(c,p),(h-l)/p*100]}
+ return out;
 }
 
 /* ---- the selected instrument ---- */
@@ -460,7 +470,7 @@ function renderWatch(){
  }else if(delta.firstChild)delta.replaceChildren();
  fitPrice();
  const open=more.open||past.open, facts=[...(q.ext?[[q.ext.name+'价',fmt(q.ext.price,d)],[q.ext.name+'涨跌',signed(q.ext.pct)+'%',shade(q.ext.pct)]]:[]),
-  ['今开',open&&fmt(open,d)],[q.basis||(q.group==='贵金属'?'前值':'昨收'),q.prev&&fmt(q.prev,d)],['振幅',q.high&&q.prev&&(q.group==='国债'?fmt((q.high-q.low)*100,1)+' BP':fmt((q.high-q.low)/q.prev*100)+'%')],
+  ...(past.last?[['上日涨跌',signed(past.last[0])+'%',shade(past.last[0])],['上日振幅',fmt(past.last[1])+'%']]:[['今开',open&&fmt(open,d)]]),[q.basis||(q.group==='贵金属'?'前值':'昨收'),q.prev&&fmt(q.prev,d)],['振幅',!past.last&&q.high&&q.prev&&(q.group==='国债'?fmt((q.high-q.low)*100,1)+' BP':fmt((q.high-q.low)/q.prev*100)+'%')],
   ['溢价率',Number.isFinite(more.premium)&&signed(more.premium)+'%'],['成交额',more.amount&&big(more.amount)],['换手率',more.turnover&&fmt(more.turnover)+'%'],['量比',more.ratio&&fmt(more.ratio)],
   ['市盈率',more.pe&&(more.pe<0?'亏损':fmt(more.pe,more.pe<1000?2:0))],['市净率',more.pb&&fmt(more.pb)],['总市值',more.cap&&big(more.cap)],['均价',more.avg&&fmt(more.avg,d)]];
  if(q.category){
@@ -583,9 +593,12 @@ function volumes(g,xs,values,rises,width){
  });
  pen.globalAlpha=1;
 }
+// Until the first minute of a new session the plot still shows the one before.
+const lastSession=q=>mode==='day'&&chart?.points?olderDay(q,chart.points):'';
 function noteOf(q){
  const c=chart, parts=c.source===q.source?[]:['走势来自 '+(feed.sources[c.source]||'其他来源')];
- if(offline||c.cached)parts.unshift('缓存');
+ const old=lastSession(q);
+ if(old)parts.unshift(DAY(old)+' 的走势');else if(offline||c.cached)parts.unshift('缓存');
  if(c.adjusted)parts.push('前复权');
  if(c.missing)parts.push('缺 '+c.missing+' 日');
  if(c.bars&&c.bars.length<20)parts.push('仅 '+c.bars.length+' 根');
@@ -599,8 +612,8 @@ function noteOf(q){
 function graphLine(q,points,size){
  const five=mode==='5m', placed=five?{points,x:points.map((_,i)=>i/(points.length-1)),ticks:[]}:place(q,points);
  const pts=placed.points, prices=pts.map(p=>p[1]), last=prices[prices.length-1], first=pts[0][3]||pts[0][0].slice(0,10);
- let base=five?NaN:q.prev;
- if(five){const known=days.get(selected)?.bars?.filter(b=>b[0]<first);if(known?.length)base=known[known.length-1][4]}
+ const old=lastSession(q);let base=five||old?NaN:q.prev;
+ if(five||old){const known=days.get(selected)?.bars?.filter(b=>b[0]<first);if(known?.length)base=known[known.length-1][4]}
  const volume=pts.some(p=>p[2]>0), avg=[];
  if(!five&&q.more?.avg&&volume){let money=0,shares=0;for(const p of pts){const size=p[2]||0;money+=p[1]*size;shares+=size;avg.push(shares?money/shares:p[1])}}
  const all=[...prices,...avg,...(base?[base]:[])], g=frame(q,Math.min(...all),Math.max(...all),volume,last,size);
@@ -618,7 +631,7 @@ function graphLine(q,points,size){
  if(avg.length)curve(g,xs,avg,g.colors.ma1,1.6);
  curve(g,xs,prices,g.colors[color],2.4,true);
  s+=times(g,placed.ticks.map(([x,t])=>[x*g.right,t]));
- put('legend',...(avg.length?[keyed('var(--ma1)','均价',fmt(q.more.avg,q.digits))]:[]),...(base?[keyed('var(--soft)',five?'五日前收盘':q.basis||(q.group==='贵金属'?'前值':'昨收'),fmt(base,q.digits),true)]:[]));
+ put('legend',...(avg.length?[keyed('var(--ma1)','均价',fmt(q.more.avg,q.digits))]:[]),...(base?[keyed('var(--soft)',five?'五日前收盘':old?'前一天收盘':q.basis||(q.group==='贵金属'?'前值':'昨收'),fmt(base,q.digits),true)]:[]));
  geo={g,xs,samples:pts,y:i=>g.y(prices[i]),tip:i=>[five?pts[i][0].slice(5):pts[i][0].slice(11),[['价格',fmt(prices[i],q.digits)],...(base?[['涨跌',pct(prices[i],base),trend(prices[i]-base)]]:[]),...(avg.length?[['均价',fmt(avg[i],q.digits)]]:[]),...(pts[i][2]?[[volumeName(q),volumeText(q,pts[i][2])]]:[])]]};
  return [g,s];
 }
@@ -634,21 +647,25 @@ function graphBars(q,size){
  const color=(trend(last-before(count-1))||'soft').replace(/^(up|down)$/,'$1mark'), g=frame(q,lo,hi,volume,last,size);
  const step=g.right/count, xs=seen.map((_,i)=>(i+.5)*step), body=Math.max(2,Math.min(24,step*.62));
  let s=axes(g,q,last,`var(--${color})`);
- const up=new Path2D(), down=new Path2D();
+ const wicks=[new Path2D(),new Path2D()], bodies=[];
  const ticks=[];
  seen.forEach((b,i)=>{
   const [t,o,h,l,c]=b, x=xs[i], rise=c>=o, a=g.y(Math.max(o,c)), z=Math.max(g.y(Math.min(o,c)),a+1);
-  const path=rise?up:down;
+  const path=wicks[+rise];
   path.moveTo(x,g.y(h));path.lineTo(x,a);path.moveTo(x,z);path.lineTo(x,g.y(l));
-  path.rect(x-body/2,a,body,z-a);
+  bodies.push([+rise,x-body/2,a,z-a]);
   const prev=i?seen[i-1][0]:null, year=t.slice(0,4);
   if(chart.few)ticks.push([x,DAY(t)]);
   else if(prev&&(span==='k'?MONTH(t)!==MONTH(prev):span==='w'?MONTH(t)!==MONTH(prev)&&MONTH(t)%3===1:year!==prev.slice(0,4)))ticks.push([x,span!=='m'&&MONTH(t)!==1?MONTH(t)+' 月':year+' 年']);
  });
  if(volume)volumes(g,xs,seen.map(b=>b[5]),seen.map(b=>b[4]>=b[1]?1:-1),body);
- // Rising bodies are hollow, falling ones solid, so the direction does not depend on the colour alone.
- pen.lineWidth=1.5;pen.strokeStyle=g.colors.upmark;pen.stroke(up);
- pen.fillStyle=pen.strokeStyle=g.colors.downmark;pen.fill(down);pen.stroke(down);
+ // Rising bodies are hollow, falling ones solid, so the direction does not depend on the colour alone. Wicks must not
+ // be in a path that gets filled: for lines without an area the screens' engine now and then paints a stray dash.
+ pen.lineWidth=1.5;
+ [g.colors.downmark,g.colors.upmark].forEach((color,rise)=>{
+  pen.strokeStyle=pen.fillStyle=color;pen.stroke(wicks[rise]);
+  for(const [up,x,y,tall] of bodies)if(up===rise){if(up)pen.strokeRect(x,y,body,tall);else pen.fillRect(x-.75,y-.75,body+1.5,tall+1.5)}
+ });
  // Clip instead of joining moving-average points across out-of-range sections.
  pen.save();pen.beginPath();pen.rect(0,g.top,g.right,g.floor-g.top);pen.clip();
  for(const m of means)curve(g,xs,m.v,g.colors[m.color],1.8);
@@ -672,7 +689,7 @@ function graph(){
  const five=mode==='5m', points=chart.bars?null:five?chart.points:liveLine(chart.points,q);
  const last=points?.[points.length-1];
  const inputs=chart.bars?[q.kind,q.day,q.price,q.prev,q.high,q.low,q.more?.open]:
-  five?[days.get(selected)?.bars]:[last[0],last[1],q.prev,q.more?.avg];
+  five?[days.get(selected)?.bars]:[last[0],last[1],q.prev,q.more?.avg,lastSession(q)&&days.get(selected)?.bars];
  const now=[chart,mode,selected,q.name,q.digits,q.group,q.category,q.basis,q.unit,q.stockUnit,
   JSON.stringify(q.hours),root.className,innerWidth,innerHeight,...inputs];
  if(box.firstElementChild?.localName==='svg'&&now.every((x,i)=>x===drawn[i]))return;
@@ -814,7 +831,7 @@ function drawMini(code){
  if(!el||!q)return;
  const box=el._mini;
  const data=q.price&&minis.get(code);
- if(!data){if(box.firstChild)box.replaceChildren();box._data=null;return}
+ if(!data||olderDay(q,data)){if(box.firstChild)box.replaceChildren();box._data=null;return}
  const ink=tone(q.price,q.prev)||'soft';
  if(box._ink!==ink){box._ink=ink;box.style.color='var(--'+ink+')'}
  if(box._data===data&&box._base===q.prev&&box.firstChild)return;
@@ -961,7 +978,7 @@ async function loadChart(same=false){
     renderWatch();
    }else if(bars&&bars!==previous)renderWatch();
   }
-  if(!chart)$('plot').textContent=quoteOf(c)?.source==='goldapi'?'备用源仅提供现价，暂无走势':p==='day'&&days.get(c)?.bars?'分时走势暂时取不到，可以先看日 K':'走势暂时取不到，稍后自动重试';
+  if(!chart)$('plot').textContent=quoteOf(c)?.source==='goldapi'?'备用源仅提供现价，暂无走势':p==='day'&&unopened(quoteOf(c))?'开盘后显示分时走势':p==='day'&&quoteOf(c)?.kind==='停牌'?'停牌中，可以先看日 K':p==='day'&&days.get(c)?.bars?'分时走势暂时取不到，可以先看日 K':'走势暂时取不到，稍后自动重试';
  }finally{if(loadingChart===serial)loadingChart=0}
 }
 function select(c,p,follow=true){
@@ -1003,7 +1020,7 @@ function sparklines(){
  if(!feed||offline||!active()||view==='market'||busy()||workers>=2)return;
  for(const el of inView||visibleRows()){
   const code=el.dataset.code, q=quoteOf(code), key=requestKey(code,'day');
-  if(!q?.price||q.cached||miniBusy.has(code)||miniDue.get(code)>Date.now()
+  if(!q?.price||q.cached||unopened(q)||miniBusy.has(code)||miniDue.get(code)>Date.now()
      ||pendingCharts.has(key))continue;
   const run=miniRun;
   miniBusy.add(code);workers++;
@@ -1095,18 +1112,19 @@ function filters(id,entries,change){
 function press(id,key){for(const el of $(id).children)el.setAttribute('aria-pressed',String(el.dataset.k===key))}
 const bucket=i=>i===11?'涨停':i===-11?'跌停':!i?'平盘':(i>0?'涨 ':'跌 ')+(Math.abs(i)===10?'9% 以上':Math.abs(i)-1+'%～'+Math.abs(i)+'%');
 let picked=null, binTimer;
+// '' while trading and after the close, else what the exchange calls the time before the opening.
+const early=()=>{const t=over.states?.markets?.['A 股']?.text||'';return /竞价/.test(t)?'集合竞价':t==='未开盘'?t:''};
 function renderBreadth(){
- const b=over.breadth, counted=b?[b.bins.slice(12).reduce((s,n)=>s+n,0),b.bins[11],b.bins.slice(0,11).reduce((s,n)=>s+n,0)]:over.states?.count;
+ // Until 9:25 the count of the auction is newer than the distribution, which is still that of the last session.
+ const bell=early(), b=bell==='集合竞价'&&over.breadth?.day.slice(5)!==today()?null:over.breadth, counted=b?[b.bins.slice(12).reduce((s,n)=>s+n,0),b.bins[11],b.bins.slice(0,11).reduce((s,n)=>s+n,0)]:over.states?.count;
  const waiting=text=>{put('count');put('share');put('binAxis');put('bins',make('div','wait',text))};
- // The sources forget the last day long before the exchange opens.
- const early=over.states?.markets?.['A 股']?.text==='未开盘';
  $('breadthInfo').textContent='';
- if(!counted)return waiting(early?'开盘后显示涨跌家数':'暂时取不到涨跌家数');
+ if(!counted)return waiting(bell?'开盘后显示涨跌家数':'暂时取不到涨跌家数');
  const [up,flat,down]=counted;
- $('breadthInfo').textContent=b?[(b.cached?'缓存 · ':'')+DAY(b.day),picked===null?'涨停 '+b.bins[22]+' · 跌停 '+b.bins[0]:bucket(picked)+'：'+b.bins[picked+11]+' 只'].join(' · '):early?'上个交易日':'腾讯财经';
+ $('breadthInfo').textContent=b?[(b.cached?'缓存 · ':'')+DAY(b.day),picked===null?'涨停 '+b.bins[22]+' · 跌停 '+b.bins[0]:bucket(picked)+'：'+b.bins[picked+11]+' 只'].join(' · '):bell==='未开盘'?'上个交易日':bell||'腾讯财经';
  put('count',...[[up,'涨','up'],[flat,'平',''],[down,'跌','down']].map(([n,word,cls])=>{const el=make('span');el.append(make('b',cls,n.toLocaleString('en-US')),word);return el}));
  put('share',...[[up,'upmark'],[flat,'soft'],[down,'downmark']].map(([n,c])=>{const i=make('i');i.style.cssText=`flex:${n||.001};background:var(--${c})`;return i}));
- if(!b){put('binAxis');return put('bins',make('div','wait',early?'开盘后显示涨跌幅分布':'暂时没有涨跌幅分布'))}
+ if(!b){put('binAxis');return put('bins',make('div','wait',bell?'开盘后显示涨跌幅分布':'暂时没有涨跌幅分布'))}
  const box=$('bins'), top=Math.max(...b.bins);
  // Rising shares on the left, like the count above them.
  if(box.children.length!==23)put('bins',...Array.from({length:23},(_,k)=>{const el=make('button'), n=11-k;el.setAttribute('aria-label',bucket(n));el.append(make('i'));el.onclick=()=>{picked=n;clearTimeout(binTimer);binTimer=setTimeout(()=>{picked=null;if(over)renderBreadth()},5000);renderBreadth()};return el}));
@@ -1127,7 +1145,7 @@ function renderSectors(){
  const s=over.sectors, box=$('cells'), full=RANKS[s?.rank||rank][1];
  box.classList.remove('old');
  textIfChanged($('cold'),'跌 '+full+'%');textIfChanged($('hot'),'涨 '+full+'%');
- if(!s){$('note').textContent=$('total').textContent='';return put('cells',Object.assign(make('div','wait','暂时取不到'+RANKS[rank][0]+'数据'),{style:'grid-area:1/1/5/9'}))}
+ if(!s){$('note').textContent=$('total').textContent='';return put('cells',Object.assign(make('div','wait',(early()?'开盘后显示':'暂时取不到')+RANKS[rank][0]+(rank==='sectors'||rank==='concepts'?'涨跌':'')),{style:'grid-area:1/1/5/9'}))}
  if(box.children.length!==s.rows.length||!box.querySelector('button'))put('cells',...s.rows.map((_,k)=>{
   const el=make('button');el.append(make('span'),make('b'));
   el.onclick=()=>{
@@ -1140,7 +1158,7 @@ function renderSectors(){
  s.rows.forEach((r,k)=>{const el=box.children[k];el.firstChild.textContent=r.name;el.firstChild.className=r.name.length>5?'tight':r.name.length>4?'snug':'';el.lastChild.textContent=signed(r.pct)+'%';el.style.background=heat(r.pct,full);el.setAttribute('aria-pressed',String(!r.code&&r.name===sector))});
  const count=way=>s.rows.filter(r=>shade(r.pct)===way).length;
  $('total').textContent=s.rank==='movers'?'':count('up')+' 涨 '+count('down')+' 跌';
- const r=s.rows.find(x=>!x.code&&x.name===sector), first=s.rows[0], last=s.rows[s.rows.length-1], p=x=>signed(x)+'%', from=(s.cached?'缓存 · ':'')+(s.source==='qq'?'':over.sources[s.source]+' · ');
+ const r=s.rows.find(x=>!x.code&&x.name===sector), first=s.rows[0], last=s.rows[s.rows.length-1], p=x=>signed(x)+'%', from=(s.cached?'缓存 · ':s.day?DAY(s.day)+' · ':early()==='集合竞价'?'集合竞价 · ':'')+(s.source==='qq'?'':over.sources[s.source]+' · ');
  const line=r?[make('b','',r.name),`　${r.up}/${r.total} 家上涨 · 领涨 ${r.lead} ${p(r.lead_pct)} · 5 日 ${p(r.d5)} · 20 日 ${p(r.d20)}`+(innerWidth>innerHeight?' · 今年 '+p(r.ytd):'')+(r.flow?` · 主力净流${r.flow>0?'入':'出'} ${big(Math.abs(r.flow))}`:'')]:
   s.rank==='active'?[from+'成交最多 ',make('b','',first.name+' '+big(first.amount))]:
   [from+(s.rank==='movers'?'涨幅最大 ':'最强 '),make('b','',first.name+' '+p(first.pct)),s.rank==='movers'?' · 跌幅最大 ':' · 最弱 ',make('b','',last.name+' '+p(last.pct))];
@@ -1151,7 +1169,7 @@ function renderMarket(){
  if(!over){shownBlocks={};for(const id of ['indicesTrack','bins','days'])if(!$(id).firstChild)put(id,make('div','wait','正在获取…'));return}
  if(!indexRows.size)put('indicesTrack');
  renderIndices();
- for(const [name,data,draw] of [['breadth',[over.breadth,over.states?.count,over.states?.markets?.['A 股']?.text],renderBreadth],['turnover',over.turnover,renderTurnover],['sectors',over.sectors,renderSectors]]){
+ for(const [name,data,draw] of [['breadth',[over.breadth,over.states?.count,over.states?.markets?.['A 股']?.text],renderBreadth],['turnover',over.turnover,renderTurnover],['sectors',[over.sectors,early()],renderSectors]]){
   const key=JSON.stringify(data)||'-';
   if(shownBlocks[name]!==key){shownBlocks[name]=key;draw()}
  }
