@@ -429,7 +429,7 @@ globalThis.out = %s.map(s => { plgState = s; paintPlugins(); const t = host.inne
     def test_in_the_web_admin(self):
         html = live_or_repo('/usr/local/share/thinksmart-admin/index.html', 'admin/web/index.html').read_text('utf-8')
         out = run_js(self, """
-const nodes = {}, $ = id => (nodes[id] = nodes[id] || {}), esc = s => String(s), applyAdminPluginViews = () => {}; let plgData, plgBusy = false;
+const nodes = {}, $ = id => (nodes[id] = nodes[id] || {}), esc = s => String(s), applyAdminPluginViews = () => {}, invalidateFindCache = () => {}, FIND_PLUG = {}; let plgData, plgBusy = false;
 """ + fn(html, 'renderPlugins') + """
 globalThis.out = %s.map(s => { renderPlugins(s); return [nodes.plgMemPill.hidden, nodes.plgServiceList.innerHTML.match(/plg-desc">([^<]*)</)[1]]; });
 """ % json.dumps([self.status(on=False), self.status(), self.status(active=True, pss=31.4)], ensure_ascii=False))
