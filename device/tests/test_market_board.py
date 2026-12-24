@@ -6,6 +6,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -225,16 +226,42 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('price',b.items()[1])
 
     async def test_late_refresh_cannot_restore_old_watchlist(self):
-        b=self.board
+        b = self.board
         async def delayed(a):
             if b.rev == 0:
-                await b.save(dict(rev=0,watch=['usAAPL']))
+                await b.save(dict(rev=0, watch=['usAAPL']))
             return self.quote(a)
-        b.cfg = self.m.settings(dict(watch=[self.a.code]))
-        b.quote=delayed
+        b.cfg = self.m.settings(dict(watch=['sh600036']))
+        b.quote = delayed
         await b.refresh()
         self.assertFalse(b.quotes)
-        self.assertEqual(b.items()[0]['code'],'usAAPL')
+        self.assertEqual([q['code'] for q in b.items()], ['usAAPL'])
+        self.assertEqual(b.turn, 0)
+
+        # Another source makes everything void that was asked for before, also of an instrument that stays.
+        async def switched(a):
+            if b.turn == 0:
+                await b.save(dict(rev=1, watch=['usAAPL'], source='sina'))
+            return self.quote(a)
+        b.quote = switched
+        await b.refresh()
+        self.assertFalse(b.quotes)
+        self.assertEqual(b.turn, 1)
+
+    async def test_a_new_list_leaves_prices_and_charts_alone(self):
+        b = self.board
+        await b.save(dict(rev=0, watch=['sh000001', 'sh600036', 'usBABA']))
+        b.quote = AsyncMock(side_effect=self.quote)
+        await b.refresh()
+        b.series['sh600036', 'k'] = b.series['sh000001', 'k'] = (0, [], 'qq', False, False)
+        await b.save(dict(rev=1, watch=['usBABA', 'sh000001'], color='green', refresh=0))
+        self.assertEqual(set(b.quotes), {'sh000001', 'usBABA'})
+        self.assertEqual(list(b.series), [('sh000001', 'k')])
+        self.assertEqual((b.rev, b.turn), (2, 0))
+        await b.refresh()
+        self.assertEqual(b.quote.await_count, 3)      # nothing was due yet
+        await b.save(dict(rev=2, watch=['usBABA'], refresh=30))
+        self.assertFalse(b.expiry)                    # another pace counts at once
 
     async def test_chart_boundaries(self):
         b=self.board
@@ -246,7 +273,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(short['points']),5)
         self.assertGreater(len((await b.chart('sh000001','1mo'))['points']),25)
         self.assertEqual(b.candles.await_count,1)
-        for pair in [('usAAPL','day'), ('sh000001','4m')]:
+        for pair in [('usBABA','day'), ('sh000001','4m')]:
             with self.assertRaises(ValueError):
                 await b.chart(*pair)
 
@@ -721,13 +748,15 @@ class Market(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await b.chart(self.a.code, '1mo'))['source'], 'sina')
 
     async def test_late_chart_does_not_publish_after_save(self):
-        b = self.board
+        b, new = self.board, dict(source='sina')
         async def change(*args):
-            await b.save(dict(rev=0, watch=['XAG']))
+            await b.save(dict(rev=b.rev, watch=['XAG'], **new))
             return [('2026-12-22 12:10', 42, 43, 39), ('2026-12-22 12:11', 41, 43, 39)]
         b.candles = change
         self.assertIsNone(await b.chart(self.a.code, 'day'))
         self.assertFalse(b.series)
+        new['rotate'] = 15      # says nothing about where the chart comes from
+        self.assertEqual((await b.chart(self.a.code, 'day'))['points'][-1][1], 41)
 
     def test_fast_refresh_and_grouped_clocks(self):
         b, m = self.board, self.m
@@ -921,34 +950,46 @@ class Market(unittest.IsolatedAsyncioTestCase):
         # Run the actual list and rotation handlers. Simulate two pending chart
         # requests so we can also check the concurrency limit synchronously.
         js = """
-        let selected='one', mode='day', view='watch', offline=false, chart=null, over=null;
-        let resize, requests=[], pressed='', redrawn=0, dragId=null, plotSize=null, shown=true;
-        const requestKey=(code,p)=>code+'|'+p;
+        let selected='one', mode='day', view='watch', offline=false, chart=null, over=null, now=1e6;
+        let resize, requests=[], pressed='', redrawn=0, dragId=null, plotSize=null, shown=true, children=[];
+        const Date={now:()=>now}, requestKey=(code,p)=>code+'|'+p, heard={};
         const textIfChanged=(el,t)=>{if(el.textContent!==t)el.textContent=t};
-        const active=()=>shown, fmt=String, pct=String, trend=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
+        const active=()=>shown, fmt=String, pct=String, gain=String, signed=String, tone=()=>'', status=()=>'', graph=()=>{redrawn++}, uncross=()=>{}, fitPrice=()=>{};
+        const ratio=(p,b)=>p&&b?(p/b-1)*100:NaN;
         const select=c=>{pressed=c}, scheduleRotation=()=>{}, finishSwipe=()=>{};
         const requestAnimationFrame=f=>f(), cancelAnimationFrame=()=>{};
         const addEventListener=(e,f)=>{if(e==='resize')resize=f};
         const minis=new Map(), pendingCharts=new Map();
         const getChart=c=>{requests.push(c);return new Promise(()=>{})};
-        const feed={items:['one','two','three','four'].map(code=>({code,price:21,prev:20}))};
-        const children=[], list={appendChild:el=>children.push(el),append(){},querySelector:()=>null,
+        const feed={items:[['one',21],['two',22],['three',23],['four',null]].map(([code,price])=>({code,price,prev:20}))};
+        const list={replaceChildren(...el){children=el},append(){},querySelector:()=>null,addEventListener(e,f){heard[e]=f},
             scrollTop:0,clientHeight:400,classList:{toggle(){}}}, $=()=>list;
-        const category='全部', quoteOf=c=>feed.items.find(q=>q.code===c);
+        const quoteOf=c=>feed.items.find(q=>q.code===c);
         const element=()=>({dataset:{},offsetTop:0,offsetHeight:75,setAttribute(){},replaceChildren(){},querySelector:()=>element()}), make=element;
-        const document={createElement:element};
+        const document={createElement:element,addEventListener(e,f){heard['any '+e]=f}};
         """
         js += src[src.index('const rows=new Map()'):src.index('async function loadChart(')]
         js += src[src.index('let miniRun='):src.index('/* ---- the whole market ---- */')]
         js += src[src.index('let resized;'):src.rindex('if(!saver&&parent!==window)')]
         js += """
+        const seen=()=>children.map(el=>el.dataset.code).join();
         renderList();
-        const down=children[1];
+        const down=children[1], first=children.slice();
         feed.items[1].price=24;
         renderList();
         down.onclick();
+        const same=children[1]===down;
+        // Sorted by the change of the day. Rows keep their place for a while, and always under a finger.
+        const orders=[seen()];shown=false;
+        list.onclick();orders.push(seen());
+        feed.items[0].price=30;renderList();orders.push(seen());
+        heard.pointerdown();now+=21000;renderList();orders.push(seen());
+        heard['any pointerup']();renderList();orders.push(seen());
+        list.onclick();orders.push(seen());
+        list.onclick();orders.push(seen());
+        const kept=children.every((el,i)=>el===first[i]);shown=true;
         scrolling=true;sparklines();refreshWatch();
-        const held=repaint&&!requests.length;
+        const waits=repaint&&!requests.length;
         scrolling=false;dragId=5;sparklines();
         const dragging=!requests.length;
         dragId=null;sparklines();sparklines();
@@ -956,13 +997,32 @@ class Market(unittest.IsolatedAsyncioTestCase):
         resize();resize();
         shown=false;onScroll({currentTarget:list});
         shown=true;onScroll({currentTarget:{}});
-        var __out=JSON.stringify([children.length,children[1]===down,pressed,asked,requests.length,redrawn,held,dragging,busy()]);
+        var __out=JSON.stringify([children.length,same,pressed,asked,requests.length,redrawn,waits,dragging,busy(),kept,orders]);
         """
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
         # Two charts at a time in both orientations. Turning the screen only redraws.
-        self.assertEqual(result, [4, True, 'two', 2, 2, 2, True, True, False])
+        self.assertEqual(result[:-1], [4, True, 'two', 2, 2, 2, True, True, False, True])
+        self.assertEqual(result[-1], ['one,two,three,four', 'two,three,one,four', 'two,three,one,four', 'two,three,one,four',
+                                      'one,two,three,four', 'three,two,one,four', 'one,two,three,four'])
+
+    def test_a_change_that_rounds_to_nothing_has_no_direction(self):
+        runner, src = self._market_display()
+        js = "const trend=n=>n>0?'up':n<0?'down':'';" + src[src.index('const formats='):src.index('function make(')] + """
+        const days=new Map([['x',{bars:[['2026-12-22',1,1,1,1,9,1000,55],['2026-12-23',1,1,1,1,9,1200,60],['2026-12-24',1,1,1,1,1,1300,0]]}]]);
+        """ + src[src.index('function settled(q){'):src.index('function renderStar(')] + """
+        var __out=JSON.stringify([pct(100.004,100),pct(99.996,100),pct(100.006,100),pct(99.99,100),pct(5,null),
+          tone(100.004,100),tone(99.996,100),tone(99.99,100),signed(-.04,1),big(1.234e12),big(5e7),
+          gain({group:'国债',price:1.547,prev:1.525}),gain({group:'国债',price:1.547}),gain({group:'外汇',price:101,prev:100}),
+          settled({code:'x',day:'2026-12-24',prev:60}),settled({code:'x',day:'2026-12-24',prev:61}),settled({code:'y'})]);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, ['0.00%', '0.00%', '+0.01%', '−0.01%', '—', '', '', 'down', '0.0', '1.23 万亿', '5,000 万',
+                                  '+2.2 BP', '—', '+1.00%',
+                                  1200, None, None])
 
     def test_page_time_axis_and_returns(self):
         runner = load('market_display_js', Path(__file__).with_name('test_r46_screensaver_claude_20261210.py'))
@@ -970,7 +1030,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         if not html.is_file():
             html = Path('/usr/local/share/thinksmart-home/market.html')
         src = html.read_text(encoding='utf-8')
-        js = 'const ratio=(p,b)=>p&&b?(p/b-1)*100:NaN;' + src[
+        js = 'const ratio=(p,b)=>p&&b?(p/b-1)*100:NaN, AU=' + json.dumps(self.m.axis('nf_AU0')) + ';' + src[
             src.index('/* ---- time on the x axis'):src.index('/* ---- the selected instrument ---- */')] + """
         const at=(q,times)=>place(q,times.map(t=>['2026-12-23 '+t,1])).x.map(x=>+x.toFixed(3));
         const bars=[];
@@ -986,6 +1046,9 @@ class Market(unittest.IsolatedAsyncioTestCase):
           place({group:'A 股'},[['2026-12-23 14:59',1],['2026-12-23 15:10',1],['2026-12-23 15:30',1]]).points.length,
           at({group:'贵金属',code:'AU9999'},['20:00','00:00','02:30','09:00','15:30']),
           at({group:'数字货币'},['00:00','12:00']), at({group:'外汇'},['22:00','23:00','00:00']),
+          [['22:00'],['22:00','23:00','00:00']].map(t=>place({group:'国债'},t.map(x=>['2026-12-23 '+x,1])).ticks.map(x=>x[1]).join(' ')),
+          [['21:00','00:00','02:30','09:00','11:30','13:30','15:00'],['09:00','10:30','15:00']].map(t=>[at({axis:AU},t),
+            place({axis:AU},t.map(x=>['2026-12-23 '+x,1])).ticks.map(x=>x[1]).join(' ')]),
           [live.length-bars.length,live[live.length-1],same.length-live.length,same[same.length-1][2]],
           liveBars(bars,Object.assign({},q,{code:'AU9999'}),'k')===bars, liveBars(bars,Object.assign({},q,{kind:'日线'}),'k')===bars,
           [liveBars([['2026-12-18',1,2,1,2,9]],q,'w').length,liveBars([['2026-12-21',1,2,1,2,9]],q,'w').length,liveBars([['2026-12-01',1,2,1,2,9]],q,'m').length],
@@ -994,11 +1057,15 @@ class Market(unittest.IsolatedAsyncioTestCase):
         result = runner.run_js(js)
         if result is None:
             self.skipTest('JavaScriptCore unavailable')
-        shares, late, gold, coin, currency, live, untouched, daily, spans, month, back = result
+        shares, late, gold, coin, currency, few, futures, live, untouched, daily, spans, month, back = result
         self.assertEqual(shares, [0, .25, .5, .5, 1, 1])     # the lunch break takes no room
         self.assertEqual(late, 2)                            # one closing point, nothing drawn after 15:00
         self.assertEqual(gold, [0, .364, .591, .591, 1])     # evening first, then the next day
         self.assertEqual((coin, currency), ([0, .5], [0, .5, 1]))
+        self.assertEqual(few, ['22:00', '22:00 23:00 0:00'])  # every label once, however few points there are
+        # The night session comes first. After a holiday there was none, and the day fills the whole width.
+        self.assertEqual(futures, [[[0, .324, .595, .595, .838, .838, 1], '21:00 0:00 2:30/9:00 11:30/13:30 15:00'],
+                                   [[0, .333, 1], '9:00 10:30 11:30/13:30 15:00']])
         self.assertEqual(live, [1, ['2026-12-23', 98, 125, 95, 120, 0], 0, 130])
         self.assertTrue(untouched and daily)
         self.assertEqual(spans, [2, 1, 1])
@@ -1152,14 +1219,14 @@ class Market(unittest.IsolatedAsyncioTestCase):
             raise asyncio.TimeoutError
         with patch.object(b, 'fetch', fetch), patch.object(b, 'refresh', AsyncMock()) as refresh:
             r = await b.overview()
-            refresh.assert_awaited_with(self.m.OVERVIEW, 1.2)
+            refresh.assert_any_await(self.m.MARKETS['main'][1], 1.2)
             self.assertEqual(r['states']['markets'], {'A 股': dict(text='交易中', open=True), '港股': dict(text='已收盘', open=False),
                                                       '美股': dict(text='盘前交易', open=False)})
             self.assertEqual(r['states']['count'], [700, 50, 4400])
             self.assertEqual((len(r['breadth']['bins']), r['breadth']['cached']), (23, False))
             self.assertEqual([s['pct'] for s in r['sectors']['rows']][:2], [6, 5])
             self.assertIsNone(r['turnover'])     # no index quotes, so no turnover either
-            self.assertEqual([q['code'] for q in r['items']], list(self.m.OVERVIEW))
+            self.assertEqual([q['code'] for q in r['items']], list(self.m.MARKETS['main'][1]))
             answers.update(getRank=None, getTopicZDFenBu=None)
             b.parts = {k: (0, *v[1:]) for k, v in b.parts.items()}
             r = await b.overview()
@@ -1220,7 +1287,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         await b.save(dict(rev=0, watch=['usMSFT']))
         with patch.object(b, 'candles', AsyncMock(return_value=[(d, 1, 1, 1) for d in self.days(3)])):
             self.assertEqual((await b.chart('hkHSTECH', 'day'))['points'][-1][1], 1)
-        for code, period in (('usAAPL', 'k'), ('sh000001', 'x')):
+        for code, period in (('usBABA', 'k'), ('sh000001', 'x')):
             with self.subTest(code=code), self.assertRaises(ValueError):
                 await b.chart(code, period)
 
@@ -1248,21 +1315,391 @@ class Market(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(r.status,200)
                 self.assertNotIn('placeholder-only',await r.text())
                 self.assertEqual((self.dir/'market.json').stat().st_mode&0o777,0o600)
-                self.assertEqual((await cli.post(config,json={'rev':0},headers=internal)).status,400)
+                self.assertEqual((await cli.post(config,json={'rev':0},headers=internal)).status,409)
+                self.assertEqual((await cli.post(config,json={'rev':1},headers=internal)).status,400)
+                self.assertEqual((await cli.get(path+'/search?q=x',headers=headers)).status,403)
+                star=dict(code='sh000001',on=True)
+                self.assertEqual((await cli.post(path+'/watch',json=star,headers=headers)).status,503)
                 with patch.object(home._ts_plugins,'is_plugin_enabled',return_value=True),patch.object(self.m.Board,'refresh',AsyncMock()):
                     res=await (await cli.get(path,headers=headers)).json()
                     self.assertEqual(res['items'][0]['code'],'usMSFT')
                     self.assertNotIn('key',res['config'])
-                    self.assertEqual((await cli.get(path+'/chart?code=usAAPL&period=day',headers=headers)).status,400)
+                    self.assertEqual((await cli.get(path+'/chart?code=usBABA&period=day',headers=headers)).status,400)
+                    self.assertEqual((await cli.get(path+'/overview?tab=x',headers=headers)).status,400)
+                    self.assertEqual((await cli.get(path+'/futures?tab=x',headers=headers)).status,400)
                     self.assertIsNone(res['states'])        # no network here: the page simply shows no state
                     res=await (await cli.get(path+'/overview',headers=headers)).json()
-                    self.assertEqual((res['ok'],res['rev'],res['breadth']),(True,1,None))
+                    self.assertEqual((res['ok'],res['rev'],res['turn'],res['breadth']),(True,1,1,None))
                     self.assertEqual(res['items'][0]['code'],'sh000001')
                     res=await (await cli.get(path+'/futures',headers=headers)).json()
-                    self.assertEqual([q['code'] for q in res['items']],list(self.m.FUTURES))
+                    self.assertEqual([q['code'] for q in res['items']],list(self.m.contracts('常看')))
                     self.assertNotIn('key',res['config'])
                     self.assertEqual(res['config']['watch'],['usMSFT'])
                     res=await (await cli.get(path+'?focus=jpNKY',headers=headers)).json()
                     self.assertEqual([q['code'] for q in res['related']],['jpNKY'])
-                    res=await (await cli.get(path+'?focus=usAAPL',headers=headers)).json()
+                    res=await (await cli.get(path+'?focus=usBABA',headers=headers)).json()
                     self.assertEqual(res['related'],[])
+                    # The star on the page needs no key, but it has to come from the page itself.
+                    own,other=(dict(headers,Origin=o) for o in ('http://127.0.0.1:8095','http://192.168.1.9'))
+                    self.assertEqual((await cli.post(path+'/watch',json=star,headers=other)).status,403)
+                    res=await (await cli.post(path+'/watch',json=star,headers=own)).json()
+                    self.assertEqual((res['rev'],res['config']['watch']),(2,['usMSFT','sh000001']))
+                    for bad in (dict(code='usBABA',on=True),dict(code='sh000001'),dict(code='../etc',on=True)):
+                        self.assertEqual((await cli.post(path+'/watch',json=bad,headers=own)).status,400)
+                    self.assertNotIn('shelves',await (await cli.get(config+'?brief=1',headers=internal)).json())
+
+    # ---- picking instruments ----
+
+    def test_every_page_fits_without_scrolling(self):
+        m = self.m
+        pages = [codes for _, codes in m.MARKETS.values()] + [m.POPULAR]
+        for codes in pages:
+            self.assertEqual((len(codes), len(set(codes))), (14, 14))
+            self.assertTrue(all(c in m.CATALOG for c in codes))
+        wide = lambda text: sum(1 if ord(c) > 0x2000 else .55 for c in text)
+        for codes in pages[:-1]:
+            for a in map(m.asset, codes):
+                self.assertLessEqual(wide(a.short or a.name), 5.3, a.name)
+        self.assertEqual(sum(len(m.contracts(c)) for c in ('金融', '能源', '贵金属', '有色', '黑色', '化工', '农产品')), len(m.CONTRACTS))
+        for code in m.CONTRACTS:
+            if m.asset(code).domestic:
+                hours = m.axis(code)
+                self.assertEqual(sum(b-a for a, b in hours), sum(min(b, 1440)-a for a, b in m.spans(code)))
+                self.assertTrue(all(a < b for a, b in hours) and all(x[1] < y[0] for x, y in zip(hours, hours[1:])))
+        self.assertEqual({code for _, codes in self.board.shelves() for code in codes} - set(m.CATALOG), set())
+
+    def test_typed_codes(self):
+        for word, first in {'600519': 'sh600519', 'SH600519': 'sh600519', '600519.SH': 'sh600519', 'sz.000001': 'sz000001', '000001': 'sz000001',
+                            '510300': 'sh510300', '159915': 'sz159915', '113050': 'sh113050', '128136': 'sz128136', '430047': 'bj430047',
+                            '920002': 'bj920002', '900901': 'sh900901', '200002': 'sz200002', '700': 'hk00700', '00700.HK': 'hk00700',
+                            'HK.9988': 'hk09988', 'US.AAPL': 'usAAPL', 'aapl.us': 'usAAPL', '$TSLA': 'usTSLA', 'BRK-B': 'usBRK.B',
+                            'rb': 'nf_RB0', 'RB2505': 'nf_RB0', 'CL': 'hf_CL', '.IXIC': None, 'XAU': 'XAU'}.items():
+            with self.subTest(word=word):
+                self.assertEqual((self.m.guesses(word) or [None])[0], first)
+        self.assertIn('sh000001', self.m.guesses('000001'))      # the index has the same number as a bank
+        for word in ('', '贵州茅台', '../x', '1234567', 'ABCDEFG'):
+            self.assertEqual(self.m.guesses(word), [])
+
+    async def test_search_names_codes_and_whole_lists(self):
+        b, asked = self.board, []
+        hints = {'maotai': 'sh~600519~贵州茅台~gzmt~GP-A', '比亚迪': 'sz~002594~比亚迪~byd~GP-A^hk~01211~比亚迪股份~bydgf~GP^bad~1~x~x~GP',
+                 '招商银行': 'sh~600036~招 商 银 行~zsyh~GP-A^hk~03968~招商银行~zsyh~GP', '沪深300': 'sh~000300~沪深300~hs300~ZS',
+                 'apple': 'us~aapl.oq~苹果~pg~GP^us~aapl260116c00200000.oq~x~x~QZ', '中国平安': 'sh~601318~中 国 平 安~zgpa~GP-A'}
+
+        async def fetch(src, url, key=''):
+            word = self.m.urlsplit(url).query.rpartition('q=')[2]
+            asked.append(bytes.fromhex(re.sub('%(..)|(.)', lambda x: x[1] or x[2].encode().hex(), word)).decode())
+            return 'v_hint="' + hints.get(asked[-1], 'N').encode('unicode_escape').decode() + '"'
+        b.fetch = fetch
+        b.glance = AsyncMock(side_effect=lambda codes: {c: dict(name='x', price=1) for c in codes if c not in ('hk01234', 'usAPPLE')})
+        codes = lambda r: [i['code'] for i in r['items']]
+        self.assertEqual(codes(await b.search('maotai')), ['sh600519'])
+        self.assertEqual(codes(await b.search(' 比亚迪 '))[:2], ['sz002594', 'hk01211'])
+        self.assertEqual(codes(await b.search('apple')), ['usAAPL'])
+        self.assertEqual(codes(await b.search('黄金'))[:3], ['XAU', 'AU9999', 'nf_AU0'])
+        self.assertEqual(codes(await b.search('中国 平安')), ['sh601318'])         # one name with a gap
+        self.assertEqual(b.names['sh601318'], '中国平安')
+        n = len(asked)
+        self.assertEqual(codes(await b.search('600519')), ['sh600519'])           # a complete number needs no search
+        await b.search('maotai')
+        self.assertEqual(len(asked), n)
+        r = await b.search('600519\n招商银行，00700 zzzzzz\n01234')
+        self.assertEqual((codes(r), r['missing'], r['several']), (['sh600519', 'sh600036', 'hk00700'], ['zzzzzz', '01234'], True))
+        self.assertEqual(await b.search('  '), dict(items=[], missing=[], several=False, deaf=False))
+        self.assertFalse(r['deaf'])
+        # Without a network the own catalogue still answers, only the prices are missing.
+        b.fetch, b.glance = AsyncMock(side_effect=asyncio.TimeoutError), AsyncMock(return_value={})
+        r = await b.search('白银')
+        self.assertEqual((codes(r)[0], 'price' in r['items'][0]), ('XAG', False))
+        # What could not be looked up is not the same as what does not exist, and it is asked for again the next time.
+        b.glance = AsyncMock(side_effect=lambda codes: {c: dict(name='x', price=1) for c in codes})
+        r = await b.search('招商证券 600519')
+        self.assertEqual((codes(r), r['missing'], r['deaf']), (['sh600519'], ['招商证券'], True))
+        self.assertFalse(b.found.get('招商证券 600519'))
+        # A share outside the catalogue keeps its name, also after a restart.
+        await b.save(dict(rev=0, watch=['sh600036', 'sh000001']))
+        again = self.m.Board(None, self.dir, b.write, b.local_tz)
+        self.assertEqual([i['name'] for i in again.items()], ['招商银行', '上证指数'])
+
+    async def test_mainland_futures_have_a_stand_in(self):
+        m, b = self.m, self.board
+        at = lambda day, clock: m.dt.datetime.fromisoformat(f'2026-12-{day}T{clock}+08:00').timestamp()
+        clock = lambda code, day, t: m.dt.datetime.fromtimestamp(m.last_open(code, at(day, t)), m.CN).strftime('%d %H:%M')
+        mainland = [c for c in m.FUTURES if m.asset(c).domestic]
+        self.assertEqual(set(m.STANDIN), set(mainland))
+        self.assertTrue(all(m.sources(m.asset(c), 'auto') == ['sina', 'east'] for c in mainland))
+        # The clock of this server runs on when the exchange is closed. The price is from the last moment of trading.
+        self.assertEqual([clock('nf_AU0', '24', '08:40'), clock('nf_SA0', '24', '08:40'), clock('nf_IF0', '24', '08:40'),
+                          clock('nf_AU0', '24', '10:20'), clock('nf_AU0', '24', '10:40'), clock('nf_AU0', '26', '12:00'),
+                          clock('nf_AU0', '28', '08:00'), clock('nf_LH0', '28', '08:00')],
+                         ['24 02:30', '23 23:00', '23 15:00', '24 10:15', '24 10:40', '26 02:30', '26 02:30', '25 15:00'])
+        row = dict(dm='aum', p=780.6, zjsj=778.9, h=782.6, l=773.04, o=779.5, vol=161281, ccl=166948, utime=at('24', '08:40'))
+        b.fetch = AsyncMock(side_effect=lambda *_: 'x(' + json.dumps(dict(qt=row)) + ')')
+        with patch.object(m.time, 'time', return_value=at('24', '08:41')):
+            q = (await b.single('east', m.asset('nf_AU0')))['nf_AU0']
+            self.assertEqual((q['price'], q['prev'], q['source'], q['ts']), (780.6, 778.9, 'east', at('24', '02:30')))
+            self.assertEqual((q['more']['contracts'], q['more']['interest'], q['more']['open']), (161281, 166948, 779.5))
+            row['p'] = 0            # before the first trade of the day
+            self.assertEqual(await b.single('east', m.asset('nf_AU0')), {})
+            row.update(p=780.6, dm='agm')
+            self.assertEqual(await b.single('east', m.asset('nf_AU0')), {})
+
+    async def test_dollar_yields_and_offshore_yuan_from_a_second_source(self):
+        m, b, now = self.m, self.board, 1798073195      # 2026-12-24 08:46
+        for code, first in (('DINIW', 'sina'), ('US10Y', 'sina'), ('USDCNH', 'sina')):
+            self.assertEqual([s for s in m.sources(m.asset(code), 'auto') if s in ('sina', 'yahoo')], [first, 'yahoo'])
+        self.assertEqual(m.sources(m.asset('CN10Y'), 'auto'), ['sina'])
+
+        def answer(symbol, currency, times, closes, before):
+            rows = dict(close=closes, high=[c+.01 for c in closes], low=[c-.01 for c in closes])
+            return json.dumps(dict(chart=dict(result=[dict(timestamp=times, indicators=dict(quote=[rows]), meta=dict(
+                symbol=symbol, currency=currency, chartPreviousClose=before, regularMarketTime=times[-1]))])))
+        with patch.object(m.time, 'time', return_value=now):
+            b.fetch = AsyncMock(return_value=answer('DX-Y.NYB', 'USD', [now-86400, now], [106.1, 106.35], 105))
+            q = (await b.single('yahoo', m.asset('DINIW')))['DINIW']
+            self.assertEqual((q['price'], q['prev'], q['kind']), (106.35, 106.1, '日线'))
+            # Of the offshore yuan there is only today. The close before it stands in the heading.
+            b.fetch = AsyncMock(return_value=answer('CNH=X', 'CNH', [now], [6.7084], 6.7075))
+            q = (await b.single('yahoo', m.asset('USDCNH')))['USDCNH']
+            self.assertEqual((q['price'], q['prev']), (6.7084, 6.7075))
+            b.fetch = AsyncMock(return_value=answer('^TNX', 'EUR', [now-86400, now], [5.01, 5.02], 5))
+            self.assertEqual(await b.single('yahoo', m.asset('US10Y')), {})
+
+    def test_a_short_outage_does_not_take_the_small_charts_away(self):
+        runner, src = self._market_display()
+        js = """let now=1e6;const Date={now:()=>now}, minis=new Map(), miniPending=new Set(), keep=()=>{}, drawMini=()=>{}, busy=()=>false;"""
+        js += src[src.index('const miniDue=new Map()'):src.index('// Load only the rows in view.')]
+        js += """
+        const seen=[], look=()=>seen.push([minis.has('a'),miniDue.get('a')-now]);
+        setMini('a',null);look();
+        setMini('a',{points:[1,2]});look();
+        now+=60000;setMini('a',null);look();
+        now+=60000;setMini('a',{points:[3],cached:true});look();
+        now+=900000;setMini('a',null);look();
+        var __out=JSON.stringify(seen);
+        """
+        result = runner.run_js(js)
+        if result is None:
+            self.skipTest('JavaScriptCore unavailable')
+        self.assertEqual(result, [[False, 30000], [True, 120000], [True, 30000], [True, 30000], [False, 30000]])
+
+    async def test_what_the_search_shows_has_a_price(self):
+        b, asked = self.board, []
+
+        async def ask(src, a):
+            asked.append((src, a.code))
+            return self.quote(a) if (src, a.code) in good else None
+        b.ask, good = ask, {('qq', 'sh600036')}
+        # One source knows its share, so a symbol it does not know does not exist.
+        self.assertEqual(list(await b.glance(['sh600036', 'sh600999'])), ['sh600036'])
+        self.assertEqual(asked, [('qq', 'sh600036'), ('qq', 'sh600999')])
+        # If it is silent altogether, the next one is asked.
+        good = {('sina', 'sh600036')}
+        self.assertEqual(list(await b.glance(['sh600036'])), ['sh600036'])
+        self.assertEqual(asked[2:], [('qq', 'sh600036'), ('sina', 'sh600036')])
+
+    async def test_star_on_the_screen(self):
+        b = self.board
+        await b.save(dict(rev=0, watch=['sh600036', 'XAU'], primary='sh600036', color='green', rotate=30))
+        await b.star('nf_M0', True)
+        await b.star('nf_M0', True)      # a second tap that came late changes nothing
+        self.assertEqual((b.rev, b.cfg['watch'], b.cfg['color'], b.cfg['rotate']), (2, ['sh600036', 'XAU', 'nf_M0'], 'green', 30))
+        for bad in (('usBABA', True), ('sh600519', 1), ('../x', True), (None, True)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                await b.star(*bad)
+        await b.star('sh600036', False)
+        self.assertEqual((b.cfg['watch'], b.cfg['primary']), (['XAU', 'nf_M0'], 'XAU'))
+        self.assertTrue(b.known('sh600036'))      # still open on the screen, so a second tap brings it back
+        await b.star('sh600036', True)
+        self.assertEqual(b.cfg['watch'], ['XAU', 'nf_M0', 'sh600036'])
+        for code in ('XAU', 'nf_M0'):
+            await b.star(code, False)
+        with self.assertRaisesRegex(ValueError, '至少保留'):
+            await b.star('sh600036', False)
+        await b.save(dict(rev=b.rev, watch=[f'sh600{i:03}' for i in range(64)]))
+        with self.assertRaisesRegex(ValueError, '已满'):
+            await b.star('XAU', True)
+        self.assertEqual(b.turn, 0)
+
+    async def test_settings_changed_in_two_places(self):
+        b = self.board
+        await b.star('sh600519', True)
+        with self.assertRaises(self.m.Conflict):
+            await b.save(dict(rev=0, watch=['XAU']))
+        self.assertIn('sh600519', b.cfg['watch'])
+
+    def test_a_file_of_another_version_keeps_what_is_known(self):
+        (self.dir/'market.json').write_text(json.dumps(dict(
+            rev=7, watch=['sh000001', 'xx1', 'nf_OLD0', 'sh000001', 5, 'XAU'], primary='nf_OLD0', source='newer', rotate=17,
+            color='green', names=dict(sh600036='招商银行', bad='x', XAU=5))))
+        b = self.m.Board(None, self.dir, self.board.write, self.board.local_tz)
+        self.assertEqual((b.rev, b.public()), (7, dict(watch=['sh000001', 'XAU'], primary='sh000001', source='auto', refresh=0,
+                                                       rotate=0, color='green', period='day')))
+        self.assertEqual(b.names, dict(sh600036='招商银行'))
+        with self.assertRaises(ValueError):       # what comes from the settings page is not bent into shape
+            self.m.settings(dict(watch=['sh000001', 'nf_OLD0']))
+
+    # ---- markets ----
+
+    def test_hours_of_futures_abroad(self):
+        m = self.m
+        def at(code, day, clock, zone):
+            return m.trading(m.asset(code), dt.datetime.fromisoformat(f'2026-12-{day:02} {clock}').replace(tzinfo=zone).timestamp())
+        for code, zone, open_, closed in (      # the 18th is a Friday
+                ('hf_CHA50CFD', m.CN, ((17, '09:00'), (17, '17:00'), (18, '05:00'), (19, '04:00')), ((17, '08:59'), (17, '16:45'), (18, '05:20'), (19, '17:30'), (21, '03:00'))),
+                ('hf_HSI', m.CN, ((17, '09:15'), (17, '17:15'), (18, '02:59')), ((17, '12:30'), (17, '16:45'), (18, '04:00'))),
+                ('hf_CAD', m.ZoneInfo('Europe/London'), ((17, '01:00'), (18, '18:59')), ((17, '19:30'), (19, '10:00'))),
+                ('hf_S', m.US, ((17, '09:30'), (17, '20:00'), (18, '08:00'), (20, '20:00')), ((17, '08:50'), (17, '15:00'), (18, '20:30'), (19, '02:00'))),
+                ('hf_OIL', m.US, ((17, '17:59'), (20, '20:00')), ((17, '19:00'), (18, '20:00'))),
+                ('hf_CL', m.US, ((17, '10:00'), (17, '18:00'), (20, '18:00')), ((17, '17:30'), (18, '18:00'), (19, '10:00'))),
+                ('US10Y', m.US, ((17, '12:00'), (20, '19:00')), ((17, '18:00'), (18, '20:00'))),
+                ('CN10Y', m.CN, ((17, '09:00'), (17, '18:59')), ((17, '20:00'), (19, '10:00')))):
+            with self.subTest(code=code):
+                self.assertEqual([t for t in open_ if not at(code, *t, zone)], [])
+                self.assertEqual([t for t in closed if at(code, *t, zone)], [])
+        # The evening belongs to the next trading day.
+        day = lambda code, text: m.session_day(m.asset(code), dt.datetime.fromisoformat('2026-12-'+text).replace(tzinfo=m.CN).timestamp()).day
+        self.assertEqual([day('hf_CHA50CFD', t) for t in ('17 16:00', '17 17:05', '18 02:00', '18 17:05')], [17, 18, 18, 21])
+        self.assertEqual([day('hf_HSI', t) for t in ('17 16:20', '17 17:20')], [17, 18])
+
+    def test_index_futures_bonds_and_the_dollar_index(self):
+        m = self.m
+        cffex = ['']*50
+        for i, v in {0: '3880', 1: '3890', 2: '3840', 3: '3855.6', 4: '90000', 6: '150000', 14: '3883.4', 15: '148000',
+                     36: '2026-12-23', 37: '15:00:00', 48: '3860.2', 49: '沪深300指数期货连续'}.items():
+            cffex[i] = v
+        raw = ('var hq_str_nf_IF0="' + ','.join(cffex) + '";\n'
+               'var hq_str_globalbd_cn10yt="中国10年期国债,1.524,1.525,1.522,1.524,1.524,0,-0.1967,-0.0030,0,0,1798009200,2026-12-23,02:00:00,2036-11-15";\n'
+               'var hq_str_DINIW="15:00:00,106.35,106.35,106.33,0,106.36,106.40,106.30,106.348,美元指数,2026-12-23";\n'
+               'var hq_str_b_VIX="VIX恐慌指数,15.68,-1.66,-9.57,,,2026-12-23,14:50:00,16.9,17.34,17.1,15.5";')
+        assets = [m.asset(c) for c in ('nf_IF0', 'CN10Y', 'DINIW', 'usVIX')]
+        with patch.object(m.time, 'time', return_value=dt.datetime(2026, 12, 23, 15, 5, tzinfo=m.CN).timestamp()):
+            r = m.parse_batch('sina', raw, assets)
+        self.assertEqual({c: [q['price'], q['prev'], q['high'], q['low']] for c, q in r.items()},
+                         dict(nf_IF0=[3855.6, 3883.4, 3890, 3840], CN10Y=[1.522, 1.525, 1.524, 1.522], DINIW=[106.348, 106.33, 106.4, 106.3],
+                              usVIX=[15.68, 17.34, 17.1, 15.5]))
+        self.assertEqual(r['nf_IF0']['more'], dict(open=3880, contracts=90000, interest=150000, was=148000, avg=3860.2))
+        self.assertEqual([m.asset(c).tag for c in ('sh510300', 'sz161725', 'sh113050', 'bj430047', 'sh900901', 'usVIX', 'sh600519')],
+                         ['ETF', 'LOF', '可转债', '北交所', 'B 股', '美股', 'A 股'])
+
+    def test_prices_before_and_after_the_session(self):
+        m = self.m
+        row = ['']*36
+        for i, v in {0: '苹果', 1: '342.43', 3: '2026-12-24 07:59:58', 5: '341', 6: '345', 7: '340', 8: '360', 9: '200', 21: '343.10', 22: '0.20',
+                     24: 'Dec 23 06:59PM EST', 25: 'Dec 23 04:00PM EST', 26: '341.54'}.items():
+            row[i] = v
+        parse = lambda: m.parse_batch('sina', 'var hq_str_gb_aapl="' + ','.join(row) + '";', [m.asset('usAAPL')])['usAAPL']
+        now = dt.datetime(2026, 12, 24, 8, 0, tzinfo=m.CN).timestamp()
+        with patch.object(m.time, 'time', return_value=now):
+            self.assertEqual({k: parse()['ext'][k] for k in ('name', 'price', 'pct')}, dict(name='盘后', price=343.1, pct=.2))
+            row[24] = row[25]                     # nothing since the bell
+            self.assertIsNone(parse()['ext'])
+            row[24] = 'nonsense'
+            self.assertNotIn('ext', parse())
+            self.assertTrue(m.extended(m.asset('usAAPL'), now))
+            self.assertFalse(m.extended(m.asset('us.IXIC'), now))
+
+    async def test_other_sources_lend_the_price_after_the_session(self):
+        b, a, rows = self.board, self.m.asset('usAAPL'), {}
+        b.cfg = self.m.settings(dict(watch=[a.code]))
+        b.quote = AsyncMock(side_effect=self.quote)
+        b.ask = AsyncMock(return_value=dict(self.quote(a), ext=dict(name='盘后', price=43, pct=1, ts=self.now)))
+        with patch.object(self.m, 'extended', return_value=True):
+            await b.refresh()
+        self.assertEqual((b.quotes[a.code]['price'], b.quotes[a.code]['ext']['price']), (42, 43))
+        b.ask.assert_awaited_once_with('sina', a)
+
+    def test_days_and_minutes_of_world_indices_and_bonds(self):
+        m = self.m
+        days = [dict(d='2026-12-17', o='10', h='12', l='9', c='11'), dict(d='2026-12-18', o='11', h='9', l='13', c='12'),
+                dict(d='2026-12-21', o='0', h='0', l='0', c='0'), dict(d='2026-12-22', o='12', h='12', l='12', c='0')]
+        self.assertEqual(list(m.global_days(json.dumps(dict(result=dict(data=days))))), [('2026-12-17', 10, 12, 9, 11), ('2026-12-18', 11, 13, 9, 12)])
+        minutes = [['21:30', '100', '', '', '2026-12-22'], ['23:59', '101'], ['00:01', '102']]
+        self.assertEqual([(t, p) for t, p, *_ in m.global_minutes(m.asset('usVIX'), minutes)],
+                         [('2026-12-22 08:30', '100'), ('2026-12-22 10:59', '101'), ('2026-12-22 11:01', '102')])
+        # New York's clock for bonds, and their first row starts with the price instead of the yield.
+        self.assertEqual([(t, p) for t, p, *_ in m.global_minutes(m.asset('CN10Y'), minutes)],
+                         [('2026-12-23 12:59', '101'), ('2026-12-23 13:01', '102')])
+
+    def test_open_interest_of_the_last_days(self):
+        days = self.days(8)
+        rows = [dict(d=d, o='100', h='110', l='101', c='105', v='7', p=str(1000+i), s=str(104+i)) for i, d in enumerate(days)]
+        bars = self.m.clean_bars('sina', self.m.asset('nf_RB0'), 'var m=(' + json.dumps(rows) + ');', 'k')
+        self.assertEqual(bars[-1], [days[-1], 101, 110, 101, 105, 7, 1007, 111])      # an open outside the range is moved to its edge
+        self.assertEqual([len(b) for b in bars], [6]*5 + [8]*3)
+
+    async def test_gap_between_future_and_index(self):
+        b, m = self.board, self.m
+        at = lambda clock: dt.datetime.fromisoformat('2026-12-23 '+clock).replace(tzinfo=m.CN).timestamp()
+        def gap(one, two, **more):
+            b.quotes = {'nf_IF0': dict(price=3855.6, ts=at(one)), 'sh000300': dict(price=3860, ts=at(two), **more)}
+            return b.gap('nf_IF0')
+        self.assertEqual((gap('10:00:00', '10:00:30'), gap('15:00:00', '16:14:00')), (-4.4, -4.4))
+        self.assertEqual((gap('10:00:00', '10:05:00'), gap('10:00:00', '10:00:30', cached=True), b.gap('nf_AU0')), (None, None, None))
+
+    async def test_rankings_can_be_opened(self):
+        b = self.board
+        share = lambda i, name, pct: dict(code=f'sz{300000+i}', name=name, zxj='12.5', zdf=str(pct), turnover='90000', hsl='3', zljlr='-120', zdf_d5='1', zdf_d20='2')
+        board = lambda i, name, **more: dict(name=name, zdf=str(i-20), zgb='3/9', lzg=dict(name='甲', zdf='5'), zdf_d5='1', zdf_d20='2', zdf_y='3', zljlr='4', **more)
+
+        async def fetch(src, url, key=''):
+            down = 'direct=down' in url
+            if 'getBoardRankList' in url:
+                rows = [share(i, f'股份{i}', 20-i if down else i-20) for i in range(100 if down else 200, 118 if down else 218)]
+                rows = [dict(r, zdf=str(20-k if down else k-20)) for k, r in enumerate(rows)]
+                rows[1:1] = [share(1, 'N新股', 44), share(2, 'C新 股', 30), dict(share(3, '停牌', 0), zxj='0')]
+            else:
+                rows = [board(i + (0 if down else 100)*0, n) for i, n in enumerate(['SRAM(静态随机存储器)', '高速公路概念', '共封装光模块(CPO)', 'AI概念'] + [f'{"强" if down else "弱"}{i}' for i in range(14)])]
+                rows.insert(0, board(25, '昨日涨停', stock_type='BK-FG'))
+            return json.dumps(dict(data=dict(rank_list=rows)))
+        b.fetch = fetch
+        self.assertFalse(b.known('sz300100'))
+        rows = (await b.load_movers())['rows']
+        self.assertEqual((len(rows), rows[0]['name'], rows[0]['pct'], rows[-1]['pct']), (32, '股份100', 20, -20))
+        self.assertTrue(b.known('sz300100') and b.known('sz300200'))
+        self.assertFalse(b.known('sz300001'))                    # without a limit in its first days it would lead every list
+        self.assertEqual(b.names['sz300100'], '股份100')
+        self.assertEqual((await b.load_active())['rows'][0]['amount'], 9e8)
+        names = [r['name'] for r in (await b.load_concepts())['rows']]
+        self.assertTrue({'SRAM', '高速公路', '共封装光模块', 'AI概念'} <= set(names))
+        self.assertNotIn('昨日涨停', names)
+
+    async def test_one_page_asks_only_for_what_it_shows(self):
+        b, m, asked = self.board, self.m, []
+
+        async def refresh(codes=None, patience=None):
+            asked.append(tuple(codes))
+            return True
+        b.refresh = refresh
+        b.part = AsyncMock(return_value=None)
+        r = await b.overview('macro', 'movers')
+        self.assertEqual((r['tab'], [q['code'] for q in r['items']]), ('macro', list(m.MARKETS['macro'][1])))
+        self.assertEqual(asked, [m.MARKETS['macro'][1], ('sh000001', 'sz399001')])
+        self.assertEqual([c.args[0] for c in b.part.await_args_list], ['states', 'breadth', 'movers', 'turnover'])
+        r = await b.futures('金融')
+        self.assertIn('sh000300', asked[-1])                     # the index some of them are measured against
+        self.assertNotIn('sh000300', [q['code'] for q in r['items']])
+        for call in (b.overview('x'), b.overview('main', 'x'), b.futures('x')):
+            with self.assertRaises(ValueError):
+                await call
+
+    async def test_the_exchange_knows_its_holidays(self):
+        b, a = self.board, self.a
+        noon = dt.datetime(2026, 12, 23, 10, 30, tzinfo=self.m.CN).timestamp()
+        said = lambda open_, ago=5, **more: b.parts.update(states=(0, dict(at=noon-ago, markets={'A 股': dict(text='', open=open_)}), more.get('cached', False)))
+        results = []
+        for args, more in (((False,), {}), ((True,), {}), ((False, 600), {}), ((False,), dict(cached=True))):
+            said(*args, **more)
+            results.append(b.live(a, noon))
+        self.assertEqual(results, [False, True, True, True])     # an old or a cached answer does not count
+        said(False)
+        self.assertTrue(b.live(self.m.asset('XAU'), noon))
+
+    def test_charts_seen_long_ago_make_room(self):
+        b = self.board
+        for i in range(80):
+            b.shelve((f'c{i}', 'k'), (0, [[0]]*640, 'qq', False, False))
+        self.assertEqual(len(b.series), 46)
+        self.assertEqual(list(b.series)[-1], ('c79', 'k'))
+        b.shelve(('c40', 'k'), (0, [[0]]*640, 'qq', False, False))
+        self.assertEqual((list(b.series)[-1], len(b.series)), (('c40', 'k'), 46))

@@ -8786,17 +8786,23 @@ def make_app(inbox=None, countdowns=None):
 
     async def market_api(request):
         nonlocal market_board
-        admin = request.path.endswith('/settings')
+        what = request.path.rpartition('/')[2]
+        admin = what in ('settings', 'search')
         if admin:
             internal(request)
         enabled = _ts_plugins is not None and _plg_on('market')
         if not admin and not enabled:
             return _plg_off_resp('金融行情插件已关闭')
-        from thinksmart_market import Board, SOURCES, FUTURES, OVERVIEW
+        from thinksmart_market import Board, Conflict, SOURCES
         if market_board is None:
             market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
-        board = market_board
+        board, query = market_board, request.query
+
+        def answer(**data):
+            return web.json_response(dict(ok=True, **data))
         try:
+            if what == 'search':
+                return answer(**await board.search(query.get('q')))
             if admin:
                 if request.method == 'POST':
                     data = await body_of(request, 4096)
@@ -8806,31 +8812,37 @@ def make_app(inbox=None, countdowns=None):
                         await board.check()
                     else:
                         await board.save(data)
-                return web.json_response(dict(ok=True, enabled=enabled, **board.admin()))
-            rev = board.rev
-            if request.path.endswith('/chart'):
-                chart = await board.chart(request.query.get('code'), request.query.get('period'))
-                return web.json_response(dict(ok=True, rev=rev, chart=chart))
-            if request.path.endswith('/overview'):
-                return web.json_response(dict(ok=True, rev=rev, sources=SOURCES, config=board.public(),
-                                              **await board.overview()))
-            if request.path.endswith('/futures'):
-                done = await board.refresh(FUTURES, .4 if request.query.get('quick') == '1' else 1.2)
-                return web.json_response(dict(ok=True, rev=rev, config=board.public(), items=board.items(FUTURES),
-                                              sources=SOURCES, pending=not done, next=board.next_look(done, FUTURES)))
+                if enabled:
+                    await board.refresh(patience=1.2)   # the list in the settings shows prices, too
+                return answer(enabled=enabled, **board.admin(query.get('brief') == '1'))
+            if what == 'watch':
+                data = await body_of(request, 1024)
+                await board.star(data.get('code'), data.get('on'))
+                return answer(rev=board.rev, turn=board.turn, config=board.public(), items=board.items())
+            rev, turn = board.rev, board.turn
+            if what == 'chart':
+                return answer(rev=rev, turn=turn, chart=await board.chart(query.get('code'), query.get('period')))
             # A page that has just been opened shows the last known prices at once and asks again for the new ones.
-            wait = (0 if board.quotes else .4) if request.query.get('quick') == '1' else 1.2
-            # Opening a single world index should not keep every overview block polling.
-            focus = request.query.get('focus')
+            quick = query.get('quick') == '1'
+            if what == 'overview':
+                data = await board.overview(query.get('tab', 'main'), query.get('rank', 'sectors'), .4 if quick else 1.2)
+                return answer(rev=rev, turn=turn, sources=SOURCES, config=board.public(), **data)
+            if what == 'futures':
+                data = await board.futures(query.get('tab', '常看'), .4 if quick else 1.2)
+                return answer(rev=rev, turn=turn, sources=SOURCES, config=board.public(), **data)
+            wait = (0 if board.quotes else .4) if quick else 1.2
+            # Opening a single instrument of the market view should not keep every block of it polling.
+            focus = query.get('focus')
             watch = board.public()['watch']
-            extra = [focus] if focus in OVERVIEW and focus not in watch else []
+            extra = [focus] if focus and focus not in watch and board.known(focus) else []
             if 'USDCNY' not in watch and any(c in ('XAU', 'XAG') for c in watch + extra) and 'USDCNY' not in extra:
                 extra.append('USDCNY')
             codes = watch + extra
             done, states = await asyncio.gather(board.refresh(codes, patience=wait), board.part('states', 60, wait))
-            return web.json_response(dict(ok=True, rev=board.rev, config=board.public(), items=board.items(),
-                                          related=board.items(extra) if extra else [], states=states, sources=SOURCES,
-                                          pending=not done, next=board.next_look(done, codes)))
+            return answer(rev=board.rev, turn=board.turn, config=board.public(), items=board.items(), related=board.items(extra) if extra else [],
+                          states=states, sources=SOURCES, pending=not done, next=board.next_look(done, codes))
+        except Conflict as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc) or '无效的行情请求'}, status=400)
         except OSError:
@@ -8843,6 +8855,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/api/home/market/futures', market_api)
     app.router.add_get('/api/home/market/settings', market_api)
     app.router.add_post('/api/home/market/settings', market_api)
+    app.router.add_get('/api/home/market/search', market_api)
+    app.router.add_post('/api/home/market/watch', market_api)
     app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
     app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
     app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))

@@ -1,4 +1,5 @@
-"""On-demand market board. Only the watch list and fixed market symbols are sent to fixed providers."""
+"""On-demand market board. Only the watch list, fixed market symbols, and what is typed into the search box of the
+settings are sent to fixed providers."""
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +7,7 @@ import datetime as dt
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -25,39 +27,129 @@ PERIODS = ('day', '5d', '1mo')
 # Asked for by the page only: five sessions of minutes, then daily, weekly and monthly bars.
 BARS = {'k': ('day', 640), 'w': ('week', 160), 'm': ('month', 120)}
 CHARTS = PERIODS + ('5m', *BARS)
-# The market overview. These can be opened without being on the watch list.
-OVERVIEW = ('sh000001', 'sz399001', 'sz399006', 'sh000688', 'sh000300', 'hkHSI', 'hkHSTECH', 'hkHSCEI',
-            'jpNKY', 'krKOSPI', 'krKOSDAQ', 'us.IXIC', 'us.INX', 'us.DJI', 'ukFTSE', 'deDAX', 'frCAC',
-            'XAU', 'AU9999', 'USDCNY')
-# Local times for the chart axis. Sina's global index *quote* stamps are in Beijing time.
+# The pages of the market view, at most fourteen rows each so that nothing has to be scrolled.
+# These instruments can be opened without being on the watch list.
+MARKETS = {
+    'main': ('常看', ('sh000001', 'sz399001', 'sz399006', 'sh000688', 'sh000300', 'hkHSI', 'hkHSTECH', 'jpNKY',
+                    'krKOSPI', 'us.IXIC', 'us.INX', 'us.DJI', 'XAU', 'USDCNY')),
+    'cn': ('A股', ('sh000001', 'sz399001', 'sz399006', 'sh000688', 'bj899050', 'sh000016', 'sh000300', 'sh000510',
+                  'sh000905', 'sh000852', 'sz399303', 'sh000922', 'sh600519', 'sz300750')),
+    'hk': ('港股', ('hkHSI', 'hkHSTECH', 'hkHSCEI', 'hkHSCCI', 'hk00700', 'hk09988', 'hk03690', 'hk01810', 'hk01211',
+                  'hk00981', 'hk00941', 'hk00388', 'hk00005', 'hk01299')),
+    'us': ('美股', ('us.IXIC', 'us.INX', 'us.DJI', 'us.NDX', 'us.SOX', 'us.HXC', 'usVIX', 'usAAPL', 'usMSFT', 'usNVDA',
+                  'usGOOGL', 'usAMZN', 'usMETA', 'usTSLA')),
+    'world': ('亚太欧洲', ('jpNKY', 'krKOSPI', 'krKOSDAQ', 'twTWII', 'sgSTI', 'auASX', 'inBSE', 'ukFTSE', 'deDAX',
+                       'frCAC', 'euSTOXX', 'itMIB', 'esIBEX', 'nlAEX')),
+    'macro': ('黄金汇率', ('XAU', 'XAG', 'AU9999', 'DINIW', 'USDCNY', 'USDCNH', 'EURCNY', 'JPYCNY', 'HKDCNY', 'GBPCNY',
+                       'US10Y', 'CN10Y', 'BTC', 'ETH')),
+}
+OVERVIEW = tuple(dict.fromkeys(c for _, codes in MARKETS.values() for c in codes))
+# Zone, currency, local trading hours for the chart axis, and the city whose clock it is.
+# Sina's global index *quote* stamps are in Beijing time.
 WORLD = {
-    '日本': (ZoneInfo('Asia/Tokyo'), 'JPY', ((540, 690), (750, 930))),
-    '韩国': (ZoneInfo('Asia/Seoul'), 'KRW', ((540, 930),)),
-    '英国': (ZoneInfo('Europe/London'), 'GBP', ((480, 990),)),
-    '德国': (ZoneInfo('Europe/Berlin'), 'EUR', ((540, 1050),)),
-    '法国': (ZoneInfo('Europe/Paris'), 'EUR', ((540, 1050),)),
+    '日本': (ZoneInfo('Asia/Tokyo'), 'JPY', ((540, 690), (750, 930)), '东京'),
+    '韩国': (ZoneInfo('Asia/Seoul'), 'KRW', ((540, 930),), '首尔'),
+    '台股': (ZoneInfo('Asia/Taipei'), 'TWD', ((540, 810),), '台北'),
+    '新加坡': (ZoneInfo('Asia/Singapore'), 'SGD', ((540, 1020),), '新加坡'),
+    '澳洲': (ZoneInfo('Australia/Sydney'), 'AUD', ((600, 970),), '悉尼'),
+    '印度': (ZoneInfo('Asia/Kolkata'), 'INR', ((555, 930),), '孟买'),
+    '英国': (ZoneInfo('Europe/London'), 'GBP', ((480, 990),), '伦敦'),
+    '德国': (ZoneInfo('Europe/Berlin'), 'EUR', ((540, 1050),), '法兰克福'),
+    '法国': (ZoneInfo('Europe/Paris'), 'EUR', ((540, 1050),), '巴黎'),
+    '欧洲': (ZoneInfo('Europe/Berlin'), 'EUR', ((540, 1050),), '法兰克福'),
+    '意大利': (ZoneInfo('Europe/Rome'), 'EUR', ((540, 1055),), '米兰'),
+    '西班牙': (ZoneInfo('Europe/Madrid'), 'EUR', ((540, 1055),), '马德里'),
+    '荷兰': (ZoneInfo('Europe/Amsterdam'), 'EUR', ((540, 1055),), '阿姆斯特丹'),
+    # The volatility index is also calculated while Europe trades.
+    '波动率': (US, 'USD', ((195, 975),), '美东'),
 }
-# Continuous contracts only. For domestic futures the final number is the night close,
-# expressed in minutes from the calendar day on which the night session starts.
-CONTRACTS = {
-    'hf_CL':  ('WTI原油', '能源', '美元/桶', 3, 0),
-    'hf_OIL': ('布伦特原油', '能源', '美元/桶', 3, 0),
-    'nf_SC0': ('上海原油', '能源', '元/桶', 1, 1590),
-    'hf_NG':  ('美国天然气', '能源', '美元/MMBtu', 3, 0),
-    'hf_GC':  ('纽约黄金', '贵金属', '美元/盎司', 2, 0),
-    'nf_AU0': ('沪金', '贵金属', '元/克', 2, 1590),
-    'hf_SI':  ('纽约白银', '贵金属', '美元/盎司', 3, 0),
-    'nf_AG0': ('沪银', '贵金属', '元/千克', 0, 1590),
-    'nf_I0':  ('铁矿石', '工业品', '元/吨', 1, 1380),
-    'nf_RB0': ('螺纹钢', '工业品', '元/吨', 0, 1380),
-    'nf_CU0': ('沪铜', '工业品', '元/吨', 0, 1500),
-    'nf_AL0': ('沪铝', '工业品', '元/吨', 0, 1500),
-    'nf_M0':  ('豆粕', '农产品', '元/吨', 0, 1380),
-    'nf_C0':  ('玉米', '农产品', '元/吨', 0, 1380),
-}
+# Continuous contracts only: symbol, name, unit, digits and, for the mainland ones, the end of the night session in
+# minutes from the calendar day on which it starts (0: there is none).
+CONTRACTS = {code: (name, category, unit, int(digits), int(night)) for category, table in {
+    '金融': """hf_CHA50CFD 富时A50 点 1 0 | nf_IF0 沪深300期指 点 1 0 | nf_IH0 上证50期指 点 1 0
+             nf_IC0 中证500期指 点 1 0 | nf_IM0 中证1000期指 点 1 0 | hf_HSI 恒生期指 点 0 0 | hf_NK 日经225期指 点 0 0
+             hf_NQ 纳指100期货 点 2 0 | hf_ES 标普500期货 点 2 0 | hf_YM 道指期货 点 0 0
+             nf_TL0 30年国债 元 2 0 | nf_T0 10年国债 元 3 0""",
+    '能源': """hf_CL WTI原油 美元/桶 3 0 | hf_OIL 布伦特原油 美元/桶 3 0 | nf_SC0 上海原油 元/桶 1 1590
+             hf_NG 美国天然气 美元/MMBtu 3 0 | nf_FU0 燃料油 元/吨 0 1380 | nf_LU0 低硫燃料油 元/吨 0 1380
+             nf_BU0 沥青 元/吨 0 1380 | nf_PG0 液化气 元/吨 0 1380""",
+    '贵金属': """hf_GC 纽约黄金 美元/盎司 2 0 | nf_AU0 沪金 元/克 2 1590 | hf_SI 纽约白银 美元/盎司 3 0
+              nf_AG0 沪银 元/千克 0 1590 | hf_XPT 铂金 美元/盎司 2 0 | hf_XPD 钯金 美元/盎司 2 0
+              nf_PT0 广期铂 元/克 2 0 | nf_PD0 广期钯 元/克 2 0""",
+    '有色': """nf_CU0 沪铜 元/吨 0 1500 | hf_CAD 伦铜 美元/吨 1 0 | nf_AL0 沪铝 元/吨 0 1500 | hf_AHD 伦铝 美元/吨 1 0
+             nf_LC0 碳酸锂 元/吨 0 0 | nf_ZN0 沪锌 元/吨 0 1500 | hf_ZSD 伦锌 美元/吨 1 0 | nf_NI0 沪镍 元/吨 0 1500
+             hf_NID 伦镍 美元/吨 0 0 | nf_SN0 沪锡 元/吨 0 1500 | nf_PB0 沪铅 元/吨 0 1500 | nf_AO0 氧化铝 元/吨 0 1500
+             nf_SI0 工业硅 元/吨 0 0 | nf_PS0 多晶硅 元/吨 0 0""",
+    '黑色': """nf_I0 铁矿石 元/吨 1 1380 | nf_RB0 螺纹钢 元/吨 0 1380 | nf_HC0 热轧卷板 元/吨 0 1380
+             nf_JM0 焦煤 元/吨 1 1380 | nf_J0 焦炭 元/吨 1 1380 | nf_SS0 不锈钢 元/吨 0 1500 | nf_SF0 硅铁 元/吨 0 0
+             nf_SM0 锰硅 元/吨 0 0 | hf_FEF 新加坡铁矿石 美元/吨 2 0""",
+    '化工': """nf_SA0 纯碱 元/吨 0 1380 | nf_FG0 玻璃 元/吨 0 1380 | nf_MA0 甲醇 元/吨 0 1380 | nf_TA0 PTA 元/吨 0 1380
+             nf_PP0 聚丙烯 元/吨 0 1380 | nf_L0 塑料 元/吨 0 1380 | nf_V0 PVC 元/吨 0 1380 | nf_EG0 乙二醇 元/吨 0 1380
+             nf_EB0 苯乙烯 元/吨 0 1380 | nf_PX0 对二甲苯 元/吨 0 1380 | nf_SH0 烧碱 元/吨 0 1380 | nf_UR0 尿素 元/吨 0 0
+             nf_RU0 橡胶 元/吨 0 1380 | nf_BR0 合成橡胶 元/吨 0 1380 | nf_PF0 短纤 元/吨 0 1380 | nf_SP0 纸浆 元/吨 0 1380""",
+    '农产品': """nf_M0 豆粕 元/吨 0 1380 | nf_LH0 生猪 元/吨 0 0 | nf_C0 玉米 元/吨 0 1380 | nf_P0 棕榈油 元/吨 0 1380
+              nf_Y0 豆油 元/吨 0 1380 | nf_OI0 菜油 元/吨 0 1380 | nf_RM0 菜粕 元/吨 0 1380 | nf_A0 黄大豆 元/吨 0 1380
+              nf_CF0 棉花 元/吨 0 1380 | nf_SR0 白糖 元/吨 0 1380 | nf_JD0 鸡蛋 元/500千克 0 0 | nf_AP0 苹果 元/吨 0 0
+              nf_CJ0 红枣 元/吨 0 0 | nf_PK0 花生 元/吨 0 0 | hf_S 美国大豆 美分/蒲式耳 2 0
+              hf_C 美国玉米 美分/蒲式耳 2 0 | hf_W 美国小麦 美分/蒲式耳 2 0 | hf_CT 美国棉花 美分/磅 2 0""",
+}.items() for code, name, unit, digits, night in (row.split() for row in re.split(r'[|\n]', table))}
+POPULAR = ('hf_CHA50CFD', 'nf_IF0', 'hf_NQ', 'hf_CL', 'hf_OIL', 'nf_SC0', 'hf_GC', 'nf_AU0', 'nf_AG0', 'nf_CU0', 'nf_I0',
+           'nf_RB0', 'nf_LC0', 'nf_M0')
+# The index behind a stock index future. The gap between the two is what traders look at first.
+SPOT = {'nf_IF0': 'sh000300', 'nf_IH0': 'sh000016', 'nf_IC0': 'sh000905', 'nf_IM0': 'sh000852'}
 FUTURES = tuple(CONTRACTS)
+# Eastmoney keeps the same contracts on a server of its own, by the number of the exchange. It only gives one at a time,
+# so it is no more than a stand-in for Sina.
+STANDIN = {'nf_'+name+'0': f'{number}_{name if number in (115, 220) else name.lower()}{"M" if number in (115, 220) else "m"}'
+           for number, names in {113: 'AU AG CU AL ZN NI SN PB AO RU BR SP RB HC SS FU BU', 142: 'SC LU',
+                                 114: 'M Y A P C JD LH I J JM PP L V EG EB PG', 225: 'LC SI PS PT PD', 220: 'IF IH IC IM TL T',
+                                 115: 'SA FG MA TA PX SH UR PF SF SM OI RM CF SR AP CJ PK'}.items() for name in names.split()}
+
+
+def contracts(category):
+    return POPULAR if category == '常看' else tuple(c for c in FUTURES if CONTRACTS[c][1] == category)
+
+
+@lru_cache(maxsize=None)
+def spans(code):
+    """Minutes of the local day in which a mainland contract trades. The night session began on the day before."""
+    _, category, _, _, night = CONTRACTS[code]
+    if category == '金融':
+        return ((570, 690), (780, 915 if code[3] == 'T' else 900))
+    return (((0, night-1440),) if night > 1440 else ()) + ((540, 615), (630, 690), (810, 900)) + (
+        ((1260, night),) if night else ())
+
+
+@lru_cache(maxsize=None)
+def axis(code):
+    """The same hours in the order of the trading day, for the chart: the evening before comes first."""
+    day, night = [s for s in spans(code) if s[0] >= 540 and s[1] < 1260], CONTRACTS[code][4]
+    return ((1260, night), *((a+1440, b+1440) for a, b in day)) if night else tuple(day)
+
+
+def last_open(code, ts):
+    """The latest moment up to ts at which a mainland contract could trade."""
+    today = dt.datetime.combine(dt.datetime.fromtimestamp(ts, CN).date(), dt.time(), CN)
+    for back in range(5):
+        day = today - dt.timedelta(days=back)
+        for s, e in reversed(spans(code)):
+            if day.timestamp() + s*60 <= ts and (1 <= day.weekday() <= 5 if s == 0 else day.weekday() < 5):
+                return int(min(ts, day.timestamp() + min(e, 1440)*60))
+    return ts
+
+
+# Futures abroad trade from 18:00 to 17:00 New York time. These do not: zone and hours, a span up to midnight goes on
+# from midnight. The evening belongs to the next trading day, so New York's week begins on a Sunday.
+LME = ZoneInfo('Europe/London'), ((60, 1140),)
+GRAIN = US, ((0, 525), (570, 860), (1200, 1440))
+BRENT = US, ((0, 1080), (1200, 1440))
+ABROAD = {'hf_CHA50CFD': (CN, ((0, 315), (540, 990), (1020, 1440))), 'hf_HSI': (CN, ((0, 180), (555, 720), (780, 990), (1035, 1440))),
+          'hf_FEF': (CN, ((0, 315), (430, 1200), (1215, 1440))), 'hf_CAD': LME, 'hf_AHD': LME, 'hf_ZSD': LME, 'hf_NID': LME,
+          'hf_OIL': BRENT, 'hf_S': GRAIN, 'hf_C': GRAIN, 'hf_W': GRAIN, 'hf_CT': (US, ((0, 860), (1260, 1440))),
+          'US10Y': (US, ((0, 1045), (1140, 1440))), 'CN10Y': (CN, ((540, 1140),))}
 FUTURE_API = 'https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20m=/'
 # Leave time for the client (16 s) to render partial results and cached rows.
+US_API = 'https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20m=/'
 REQUEST_BUDGET = 9.0
 # 0 follows the market: every few seconds while it trades, slower while it rests.
 REFRESH = (0, 3, 5, 10, 15, 30, 60, 120, 300)
@@ -70,8 +162,15 @@ QUOTE_HOST = {'qq': 'qt.gtimg.cn', 'sina': 'hq.sinajs.cn', 'east': 'push2.eastmo
 HOURS = {'A 股': ((570, 690), (780, 900)), '港股': ((570, 720), (780, 960)), '美股': ((570, 960),),
          'AU9999': ((0, 150), (540, 690), (810, 930), (1200, 1440))}
 # After so many seconds of trading without a new price the next source is asked for a second opinion. Others: 300.
-QUIET = {'A 股': 180, '外汇': 900, '点': 90}
+QUIET = {'A 股': 180, '外汇': 900, '国债': 1800, '期货': 300, '点': 90}
+# Sina gets some exchanges a quarter of an hour late. That is its normal state and not worth asking around for.
+LATE = {'澳洲': 20}
 BATCHED = 'qq', 'sina', 'east', 'ths'
+RANKING = 'https://proxy.finance.qq.com/cgi/cgi-bin/rank/'
+RANKS = 'sectors', 'concepts', 'movers', 'active'
+# Instruments the usual first source does not know.
+LACKS = {'us.SOX': 'qq', 'USDCNH': 'qq', 'DINIW': 'qq'}
+SEARCH_HOST = 'smartbox.gtimg.cn'
 
 
 @dataclass(frozen=True)
@@ -84,11 +183,14 @@ class Asset:
     east: str = ''
     yahoo: str = ''
     digits: int = 2
+    short: str = ''   # for the narrow list of the market view
 
     @property
     def local(self):
         if self.group in WORLD:
             return WORLD[self.group][0]
+        if self.code == 'US10Y':
+            return US
         return {'美股': US, '港股': HK, '数字货币': UTC}.get(self.group, CN)
 
     @property
@@ -98,6 +200,19 @@ class Asset:
     @property
     def domestic(self):
         return self.group == '期货' and self.code.startswith('nf_')
+
+    @property
+    def tag(self):
+        """What kind of paper this is, as far as the code tells."""
+        if self.group == '期货':
+            return CONTRACTS[self.code][1]
+        if self.group != 'A 股' or self.unit == '点':
+            return {'新加坡': '亚太', '意大利': '欧洲', '西班牙': '欧洲', '波动率': '美股'}.get(self.group, self.group)
+        for pattern, name in (('sh508|sz180', 'REIT'), ('sh50|sz16', 'LOF'), ('sh5|sz15', 'ETF'), ('sh11|sz12', '可转债'),
+                              ('sh1|sz1', '债券'), ('sh9|sz2', 'B 股'), ('bj', '北交所')):
+            if re.match(pattern, self.code):
+                return name
+        return self.group
 
     @property
     def ths(self):
@@ -113,80 +228,169 @@ class Asset:
         """Eastmoney's symbols. Which of the three US exchanges lists a share is only known from the answer."""
         if self.east or self.group != '美股' or self.unit == '点':
             return [self.east] if self.east else []
-        return [n+self.code[2:] for n in ('105.', '106.', '107.')]
+        return [n+self.code[2:].replace('.', '_') for n in ('105.', '106.', '107.')]
 
     def info(self):
         data = dict(code=self.code, name=self.name, group=self.group, unit=self.unit, digits=self.digits)
         if self.group == '期货':
             data.update(category=CONTRACTS[self.code][1], basis='昨结' if self.domestic else '前值')
+        if self.domestic:
+            data['axis'] = axis(self.code)
         if self.group in WORLD:
-            data['hours'] = WORLD[self.group][2]
+            data.update(hours=WORLD[self.group][2], city=WORLD[self.group][3])
+        if self.group in LATE:
+            data['late'] = LATE[self.group]
+        if self.short:
+            data['short'] = self.short
+        if self.tag != self.group:
+            data['tag'] = self.tag
         return data
 
 
-@lru_cache(maxsize=192)  # Asset is immutable. Reuse symbols across ticks and charts.
-def equity(code, name='', index=False, east='', yahoo=''):
+@lru_cache(maxsize=256)  # Asset is immutable. Reuse symbols across ticks and charts.
+def equity(code, name='', index=False, east='', yahoo='', short=''):
     prefix, symbol = code[:2], code[2:]
-    group, unit = {'sh': ('A 股', '元'), 'sz': ('A 股', '元'),
+    group, unit = {'sh': ('A 股', '元'), 'sz': ('A 股', '元'), 'bj': ('A 股', '元'),
                    'hk': ('港股', '港元'), 'us': ('美股', '美元')}[prefix]
+    digits, sina = 2, code
     if group == 'A 股':
         east = ('1.' if prefix == 'sh' else '0.') + symbol
-        yahoo = yahoo or symbol + ('.SS' if prefix == 'sh' else '.SZ')
+        if prefix != 'bj':
+            yahoo = yahoo or symbol + ('.SS' if prefix == 'sh' else '.SZ')
+        if not index:
+            unit = {'sh9': '美元', 'sz2': '港元'}.get(code[:3], unit)
+            # Funds, bonds and the dollar shares of Shanghai move in thousandths.
+            digits = 3 if code[:3] in ('sh1', 'sh5', 'sh9', 'sz1') else 2
     if group == '港股' and not index:
-        east, yahoo = '116.' + symbol, symbol.lstrip('0').zfill(4) + '.HK'
-    if group == '美股' and not index:
-        yahoo = symbol
-    sina = 'gb_' + symbol.lower().lstrip('.') if prefix == 'us' else code
-    return Asset(code, name or symbol, group, '点' if index else unit, sina, east, yahoo,
-                 3 if group == '港股' and not index else 2)
+        east, yahoo, digits = '116.' + symbol, symbol.lstrip('0').zfill(4) + '.HK', 3
+    if group == '美股':
+        if not index:
+            yahoo = symbol.replace('.', '-')
+        # Sina writes the class of a share and the newer indices with a dollar sign.
+        plain = symbol in ('.IXIC', '.INX', '.DJI')
+        sina = 'gb_' + (symbol.lstrip('.') if plain else symbol.replace('.', '$')).lower()
+    return Asset(code, name or symbol, group, '点' if index else unit, sina, east, yahoo, digits, short)
 
 
 CATALOG = {v.code: v for v in (
     equity('sh000001', '上证指数', True), equity('sh000300', '沪深300', True),
     equity('sz399001', '深证成指', True), equity('sz399006', '创业板指', True),
-    equity('sh000688', '科创50', True), equity('sh000016', '上证50', True),
+    equity('sh000688', '科创50', True), equity('bj899050', '北证50', True), equity('sh000016', '上证50', True),
+    equity('sh000510', '中证A500', True), equity('sh000905', '中证500', True), equity('sh000852', '中证1000', True),
+    equity('sz399303', '国证2000', True), equity('sh000922', '中证红利', True),
     equity('hkHSI', '恒生指数', True, '100.HSI', '^HSI'),
-    equity('hkHSTECH', '恒生科技', True, '124.HSTECH', '^HSTECH'),
+    equity('hkHSTECH', '恒生科技', True, '124.HSTECH', 'HSTECH.HK'),
     equity('hkHSCEI', '恒生国企', True, '100.HSCEI', '^HSCE'),
+    equity('hkHSCCI', '红筹指数', True, '', '^HSCC'),
     Asset('jpNKY', '日经225', '日本', '点', 'b_NKY', '100.N225', '^N225'),
     Asset('krKOSPI', '韩国综合', '韩国', '点', 'b_KOSPI', '100.KS11', '^KS11'),
-    Asset('krKOSDAQ', '韩国KOSDAQ', '韩国', '点', 'b_KOSDAQ', '', '^KQ11'),
-    Asset('ukFTSE', '英国富时100', '英国', '点', 'b_FTSE', '100.FTSE', '^FTSE'),
-    Asset('deDAX', '德国DAX', '德国', '点', 'b_DAX', '100.GDAXI', '^GDAXI'),
-    Asset('frCAC', '法国CAC40', '法国', '点', 'b_CAC', '100.FCHI', '^FCHI'),
+    Asset('krKOSDAQ', '韩国KOSDAQ', '韩国', '点', 'b_KOSDAQ', '', '^KQ11', short='KOSDAQ'),
+    Asset('twTWII', '台湾加权', '台股', '点', 'b_TWJQ', '', '^TWII'),
+    Asset('sgSTI', '新加坡海峡时报', '新加坡', '点', 'b_STI', '', '^STI', short='新加坡STI'),
+    Asset('auASX', '澳洲标普200', '澳洲', '点', 'b_AS51', '', '^AXJO', short='澳洲200'),
+    Asset('inBSE', '印度孟买30', '印度', '点', 'b_SENSEX', '', '^BSESN', short='孟买30'),
+    Asset('ukFTSE', '英国富时100', '英国', '点', 'b_FTSE', '100.FTSE', '^FTSE', short='富时100'),
+    Asset('deDAX', '德国DAX', '德国', '点', 'b_DAX', '100.GDAXI', '^GDAXI', short='DAX'),
+    Asset('frCAC', '法国CAC40', '法国', '点', 'b_CAC', '100.FCHI', '^FCHI', short='CAC40'),
+    Asset('euSTOXX', '欧洲斯托克50', '欧洲', '点', 'b_SX5E', '', '^STOXX50E', short='斯托克50'),
+    Asset('itMIB', '意大利富时MIB', '意大利', '点', 'b_FTSEMIB', '', 'FTSEMIB.MI', short='意大利MIB'),
+    Asset('esIBEX', '西班牙IBEX35', '西班牙', '点', 'b_IBEX', '', '^IBEX', short='西班牙35'),
+    Asset('nlAEX', '荷兰AEX', '荷兰', '点', 'b_AEX', '', '^AEX', short='AEX'),
     *(Asset(code, name, '期货', unit, code, digits=digits)
       for code, (name, _, unit, digits, _) in CONTRACTS.items()),
     # Eastmoney calls the Nasdaq Composite NDX (its Nasdaq-100 is NDX100).
-    equity('us.IXIC', '纳斯达克综合', True, '100.NDX', '^IXIC'),
+    equity('us.IXIC', '纳斯达克综合', True, '100.NDX', '^IXIC', '纳斯达克'),
     equity('us.INX', '标普500', True, '100.SPX', '^GSPC'),
     equity('us.DJI', '道琼斯', True, '100.DJIA', '^DJI'),
+    equity('us.NDX', '纳斯达克100', True, '100.NDX100', '^NDX', '纳指100'),
+    equity('us.SOX', '费城半导体', True, '', '^SOX'),
+    equity('us.HXC', '纳斯达克中国金龙', True, '', '^HXC', '中国金龙'),
+    Asset('usVIX', 'VIX恐慌指数', '波动率', '点', 'b_VIX', '', '^VIX', short='恐慌指数'),
     Asset('XAU', '现货黄金', '贵金属', '美元/盎司', 'hf_XAU', '122.XAU'),
     Asset('XAG', '现货白银', '贵金属', '美元/盎司', 'hf_XAG', '122.XAG', digits=3),
-    Asset('AU9999', '沪金 Au99.99', '贵金属', '元/克', 'gds_AU9999', '118.AU9999'),
-    Asset('USDCNY', '美元兑人民币', '外汇', '元/美元', 'fx_susdcny', yahoo='CNY=X', digits=4),
-    Asset('EURCNY', '欧元兑人民币', '外汇', '元/欧元', 'fx_seurcny', yahoo='EURCNY=X', digits=4),
-    Asset('HKDCNY', '港元兑人民币', '外汇', '元/港元', 'fx_shkdcny', yahoo='HKDCNY=X', digits=5),
-    Asset('JPYCNY', '日元兑人民币', '外汇', '元/日元', 'fx_sjpycny', yahoo='JPYCNY=X', digits=6),
+    Asset('AU9999', '沪金 Au99.99', '贵金属', '元/克', 'gds_AU9999', '118.AU9999', short='沪金现货'),
+    Asset('DINIW', '美元指数', '外汇', '点', 'DINIW', yahoo='DX-Y.NYB', digits=3),
+    Asset('USDCNY', '美元兑人民币', '外汇', '元/美元', 'fx_susdcny', yahoo='CNY=X', digits=4, short='美元汇率'),
+    Asset('USDCNH', '离岸人民币', '外汇', '元/美元', 'fx_susdcnh', yahoo='CNH=X', digits=4),
+    Asset('EURCNY', '欧元兑人民币', '外汇', '元/欧元', 'fx_seurcny', yahoo='EURCNY=X', digits=4, short='欧元汇率'),
+    Asset('GBPCNY', '英镑兑人民币', '外汇', '元/英镑', 'fx_sgbpcny', yahoo='GBPCNY=X', digits=4, short='英镑汇率'),
+    Asset('HKDCNY', '港元兑人民币', '外汇', '元/港元', 'fx_shkdcny', yahoo='HKDCNY=X', digits=5, short='港元汇率'),
+    Asset('JPYCNY', '日元兑人民币', '外汇', '元/日元', 'fx_sjpycny', yahoo='JPYCNY=X', digits=6, short='日元汇率'),
+    Asset('US10Y', '美国10年期国债', '国债', '%', 'globalbd_us10yt', yahoo='^TNX', digits=3, short='美债10年'),
+    Asset('CN10Y', '中国10年期国债', '国债', '%', 'globalbd_cn10yt', digits=3, short='中债10年'),
     equity('sh600519', '贵州茅台'), equity('sz000001', '平安银行'), equity('sz300750', '宁德时代'),
-    equity('hk00700', '腾讯控股'), equity('hk09988', '阿里巴巴'),
-    equity('usAAPL', '苹果'), equity('usNVDA', '英伟达'), equity('usTSLA', '特斯拉'),
+    equity('hk00700', '腾讯控股'), equity('hk09988', '阿里巴巴'), equity('hk03690', '美团'),
+    equity('hk01810', '小米集团'), equity('hk01211', '比亚迪股份', short='比亚迪'), equity('hk00981', '中芯国际'),
+    equity('hk00941', '中国移动'), equity('hk00388', '香港交易所', short='港交所'), equity('hk00005', '汇丰控股'),
+    equity('hk01299', '友邦保险'),
+    equity('usAAPL', '苹果'), equity('usMSFT', '微软'), equity('usNVDA', '英伟达'), equity('usGOOGL', '谷歌'),
+    equity('usAMZN', '亚马逊'), equity('usMETA', 'Meta'), equity('usTSLA', '特斯拉'),
     Asset('BTC', '比特币', '数字货币', '美元', 'btc_btcbtcusd', yahoo='BTC-USD'),
     Asset('ETH', '以太坊', '数字货币', '美元', 'btc_btcethusd', yahoo='ETH-USD'),
 )}
+INDEX = re.compile(r'sh000[0-9]{3}|sz399[0-9]{3}|bj899[0-9]{3}')
+# Shares, funds, bonds; Beijing; Hong Kong; the United States with an optional class (BRK.B).
+SHARE = re.compile(r'sh[1569][0-9]{5}|sz[0123][0-9]{5}|bj[489][0-9]{5}|hk[0-9]{5}|us[A-Z]{1,5}(?:[.][A-Z])?')
 
 
 def asset(code):
     if isinstance(code, str):
         if code in CATALOG:
             return CATALOG[code]
-        if re.fullmatch(r'(sh6[0-9]{5}|sz[03][0-9]{5}|hk[0-9]{5}|us[A-Z]{1,5})', code):
+        if INDEX.fullmatch(code):
+            return equity(code, index=True)
+        if SHARE.fullmatch(code):
             return equity(code)
-    raise ValueError('请使用沪深、港股或美股代码')
+    raise ValueError('有不认识的代码，请从搜索结果里添加')
 
 
-def settings(raw, old=None):
+def usable(code):
+    try:
+        return bool(asset(code))
+    except ValueError:
+        return False
+
+
+SEARCH_KINDS = ('GP', 'ZS', 'ETF', 'LOF', 'QDII-ETF', 'QDII-LOF', 'FJ')
+# What people call things that are named differently in the catalogue.
+NICKNAMES = {'XAU': '黄金 伦敦金 国际金价 GOLD', 'XAG': '白银 伦敦银 SILVER', 'AU9999': '黄金 上海金', 'hf_GC': '黄金期货 COMEX黄金',
+             'nf_AU0': '黄金 沪金', 'nf_AG0': '白银', 'nf_CU0': '铜', 'hf_CAD': 'LME铜 铜', 'hf_CL': '原油 美油 纽约原油',
+             'hf_OIL': '布油 BRENT', 'nf_SC0': '国内原油', 'hf_CHA50CFD': 'A50', 'hf_NQ': '纳指期货 纳斯达克期货', 'hf_ES': '标普期货',
+             'us.IXIC': '纳指 纳斯达克 NASDAQ', 'us.INX': '标普 SPX S&P', 'us.DJI': '道指 DOW', 'us.NDX': '纳指100', 'us.SOX': '费半 半导体',
+             'usVIX': '波动率 恐慌', 'hkHSI': '恒指', 'hkHSCEI': '国企指数', 'jpNKY': '日本 日股', 'krKOSPI': '韩股 首尔', 'twTWII': '台股',
+             'DINIW': 'DXY 美指', 'USDCNY': '美元 人民币 汇率', 'USDCNH': '美元 汇率 离岸', 'EURCNY': '欧元 汇率', 'GBPCNY': '英镑 汇率',
+             'HKDCNY': '港币 港元 汇率', 'JPYCNY': '日元 汇率', 'US10Y': '美债', 'CN10Y': '中债 国债', 'BTC': 'BITCOIN', 'ETH': 'ETHEREUM 以太币',
+             'nf_T0': '国债期货', 'nf_TL0': '国债期货', 'nf_LH0': '猪', 'nf_LC0': '锂'}
+
+
+def guesses(word):
+    """The codes a typed symbol may stand for: 600519, SH600519, 600519.SH, 700.HK, US.AAPL, BRK.B, RB2505."""
+    out, word = [word], word.upper().replace('-', '.').lstrip('$')
+    m = re.fullmatch(r'(SH|SS|SZ|BJ|HK|US[.:])[.:]?([0-9A-Z.]+)|([0-9A-Z.]+)[.:](SH|SS|SZ|BJ|HK|US|OQ|O|N)', word)
+    if m:
+        market = {'SS': 'sh', 'US.': 'us', 'US:': 'us', 'OQ': 'us', 'O': 'us', 'N': 'us'}.get(m[1] or m[4]) or (m[1] or m[4]).lower()
+        symbol = m[2] or m[3]
+        out += [market + (symbol.zfill(5) if market == 'hk' and symbol.isdigit() else symbol), market + '.' + symbol]
+    if re.fullmatch(r'[0-9]{6}', word):
+        # An index and a share can have the same number. The share is what is usually meant.
+        first = 'sh' if re.match('6|5|900|11|13', word) else 'bj' if re.match('4|8|92', word) else 'sz'
+        out += [market + word for market in (first, 'sh', 'sz', 'bj')]
+    elif re.fullmatch(r'[0-9]{1,5}', word):
+        out.append('hk' + word.zfill(5))
+    elif re.fullmatch(r'[A-Z]{1,5}([.][A-Z])?', word):
+        out += ['nf_' + word + '0', 'hf_' + word, 'us.' + word, word, 'us' + word]
+    elif re.fullmatch(r'[A-Z]{1,2}[0-9]{1,4}', word):   # a single month: only the continuous contract is on offer
+        out.append('nf_' + word.rstrip('0123456789') + '0')
+    return [c for c in dict.fromkeys(out) if usable(c)]
+
+
+def settings(raw, old=None, saved=False):
+    """Checked settings. Those read back from the file may stem from another version: what it does not know is left out
+    there, everything else stays."""
     old = old or {}
     codes = raw.get('watch', list(DEFAULTS))
+    if saved and isinstance(codes, list):
+        codes = [c for c in dict.fromkeys(c for c in codes if isinstance(c, str)) if usable(c)][:MAX_WATCH] or list(DEFAULTS)
     if not isinstance(codes, list) or not 1 <= len(codes) <= MAX_WATCH:
         raise ValueError(f'请保留 1 至 {MAX_WATCH} 个自选品种')
     for code in codes:
@@ -198,7 +402,9 @@ def settings(raw, old=None):
                        ('rotate', (0, 15, 30, 60)), ('color', ('red', 'green')), ('period', PERIODS)]:
         v = raw.get(k, allowed[0])
         if type(v) is not type(allowed[0]) or v not in allowed:
-            raise ValueError('行情选项无效，请刷新后重试')
+            if not saved:
+                raise ValueError('行情选项无效，请刷新后重试')
+            v = allowed[0]
         out[k] = v
     if 'key' in raw and not isinstance(raw['key'], str):
         raise ValueError('同花顺密钥格式不正确')
@@ -228,6 +434,10 @@ def stamp(text, tz):
     return int(dt.datetime.strptime(v, fmt).replace(tzinfo=tz).timestamp())
 
 
+# A loss-making company has a negative price/earnings ratio, a fund may trade below its value.
+SIGNED = 'pe', 'premium', 'pct'
+
+
 def figures(**raw):
     """Optional figures beside the price. One that is missing or makes no sense is left out, never guessed."""
     out = {}
@@ -236,8 +446,7 @@ def figures(**raw):
             v = float(value)
         except (TypeError, ValueError):
             continue
-        # A loss-making company has a negative price/earnings ratio.
-        if 0 < v < 1e17 or (name == 'pe' and -1e6 < v < 0):
+        if 0 < v < 1e17 or (name in SIGNED and -1e6 < v < 0):
             out[name] = v
     return out
 
@@ -254,8 +463,9 @@ def quote_figures(src, a, v):
     if src == 'qq':
         if a.group == 'A 股':
             # Turnover is in 10,000 yuan and the market value in 100 million yuan.
+            fund = len(v) > 77 and v[61].endswith(('ETF', 'LOF'))
             return figures(open=cell(5), amount=cell(37, 1e4), turnover=cell(38), pe=cell(39), ratio=cell(49),
-                           cap=cell(45, 1e8), hi52=cell(67), lo52=cell(68),
+                           cap=cell(45, 1e8), hi52=cell(67), lo52=cell(68), premium=cell(77) if fund else None,
                            pb=None if index else cell(46), avg=None if index else cell(51))
         if a.group == '港股':
             more = dict(open=cell(5), amount=cell(37, 1e4 if index else 1), hi52=cell(48), lo52=cell(49))
@@ -277,6 +487,12 @@ def quote_figures(src, a, v):
     return figures(open=cell(5 if a.group == '外汇' else 8))
 
 
+def proper(name):
+    """五 粮 液 and 万 科Ａ are written with gaps and wide letters to line up in tables."""
+    name = unicodedata.normalize('NFKC', str(name)).strip()
+    return re.sub(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fffA-Z])', '', name)[:24]
+
+
 def snapshot(a, src, values, ts, name='', kind='行情', more=None):
     price, prev, high, low = map(num, values)
     # Some sources publish rounded highs/lows and more precise trades.
@@ -286,7 +502,7 @@ def snapshot(a, src, values, ts, name='', kind='行情', more=None):
     if a.group == '港股' and price >= 10:
         info['digits'] = 2
     if a.code not in CATALOG and name:
-        info['name'] = str(name)[:24]
+        info['name'] = proper(name)
     row = dict(**info, source=src, price=price, prev=prev, high=max(high, price), low=min(low, price),
                ts=int(ts), kind=kind)
     if more:
@@ -317,6 +533,16 @@ def sina_us_time(fields):
             quote_time > update + dt.timedelta(minutes=5)):
         raise ValueError
     return int(quote_time.timestamp())
+
+
+def beyond_hours(fields, regular):
+    """The last trade before or after the US session, as Sina sends it beside the regular price."""
+    clock = sina_us_time(['', '', '', fields[3]] + ['']*21 + [fields[24]])
+    if clock <= regular:
+        return None
+    local = dt.datetime.fromtimestamp(clock, US)
+    price, move = num(fields[21]), float(fields[22])
+    return dict(name='盘前' if local.hour < 10 else '盘后', price=price, pct=move, ts=clock) if abs(move) < 90 else None
 
 
 def untraded(a, price, prev, ts):
@@ -352,6 +578,15 @@ def read_quote(src, a, text):
         if abs(num(v[1])-num(v[9])-float(v[2])) > .05:
             raise ValueError
         return prices, stamp(v[6]+' '+v[7], CN), '', '行情', figures(open=v[8])
+    if a.group == '国债':
+        # Yields in per cent. Sina's clock is New York's, but the stamp beside it needs none.
+        # Its high and low run behind the first yields of the day.
+        v = text.split(',')
+        return (v[3], v[2], max(num(v[4]), num(v[3])), min(num(v[5]), num(v[3]))), int(v[11]), '', '行情', figures(open=v[1])
+    if a.domestic and CONTRACTS[a.code][1] == '金融':
+        v = text.split(',')
+        return ((v[3], v[14], v[1], v[2]), stamp(v[36]+' '+v[37], CN), '', '行情',
+                figures(open=v[0], contracts=v[4], interest=v[6], was=v[15], avg=v[48] if len(v) > 49 else None))
     if a.domestic:
         v = text.split(',')
         # The session reference is yesterday's settlement, not the last trade.
@@ -380,7 +615,8 @@ def read_quote(src, a, text):
     if a.group == '美股':
         return (v[1], v[26], v[6], v[7]), sina_us_time(v), v[0], '快照', quote_figures(src, a, v)
     if a.group == '外汇':
-        return (v[8], v[3], v[6], v[7]), stamp(v[17]+' '+v[0], CN), '', '行情', quote_figures(src, a, v)
+        # The dollar index comes with fewer columns.
+        return (v[8], v[3], v[6], v[7]), stamp(v[10 if a.code == 'DINIW' else 17]+' '+v[0], CN), '', '行情', quote_figures(src, a, v)
     if a.group == '数字货币':
         # The previous close is that of midnight UTC, as at Coinbase.
         return (v[8], v[3], v[6], v[7]), stamp(v[11]+' '+v[0], CN), '', '行情', figures(open=v[5])
@@ -408,7 +644,7 @@ def parse_batch(src, payload, assets):
     if src == 'east':
         rows = {f"{r.get('f13')}.{r.get('f12')}": r for r in json.loads(payload)['data']['diff'] if isinstance(r, dict)}
     else:
-        rows = dict(re.findall(r'(?:var hq_str_|v_)([a-zA-Z0-9_.]+)="([^"\n]+)"', payload))
+        rows = dict(re.findall(r'(?:var hq_str_|v_)([a-zA-Z0-9_.$]+)="([^"\n]+)"', payload))
     for a in assets:
         keys = a.secids if src == 'east' else [a.qq] if src == 'qq' else ['rt_'+a.sina, a.sina]
         for key in keys:
@@ -422,9 +658,14 @@ def parse_batch(src, payload, assets):
             if a.group == '美股' and a.unit != '点':
                 if src == 'east':
                     row['secid'] = key
-                elif src == 'qq' and re.fullmatch(re.escape(a.code[2:])+r'\.(OQ|N|A)', rows[key].split('~')[2]):
+                elif src == 'qq' and re.fullmatch(re.escape(a.code[2:])+r'\.(OQ|N|AM?)', rows[key].split('~')[2]):
                     # Tencent's historical endpoint needs the exchange suffix.
                     row['ticker'] = 'us'+rows[key].split('~')[2]
+                elif src == 'sina':
+                    try:
+                        row['ext'] = beyond_hours(rows[key].split(','), ts)
+                    except _BAD:
+                        pass
             results[a.code] = row
             break
     return results
@@ -432,6 +673,13 @@ def parse_batch(src, payload, assets):
 
 def trading(a, now):
     """Only a polling hint. Holidays and outages are not inferred as live sessions."""
+    if a.code in ABROAD:
+        zone, hours = ABROAD[a.code]
+        t = dt.datetime.fromtimestamp(now, zone)
+        m, day = t.hour * 60 + t.minute, t.weekday()
+        evening = lambda d: d in (6, 0, 1, 2, 3) if zone is US else d < 5
+        return any(s <= m < e and (evening((day-1) % 7) if s == 0 else evening(day) if e == 1440 else day < 5)
+                   for s, e in hours)
     t = dt.datetime.fromtimestamp(now, a.local)
     m = t.hour * 60 + t.minute
     if a.group == '数字货币':
@@ -439,9 +687,8 @@ def trading(a, now):
     if a.group in WORLD:
         return t.weekday() < 5 and any(s <= m <= e for s, e in WORLD[a.group][2])
     if a.domestic:
-        close = CONTRACTS[a.code][4]
-        return ((t.weekday() < 5 and (540 <= m <= 615 or 630 <= m <= 690 or 810 <= m <= 900 or 1260 <= m <= close))
-                or (1 <= t.weekday() <= 5 and m+1440 <= close))
+        # What runs after midnight began on the evening before, so Saturday belongs to it and Monday does not.
+        return any(s <= m <= e and (1 <= t.weekday() <= 5 if s == 0 else t.weekday() < 5) for s, e in spans(a.code))
     if a.group == '期货':
         ny = dt.datetime.fromtimestamp(now, US)
         return (ny.weekday() < 5 and ny.hour < 17) or (ny.hour >= 18 and ny.weekday() not in (4, 5))
@@ -449,6 +696,7 @@ def trading(a, now):
         return ((t.weekday() < 5 and (540 <= m <= 690 or 810 <= m <= 930 or m >= 1200)) or
                 (1 <= t.weekday() <= 5 and m <= 150))
     if not a.stock:
+        t = t.astimezone(CN)
         return t.weekday() != 6 and (t.weekday() != 5 or t.hour < 7)
     if t.weekday() >= 5:
         return False
@@ -459,15 +707,25 @@ def trading(a, now):
     return 555 <= m <= 690 or 780 <= m <= 905
 
 
+def extended(a, now):
+    """Trading before and after the US session. In China that is the evening and the early morning."""
+    t = dt.datetime.fromtimestamp(now, US)
+    m = t.hour * 60 + t.minute
+    return a.group == '美股' and a.unit != '点' and t.weekday() < 5 and (240 <= m < 570 or 965 < m < 1200)
+
+
 def quote_day(a, row):
     return dt.datetime.fromtimestamp(row['ts'], a.local).date()
 
 
 def session_day(a, ts):
     """The date of the daily bar a quote belongs to."""
-    if a.domestic:
+    zone, hours = ABROAD.get(a.code, (US, ()))
+    if a.domestic or (zone is CN and a.group == '期货'):
+        # The evening belongs to the next day, in Hong Kong and Singapore as well.
         local = dt.datetime.fromtimestamp(ts, CN)
-        day = local.date() + dt.timedelta(days=int(local.hour >= 20))
+        evening = next((s for s, e in hours if e == 1440), 1200)
+        day = local.date() + dt.timedelta(days=int(local.hour*60+local.minute >= evening))
         while day.weekday() >= 5:
             day += dt.timedelta(days=1)
         return day
@@ -485,7 +743,8 @@ def expected_day(a, now):
     if a.group == '数字货币':
         return day
     opening = WORLD[a.group][2][0][0] if a.group in WORLD else 570
-    if (a.stock and local.hour*60+local.minute < opening) or (not a.stock and local.hour < 7):
+    if (a.stock and local.hour*60+local.minute < opening) or (
+            not a.stock and local.hour < (9 if a.group == '国债' else 7)):
         day -= dt.timedelta(days=1)
     while day.weekday() >= 5:
         day -= dt.timedelta(days=1)
@@ -496,18 +755,17 @@ def session_start(a, now):
     """When the running session began, 0 for markets around the clock, None while prices need not move."""
     if not trading(a, now):
         return None
-    spans = WORLD[a.group][2] if a.group in WORLD else HOURS.get(a.code) or HOURS.get(a.group)
-    if a.domestic:
-        spans = ((0, CONTRACTS[a.code][4]-1440), (540, 615), (630, 690), (810, 900), (1260, CONTRACTS[a.code][4]))
-    if not spans:
+    zone, hours = ABROAD.get(a.code) or (a.local, spans(a.code) if a.domestic else WORLD[a.group][2] if a.group in WORLD
+                                         else HOURS.get(a.code) or HOURS.get(a.group))
+    if not hours:
         return 0
-    t = dt.datetime.fromtimestamp(now, a.local)
+    t = dt.datetime.fromtimestamp(now, zone)
     m = t.hour*60 + t.minute
-    return next((int(now) - (m-s)*60 - t.second for s, e in spans if s <= m < e), None)
+    return next((int(now) - (m-s)*60 - t.second for s, e in hours if s <= m < e), None)
 
 
 def stale(a, row, now):
-    if a.domestic:
+    if a.domestic or (a.code in ABROAD and a.group == '期货'):
         # A Friday night trade belongs to Monday. A date change at midnight is not a new session.
         if session_day(a, row['ts']) < session_day(a, now) and trading(a, now):
             return True
@@ -515,8 +773,11 @@ def stale(a, row, now):
         return True
     start = session_start(a, now)
     # The night or the lunch break before the session does not count.
+    quiet = QUIET.get(a.group) or QUIET.get(a.unit, 300)
+    if a.unit == '点' and a.group == 'A 股':
+        quiet = QUIET['点']
     return (start is not None and row['kind'] in ('行情', '快照', '仅现价')
-            and now - max(row['ts'], start) > QUIET.get(a.unit, QUIET.get(a.group, 300)))
+            and now - max(row['ts'], start) > quiet + LATE.get(a.group, 0)*60)
 
 
 def gold_closed(now):
@@ -544,10 +805,12 @@ def newest(a, rows):
 
 def sources(a, pref, chart=False):
     """Who is asked for an instrument, in this order."""
-    if a.group in WORLD:
-        ordered = ['yahoo'] if chart else ['sina']
+    if a.group in WORLD or a.group == '国债':
+        ordered = ['sina']
     elif a.group == '期货':
-        ordered = ['sina'] if chart or a.domestic else ['sina', 'qq']
+        if a.domestic:
+            return ['sina'] if chart else ['sina', 'east']
+        ordered = ['sina'] if chart else ['sina', 'qq']
     elif a.stock:
         ordered = ['qq', 'sina'] if not chart or a.group in ('A 股','美股') else ['qq']
         if a.code in ('usIXIC', 'usINX', 'usDJI') and 'sina' in ordered:
@@ -564,6 +827,10 @@ def sources(a, pref, chart=False):
     else:
         # Eastmoney gives metals to the second. The others may be up to three minutes behind.
         ordered = ['east', 'sina', 'sge' if a.code == 'AU9999' else 'qq']
+    if LACKS.get(a.code) in ordered:
+        ordered.remove(LACKS[a.code])
+    if a.group in WORLD and chart and a.yahoo:
+        ordered.append('yahoo')
     if a.secids and 'east' not in ordered:
         ordered.append('east')
     if a.yahoo and 'yahoo' not in ordered:
@@ -596,6 +863,33 @@ def _jsonp(raw):
 
 def _day(raw):
     return dt.date.fromisoformat(str(raw)[:10]).isoformat()
+
+
+def global_page(a):
+    """World indices and government bonds have pages of their own at Sina, with minutes and a thousand days."""
+    return a.group in WORLD or a.group == '国债'
+
+
+def global_days(raw):
+    """(date, open, high, low, close). A holiday may be a row of zeros, the last row may still have no close, and on some
+    old days high and low have changed places."""
+    for r in json.loads(raw)['result']['data']:
+        o, h, l, c = (float(r[k]) for k in 'ohlc')
+        if c:
+            yield r['d'], o, max(h, l, c), min(h, l, c), c
+
+
+def global_minutes(a, rows):
+    """The first row carries the date, all others only a clock: Beijing's for indices, New York's for bonds."""
+    zone, day, before = US if a.group == '国债' else CN, dt.date.fromisoformat(rows[0][4]), ''
+    for i, row in enumerate(rows):
+        clock = row[0]
+        if before[:2] > '12' > clock[:2]:   # past midnight
+            day += dt.timedelta(days=1)
+        before = clock
+        if i or a.group != '国债':          # a bond's first row starts with its price, not with the yield
+            t = dt.datetime.combine(day, dt.time.fromisoformat(clock), zone).astimezone(a.local)
+            yield t.strftime('%Y-%m-%d %H:%M'), row[1], row[1], row[1]
 
 
 def series(src, a, raw, intra):
@@ -661,7 +955,13 @@ def series(src, a, raw, intra):
                 t = dt.datetime.fromtimestamp(stamp(t, CN), US).strftime('%Y-%m-%d %H:%M')
             yield t, p, h, l
     elif src == 'sina':
-        if a.domestic:
+        if global_page(a):
+            if intra:
+                yield from global_minutes(a, json.loads(raw)['result']['data'])
+            else:
+                for day, _, h, l, c in list(global_days(raw))[-36:]:
+                    yield day, c, h, l
+        elif a.domestic:
             for r in _jsonp(raw):
                 if intra:
                     yield r['d'][:16], r['c'], r['h'], r['l'], float(r['v'])
@@ -699,11 +999,16 @@ def series(src, a, raw, intra):
         symbol = meta['symbol']
         if symbol != a.yahoo and not (a.code == 'USDCNY' and symbol == 'USDCNY=X'):
             return
-        currency = WORLD[a.group][1] if a.group in WORLD else {'A 股': 'CNY', '港股': 'HKD', '美股': 'USD', '外汇': 'CNY', '数字货币': 'USD'}[a.group]
-        if meta.get('currency', currency) != currency:
+        currency = ({'USDCNH': 'CNH', 'DINIW': 'USD', 'US10Y': 'USD'}.get(a.code) or WORLD.get(a.group, (0, 0))[1] or
+                    {'A 股': 'CNY', '港股': 'HKD', '美股': 'USD', '外汇': 'CNY', '数字货币': 'USD'}[a.group])
+        if (meta.get('currency') or currency) != currency:
             return
         q = obj['indicators']['quote'][0]
         last = dt.datetime.fromtimestamp(meta.get('regularMarketTime', 0), a.local).date()
+        if not intra and len(obj['timestamp']) == 1:
+            # Yahoo keeps no history of the offshore yuan. The close before today stands in the heading.
+            day, p = dt.datetime.fromtimestamp(obj['timestamp'][0], a.local).date(), meta['chartPreviousClose']
+            yield (day - dt.timedelta(days=1)).isoformat(), p, p, p
         for t, p, h, l in zip(obj['timestamp'], q['close'], q['high'], q['low'], strict=True):
             date = dt.datetime.fromtimestamp(t, a.local)
             # A null close may be supplied separately on the *same* session's snapshot.
@@ -798,6 +1103,10 @@ def clean_points(src, a, raw, intra):
     return thin(data, 480) if intra else data[-36:]
 
 
+# Tencent's usual address only knows the last day of the shares listed in Beijing.
+BEIJING = 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param='
+
+
 def history_url(src, a, intra):
     if intra == '5d':
         return five_day_url(src, a)
@@ -809,8 +1118,17 @@ def history_url(src, a, intra):
                 ('5&lmt=288' if intra else '101&lmt=36'))
     if src == 'qq':
         base = 'https://web.ifzq.gtimg.cn/appstock/app/'
+        if a.code.startswith('bj') and not intra:
+            return BEIJING + a.code + ',day,,,36,'
         return base + ('minute/query?code=' + a.code if intra else 'fqkline/get?param='+a.code+',day,,,36,')
     if src == 'sina':
+        if global_page(a):
+            if a.group == '国债':
+                return ('https://bond.finance.sina.com.cn/hq/gb/' + ('min' if intra else 'daily') +
+                        '?symbol=' + a.sina.rpartition('_')[2])
+            # London's minutes go by another name than its days.
+            name = 'UKX' if intra and a.code == 'ukFTSE' else a.sina[2:]
+            return 'https://gi.finance.sina.com.cn/hq/' + ('min' if intra else 'daily') + '?symbol=' + name
         if a.group == '美股':
             return ('https://stock.finance.sina.com.cn/usstock/api/jsonp.php/var%20m=/'
                     'US_MinlineNService.getMinline?symbol='+a.code[2:]+'&day=1')
@@ -821,8 +1139,9 @@ def history_url(src, a, intra):
             return (FUTURE_API+'GlobalFuturesService.'+
                     ('getGlobalFuturesMinLine' if intra else 'getGlobalFuturesDailyKLine')+'?symbol='+a.sina[3:])
         if a.group == '外汇':
+            minutes = 'getOldMinKline' if a.code == 'DINIW' else 'getMinKline'
             return ('https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20m=/NewForexService.' +
-                    ('getMinKline?symbol='+a.sina+'&scale=5&datalen=288' if intra else 'getDayKLine?symbol='+a.sina))
+                    (minutes+'?symbol='+a.sina+'&scale=5&datalen=288' if intra else 'getDayKLine?symbol='+a.sina))
         return ('https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol='+a.code+
                 ('&scale=5&ma=no&datalen=48' if intra else '&scale=240&ma=no&datalen=36'))
     if src == 'yahoo':
@@ -846,8 +1165,8 @@ def five_day_url(src, a):
     if src == 'sina' and (a.code in ('XAU', 'XAG') or a.group == '期货'):
         return 'https://gu.sina.cn/ft/api/jsonp.php/var%20m=/GlobalService.getMink?symbol='+a.sina[3:]+'&type=60'
     if src == 'sina' and a.group == '外汇':
-        return ('https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20m=/NewForexService.'
-                'getMinKline?symbol='+a.sina+'&scale=60&datalen=130')
+        return ('https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20m=/NewForexService.' +
+                ('getOldMinKline' if a.code == 'DINIW' else 'getMinKline')+'?symbol='+a.sina+'&scale=60&datalen=130')
     if src == 'sina' and a.group == 'A 股':
         return ('https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol='+a.code+
                 '&scale=15&ma=no&datalen=80')
@@ -863,6 +1182,8 @@ def bars_url(src, a, span):
     if src == 'qq':
         unit, count = BARS[span]
         market = {'港股': 'hk', '美股': 'us'}.get(a.group, '')
+        if a.code.startswith('bj'):
+            return f'{BEIJING}{a.code},{unit},,,{count},qfq'
         return (f'https://web.ifzq.gtimg.cn/appstock/app/{market}fqkline/get?param={a.code},{unit},,,{count},qfq')
     if src == 'east':
         return ('https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=' + a.east +
@@ -870,7 +1191,10 @@ def bars_url(src, a, span):
     if src == 'sina' and a.group == 'A 股':
         return ('https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData?symbol='+a.code+
                 '&scale=240&ma=no&datalen=640')
-    if src == 'sina' and a.stock:
+    if src == 'sina' and a.group == '美股' and a.unit == '点':
+        # Unadjusted, so only for indices.
+        return US_API + 'US_MinKService.getDailyK?symbol=' + a.code[2:]
+    if src == 'sina' and a.stock and not global_page(a):
         raise ValueError
     if src == 'yahoo':
         return ('https://query1.finance.yahoo.com/v8/finance/chart/'+quote(a.yahoo, safe='')+
@@ -879,7 +1203,8 @@ def bars_url(src, a, span):
 
 
 def ohlc(src, a, raw):
-    """Yield (date, open, high, low, close, volume or None). Volume is not published for metals and FX."""
+    """Yield (date, open, high, low, close, volume or None), for mainland futures also the open interest and the
+    settlement. Volume is not published for metals and FX."""
     if src == 'qq':
         for r in [v for k, v in json.loads(raw)['data'][a.code].items()
                   if k in ('day', 'week', 'month', 'qfqday', 'qfqweek', 'qfqmonth') and v][0]:
@@ -902,7 +1227,15 @@ def ohlc(src, a, raw):
     elif src == 'sina':
         if a.domestic:
             for r in _jsonp(raw):
-                yield r['d'], r['o'], r['h'], r['l'], r['c'], r['v']
+                yield r['d'], r['o'], r['h'], r['l'], r['c'], r['v'], r['p'], r['s']
+            return
+        if global_page(a):
+            for row in global_days(raw):
+                yield *row, None
+            return
+        if a.group == '美股':
+            for r in _jsonp(raw):
+                yield r['d'], r['o'], r['h'], r['l'], r['c'], None
             return
         metal = a.code in ('XAU', 'XAG') or a.group == '期货'
         for r in _jsonp(raw) if metal else json.loads(raw):
@@ -926,23 +1259,27 @@ def ohlc(src, a, raw):
 def clean_bars(src, a, raw, span):
     """Checked bars, oldest first. Weeks and months are built here when the source only has days."""
     today = dt.datetime.now(a.local).date()
-    rows = {}
-    for day, o, h, l, c, v in ohlc(src, a, raw):
+    rows, broken = {}, False
+    for day, o, h, l, c, v, *held in ohlc(src, a, raw):
         day = _day(day)
         if day > today.isoformat():
             continue
         try:
             o, h, l, c, v = num(o), num(h), num(l), num(c), float(v or 0)
-            # Rounded feeds may leave the open or close a hair outside the day's range.
-            if h*1.0005 < max(o, c) or l*.9995 > min(o, c):
+            if h < l or not l*.97 <= c <= h*1.03:
                 raise ValueError
         except (TypeError, ValueError):
-            # Today's bar may still be empty before the open. Any other broken bar ends the usable
-            # history: skipping it would hide a gap. Early adjusted prices can even be negative.
-            if day != today.isoformat():
-                rows.clear()
+            # Early adjusted prices can even be negative. Only what comes after a broken bar is usable: skipping it
+            # would hide a gap. At the end it does no harm, today's bar is still empty before the open.
+            broken = True
             continue
-        rows[day] = [day, o, max(h, o, c), min(l, o, c), c, v if 0 <= v < 1e17 else 0]
+        if broken:
+            rows.clear()
+            broken = False
+        # The close is what everything is measured by. The open of a continuous contract is often a little outside the
+        # range of the day, on some one day in ten. That is no reason to doubt the rest of the history.
+        h, l = max(h, c), min(l, c)
+        rows[day] = [day, min(h, max(l, o)), h, l, c, v if 0 <= v < 1e17 else 0, *(float(x or 0) for x in held)]
     data = [rows[d] for d in sorted(rows)]
     ready = src == 'qq'
     if not data or (today - dt.date.fromisoformat(data[-1][0])).days > (10 if not ready or span == 'k' else 40):
@@ -960,6 +1297,8 @@ def clean_bars(src, a, raw, span):
             groups.setdefault(d.isocalendar()[:2] if span == 'w' else (d.year, d.month), []).append(r)
         data = [[g[-1][0], g[0][1], max(r[2] for r in g), min(r[3] for r in g), g[-1][4], sum(r[5] for r in g)]
                 for g in groups.values()]
+    for r in data[:-3]:   # only the last days are compared with the open interest of today
+        del r[6:]
     if len(data) < 2:
         raise ValueError
     return data[-BARS[span][1]:]
@@ -986,6 +1325,10 @@ def summarize(data, period, src, cached):
                 low=min(x[3] for x in rows), points=[[r[0], r[1], *r[4:]] for r in rows])
 
 
+class Conflict(ValueError):
+    """The settings have been changed elsewhere in the meantime."""
+
+
 class Board:
     def __init__(self, session, folder: Path, write, local_tz, local_proxy=None):
         self.http = session
@@ -1003,13 +1346,18 @@ class Board:
         self.diagnostics = {}
         self.parts = {}
         self.past = ('', {})
+        self.turn = 0        # goes up when the source or its key changes: whatever was asked before is void
+        self.names = {}      # of shares outside the catalogue, so that they have one before the first quote
+        self.ranked = {}     # shares seen in the ranking lists lately
+        self.found = {}
         try:
             saved = json.loads(self.path.read_text('utf-8')) if not self.path.is_symlink() else {}
             self.rev = int(saved.get('rev', 0))
             if saved.get('refresh') == 30 and saved.get('pace') != 'fixed':
                 # 30 seconds used to be the default and the fastest choice. The automatic pace took its place.
                 saved['refresh'] = 0
-            self.cfg = settings(saved)
+            self.cfg = settings(saved, saved=True)
+            self.names = {c: n[:24] for c, n in (saved.get('names') or {}).items() if isinstance(n, str) and usable(c)}
         except (OSError, ValueError, TypeError, AttributeError):
             self.cfg, self.rev = settings({}), 0
         self.reset()
@@ -1031,26 +1379,181 @@ class Board:
     def public(self):
         return {k: v for k, v in self.cfg.items() if k != 'key'}
 
-    def admin(self):
-        return dict(config=self.public(), rev=self.rev, key_saved=bool(self.cfg['key']),
-                    watch_limit=MAX_WATCH, catalog=[a.info() for a in CATALOG.values()], sources=SOURCES,
-                    diagnostics=self.diagnostics, recent=self.items())
+    def admin(self, brief=False):
+        """What the settings page shows. The brief form is for looking up prices again and again."""
+        data = dict(config=self.public(), rev=self.rev, key_saved=bool(self.cfg['key']), diagnostics=self.diagnostics,
+                    recent=self.items())
+        if not brief:
+            data.update(watch_limit=MAX_WATCH, sources=SOURCES, catalog=[a.info() for a in CATALOG.values()],
+                        shelves=self.shelves())
+        return data
+
+    @staticmethod
+    def shelves():
+        """What is asked for most, by market, to be picked without typing."""
+        rows = [[MARKETS[k][0], list(MARKETS[k][1])] for k in ('cn', 'hk', 'us', 'world', 'macro')]
+        return rows + [['期货·'+kind, list(contracts(kind))] for kind in dict.fromkeys(v[1] for v in CONTRACTS.values())]
+
+    def known(self, code):
+        """What may be looked at: this is no open door for any symbol that somebody sends."""
+        return code in self.cfg['watch'] or code in OVERVIEW or code in CONTRACTS or code in self.ranked
 
     async def save(self, data):
         async with self.save_lock:
             if type(data.get('rev')) is not int or data['rev'] != self.rev:
-                raise ValueError('配置已在别处修改，请重新加载')
+                raise Conflict('配置已在别处修改，请重新加载')
             if 'watch' not in data or data.get('action') is not None:
                 raise ValueError('未收到自选列表')
-            new = settings(data, self.cfg)
-            # An older version only knows fixed intervals, so the automatic pace is a second field beside 30.
-            await asyncio.to_thread(self.write, self.path, dict(new, rev=self.rev+1, refresh=new['refresh'] or 30,
-                                                                pace='fixed' if new['refresh'] else 'auto'))
-            if new['key'] != self.cfg['key']:
-                self.barred.pop('ths', None)
+            await self.store(settings(data, self.cfg))
+
+    async def star(self, code, on):
+        """The star on the screen adds or removes one instrument and leaves everything else alone."""
+        async with self.save_lock:
+            old = self.cfg['watch']
+            if type(on) is not bool or (on and not self.known(code)):
+                raise ValueError('不能加入这个品种')
+            if (code in old) == on:
+                return
+            watch = [*old, code] if on else [c for c in old if c != code]
+            if not watch:
+                raise ValueError('自选至少保留一个品种')
+            if len(watch) > MAX_WATCH:
+                raise ValueError(f'自选已满 {MAX_WATCH} 个，请先移除几个')
+            if not on:   # it stays open on the screen, and a second tap brings it back
+                self.ranked[code] = None
+            primary = self.cfg['primary']
+            await self.store(settings(dict(self.public(), watch=watch, primary=primary if primary in watch else watch[0]),
+                                      self.cfg))
+
+    async def store(self, new):
+        old = self.cfg
+        names = {c: self.names[c] for c in new['watch'] if c in self.names}
+        # An older version only knows fixed intervals, so the automatic pace is a second field beside 30.
+        await asyncio.to_thread(self.write, self.path, dict(new, rev=self.rev+1, refresh=new['refresh'] or 30, names=names,
+                                                            pace='fixed' if new['refresh'] else 'auto'))
+        self.cfg, self.rev = new, self.rev+1
+        if new['key'] != old['key']:
+            self.barred.pop('ths', None)
+        if (new['key'], new['source']) != (old['key'], old['source']):
+            self.turn += 1
             self.diagnostics.clear()
-            self.cfg, self.rev = new, self.rev+1
             self.reset()
+            return
+        if new['refresh'] != old['refresh']:
+            self.expiry.clear()
+        # The rest of the list is not affected by what comes and goes. Its prices and charts stay on the screen.
+        for code in [c for c in self.quotes if not self.known(c)]:
+            for kept in (self.quotes, self.expiry, self.session_state, self.series_version, self.missed, self.settled):
+                kept.pop(code, None)
+            for period in CHARTS:
+                self.series.pop((code, period), None)
+        if len(self.names) > 400:
+            self.names = names
+
+    def card(self, a):
+        """An instrument without a price."""
+        data = a.info()
+        if a.code in self.names:
+            data['name'] = self.names[a.code]
+        return data
+
+    # ---- the search box of the settings ----
+
+    async def search(self, text):
+        """Instruments by name, pinyin or code. Several at once, one after the other or on lines of their own, give the
+        best match of each and say which were not found."""
+        text = unicodedata.normalize('NFKC', str(text or '')).strip()[:600]
+        words = list(dict.fromkeys(w for w in re.split(r'[\s,;、，；|]+', text) if w))[:40]
+        if not words:
+            return dict(items=[], missing=[], several=False, deaf=False)
+        key = ' '.join(words).lower()
+        until, answer = self.found.get(key, (0, None))
+        if time.monotonic() < until:
+            return answer
+        several, found, deaf = len(words) > 1, [], []
+        if several and not re.search(r'[\n,;、|]', text) and not any(map(guesses, words)):
+            # Two words may just as well be one name with a gap.
+            found = [await self.matches(''.join(words), deaf)]
+            several = not found[0]
+        if several or len(words) == 1:
+            found = await asyncio.gather(*(self.matches(w, deaf) for w in words))
+        else:
+            words = [''.join(words)]
+        codes = list(dict.fromkeys(c for hits in found for c in hits[:4 if several else 24]))
+        rows = await self.glance(codes)
+        items, missing = [], []
+        for word, hits in zip(words, found):
+            # Without any answer the prices are simply unknown. Otherwise a symbol without one does not exist any more.
+            hits = [c for c in hits if c in rows or not rows]
+            if not hits:
+                missing.append(word)
+            items += [c for c in hits[:1 if several else 12] if c not in items]
+        # "Not found" would be wrong if the search itself could not be reached.
+        answer = dict(items=[dict(self.card(asset(c)), **rows.get(c, {})) for c in items], missing=missing, several=several,
+                      deaf=bool(missing and deaf))
+        if rows and not deaf:
+            for old in list(self.found)[:-30]:
+                del self.found[old]
+            self.found[key] = time.monotonic()+30, answer
+        return answer
+
+    async def matches(self, word, deaf):
+        """Codes for one word, the most likely first. The word joins ``deaf`` when the search server gave no answer."""
+        big, exact, own, listed = word.upper(), guesses(word), [], []
+        if len(big) > 1 or not big.isascii():
+            nick = lambda a: NICKNAMES.get(a.code, '').split()
+            own = [a for a in CATALOG.values() if big in (a.name + a.short).upper().replace(' ', '') or any(big in n for n in nick(a))]
+            own.sort(key=lambda a: (not (a.name.upper().startswith(big) or big in nick(a)), a.group == '期货'))
+        # A complete number needs no search.
+        if not (exact and re.search('[0-9]{5}', word)):
+            # With something to show already, or when it was silent the last time, it gets little time to answer.
+            patience = 1.2 if own or self.cooldown.get(SEARCH_HOST, 0) > time.monotonic() else 4
+            try:
+                raw = await asyncio.wait_for(self.fetch('qq', f'https://{SEARCH_HOST}/s3/?v=2&t=all&q='+quote(word, safe='')), patience)
+                for line in json.loads('"'+re.search(r'v_hint="([^"\n]*)"', raw)[1]+'"').split('^'):
+                    market, symbol, name, _, kind = (line.split('~') + ['']*5)[:5]
+                    if market not in ('sh', 'sz', 'bj', 'hk', 'us') or not kind.startswith(SEARCH_KINDS):
+                        continue
+                    if market in ('hk', 'us'):
+                        symbol = re.sub(r'[.](oq|n|am?)$', '', symbol).upper()
+                    code = market + ('.' if market == 'us' and kind == 'ZS' and symbol[0] != '.' else '') + symbol
+                    if usable(code):
+                        listed.append(code)
+                        if code not in CATALOG and name:
+                            self.names[code] = proper(name)
+            except _BAD:
+                deaf.append(word)
+        # Of shares Tencent knows better which one is meant: 比亚迪 is listed in Shenzhen first.
+        mine = [a.code for a in own if a.unit == '点' or a.group not in ('A 股', '港股', '美股')]
+        rest = [a.code for a in own if a.code not in mine]
+        if re.fullmatch('[0-9]{1,4}', word):   # the start of many codes, or all that matters of one in Hong Kong
+            return list(dict.fromkeys(listed[:5] + exact + listed))
+        return list(dict.fromkeys(exact + mine + listed + rest))
+
+    async def glance(self, codes):
+        """Name and price of what the search found, without a place on the watch list."""
+        out, left, alive = {}, [], set()
+        for a in map(asset, codes):
+            row = self.quotes.get(a.code)
+            if row and not self.lagging(a, row, time.time()):
+                out[a.code] = row
+            else:
+                left.append((a, sources(a, 'auto')))
+        # A symbol its usual source does not know does not exist. Only one that is silent altogether has a stand-in.
+        for i in (0, 1):
+            jobs = {a.code: (names[0], asyncio.ensure_future(self.ask(names[i], a))) for a, names in left
+                    if a.code not in out and names[0] not in alive and len(names) > i}
+            if not jobs:
+                break
+            await asyncio.wait([job for _, job in jobs.values()], timeout=2.5)
+            for code, (first, job) in jobs.items():
+                if job.done() and not job.exception() and job.result():
+                    out[code] = job.result()
+                    alive.add(first)
+        if len(self.names) > 600:
+            self.names = {c: n for c, n in self.names.items() if c in self.cfg['watch']}
+        self.names.update((c, row['name']) for c, row in out.items() if c not in CATALOG)
+        return {c: {k: row.get(k) for k in ('name', 'price', 'prev', 'digits', 'kind')} for c, row in out.items()}
 
     # ---- one request ----
 
@@ -1069,7 +1572,7 @@ class Board:
     async def fetch(self, src, url, key=''):
         # A failed chart server must not silence the independent quote host.
         scope = 'ths' if src == 'ths' else urlsplit(url).hostname
-        rev = self.rev
+        turn = self.turn
         if self.barred.get(scope, 0) > time.monotonic():
             raise ValueError
         headers = {'User-Agent': 'Mozilla/5.0 (compatible; ThinkSmart/1.0)'}
@@ -1083,7 +1586,7 @@ class Board:
             headers['X-api-key'] = key
         async with self.lanes.setdefault(scope, asyncio.Semaphore(3)), self.limit:
             started = time.monotonic()
-            if rev != self.rev or self.barred.get(scope, 0) > started:
+            if turn != self.turn or self.barred.get(scope, 0) > started:
                 raise ValueError
             result = '连接失败'
             try:
@@ -1097,12 +1600,12 @@ class Board:
                                              allow_redirects=False) as r:
                     if r.status != 200:
                         result = 'HTTP '+str(r.status)
-                        if rev == self.rev and r.status in (401, 403, 429):
+                        if turn == self.turn and r.status in (401, 403, 429):
                             self.barred[scope] = started + 600
                         raise ValueError
-                    # Continuous contracts can have decades of daily bars. Only that fixed
-                    # endpoint needs the larger ceiling, never quote or arbitrary responses.
-                    ceiling = 2000000 if url.startswith(FUTURE_API) and 'DailyKLine?' in url else 750000
+                    # Continuous contracts and US indices can have decades of daily bars. Only those fixed
+                    # endpoints need the larger ceiling, never quote or arbitrary responses.
+                    ceiling = 2000000 if 'Daily' in url and url.startswith((FUTURE_API, US_API)) else 750000
                     raw = bytearray()
                     async for part in r.content.iter_chunked(32768):
                         if len(raw) + len(part) > ceiling:
@@ -1113,13 +1616,14 @@ class Board:
             except (OSError, asyncio.TimeoutError, aiohttp.ClientError):
                 raise ValueError from None
             finally:
-                if rev == self.rev:
+                if turn == self.turn:
                     took = time.monotonic()-started
                     # An answer that comes too late to be of use is no better than none.
                     good = result == '已连接' and took <= PATIENCE.get(src, 1.0)
                     if not good or scope != QUOTE_HOST.get(src) or src not in BATCHED:   # else bulk() reads it first
                         self.judge_host(scope, started, good)
-                    self.diagnostics[src] = dict(status=result, ms=round(took*1000), at=int(time.time()))
+                    if scope != SEARCH_HOST:
+                        self.diagnostics[src] = dict(status=result, ms=round(took*1000), at=int(time.time()))
 
     async def race(self, names, host, ask, judge):
         """Ask the sources in turn, but never let a silent one hold up the answer: the next is asked as soon as the
@@ -1164,12 +1668,12 @@ class Board:
         else:
             kind = 'a-share-index' if group == '点' else 'a-share'
             url = 'https://fuyao.aicubes.cn/api/'+kind+'/prices/snapshot?thscodes='+','.join(a.ths for a in assets)
-        rev, started = self.rev, time.monotonic()
+        turn, started = self.turn, time.monotonic()
         try:
             payload = await self.fetch(src, url, self.cfg['key'] if src == 'ths' else '')
         except _BAD:
             return {}
-        if rev != self.rev:
+        if turn != self.turn:
             return {}
         try:
             data = parse_batch(src, payload, assets)
@@ -1186,7 +1690,7 @@ class Board:
 
     async def ask(self, src, a):
         """One row from one source. Questions to the same source in the same moment travel in one request."""
-        if src not in BATCHED:
+        if src not in BATCHED or (src == 'east' and a.domestic):
             return (await self.single(src, a)).get(a.code)
         key = src, a.unit if src == 'ths' else ''
         if key not in self.batches:
@@ -1226,8 +1730,8 @@ class Board:
     def listed(self, a):
         """Eastmoney's history needs the number of the exchange. A quote from either source tells it."""
         q = self.quotes.get(a.code, {})
-        number = {'OQ': '105.', 'N': '106.', 'A': '107.'}.get(q.get('ticker', '').rpartition('.')[2])
-        secid = a.east or q.get('secid') or (number and number + a.code[2:])
+        number = {'OQ': '105.', 'N': '106.', 'A': '107.', 'AM': '107.'}.get(q.get('ticker', '').rpartition('.')[2])
+        secid = a.east or q.get('secid') or (number and number + a.code[2:].replace('.', '_'))
         if not secid:
             raise ValueError
         return replace(a, east=secid)
@@ -1276,6 +1780,16 @@ class Board:
                 row = dict(**a.info(), source=src, ts=int(tick.timestamp()), price=num(spot['price']),
                            prev=None, low=None, high=None, kind='仅现价')
                 return {a.code: row}
+            if src == 'east':
+                raw = await self.fetch(src, f'https://futsseapi.eastmoney.com/static/{STANDIN[a.code]}_qt?callbackName=x'
+                                            '&field=dm,p,o,h,l,zjsj,vol,ccl,utime')
+                v = json.loads(raw[raw.index('(')+1:raw.rindex(')')])['qt']
+                if v['dm'].upper() != STANDIN[a.code].partition('_')[2].upper():
+                    return {}
+                # The clock runs on after the close, the price does not.
+                ts = last_open(a.code, min(int(v['utime']), time.time()))
+                return {a.code: snapshot(a, src, [v[k] for k in ('p', 'zjsj', 'h', 'l')], ts,
+                                         more=figures(open=v['o'], contracts=v['vol'], interest=v['ccl']))}
             until, data = self.daily.get(a.code, (0, None))
             if src != 'coinbase' or time.monotonic() >= until:
                 data = await self.candles(src, a, False)
@@ -1333,7 +1847,8 @@ class Board:
                 return True
             return False
 
-        await self.race([s for s in names if s not in late] + late, QUOTE_HOST.get, lambda s: self.ask(s, a), judge)
+        host = {**QUOTE_HOST, 'east': 'futsseapi.eastmoney.com'} if a.domestic else QUOTE_HOST
+        await self.race([s for s in names if s not in late] + late, host.get, lambda s: self.ask(s, a), judge)
         if not seen:
             return None
         if answer is None:
@@ -1364,11 +1879,11 @@ class Board:
         """Seconds until the next look. The automatic pace follows the market."""
         fixed = self.cfg['refresh']
         if not live:
-            return max(300, fixed)
+            return max(60 if extended(a, time.time()) else 300, fixed)
         # Keep sparse feeds off the fast path even if the display is set to three seconds.
         if a.group in WORLD:
             return max(10, fixed)
-        floor = {'外汇': 20, '数字货币': 5, '贵金属': 10}.get(a.group, 3)
+        floor = {'外汇': 20, '国债': 30, '数字货币': 5, '贵金属': 10}.get(a.group, 3)
         return max(floor, fixed)
 
     def items(self, codes=None):
@@ -1387,9 +1902,24 @@ class Board:
                 result.append(dict(q, label=label, status=status, day=session_day(a, ts).isoformat(),
                                    tick=local.strftime('%H:%M:%S') if q['kind'] == '行情' else '',
                                    at=there.strftime('%Y-%m-%d %H:%M')))
+                row = result[-1]
+                if code in self.names and row['name'] == a.name:
+                    row['name'] = self.names[code]
+                gap = self.gap(code)
+                if gap is not None:
+                    row['more'] = dict(row.get('more') or {}, gap=gap)
             else:
-                result.append(a.info())
+                result.append(self.card(a))
         return result
+
+    def gap(self, code):
+        """How far a stock index future is above or below its index. Both prices have to be of the same moment."""
+        both = [self.quotes.get(c) for c in (code, SPOT.get(code))]
+        if not all(both) or any(q.get('cached') for q in both):
+            return None
+        first, last = sorted(dt.datetime.fromtimestamp(q['ts'], CN) for q in both)
+        closed = first.date() == last.date() and first.time() >= dt.time(14, 59)
+        return round(both[0]['price']-both[1]['price'], 2) if closed or (last-first).total_seconds() < 120 else None
 
     async def refresh(self, codes=None, patience=None):
         """Look up what is due. Each instrument is published on its own, and one that is already being looked up is not
@@ -1410,11 +1940,19 @@ class Board:
         return not late
 
     async def renew(self, a, started):
-        c, rev, flying = a.code, self.rev, self.flying
+        c, turn, flying = a.code, self.turn, self.flying
         try:
-            state = self.state(a, time.time())
+            now = time.time()
+            state = self.state(a, now)
+            # Only Sina has the prices before and after the session. They travel with its other US shares.
+            aside = asyncio.ensure_future(self.ask('sina', a)) if extended(a, now) and sources(a, self.cfg['source'])[0] != 'sina' else None
             row = await self.quote(a)
-            if rev != self.rev:
+            if aside:
+                await asyncio.wait({aside}, timeout=.6)
+                other = aside.result() if aside.done() and not aside.exception() else None
+                if row and other and other.get('ext'):
+                    row['ext'] = other['ext']
+            if turn != self.turn or not self.known(c):
                 return
             prior = self.quotes.get(c)
             changed_session = self.session_state.get(c) != state
@@ -1439,10 +1977,14 @@ class Board:
             if row:
                 self.missed.pop(c, None)
                 self.quotes[c] = row
+                if c not in CATALOG and row['name'] != a.name:
+                    self.names[c] = row['name']
                 if self.lagging(a, row, time.time()):
                     ttl = min(300, max(30, self.cfg['refresh']))
                 elif row.get('fallback') and not state[0]:
                     ttl = max(60, self.cfg['refresh'])
+                elif row['source'] == 'east' and a.domestic:
+                    ttl = max(15, ttl)     # one request for each contract
             else:
                 if prior:
                     prior['cached'] = True
@@ -1469,7 +2011,7 @@ class Board:
         clocks = {}
         for code in codes:
             a = asset(code)
-            key = (a.group, CONTRACTS[code][-1] if a.domestic else code == 'AU9999')
+            key = (a.group, spans(code) if a.domestic else ABROAD.get(code) or code == 'AU9999')
             if key not in clocks:
                 clocks[key] = (a, trading(a, now))
         for seconds in (5, 10, 20, 40):
@@ -1494,15 +2036,15 @@ class Board:
     # ---- charts ----
 
     async def chart(self, code, period):
-        if (code not in self.cfg['watch'] and code not in OVERVIEW and code not in CONTRACTS) or period not in CHARTS:
+        if not self.known(code) or period not in CHARTS:
             raise ValueError('请选择自选品种与周期')
         if period in BARS:
             return await self.bars(code, period)
-        a, rev = asset(code), self.rev
+        a, turn = asset(code), self.turn
         intra = {'day': True, '5m': '5d'}.get(period, False)
         k = code, period
         async with self.locks.setdefault((code, intra), asyncio.Lock()):
-            if rev != self.rev:
+            if turn != self.turn:
                 return None
             version = self.series_version.get(code, 0)
             until, data, src, cached = self.series.get(k, (0, None, '', True))
@@ -1564,7 +2106,7 @@ class Board:
 
             await self.race(candidates, _host(lambda s: history_url(s, a, intra)),
                             lambda s: self.candles(s, a, intra), judge)
-            if rev != self.rev or version != self.series_version.get(code, 0):
+            if turn != self.turn or version != self.series_version.get(code, 0):
                 return None
             if best:
                 rank, data, src = best
@@ -1576,17 +2118,27 @@ class Board:
                 ttl = 15
             elif src != candidates[0] or rank[1] < 0:
                 ttl = min(ttl, 120)
-            self.series[k] = (time.monotonic()+ttl, data, src, cached)
+            self.shelve(k, (time.monotonic()+ttl, data, src, cached))
             try:
                 return summarize(data, period, src, cached) if data else None
             except ValueError:
                 return None
 
+    def shelve(self, key, entry):
+        """Charts looked at longest ago make room. A full day of browsing used to stay in memory."""
+        self.series.pop(key, None)
+        self.series[key] = entry
+        size = sum(len(e[1] or ()) for e in self.series.values())
+        for old in list(self.series)[:-1]:
+            if size <= 30000:
+                break
+            size -= len(self.series.pop(old)[1] or ())
+
     async def bars(self, code, span):
         """Daily, weekly or monthly bars with open, high, low, close and volume."""
-        a, rev, k = asset(code), self.rev, (code, span)
+        a, turn, k = asset(code), self.turn, (code, span)
         async with self.locks.setdefault(k, asyncio.Lock()):
-            if rev != self.rev:
+            if turn != self.turn:
                 return None
             version = self.series_version.get(code, 0)
             until, rows, src, cached, adjusted = self.series.get(k, (0, None, '', True, False))
@@ -1601,15 +2153,17 @@ class Board:
                     nonlocal rows, src, cached, adjusted
                     if old and fresh[0][-1][0] < old[-1][0]:
                         return False
-                    (rows, adjusted), src, cached = fresh, candidate, False
-                    return True
+                    if cached or len(fresh[0]) > len(rows):
+                        (rows, adjusted), src, cached = fresh, candidate, False
+                    # No index of the world is younger than this: something is missing, see what the next source has.
+                    return a.group not in WORLD or span != 'k' or len(rows) > 250
 
                 await self.race(candidates, _host(lambda s: bars_url(s, a, span)),
                                 lambda s: self.span_bars(s, a, span), judge)
-                if rev != self.rev or version != self.series_version.get(code, 0):
+                if turn != self.turn or version != self.series_version.get(code, 0):
                     return None
                 ttl = 15 if cached else 600 if src != candidates[0] or trading(a, time.time()) else 3600
-                self.series[k] = (time.monotonic()+ttl, rows, src, cached, adjusted)
+                self.shelve(k, (time.monotonic()+ttl, rows, src, cached, adjusted))
             return dict(source=src, cached=cached, period=span, adjusted=adjusted, bars=rows) if rows else None
 
     async def span_bars(self, src, a, span):
@@ -1692,16 +2246,22 @@ class Board:
             raise ValueError
         return dict(source='east', day=day.isoformat(), bins=bins)
 
+    async def boards(self, kind, down=True, count=40):
+        """Industries or concepts as Tencent ranks them."""
+        def brief(name):   # for a narrow cell: SRAM(静态随机存储), 高速公路概念
+            name = re.sub(r'(?<=...)[(（].*|(?<=....)概念$', '', name) if len(name) > 5 else name
+            return name[:12]
+        raw = await self.fetch('qq', f'{RANKING}pt/getRank?board_type={kind}&sort_type=priceRatio'
+                                     f'&direct={"down" if down else "up"}&offset=0&count={count}')
+        return [dict(name=brief(str(r['name'])), pct=float(r['zdf']), up=int(r['zgb'].split('/')[0]),
+                     total=int(r['zgb'].split('/')[1]), lead=str(r['lzg']['name'])[:8], lead_pct=float(r['lzg']['zdf']),
+                     d5=float(r['zdf_d5']), d20=float(r['zdf_d20']), ytd=float(r['zdf_y']), flow=float(r['zljlr'])*1e4)
+                for r in json.loads(raw)['data']['rank_list'] if not str(r.get('stock_type', '')).endswith('FG')]
+
     async def load_sectors(self):
         """All 31 first-level industries, strongest first."""
         try:
-            raw = await self.fetch('qq', 'https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank?board_type=hy'
-                                         '&sort_type=priceRatio&direct=down&offset=0&count=40')
-            return self.sector_rows('qq', [dict(
-                name=str(r['name'])[:8], pct=float(r['zdf']), up=int(r['zgb'].split('/')[0]),
-                total=int(r['zgb'].split('/')[1]), lead=str(r['lzg']['name'])[:8], lead_pct=float(r['lzg']['zdf']),
-                d5=float(r['zdf_d5']), d20=float(r['zdf_d20']), ytd=float(r['zdf_y']), flow=float(r['zljlr'])*1e4)
-                for r in json.loads(raw)['data']['rank_list']])
+            return self.sector_rows('qq', await self.boards('hy'))
         except _BAD:
             # Eastmoney weighs the same industries differently. Do not change the ruler because of one hiccup.
             _, kept, _ = self.parts.get('sectors', (0, None, False))
@@ -1719,6 +2279,39 @@ class Board:
         if len(rows) < 10 or any(abs(r['pct']) > 30 for r in rows):
             raise ValueError
         return dict(source=src, at=time.time(), rows=sorted(rows, key=lambda r: -r['pct'])[:32])
+
+    async def load_concepts(self):
+        """The strongest and the weakest of some eight hundred concepts. Lists such as "limit up yesterday" are no concepts."""
+        best, worst = await asyncio.gather(self.boards('gn', count=30), self.boards('gn', False, 30))
+        rows = best[:16] + [r for r in worst[:16][::-1] if r['name'] not in {b['name'] for b in best[:16]}]
+        return self.sector_rows('qq', rows)
+
+    async def shares(self, sort, down=True):
+        """A-share rankings. New shares have no limit in their first days and would be on top every time."""
+        raw = await self.fetch('qq', f'{RANKING}hs/getBoardRankList?_appver=11.17.0&board_code=aStock&sort_type={sort}'
+                                     f'&direct={"down" if down else "up"}&offset=0&count=40')
+        rows = []
+        for r in json.loads(raw)['data']['rank_list']:
+            code, name = str(r['code']), proper(r['name'])
+            if SHARE.fullmatch(code) and not re.match('[NC][^A-Za-z0-9]', name) and float(r['zxj']) > 0:
+                rows.append(dict(code=code, name=name[:8], pct=float(r['zdf']), price=float(r['zxj']), amount=float(r['turnover'])*1e4,
+                                 rate=float(r['hsl']), flow=float(r['zljlr'])*1e4, d5=float(r['zdf_d5']), d20=float(r['zdf_d20'])))
+        if len(rows) < 16 or any(abs(r['pct']) > 31 for r in rows):
+            raise ValueError
+        for r in rows:   # they can be opened from the page, also a while after they have left the list
+            self.ranked.pop(r['code'], None)
+            self.ranked[r['code']] = None
+            self.names[r['code']] = r['name']
+        for code in list(self.ranked)[:-240]:
+            del self.ranked[code]
+        return rows
+
+    async def load_movers(self):
+        best, worst = await asyncio.gather(self.shares('priceRatio'), self.shares('priceRatio', False))
+        return dict(source='qq', at=time.time(), rows=best[:16] + worst[:16][::-1])
+
+    async def load_active(self):
+        return dict(source='qq', at=time.time(), rows=(await self.shares('turnover'))[:32])
 
     async def load_turnover(self):
         """Turnover of both mainland exchanges, against the same minute of the session before."""
@@ -1751,13 +2344,27 @@ class Board:
         return dict(source='qq', day=day, amount=amount, days=days[-4:],
                     same=same or None, clock=clock[:2]+':'+clock[2:], done=clock >= '1500')
 
-    async def overview(self):
-        first = asset('sh000001')
+    async def overview(self, tab='main', rank='sectors', patience=1.2):
+        """One page of the market view. Only its own instruments and its own ranking are looked up."""
+        if tab not in MARKETS or rank not in RANKS:
+            raise ValueError('没有这个分类')
+        codes, first = MARKETS[tab][1], asset('sh000001')
         live = self.live(first, time.time())
         ttl = max(60, self.cfg['refresh']) if live else 600
-        states, breadth, sectors, done = await asyncio.gather(
-            self.part('states', 60), self.part('breadth', ttl), self.part('sectors', ttl), self.refresh(OVERVIEW, 1.2))
-        return dict(items=self.items(OVERVIEW), states=states, breadth=breadth, sectors=sectors,
+        # The turnover of the day is the sum of two indices, whatever page is open.
+        states, breadth, sectors, done, _ = await asyncio.gather(
+            self.part('states', 60), self.part('breadth', ttl), self.part(rank, ttl), self.refresh(codes, patience),
+            self.refresh(('sh000001', 'sz399001'), patience))
+        return dict(tab=tab, items=self.items(codes), states=states, breadth=breadth, sectors=sectors and dict(sectors, rank=rank),
                     # Only sums up quotes that are already here.
                     turnover=await self.part('turnover', self.pace(first, live) if live else 60),
-                    pending=not done, next=self.next_look(done, OVERVIEW))
+                    pending=not done, next=self.next_look(done, codes))
+
+    async def futures(self, tab='常看', patience=1.2):
+        """One page of futures, with the indices some of them are measured against."""
+        codes = contracts(tab)
+        if not codes:
+            raise ValueError('没有这个分类')
+        both = codes + tuple(SPOT[c] for c in codes if c in SPOT)
+        done = await self.refresh(both, patience)
+        return dict(tab=tab, items=self.items(codes), pending=not done, next=self.next_look(done, both))
