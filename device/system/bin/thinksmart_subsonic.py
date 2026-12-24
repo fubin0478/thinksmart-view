@@ -80,7 +80,8 @@ _PLAYLIST_LOCK = threading.Lock()
 _PLAYLIST_CACHE = {}
 # Servers that let a request run into its time limit (switched off, other network), and when. For the next
 # half hour a search over all sources and the playlist overview wait only briefly for them.
-_AWAY: dict[str, float] = {}
+_AWAY_LOCK = threading.Lock()
+_AWAY: dict[str, tuple[str, float]] = {}
 _AWAY_WAIT = 1.5
 _AWAY_FOR = 1800.0
 
@@ -92,7 +93,12 @@ def _protocol_of(sub: dict) -> str:
 
 def clear_caches(source: str | None = None) -> None:
     src = str(source).strip().lower() if source else ''
-    _AWAY.clear()
+    with _AWAY_LOCK:
+        if not src:
+            _AWAY.clear()
+        else:
+            for k in [k for k, (p, _t) in _AWAY.items() if p == src]:
+                _AWAY.pop(k, None)
     if not src or src == 'subsonic':
         with _COVER_LOCK:
             _COVER_CACHE.clear()
@@ -381,8 +387,16 @@ def _cfg_sig(sub: dict) -> str:
 
 
 def is_away(cfg: object, *, source: str | None = None) -> bool:
-    at = _AWAY.get(_cfg_sig(_extract_sub_dict(cfg, source=source)))
-    return at is not None and time.monotonic() - at < _AWAY_FOR
+    sig = _cfg_sig(_extract_sub_dict(cfg, source=source))
+    now = time.monotonic()
+    with _AWAY_LOCK:
+        ent = _AWAY.get(sig)
+        if ent is None:
+            return False
+        if now - ent[1] >= _AWAY_FOR:
+            _AWAY.pop(sig, None)
+            return False
+        return True
 
 
 def _patience(sub: dict, timeout: float) -> float:
@@ -391,14 +405,27 @@ def _patience(sub: dict, timeout: float) -> float:
 
 
 def _note_reach(sub: dict, error: str | None, took: float) -> None:
-    if not error:
-        _AWAY.pop(_cfg_sig(sub), None)
-    elif took >= _AWAY_WAIT * 0.9 and not is_away(sub):
-        _AWAY[_cfg_sig(sub)] = time.monotonic()
+    sig = _cfg_sig(sub)
+    proto = _protocol_of(sub)
+    now = time.monotonic()
+    with _AWAY_LOCK:
+        if not error:
+            _AWAY.pop(sig, None)
+        elif took >= _AWAY_WAIT * 0.9:
+            ent = _AWAY.get(sig)
+            if ent is None or now - ent[1] >= _AWAY_FOR:
+                if len(_AWAY) >= 32:
+                    for k in [k for k, (_p, ts) in _AWAY.items() if now - ts >= _AWAY_FOR]:
+                        _AWAY.pop(k, None)
+                    if len(_AWAY) >= 32:
+                        _AWAY.pop(next(iter(_AWAY)), None)
+                _AWAY[sig] = (proto, now)
 
 
 class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.get_method() not in ('GET', 'HEAD'):
+            raise urllib.error.URLError('Blocked redirect on non-GET request')
         cur_sp = urllib.parse.urlsplit(req.full_url)
         nxt = urllib.parse.urljoin(req.full_url, newurl)
         nxt_sp = urllib.parse.urlsplit(nxt)
@@ -406,7 +433,17 @@ class _SubsonicRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError('Blocked non-HTTP redirect')
         if (nxt_sp.scheme, nxt_sp.netloc.lower()) != (cur_sp.scheme, cur_sp.netloc.lower()):
             raise urllib.error.URLError('Blocked cross-origin redirect with Subsonic credentials')
-        return super().redirect_request(req, fp, code, msg, headers, nxt)
+        new_req = super().redirect_request(req, fp, code, msg, headers, nxt)
+        if new_req is not None:
+            cur_base = cur_sp.path.rsplit('/', 1)[0] + '/' if '/' in cur_sp.path else '/'
+            if not nxt_sp.path.startswith(cur_base):
+                for hdr_k in list(new_req.headers):
+                    if hdr_k.lower() in ('cookie', 'authorization', 'authx'):
+                        new_req.headers.pop(hdr_k, None)
+                for hdr_k in list(new_req.unredirected_hdrs):
+                    if hdr_k.lower() in ('cookie', 'authorization', 'authx'):
+                        new_req.unredirected_hdrs.pop(hdr_k, None)
+        return new_req
 
 
 def _connect_checked(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
@@ -509,7 +546,10 @@ def _build_rest_url(sub: dict, endpoint: str, params: dict | None = None, *, res
 
 def _redact_err_text(msg: object) -> str:
     s = str(msg or '')
-    s = re.sub(r'([?&](?:t|s|p|u)=)[^&\s\'"]+', r'\1***', s)
+    s = re.sub(r'([?&](?:t|s|p|u|token|password|apikey|sign)=)[^&\s\'"]+', r'\1***', s, flags=re.I)
+    s = re.sub(r'((?:music-token|authorization|authx)\s*[=:]\s*(?:bearer\s+)?)[^\s;\'"]+', r'\1***', s, flags=re.I)
+    s = re.sub(r'("(?:userToken|password|token)"\s*:\s*")[^"]+(")', r'\1***\2', s, flags=re.I)
+    s = re.sub(r'(://)[^/@\s]+@', r'\1***@', s)
     return s[:180]
 
 
@@ -615,14 +655,21 @@ def ping(cfg: object, timeout: float = 5.0, *, source: str | None = None) -> dic
         if not str(sub.get('username') or '').strip() or not str(sub.get('subsonic_password') or ''):
             return {'ok': False, 'error': '请先填写飞牛音乐账号与密码'}
         import thinksmart_fnmusic as fnm
-        return fnm.ping(sub, timeout=max(timeout, 6.0))
+        res = fnm.ping(sub, timeout=max(timeout, 6.0))
+        if res.get('ok'):
+            _note_reach(sub, None, 0.0)
+        return res
     if proto == 'smb':
         import thinksmart_smb_music as smbm
-        return smbm.ping(sub, timeout=max(timeout, 6.0))
+        res = smbm.ping(sub, timeout=max(timeout, 6.0))
+        if res.get('ok'):
+            _note_reach(sub, None, 0.0)
+        return res
     if not str(sub.get('username') or '').strip() or not str(sub.get('subsonic_password') or ''):
         return {'ok': False, 'error': '请先填写用户名与密码'}
     try:
         sr = _api_get_json(sub, 'ping', timeout=timeout)
+        _note_reach(sub, None, 0.0)
         return {
             'ok': True,
             'server_version': str(sr.get('serverVersion') or sr.get('version') or ''),
@@ -714,32 +761,35 @@ def get_playlists(cfg: object, timeout: float = 4.0, force: bool = False, *, sou
     if not pub['active']:
         return [], None
     began = time.monotonic()
-    result = _read_playlists(sub, pub, timeout, force)
-    _note_reach(sub, result[1], time.monotonic() - began)
-    return result
+    pls, err, from_cache = _read_playlists(sub, pub, timeout, force)
+    if not from_cache:
+        _note_reach(sub, err, time.monotonic() - began)
+    return pls, err
 
 
-def _read_playlists(sub: dict, pub: dict, timeout: float, force: bool) -> tuple[list[dict], str | None]:
+def _read_playlists(sub: dict, pub: dict, timeout: float, force: bool) -> tuple[list[dict], str | None, bool]:
     proto = _protocol_of(sub)
     wait = {'fnmusic': max(timeout, 5.0), 'smb': max(timeout, 6.0)}.get(proto, timeout)
     if not force:
         wait = _patience(sub, wait)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.get_playlists(sub, timeout=wait, force=force)
+        pls, err = fnm.get_playlists(sub, timeout=wait, force=force)
+        return pls, err, False
     if proto == 'smb':
         import thinksmart_smb_music as smbm
-        return smbm.get_playlists(sub, timeout=wait, force=force)
+        pls, err = smbm.get_playlists(sub, timeout=wait, force=force)
+        return pls, err, False
     key = (_cfg_sig(sub), pub['name'])
     with _PLAYLIST_LOCK:
         cached = _PLAYLIST_CACHE.get(key)
         if not force and cached and time.monotonic() < cached[0]:
-            return [dict(p) for p in cached[1][0]], cached[1][1]
+            return [dict(p) for p in cached[1][0]], cached[1][1], True
     try:
         sr = _api_get_json(sub, 'getPlaylists', timeout=wait)
     except Exception as exc:
         res_pls, res_err = _cache_playlists(key, ([], str(exc)), 4)
-        return [dict(p) for p in res_pls], res_err
+        return [dict(p) for p in res_pls], res_err, False
 
     pls_node = sr.get('playlists') if isinstance(sr.get('playlists'), dict) else {}
     raw_pls = pls_node.get('playlist') if isinstance(pls_node.get('playlist'), list) else []
@@ -770,7 +820,7 @@ def _read_playlists(sub: dict, pub: dict, timeout: float, force: bool) -> tuple[
             'kind': 'playlist',
         })
     res_pls, res_err = _cache_playlists(key, (out, None), 20)
-    return [dict(p) for p in res_pls], res_err
+    return [dict(p) for p in res_pls], res_err, False
 
 
 def _cache_playlists(key, result, lifetime):
@@ -788,7 +838,10 @@ def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: 
     proto = _protocol_of(sub)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.get_albums(sub, album_type=album_type, size=size, offset=offset, timeout=timeout)
+        albs, err = fnm.get_albums(sub, album_type=album_type, size=size, offset=offset, timeout=timeout)
+        if err is None:
+            _note_reach(sub, None, 0.0)
+        return albs, err
     if proto == 'smb':
         import thinksmart_smb_music as smbm
         return smbm.get_albums(sub, album_type=album_type, size=size, offset=offset, timeout=timeout)
@@ -799,6 +852,7 @@ def get_albums(cfg: object, album_type: str = 'newest', size: int = 40, offset: 
         sr = _api_get_json(sub, 'getAlbumList2', {'type': at, 'size': sz, 'offset': off}, timeout=timeout)
     except Exception as exc:
         return [], str(exc)
+    _note_reach(sub, None, 0.0)
     al2 = sr.get('albumList2') if isinstance(sr.get('albumList2'), dict) else {}
     raw = al2.get('album') if isinstance(al2.get('album'), list) else []
     out = []
@@ -848,12 +902,17 @@ def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0, *
     proto = _protocol_of(sub)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.get_playlist_tracks_checked(sub, str(pl_id or '').strip(), timeout=timeout)
+        trks, err = fnm.get_playlist_tracks_checked(sub, str(pl_id or '').strip(), timeout=timeout)
+        if err is None:
+            _note_reach(sub, None, 0.0)
+        return trks, err
     if proto == 'smb':
         import thinksmart_smb_music as smbm
         return smbm.get_playlist_tracks_checked(sub, str(pl_id or '').strip(), timeout=timeout)
     try:
-        return _playlist_tracks(sub, pub, str(pl_id or '').strip(), timeout), None
+        trks = _playlist_tracks(sub, pub, str(pl_id or '').strip(), timeout)
+        _note_reach(sub, None, 0.0)
+        return trks, None
     except Exception as exc:
         return [], _redact_err_text(exc) or 'NAS 曲库读取失败'
 
@@ -888,7 +947,7 @@ def _playlist_tracks(sub: dict, pub: dict, pid: str, timeout: float) -> list[dic
                 _STAR_CACHE.clear()
             _STAR_CACHE[sig] = (time.monotonic(), {t['subsonic_id'] for t in tracks})
         return tracks
-    if pid == 'subsonic:recent':
+    if pid in ('subsonic:recent', 'subsonic:newest'):
         rec_deadline = time.monotonic() + max(2.0, float(timeout or 6.0))
         albs, err = get_albums(sub, 'newest', size=8, timeout=min(float(timeout or 6.0), max(1.5, rec_deadline - time.monotonic())))
         if err:
@@ -991,6 +1050,8 @@ def query_cjk_fallback(query: str) -> str:
 
 
 def search_songs(cfg: object, query: str, limit: int = 30, offset: int = 0, timeout: float = 5.0, *, source: str | None = None) -> list[dict]:
+    if not str(query or '').strip():
+        return []
     sub = _extract_sub_dict(cfg, source=source)
     began = time.monotonic()
     tracks, error = search_songs_checked(sub, query, limit, offset, _patience(sub, timeout))
@@ -1058,7 +1119,7 @@ _LRC_LEAD_TS_RE = re.compile(r'^((?:\s*\[\d+:\d+(?:[.:]\d+)?\])+)\s*(.*)$')
 
 def _parse_lrc_lines(raw_text: str, early_ms: int = 0) -> list[dict]:
     """early_ms, like a positive [offset:] tag in the text, shows every line that much earlier."""
-    raw = str(raw_text or '').replace('\r\n', '\n').replace('\r', '\n')
+    raw = str(raw_text or '').lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
     tag = _LRC_OFFSET_RE.search(raw)
     shift = (int(tag.group(1)) if tag else 0) / 1000 + early_ms / 1000
     parsed = []
@@ -1085,7 +1146,7 @@ def _plain_lyric_lines(lines) -> list[dict]:
 
 
 def lyric_lines(text: str, early_ms: int = 0) -> list[dict]:
-    raw = str(text or '')
+    raw = str(text or '').lstrip('\ufeff')
     lines = _parse_lrc_lines(raw, early_ms)
     if lines or re.search(r'\[\d+:\d', raw):          # times without any words: an empty or broken file, not plain text
         return lines
@@ -1331,10 +1392,14 @@ def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', t
     proto = _protocol_of(sub)
     if proto == 'fnmusic':
         import thinksmart_fnmusic as fnm
-        return fnm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+        resp = fnm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+        _note_reach(sub, None, 0.0)
+        return resp
     if proto == 'smb':
         import thinksmart_smb_music as smbm
-        return smbm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+        resp = smbm.open_stream(sub, sid, byte_range=byte_range, timeout=timeout)
+        _note_reach(sub, None, 0.0)
+        return resp
     url = build_stream_url(sub, sid, quality, resolve_dns=False)
     if not url:
         raise ValueError('NAS 曲库未启用或曲目编号无效')
@@ -1364,6 +1429,7 @@ def open_stream(cfg: object, song_id: str, quality: str, byte_range: str = '', t
         if code and code != 70:             # 70 = this song is gone; the others concern the account or the server
             raise RuntimeError(_friendly_subsonic_error(code, ''))
         raise SongError('NAS 上找不到这首歌了，请刷新曲库' if code == 70 else 'NAS 未返回可播放的音频流')
+    _note_reach(sub, None, 0.0)
     return upstream
 
 

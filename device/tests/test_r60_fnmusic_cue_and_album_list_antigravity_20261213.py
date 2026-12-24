@@ -493,6 +493,7 @@ const LIB_ALBUM_PAGE = 48;
 const NAS_DEFAULT_NAMES = {{ subsonic: 'NAS音乐', fnmusic: '飞牛音乐', smb: 'SMB共享' }};
 const libNasViewBySrc = {{ fnmusic: 'fnmusic:albums' }};
 const libAlbumSortBySrc = {{ fnmusic: 'newest' }};
+const subActiveAlbumNameBySrc = {{ fnmusic: '' }};
 const myNasSources = {{ fnmusic: {{ active: true, name: '飞牛音乐' }} }};
 const myNasPlaylists = {{ fnmusic: [{{ id: 'fnmusic:albums', count: 2 }}] }};
 const subAlbumsCacheBySrc = {{

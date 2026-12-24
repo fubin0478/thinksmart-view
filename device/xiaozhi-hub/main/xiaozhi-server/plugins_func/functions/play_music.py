@@ -79,6 +79,7 @@ def initialize_music_handler(conn=None):
 
 
 def _api_post(path: str, payload: dict) -> dict:
+    t_sec = 4.0 if path in ("/api/music/control", "/api/music/volume", "/api/music/sleep") else 25.0
     if _NO_PROXY_OPENER.open is _ORIG_NO_PROXY_OPEN:
         try:
             import requests as _req_mod
@@ -87,7 +88,6 @@ def _api_post(path: str, payload: dict) -> dict:
                 sess = _req_mod.Session()
                 sess.trust_env = False
                 _LOCAL_HTTP_TLS.sess = sess
-            t_sec = 4.0 if path in ("/api/music/control", "/api/music/volume", "/api/music/sleep") else 25.0
             with sess.post(
                 f"http://127.0.0.1:8091{path}",
                 json=payload,
@@ -107,7 +107,7 @@ def _api_post(path: str, payload: dict) -> dict:
         method="POST",
     )
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=25) as r:
+        with _NO_PROXY_OPENER.open(req, timeout=t_sec) as r:
             data = json.loads(r.read(65536).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:  # the music service answers 400 with {"ok": false, "error": ...}
         try:
@@ -160,20 +160,31 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
             and str(sleep_minutes).strip() in ("0", "0.0")
         ):
             res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"cancel": True})
+            if not res.get("ok"):
+                return _say(res.get("error") or "取消定时关闭失败")
             return _say(res.get("message") or "已取消定时关闭")
         if q_clean in SLEEP_STOP_WORDS:
             res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", {"action": "stop"})
+            if not res.get("ok"):
+                return _say(res.get("error") or "关闭睡眠模式失败")
             return _say(res.get("message") or "好的，已停止")
         for sp in ("关闭", "关掉", "停止", "取消", "停掉", "别放"):
             if q_clean.startswith(sp):
                 tail = q_clean[len(sp):].strip()
                 if tail in ("定时", "定时关闭", "定时关"):
                     res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"cancel": True})
+                    if not res.get("ok"):
+                        return _say(res.get("error") or "取消定时关闭失败")
                     return _say(res.get("message") or "已取消定时关闭")
                 if tail in ("睡眠", "睡眠模式", "助眠", "助眠模式") or tail in SLEEP_SOUND_WORDS or tail in SLEEP_COMBO_WORDS:
                     res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", {"action": "stop"})
+                    if not res.get("ok"):
+                        return _say(res.get("error") or "关闭睡眠模式失败")
                     return _say(res.get("message") or "好的，已停止")
         if q_clean in EXTEND_WORDS:
+            if timer.get("night") or timer.get("until"):
+                res = await asyncio.to_thread(_api_post, "/api/music/sleep", dict(timer, fade=300))
+                return _say(res.get("message") or res.get("error") or "没能延长定时")
             res = await asyncio.to_thread(_api_post, "/api/music/sleep_session",
                                           {"action": "extend", "minutes": timer.get("minutes", 30)})
             return _say(res.get("message") or res.get("error") or "没能延长定时")
@@ -187,17 +198,6 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
         if q_clean in TIMER_WORDS:
             res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"minutes": 30, "fade": 300})
             return _say(res.get("message") or res.get("error") or "没能设定定时")
-        if timer:
-            # a named sound with a timer: a sleep session when it is a bedtime sound, else play it and set the timer
-            res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", dict({"action": "start", "sound": q}, **timer))
-            if res.get("ok"):
-                return _say(res.get("message") or "好的，晚安")
-            played = await asyncio.to_thread(_api_post, "/api/music/play", {"query": q, "source": "auto"})
-            if not played.get("ok"):
-                return _say(played.get("error") or f"抱歉，没有找到《{q}》的可播放音源")
-            tres = await asyncio.to_thread(_api_post, "/api/music/sleep", dict(timer, fade=300))
-            title = played.get("title", q)
-            return _say(f"正在播放《{title}》。" + (tres.get("message") or ""))
 
         ctrl_map = {
             "pause": "pause", "暂停": "pause", "暂停播放": "pause",
@@ -225,9 +225,27 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
                 return ActionResponse(action=Action.RESPONSE, result=msg, response=msg)
             return ActionResponse(action=Action.RESPONSE, result="失败", response=res.get("error", "操作失败"))
 
+        if timer:
+            # a named sound with a timer: a sleep session when it is a bedtime sound, else play it and set the timer
+            res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", dict({"action": "start", "sound": q}, **timer))
+            if res.get("ok"):
+                return _say(res.get("message") or "好的，晚安")
+            played = await asyncio.to_thread(_api_post, "/api/music/play", {"query": q, "source": "auto"})
+            if not played.get("ok"):
+                return _say(played.get("error") or f"抱歉，没有找到《{q}》的可播放音源")
+            if (played.get("mode_only") or played.get("favorited")) and played.get("message"):
+                return _say(str(played["message"]))
+            tres = await asyncio.to_thread(_api_post, "/api/music/sleep", dict(timer, fade=300))
+            title = played.get("title", q)
+            if tres.get("ok"):
+                tail = tres.get("message") or ""
+            else:
+                tail = f"但定时未设成功：{tres.get('error') or '请稍后再试'}"
+            return _say(f"正在播放《{title}》。{tail}".rstrip("。"))
+
         res = await asyncio.to_thread(_api_post, "/api/music/play", {"query": q, "source": "auto"})
         if res.get("ok"):
-            if res.get("mode_only") and res.get("message"):
+            if (res.get("mode_only") or res.get("favorited")) and res.get("message"):
                 msg = str(res["message"])
                 return ActionResponse(action=Action.RESPONSE, result=msg, response=msg)
             title = res.get("title", q)

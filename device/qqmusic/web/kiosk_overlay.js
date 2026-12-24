@@ -26,8 +26,9 @@
     clearTimeout(pendingOpenTimer);
     pendingOpenTimer = 0;
     wantOpenOnWake = false;
-    if (document.body.classList.contains('ringing')) {
+    if ((window.__tsPlugins && window.__tsPlugins.qqmusic === false) || document.body.classList.contains('ringing')) {
       pendingSubCmd = '';
+      pendingOpenAt = 0;
       return;
     }
     const cmd = subCmd !== undefined ? subCmd : (pendingSubCmd || '');
@@ -52,6 +53,7 @@
 
   function applyMusicStatus(st, fromSelf = false) {
     if (!st || typeof st !== 'object') return;
+    if (window.__tsPlugins && window.__tsPlugins.qqmusic === false) return;
     if (!fromSelf) lastExtSyncAt = Date.now();
     const seq = Number(st.open_ui_seq) || 0;
     const fresh = st.open_ui_fresh === undefined ? seq > 0 : st.open_ui_fresh === true;
@@ -76,6 +78,12 @@
   window.__tsQqSyncStatus = applyMusicStatus;
 
   function scheduleTick(delayMs) {
+    if (window.__tsPlugins && window.__tsPlugins.qqmusic === false) {
+      clearTimeout(tickTimer);
+      tickTimer = 0;
+      tickDueAt = 0;
+      return;
+    }
     const now = Date.now();
     if (xzActive()) lastVoiceBusyAt = now;
     const voiceWindow = xzActive() || (lastVoiceBusyAt > 0 && now - lastVoiceBusyAt < 12000);
@@ -129,7 +137,7 @@
       const et = r.headers.get('ETag');
       if (et) tick.etag = et;
       const st = await r.json();
-      if (document.hidden) return;
+      if (document.hidden || (window.__tsPlugins && window.__tsPlugins.qqmusic === false)) return;
       applyMusicStatus(st, true);
     } catch (e) {} finally {
       clearTimeout(tm);
@@ -156,6 +164,11 @@
       clearTimeout(tickTimer);
       tickTimer = 0;
       tickDueAt = 0;
+      clearTimeout(pendingOpenTimer);
+      pendingOpenTimer = 0;
+      pendingOpenAt = 0;
+      wantOpenOnWake = false;
+      pendingSubCmd = '';
       tick.etag = '';
     } else {
       scheduleTick(0);

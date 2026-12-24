@@ -363,14 +363,20 @@ def _yield_airplay_audio_if_active() -> None:
 def _reap_subproc(p) -> None:
     if p is None:
         return
-    with contextlib.suppress(Exception):
-        p.kill()
     try:
-        p.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        threading.Thread(target=p.wait, daemon=True).start()
-    except Exception:
-        pass
+        with contextlib.suppress(Exception):
+            p.kill()
+        try:
+            p.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            threading.Thread(target=p.wait, daemon=True).start()
+        except Exception:
+            pass
+    finally:
+        for stream in (getattr(p, 'stdin', None), getattr(p, 'stdout', None), getattr(p, 'stderr', None)):
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.close()
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s qqmusic: %(message)s')
 log = logging.getLogger('qqmusic')
@@ -525,6 +531,7 @@ def _is_sleep_evening(now=None) -> bool:
 
 _HOLIDAYS_EXTRA_PATH = Path(os.environ.get('HOLIDAYS_EXTRA_PATH', '/var/lib/thinksmart-home/holidays_extra.json'))
 _HOLIDAYS_EXTRA_CACHE = {'sig': 'unset', 'map': {}}
+_HOLIDAYS_EXTRA_LOCK = threading.Lock()
 
 
 def _load_holidays_extra(path=None) -> dict:
@@ -535,42 +542,46 @@ def _load_holidays_extra(path=None) -> dict:
             return {}
         sig = (str(p), st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
-        _HOLIDAYS_EXTRA_CACHE['sig'] = None
-        _HOLIDAYS_EXTRA_CACHE['map'] = {}
+        with _HOLIDAYS_EXTRA_LOCK:
+            _HOLIDAYS_EXTRA_CACHE['sig'] = None
+            _HOLIDAYS_EXTRA_CACHE['map'] = {}
         return {}
-    if _HOLIDAYS_EXTRA_CACHE.get('sig') != sig:
+    with _HOLIDAYS_EXTRA_LOCK:
+        if _HOLIDAYS_EXTRA_CACHE.get('sig') == sig:
+            return dict(_HOLIDAYS_EXTRA_CACHE['map'])
+    parsed = {}
+    try:
+        raw = json.loads(_read_regular_text(p, 65536))
+        if isinstance(raw, dict):
+            for key_name, is_w in (
+                ('workdays', True), ('worked', True), ('work', True),
+                ('holidays', False), ('off', False),
+            ):
+                arr = raw.get(key_name)
+                if isinstance(arr, (list, tuple)):
+                    for d_s in arr:
+                        if isinstance(d_s, str):
+                            s_iso = d_s.strip()[:10]
+                            if re.match(r'^\d{4}-\d{2}-\d{2}$', s_iso):
+                                parsed[s_iso] = is_w
+            for k, v in raw.items():
+                if isinstance(k, str) and re.match(r'^\d{4}-\d{2}-\d{2}$', k):
+                    if isinstance(v, bool):
+                        parsed[k] = v
+                    elif isinstance(v, str):
+                        sv = v.strip().lower()
+                        if sv in ('0', 'work', 'workday', 'true'):
+                            parsed[k] = True
+                        elif sv in ('1', 'off', 'holiday', 'rest', 'false'):
+                            parsed[k] = False
+                    elif isinstance(v, dict) and 'work' in v:
+                        parsed[k] = bool(v['work'])
+    except Exception:
         parsed = {}
-        try:
-            raw = json.loads(p.read_text(encoding='utf-8'))
-            if isinstance(raw, dict):
-                for key_name, is_w in (
-                    ('workdays', True), ('worked', True), ('work', True),
-                    ('holidays', False), ('off', False),
-                ):
-                    arr = raw.get(key_name)
-                    if isinstance(arr, (list, tuple)):
-                        for d_s in arr:
-                            if isinstance(d_s, str):
-                                s_iso = d_s.strip()[:10]
-                                if re.match(r'^\d{4}-\d{2}-\d{2}$', s_iso):
-                                    parsed[s_iso] = is_w
-                for k, v in raw.items():
-                    if isinstance(k, str) and re.match(r'^\d{4}-\d{2}-\d{2}$', k):
-                        if isinstance(v, bool):
-                            parsed[k] = v
-                        elif isinstance(v, str):
-                            sv = v.strip().lower()
-                            if sv in ('0', 'work', 'workday', 'true'):
-                                parsed[k] = True
-                            elif sv in ('1', 'off', 'holiday', 'rest', 'false'):
-                                parsed[k] = False
-                        elif isinstance(v, dict) and 'work' in v:
-                            parsed[k] = bool(v['work'])
-        except Exception:
-            parsed = {}
+    with _HOLIDAYS_EXTRA_LOCK:
         _HOLIDAYS_EXTRA_CACHE['sig'] = sig
         _HOLIDAYS_EXTRA_CACHE['map'] = parsed
-    return _HOLIDAYS_EXTRA_CACHE['map']
+        return dict(parsed)
 
 
 def _wake_day_info(y, m, d):
@@ -703,10 +714,10 @@ def _clean_sleep_sound(raw):
     kind = raw.get('kind')
     if kind == 'current':
         return {'kind': 'current'}
-    if kind == 'playlist' or (kind is None and raw.get('id')):
+    if kind == 'playlist' or (kind is None and raw.get('id') and str(raw.get('id')) not in AMBIENT_PRESETS and str(raw.get('id')) not in AMBIENT_RECIPES):
         pid = str(raw.get('id') or '')
         return {'kind': 'playlist', 'id': pid} if any(p['id'] == pid for p in SLEEP_PLAYLISTS) else None
-    name = str(raw.get('preset') or raw.get('name') or '').strip().lower()
+    name = str(raw.get('preset') or raw.get('name') or raw.get('id') or '').strip().lower()
     for suf in ('的声音', '声音', '音乐', '白噪音模式'):
         if name.endswith(suf) and name[:-len(suf)] in SLEEP_SOUND_NAMES:
             name = name[:-len(suf)]
@@ -716,8 +727,8 @@ def _clean_sleep_sound(raw):
     for p in SLEEP_PLAYLISTS:
         if name and (name == p['name'] or name == p['id'] or (len(name) >= 2 and name in p['name'])):
             return {'kind': 'playlist', 'id': p['id']}
-    if name in ('钢琴', '助眠音乐', '睡眠音乐', '催眠曲', '轻音乐', '纯音乐'):
-        return {'kind': 'playlist', 'id': SLEEP_PLAYLISTS[0]['id'] if name in ('钢琴', '助眠音乐', '睡眠音乐', '催眠曲') else SLEEP_PLAYLISTS[1]['id']}
+    if name in ('钢琴', '助眠音乐', '睡眠音乐', '睡前音乐', '催眠曲', '轻音乐', '纯音乐'):
+        return {'kind': 'playlist', 'id': SLEEP_PLAYLISTS[0]['id'] if name in ('钢琴', '助眠音乐', '睡眠音乐', '睡前音乐', '催眠曲') else SLEEP_PLAYLISTS[1]['id']}
     if name in ('摇篮曲', '儿歌', '宝宝'):
         return {'kind': 'playlist', 'id': SLEEP_PLAYLISTS[2]['id']}
     preset = SLEEP_SOUND_NAMES.get(name, name)
@@ -729,7 +740,13 @@ def _clean_sleep_sound(raw):
     lay = SLEEP_SOUND_NAMES.get(lay, lay)
     lay = lay if (lay in AMBIENT_PRESETS and lay != preset) else ''
     lg = raw.get('layer_gain')
-    lg = round(max(0.1, min(1.0, float(lg))), 2) if (lay and type(lg) in (int, float) and math.isfinite(lg)) else None
+    if lay and type(lg) in (int, float) and math.isfinite(lg):
+        lg_f = float(lg)
+        if lg_f > 1.001:
+            lg_f = lg_f / 100.0
+        lg = round(max(0.1, min(1.0, lg_f)), 2)
+    else:
+        lg = None
     return {'kind': 'ambient', 'preset': preset, 'layer': lay, 'layer_gain': lg}
 
 
@@ -923,6 +940,36 @@ _BLOCKED_HOST_SUFFIXES = (
     '.localhost', '.local', '.internal', '.lan', '.home.arpa',
     '.nip.io', '.sslip.io', '.xip.io', '.localtest.me', '.lvh.me',
 )
+_NAT64_WELL_KNOWN = ipaddress.ip_network('64:ff9b::/96')
+_NAT64_LOCAL = ipaddress.ip_network('64:ff9b:1::/48')
+_IPV4_MAPPED_NET = ipaddress.ip_network('::ffff:0:0/96')
+
+
+def _is_public_unicast_ip(ip) -> bool:
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    if mapped is not None:
+        return _is_public_unicast_ip(mapped)
+    s64 = getattr(ip, 'sixtofour', None)
+    if s64 is not None and not _is_public_unicast_ip(s64):
+        return False
+    trd = getattr(ip, 'teredo', None)
+    if isinstance(trd, tuple):
+        for tip in trd:
+            if tip is not None and not _is_public_unicast_ip(tip):
+                return False
+    if getattr(ip, 'version', 0) == 6:
+        if ip in _NAT64_WELL_KNOWN or ip in _NAT64_LOCAL or ip in _IPV4_MAPPED_NET:
+            return False
+    if (
+        ip.is_multicast
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        return False
+    return bool(ip.is_global)
 
 
 def _is_safe_stream_url(url: str) -> bool:
@@ -939,15 +986,19 @@ def _is_safe_stream_url(url: str) -> bool:
     if sp.scheme not in ('http', 'https') or sp.username is not None or sp.password is not None:
         return False
     host = (sp.hostname or '').strip().lower().rstrip('.')
-    if not host or host in ('localhost', 'ip6-localhost', 'ip6-loopback') or host.endswith(_BLOCKED_HOST_SUFFIXES):
+    if not host or '%' in host or host in ('localhost', 'ip6-localhost', 'ip6-loopback') or host.endswith(_BLOCKED_HOST_SUFFIXES):
         return False
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        if ':' not in host:
+            try:
+                socket.inet_aton(host)
+                return False  # reject non-canonical octal/hex/integer IPv4 literals
+            except OSError:
+                pass
         return '.' in host
-    if getattr(ip, 'ipv4_mapped', None) is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global
+    return _is_public_unicast_ip(ip)
 
 
 _ORIG_GETADDRINFO = socket.getaddrinfo
@@ -955,46 +1006,62 @@ _GLOBAL_HOST_MEMO = {}
 _GLOBAL_HOST_LOCK = threading.Lock()
 
 
-def _has_only_global_ips(host: str) -> bool:
+def _resolve_global_ips(host: str) -> tuple:
     h = (host or '').strip().lower().rstrip('.')
-    if not h or h in ('localhost', 'ip6-localhost', 'ip6-loopback') or h.endswith(_BLOCKED_HOST_SUFFIXES):
-        return False
+    if not h or '%' in h or h in ('localhost', 'ip6-localhost', 'ip6-loopback') or h.endswith(_BLOCKED_HOST_SUFFIXES):
+        return ()
     try:
         ip = ipaddress.ip_address(h)
-        if getattr(ip, 'ipv4_mapped', None) is not None:
-            ip = ip.ipv4_mapped
-        return ip.is_global
+        return (str(ip),) if _is_public_unicast_ip(ip) else ()
     except ValueError:
-        pass
+        if ':' not in h:
+            try:
+                socket.inet_aton(h)
+                return ()
+            except OSError:
+                pass
     can_memo = (socket.getaddrinfo is _ORIG_GETADDRINFO)
     if can_memo:
         now_m = time.monotonic()
         with _GLOBAL_HOST_LOCK:
-            exp = _GLOBAL_HOST_MEMO.get(h)
-            if exp is not None and now_m < exp:
-                return True
+            hit = _GLOBAL_HOST_MEMO.get(h)
+            if hit is not None and now_m < hit[0]:
+                return hit[1]
     try:
         infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
     except OSError:
-        return False
+        return ()
     if not infos:
-        return False
+        return ()
+    v4_ips = []
+    v6_ips = []
     for info in infos:
         addr = (info[4][0] or '').split('%', 1)[0]
         try:
             ip = ipaddress.ip_address(addr)
         except ValueError:
-            return False
-        if getattr(ip, 'ipv4_mapped', None) is not None:
-            ip = ip.ipv4_mapped
-        if not ip.is_global:
-            return False
+            return ()
+        if not _is_public_unicast_ip(ip):
+            return ()
+        s_ip = str(ip)
+        if info[0] == socket.AF_INET:
+            if s_ip not in v4_ips:
+                v4_ips.append(s_ip)
+        elif s_ip not in v6_ips:
+            v6_ips.append(s_ip)
+    ips = tuple(v4_ips + v6_ips)
+    if not ips:
+        return ()
     if can_memo:
         with _GLOBAL_HOST_LOCK:
             if len(_GLOBAL_HOST_MEMO) >= 64 and h not in _GLOBAL_HOST_MEMO:
                 _GLOBAL_HOST_MEMO.clear()
-            _GLOBAL_HOST_MEMO[h] = time.monotonic() + 60.0
-    return True
+            _GLOBAL_HOST_MEMO[h] = (time.monotonic() + 15.0, ips)
+    return ips
+
+
+def _has_only_global_ips(host: str) -> bool:
+    return bool(_resolve_global_ips(host))
 
 
 def _cookie_root(hn: str) -> str:
@@ -1032,10 +1099,15 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                     fp.close()
                 raise urllib.error.URLError('Redirect response body too large')
         new_req = super().redirect_request(req, fp, code, msg, headers, abs_url)
-        if new_req is not None and _cookie_root(old_sp.hostname) != _cookie_root(new_sp.hostname):
-            for hdr_d in (new_req.headers, new_req.unredirected_hdrs):
-                for hk in [k for k in list(hdr_d.keys()) if k.lower() in ('cookie', 'authorization')]:
-                    hdr_d.pop(hk, None)
+        if new_req is not None:
+            old_host = (old_sp.hostname or '').lower()
+            new_host = (new_sp.hostname or '').lower()
+            cross_root = _cookie_root(old_host) != _cookie_root(new_host)
+            drop_hdrs = {'cookie', 'authorization', 'proxy-authorization', 'host'} if cross_root else ({'host'} if old_host != new_host else set())
+            if drop_hdrs:
+                for hdr_d in (new_req.headers, new_req.unredirected_hdrs):
+                    for hk in [k for k in list(hdr_d.keys()) if k.lower() in drop_hdrs]:
+                        hdr_d.pop(hk, None)
         return new_req
 
 
@@ -1198,24 +1270,78 @@ class _PooledHttpResp:
         return False
 
 
+def _get_safe_ssl_ctx():
+    global _SAFE_OPENER_SSL_CTX
+    if _SAFE_OPENER_SSL_CTX is not None:
+        return _SAFE_OPENER_SSL_CTX
+    with _SAFE_OPENER_LOCK:
+        if _SAFE_OPENER_SSL_CTX is None:
+            _SAFE_OPENER_SSL_CTX = ssl.create_default_context()
+        return _SAFE_OPENER_SSL_CTX
+
+
 def _get_safe_opener():
-    global _SAFE_OPENER, _SAFE_OPENER_SSL_CTX
+    global _SAFE_OPENER
     if _SAFE_OPENER is not None:
         return _SAFE_OPENER
+    ctx = _get_safe_ssl_ctx()
     with _SAFE_OPENER_LOCK:
         if _SAFE_OPENER is None:
-            import ssl as _ssl_mod
-            _SAFE_OPENER_SSL_CTX = _ssl_mod.create_default_context()
             _SAFE_OPENER = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
                 _SafeRedirectHandler,
-                urllib.request.HTTPSHandler(context=_SAFE_OPENER_SSL_CTX),
+                urllib.request.HTTPSHandler(context=ctx),
             )
         return _SAFE_OPENER
 
 
+def _connect_checked(address, *args):
+    """socket.create_connection, but only to addresses outside the home network. They are looked at in the moment of
+    connecting, so a name that suddenly points elsewhere does not lead inside. If one does not answer, the next is tried."""
+    host, port = address
+    error = OSError('No public address')
+    for ip in _resolve_global_ips(host):
+        try:
+            return socket.create_connection((ip, port), *args)
+        except OSError as e:
+            error = e
+    raise error
+
+
+def _checked_connection(scheme: str, host: str, port: int, timeout: float):
+    conn = (
+        _http_client.HTTPSConnection(host, port, timeout=timeout, context=_get_safe_ssl_ctx())
+        if scheme == 'https'
+        else _http_client.HTTPConnection(host, port, timeout=timeout)
+    )
+    conn._create_connection = _connect_checked
+    return conn
+
+
+def _gunzip_bounded(raw: bytes, max_bytes: int = 8 * 1024 * 1024) -> bytes:
+    """Decompress single- or multi-member gzip safely with strict output cap."""
+    out = bytearray()
+    rem = raw
+    try:
+        while rem:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            cap = max_bytes - len(out) + 1
+            chunk = decomp.decompress(rem, cap)
+            out.extend(chunk)
+            if len(out) > max_bytes or not decomp.eof:
+                raise urllib.error.URLError('Compressed response exceeds safety cap')
+            flushed = decomp.flush()
+            out.extend(flushed)
+            if len(out) > max_bytes:
+                raise urllib.error.URLError('Compressed response exceeds safety cap')
+            rem = decomp.unused_data
+    except zlib.error:
+        raise urllib.error.URLError('Malformed gzip response') from None
+    return bytes(out)
+
+
 def _pooled_safe_urlopen(req, timeout: float = 6):
     import http.client as _hc
-    _get_safe_opener()
     if isinstance(req, str):
         cur_url = req
         method = 'GET'
@@ -1227,6 +1353,7 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
         body_data = req.data
         base_hdrs = {k: v for k, v in req.header_items()}
         base_hdrs.setdefault('User-Agent', UA)
+    wall_deadline = time.monotonic() + max(2.0, float(timeout or 6.0) * 3.0)
     for _hop in range(6):
         if not _is_safe_stream_url(cur_url):
             raise urllib.error.URLError(f'Refusing unsafe URL: {cur_url!r}')
@@ -1248,20 +1375,20 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
         raw_resp = None
         conn = None
         for attempt in range(2):
-            conn = _take_http_connection(pool_key, timeout) if attempt == 0 else None
+            rem_to = max(0.5, min(float(timeout or 6.0), wall_deadline - time.monotonic()))
+            conn = _take_http_connection(pool_key, rem_to) if attempt == 0 else None
             fresh_conn = conn is None
             if fresh_conn:
-                conn = (
-                    _hc.HTTPSConnection(host, port, timeout=timeout, context=_SAFE_OPENER_SSL_CTX)
-                    if scheme == 'https'
-                    else _hc.HTTPConnection(host, port, timeout=timeout)
-                )
+                conn = _checked_connection(scheme, host, port, rem_to)
             try:
                 conn.request(method, path_q, body=body_data, headers=req_hdrs)
                 r = conn.getresponse()
                 chunks, total = [], 0
                 max_b = 4 * 1024 * 1024
                 while True:
+                    if time.monotonic() > wall_deadline:
+                        conn.close()
+                        raise TimeoutError('HTTP response read exceeded deadline')
                     part = r.read(65536)
                     if not part:
                         break
@@ -1276,27 +1403,19 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
                 else:
                     conn.close()
                 break
-            except urllib.error.URLError:
-                with contextlib.suppress(Exception):
-                    conn.close()
-                raise
-            except TimeoutError:
-                with contextlib.suppress(Exception):
-                    conn.close()
-                raise
             except (_hc.RemoteDisconnected, _hc.BadStatusLine, BrokenPipeError, ConnectionResetError,
                     ssl.SSLEOFError, ssl.SSLZeroReturnError):
                 with contextlib.suppress(Exception):
                     conn.close()
-                if fresh_conn or attempt == 1:
+                if fresh_conn or attempt == 1 or time.monotonic() >= wall_deadline:
                     raise
-            except (_hc.HTTPException, OSError):
+            except BaseException:
                 with contextlib.suppress(Exception):
                     conn.close()
                 raise
         status, reason, resp_hdrs, resp_bytes, _ = raw_resp
         if status in (301, 302, 303, 307, 308):
-            loc = resp_hdrs.get('Location')
+            loc = (resp_hdrs.get('Location') or '').strip()
             if loc:
                 next_url = urllib.parse.urljoin(cur_url, loc)
                 if not _is_safe_stream_url(next_url):
@@ -1304,8 +1423,11 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
                 next_sp = urllib.parse.urlsplit(next_url)
                 if scheme == 'https' and (next_sp.scheme or '').lower() != 'https':
                     raise urllib.error.URLError('Blocked HTTPS to HTTP redirect downgrade')
-                if _cookie_root(host) != _cookie_root(next_sp.hostname):
-                    base_hdrs = {k: v for k, v in base_hdrs.items() if k.lower() not in ('cookie', 'authorization')}
+                next_host = (next_sp.hostname or '').lower()
+                if _cookie_root(host) != _cookie_root(next_host):
+                    base_hdrs = {k: v for k, v in base_hdrs.items() if k.lower() not in ('cookie', 'authorization', 'proxy-authorization', 'host')}
+                elif host.lower() != next_host:
+                    base_hdrs = {k: v for k, v in base_hdrs.items() if k.lower() != 'host'}
                 cur_url = next_url
                 if status in (301, 302, 303) and method == 'POST':
                     method = 'GET'
@@ -1316,12 +1438,7 @@ def _pooled_safe_urlopen(req, timeout: float = 6):
             raise urllib.error.HTTPError(cur_url, status, reason, resp_hdrs, io.BytesIO(resp_bytes))
         ce = (resp_hdrs.get('Content-Encoding') or '').strip().lower()
         if ce == 'gzip' and resp_bytes:
-            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            max_gunzip = 8 * 1024 * 1024
-            out_b = decomp.decompress(resp_bytes, max_gunzip + 1)
-            if len(out_b) > max_gunzip or not decomp.eof:
-                raise urllib.error.URLError('Compressed response exceeds safety cap')
-            resp_bytes = out_b + decomp.flush()
+            resp_bytes = _gunzip_bounded(resp_bytes, 8 * 1024 * 1024)
         return _PooledHttpResp(resp_bytes, status, resp_hdrs, cur_url)
     raise urllib.error.URLError('Too many redirects')
 
@@ -1347,10 +1464,11 @@ _ORIG_BUILD_OPENER = urllib.request.build_opener
 
 def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -> tuple[int, str]:
     import http.client as _hc
-    _get_safe_opener()
     sp = urllib.parse.urlsplit(cur)
     scheme = (sp.scheme or '').lower()
     host = (sp.hostname or '').strip()
+    if not _has_only_global_ips(host):
+        return 0, ''
     port = sp.port or (443 if scheme == 'https' else 80)
     path_q = (sp.path or '/') + (f'?{sp.query}' if sp.query else '')
     pool_key = (scheme, host.lower(), port)
@@ -1360,11 +1478,7 @@ def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -
         conn = _take_http_connection(pool_key, timeout) if attempt == 0 else None
         fresh_conn = conn is None
         if fresh_conn:
-            conn = (
-                _hc.HTTPSConnection(host, port, timeout=timeout, context=_SAFE_OPENER_SSL_CTX)
-                if scheme == 'https'
-                else _hc.HTTPConnection(host, port, timeout=timeout)
-            )
+            conn = _checked_connection(scheme, host, port, timeout)
         try:
             conn.request('GET', path_q, headers=req_hdrs)
             r = conn.getresponse()
@@ -1381,6 +1495,10 @@ def _probe_stream_hop_pooled(cur: str, probe_hdrs: dict, timeout: float = 3.5) -
                 conn.close()
             if fresh_conn or attempt == 1:
                 return 0, ''
+        except Exception:
+            with contextlib.suppress(Exception):
+                conn.close()
+            return 0, ''
     return 0, ''
 
 
@@ -1458,14 +1576,11 @@ def _resolve_safe_ffmpeg_url(url: str, hdrs: dict = None, is_live: bool = False)
         if not _has_only_global_ips(new_sp.hostname or ''):
             return ''
         if _cookie_root(old_sp.hostname or '') != _cookie_root(new_sp.hostname or ''):
-            for hk in [k for k in list(cur_hdrs.keys()) if k.lower() in ('cookie', 'authorization')]:
+            for hk in [k for k in list(cur_hdrs.keys()) if k.lower() in ('cookie', 'authorization', 'proxy-authorization', 'host')]:
                 cur_hdrs.pop(hk, None)
-        if is_live and new_sp.path.lower().endswith(('.mp3', '.aac', '.m3u8')):
-            with _SAFE_FFMPEG_URL_LOCK:
-                if len(_SAFE_FFMPEG_URL_CACHE) >= 128 and cache_key not in _SAFE_FFMPEG_URL_CACHE:
-                    _SAFE_FFMPEG_URL_CACHE.pop(next(iter(_SAFE_FFMPEG_URL_CACHE)), None)
-                _SAFE_FFMPEG_URL_CACHE[cache_key] = (time.monotonic(), nxt)
-            return nxt
+        elif (old_sp.hostname or '').lower() != (new_sp.hostname or '').lower():
+            for hk in [k for k in list(cur_hdrs.keys()) if k.lower() == 'host']:
+                cur_hdrs.pop(hk, None)
         cur = nxt
     return ''
 
@@ -1480,10 +1595,13 @@ def _evict_safe_ffmpeg_url(url: str) -> None:
 
 
 def _is_allowed_local_audio(url: str) -> bool:
-    if not isinstance(url, str) or not os.path.isabs(url.strip()):
+    if not isinstance(url, str):
+        return False
+    u = url.strip()
+    if not u or not os.path.isabs(u):
         return False
     try:
-        rp = Path(url).resolve()
+        rp = Path(u).resolve()
         if not rp.is_file() or rp.suffix.lower() not in AUDIO_EXTS:
             return False
         for d in LOCAL_DIRS:
@@ -1530,9 +1648,37 @@ _LOCAL_COVER_BYTES: dict[tuple[str, int, tuple], tuple[bytes, str]] = {}
 _LOCAL_COVER_IMG_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.webp'})
 
 
+def _is_in_local_dirs(rp: Path) -> bool:
+    for d in LOCAL_DIRS:
+        try:
+            if d.exists() and rp.is_relative_to(d.resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _open_regular_binary(path: Path, max_bytes: int | None = None):
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError('Not a regular file')
+        if max_bytes is not None and st.st_size > max_bytes:
+            raise OSError('File exceeds safety cap')
+        return os.fdopen(fd, 'rb'), st
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+
+
 def _register_local_cover(path: object) -> str:
     try:
-        rp = str(Path(str(path)).resolve())
+        rp_obj = Path(str(path)).resolve()
+        if not rp_obj.is_file() or not _is_in_local_dirs(rp_obj):
+            return ''
+        rp = str(rp_obj)
     except (OSError, ValueError):
         return ''
     if not rp:
@@ -1568,6 +1714,8 @@ def _read_local_cover_bytes(tok: str, size: int = 500) -> tuple[bytes, str] | No
         if stat.S_ISLNK(st_raw.st_mode):
             return None
         rp = p.resolve()
+        if not _is_in_local_dirs(rp):
+            return None
         st = os.lstat(rp)
         if not stat.S_ISREG(st.st_mode):
             return None
@@ -1577,26 +1725,19 @@ def _read_local_cover_bytes(tok: str, size: int = 500) -> tuple[bytes, str] | No
             hit = _LOCAL_COVER_BYTES.get(ckey)
             if hit is not None:
                 return hit
-        allowed = False
-        for d in LOCAL_DIRS:
-            try:
-                if d.exists() and rp.is_relative_to(d.resolve()):
-                    allowed = True
-                    break
-            except OSError:
-                continue
-        if not allowed:
-            return None
         ext = rp.suffix.lower()
         found = None
         import thinksmart_smb_music as smbm
         if ext in _LOCAL_COVER_IMG_EXTS:
-            if st.st_size <= 5 * 1024 * 1024:
-                raw_img = rp.read_bytes()
+            f, st_f = _open_regular_binary(rp, max_bytes=5 * 1024 * 1024)
+            with f:
+                raw_img = f.read(5 * 1024 * 1024 + 1)
+            if len(raw_img) <= 5 * 1024 * 1024:
                 ctype = 'image/png' if ext == '.png' else ('image/webp' if ext == '.webp' else 'image/jpeg')
                 found = (raw_img, ctype)
         elif ext in AUDIO_EXTS:
-            with open(rp, 'rb') as f:
+            f, _st_f = _open_regular_binary(rp)
+            with f:
                 if ext == '.flac':
                     found = smbm._read_flac_picture_stream(f)
                 elif ext == '.mp3':
@@ -1621,14 +1762,18 @@ def _load_local_lyrics(file_path: str) -> list:
     if not _is_allowed_local_audio(file_path):
         return []
     try:
-        rp = Path(file_path).resolve()
+        rp = Path(file_path.strip()).resolve()
         import thinksmart_smb_music as smbm
         for suf in ('.lrc', '.LRC'):
             cand = rp.with_suffix(suf)
-            if cand.is_symlink() or not cand.is_file():
+            try:
+                f_lrc, _ = _open_regular_binary(cand, max_bytes=512 * 1024)
+            except OSError:
                 continue
-            if cand.stat().st_size <= 512 * 1024:
-                text = smbm._decode_text(cand.read_bytes())
+            with f_lrc:
+                raw_lrc = f_lrc.read(512 * 1024 + 1)
+            if len(raw_lrc) <= 512 * 1024:
+                text = smbm._decode_text(raw_lrc)
                 lines = subsonic._parse_lrc_lines(text)
                 if lines:
                     return lines
@@ -1637,12 +1782,13 @@ def _load_local_lyrics(file_path: str) -> list:
                     return plain
         ext = rp.suffix.lower()
         text = ''
-        if ext == '.flac':
-            with open(rp, 'rb') as f:
-                text = smbm._read_flac_lyrics(f)
-        elif ext == '.mp3':
-            with open(rp, 'rb') as f:
-                text = smbm._read_id3_lyrics(f)
+        if ext in ('.flac', '.mp3'):
+            f_aud, _ = _open_regular_binary(rp)
+            with f_aud:
+                if ext == '.flac':
+                    text = smbm._read_flac_lyrics(f_aud)
+                elif ext == '.mp3':
+                    text = smbm._read_id3_lyrics(f_aud)
         return subsonic.lyric_lines(text) if text else []
     except Exception:
         return []
@@ -1728,7 +1874,7 @@ def save_config(cfg: dict) -> bool:
     auth_changed = True
     with _CFG_LOCK:
         if isinstance(_CFG_CACHE, dict):
-            auth_changed = any(cfg.get(k) != _CFG_CACHE.get(k) for k in ('uin', 'qm_keyst', 'cookies_str', 'quality_level'))
+            auth_changed = any(cfg.get(k) != _CFG_CACHE.get(k) for k in ('uin', 'qm_keyst', 'graph_p_skey', 'cookies_str', 'quality_level'))
         tmp = CONFIG_PATH.parent / f'.{CONFIG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp'
         created = False
         try:
@@ -1873,10 +2019,10 @@ def qq_qr_create(mode: str = 'qq') -> dict:
             img_url = f'https://open.weixin.qq.com/connect/qrcode/{uuid}'
             with _safe_urlopen(urllib.request.Request(img_url, headers={'User-Agent': UA}), timeout=6) as ir:
                 img_b64 = 'data:image/jpeg;base64,' + base64.b64encode(_read_http_bytes(ir)).decode('ascii')
-            log.info('Created WeChat QR code: uuid=%s...', uuid[:10])
+            log.info('Created WeChat QR code')
             return {'ok': True, 'mode': 'wx', 'qrsig': uuid, 'qr_img': img_b64}
         except Exception as e:
-            log.warning('WeChat QR create failed: %s', e)
+            log.warning('WeChat QR create failed: %s', type(e).__name__)
             return {'ok': False, 'error': '微信二维码生成失败，请点击刷新重试'}
 
     # Default: QQ Official QR Login
@@ -1913,10 +2059,10 @@ def qq_qr_create(mode: str = 'qq') -> dict:
                 _QR_SESSIONS.pop(next(iter(_QR_SESSIONS)), None)
             _QR_SESSIONS[qrsig] = {'pt_login_sig': pt_login_sig, 'time': now_ts}
         b64 = 'data:image/png;base64,' + base64.b64encode(png_bytes).decode('ascii')
-        log.info('Created QQ QR code: qrsig=%s...', qrsig[:12])
+        log.info('Created QQ QR code')
         return {'ok': True, 'mode': 'qq', 'qrsig': qrsig, 'qr_img': b64}
     except Exception as e:
-        log.warning('QQ QR create failed: %s', e)
+        log.warning('QQ QR create failed: %s', type(e).__name__)
         return {'ok': False, 'error': 'QQ二维码生成失败，请点击刷新重试'}
 
 
@@ -2041,7 +2187,10 @@ def _exchange_code_for_musickey(code: str, appid: str = '', fallback_uin: str = 
 
 
 def _complete_qq_oauth(check_sig_url: str, nickname_hint: str = '') -> dict:
-    parts = urllib.parse.urlsplit(str(check_sig_url or '').strip())
+    raw_sig_url = str(check_sig_url or '').strip()
+    if not _is_safe_stream_url(raw_sig_url):
+        raise ValueError('Refusing unsafe check_sig URL')
+    parts = urllib.parse.urlsplit(raw_sig_url)
     host = (parts.hostname or '').lower().rstrip('.')
     if parts.scheme != 'https' or parts.username is not None or not (host == 'qq.com' or host.endswith('.qq.com')):
         raise ValueError(f'Refusing untrusted check_sig URL host: {host!r}')
@@ -2053,12 +2202,17 @@ def _complete_qq_oauth(check_sig_url: str, nickname_hint: str = '') -> dict:
             return None
 
     cj = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect)
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(cj),
+        NoRedirect,
+        urllib.request.HTTPSHandler(context=_get_safe_ssl_ctx()),
+    )
     opener.addheaders = [('User-Agent', UA), ('Referer', 'https://xui.ptlogin2.qq.com/')]
 
     raw_set_cookies = []
     try:
-        with opener.open(check_sig_url, timeout=6) as r:
+        with opener.open(raw_sig_url, timeout=6) as r:
             raw_set_cookies.extend(r.headers.get_all('Set-Cookie') or [])
     except urllib.error.HTTPError as he:
         raw_set_cookies.extend(he.headers.get_all('Set-Cookie') or [])
@@ -2066,7 +2220,7 @@ def _complete_qq_oauth(check_sig_url: str, nickname_hint: str = '') -> dict:
 
     cookie_dict = {}
     graph_cookies = {}
-    req_host = (urllib.parse.urlsplit(check_sig_url).hostname or '').lower()
+    req_host = (urllib.parse.urlsplit(raw_sig_url).hostname or '').lower()
     for c in cj:
         if c.value:
             cookie_dict[c.name] = c.value
@@ -2152,7 +2306,7 @@ def qq_qr_check(qrsig: str, mode: str = 'qq') -> dict:
             errcode = int(m_err.group(1)) if m_err else 408
             wx_code = m_code.group(1) if m_code else ''
             if errcode != 408:
-                log.info('WeChat QR poll uuid=%s... errcode=%s has_code=%s', qrsig[:10], errcode, bool(wx_code))
+                log.info('WeChat QR poll errcode=%s has_code=%s', errcode, bool(wx_code))
             if errcode == 405 and wx_code:
                 profile = _exchange_code_for_musickey(wx_code, appid='wx48db31d50e334801')
                 if not profile:
@@ -2168,15 +2322,15 @@ def qq_qr_check(qrsig: str, mode: str = 'qq') -> dict:
         except urllib.error.URLError as ue:
             if 'timed out' in str(ue).lower():
                 return {'ok': True, 'code': 66, 'message': '等待微信扫码...'}
-            log.warning('WeChat QR poll URLError: %s', ue)
+            log.warning('WeChat QR poll URLError: %s', type(getattr(ue, 'reason', ue)).__name__)
             return {'ok': False, 'error': '二维码连接波动，请点击刷新重试'}
         except OSError as oe:
             if 'timed out' in str(oe).lower():
                 return {'ok': True, 'code': 66, 'message': '等待微信扫码...'}
-            log.warning('WeChat QR poll OSError: %s', oe)
+            log.warning('WeChat QR poll OSError: %s', type(oe).__name__)
             return {'ok': False, 'error': '二维码连接波动，请点击刷新重试'}
         except Exception as e:
-            log.warning('WeChat QR poll error: %s', e)
+            log.warning('WeChat QR poll error: %s', type(e).__name__)
             return {'ok': False, 'error': '二维码服务暂时不可用，请点击刷新重试'}
 
     # QQ QR Check
@@ -2225,7 +2379,7 @@ def qq_qr_check(qrsig: str, mode: str = 'qq') -> dict:
                 _QR_SESSIONS.pop(qrsig, None)
         return {'ok': True, 'code': code, 'message': msg, 'nickname': nick}
     except Exception as e:
-        log.warning('qq_qr_check error: %s', e)
+        log.warning('qq_qr_check error: %s', type(e).__name__)
         return {'ok': False, 'error': '二维码服务暂时不可用，请点击刷新重试'}
 
 
@@ -2258,8 +2412,8 @@ def qq_bind_uin(raw_input: str) -> dict:
             _clear_dir201_cache()
             return {'ok': True, 'profile': profile}
 
-        # Parse full Cookie string (containing uin=...; qm_keyst=...) — strip control/non-ASCII header chars
-        clean_raw = re.sub(r'[\x00-\x1f\x7f-\uffff]+', '', raw).strip()
+        # Parse full Cookie string (containing uin=...; qm_keyst=...) — strip all non-printable-ASCII header chars
+        clean_raw = re.sub(r'[^\x20-\x7e]+', '', raw).strip()
         m_uin = re.search(r'(?:^|;\s*)(?:wxuin|p_uin|uin)=o?0*([1-9][0-9]{4,19})(?=[;\s]|$)', clean_raw)
         m_key = re.search(r'(?:^|;\s*)(?:qm_keyst|qqmusic_key)=([^;\s]{1,1024})', clean_raw)
         if not m_key and not re.fullmatch(r'[A-Za-z0-9_.=-]{16,1024}', clean_raw):
@@ -2474,7 +2628,11 @@ def _refresh_musickey_from_cookies(failed_key: str = '') -> bool:
                 def redirect_request(self, req, fp, code, msg, headers, newurl):
                     return None
 
-            opener = urllib.request.build_opener(StopRedir())
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                StopRedir(),
+                urllib.request.HTTPSHandler(context=_get_safe_ssl_ctx()),
+            )
             data = urllib.parse.urlencode({
                 'response_type': 'code',
                 'client_id': '100497308',
@@ -2619,6 +2777,9 @@ def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = Fals
             },
         },
     }
+    net_err = False
+    auth_err = False
+    asked = time.monotonic()
     try:
         req = urllib.request.Request(
             'https://u.y.qq.com/cgi-bin/musicu.fcg',
@@ -2628,12 +2789,14 @@ def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = Fals
         with _safe_urlopen(req, timeout=5) as r:
             vdata = json.loads(_read_http_bytes(r).decode('utf-8', errors='replace'))
             _note_qq_ok()
-            d0 = (vdata.get('req_0') or {}).get('data') or {}
+            r0 = vdata.get('req_0') or {}
+            rc = _musicu_code(vdata, r0, 0)
+            if rc in (1000, 2001):
+                auth_err = True
+            d0 = r0.get('data') or {}
             sips = d0.get('sip') if isinstance(d0.get('sip'), list) else []
-            sip = next(
-                (u.strip() for u in sips if isinstance(u, str) and _is_safe_stream_url(u.strip())),
-                'https://dl.stream.qqmusic.qq.com/',
-            )
+            safe_sips = [u.strip() for u in sips if isinstance(u, str) and _is_safe_stream_url(u.strip())]
+            sip = next((u for u in safe_sips if u.startswith('https://')), safe_sips[0] if safe_sips else 'https://dl.stream.qqmusic.qq.com/')
             if not sip.endswith('/'):
                 sip += '/'
             purl_by_fn = {
@@ -2655,12 +2818,24 @@ def resolve_qq_vkey(mid: str, media_mid: str = '', _retried_refresh: bool = Fals
                         'headers': {'User-Agent': UA, 'Referer': 'https://y.qq.com/'},
                     }
     except Exception as e:
-        log.warning('resolve_qq_vkey error: %s', e)
+        log.warning('resolve_qq_vkey error: %s', type(e).__name__)
         if isinstance(e, (OSError, _http_client.HTTPException, ValueError)):
+            net_err = True
             _note_qq_error(e)       # anything else is about this one song
 
-    if not _anon and not _retried_refresh and _refresh_musickey_from_cookies(str(cfg.get('qm_keyst') or '').strip()):
-        return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _small=_small)
+    if net_err:
+        # One hiccup must not turn the song into a recording from somewhere else. After a long silence there is no
+        # second try: whoever wants to hear the song has waited long enough.
+        if not _retried_refresh and time.monotonic() - asked < 2.5:
+            return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _anon=_anon, _small=_small)
+        return None
+    if not _anon and not _retried_refresh:
+        mk_age = _musickey_age_hours(cfg)
+        with _LOGIN_HEALTH_LOCK:
+            probe_exp = (_LOGIN_HEALTH.get('probe') == 'expired')
+        want_refresh = auth_err or (has_ck and (probe_exp or mk_age is None or mk_age >= 10.0))
+        if want_refresh and _refresh_musickey_from_cookies(str(cfg.get('qm_keyst') or '').strip()):
+            return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _small=_small)
     if not _anon and has_ck:
         return resolve_qq_vkey(mid, media_mid, _retried_refresh=True, _anon=True, _small=_small)
     return None
@@ -2694,7 +2869,12 @@ def resolve_hires_fallback(query: str, title_hint: str = '', artist_hint: str = 
             need_init = cj is None or (now - _BILI_CJ_TS) > 3600.0
             if need_init:
                 cj = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), _SafeRedirectHandler)
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPCookieProcessor(cj),
+            _SafeRedirectHandler,
+            urllib.request.HTTPSHandler(context=_get_safe_ssl_ctx()),
+        )
         opener.addheaders = [('User-Agent', UA), ('Referer', 'https://www.bilibili.com/')]
         if need_init:
             with opener.open('https://www.bilibili.com/', timeout=4) as r0:
@@ -2739,7 +2919,7 @@ def resolve_hires_fallback(query: str, title_hint: str = '', artist_hint: str = 
                 continue
             score = (2 if t_hint else 0) + (1 if by_singer else 0)
             if any(w in raw_title for w in extra):
-                score -= 2
+                score -= 3
             if score > best_score:
                 best_score = score
                 best_item = item
@@ -3043,7 +3223,7 @@ def qq_toplist(top_id: int = 26, limit: int = 40) -> list:
                 with _safe_urlopen(req_retry, timeout=6) as rr:
                     dr = json.loads(_read_http_bytes(rr).decode('utf-8', errors='replace'))
                 rr1 = dr.get('req_1') or {}
-                r1_code = rr1.get('code') if 'code' in rr1 else dr.get('code', 0)
+                r1_code = _musicu_code(dr, rr1, 0)
                 songs = (rr1.get('data') or {}).get('songInfoList') or songs
             if r1_code != 0 or not songs:
                 req_anon = urllib.request.Request(
@@ -3144,7 +3324,7 @@ def _fallback_ambient_pcm(preset: str, seconds: int = 4) -> bytes:
     if np is None:
         freq_hz = {'white_noise': 330.0, 'pink_noise': 220.0, 'brown_noise': 110.0}.get(preset, 220.0)
         buf = _array('f', [0.0] * (n * 2))
-        for i in range(0, min(n, 4800)):
+        for i in range(n):
             v = 0.04 * math.sin(2.0 * math.pi * freq_hz * i / OUT_RATE)
             buf[2 * i] = v
             buf[2 * i + 1] = v
@@ -3254,6 +3434,7 @@ class _AmbientMaker:
 
     def __init__(self):
         self.on = False
+        self._stopped = False
         self._lock = threading.Lock()   # never taken together with the engine's lock
         self._todo = []                 # what is asked for, the newest first
         self._fails = {}                # preset -> (when, why) of the last try, when it failed
@@ -3265,10 +3446,13 @@ class _AmbientMaker:
     def want(self, engine, *presets) -> None:
         """Somebody chose these sounds (or will hear them in the morning)."""
         todo = [p for p in presets if p in AMBIENT_CUTS and _ambient_file_for(p) is None]
-        if not self.on or not todo:
+        if not todo:
             return
         now = time.monotonic()
         with self._lock:
+            if not self.on:
+                return
+            self._stopped = False
             self._engine = engine
             for p in todo:
                 if p in self._fails and now - self._fails[p][0] > 60:
@@ -3281,14 +3465,19 @@ class _AmbientMaker:
 
     def note(self, plain) -> str:
         """What the pages say about a stand-in: the real one is on its way, or why it is not."""
-        if not self.on or not plain:
+        if not plain:
             return ''
-        why = next((f[1] for f in map(self._fails.get, sorted(plain)) if f), '')
+        with self._lock:
+            if not self.on:
+                return ''
+            why = next((f[1] for f in map(self._fails.get, sorted(plain)) if f), '')
         return f'简易版：{why}' if why else '先放简易版，真实录音取到后自动换上'
 
     def stop(self) -> None:
-        self.on = False
-        proc = self._proc
+        with self._lock:
+            self.on = False
+            self._stopped = True
+            proc = self._proc
         if proc is not None:
             with contextlib.suppress(Exception):
                 proc.kill()
@@ -3326,7 +3515,8 @@ class _AmbientMaker:
                 else:
                     self._fails.pop(p, None)
                     self._todo = [x for x in self._todo if x != p]
-            if self.on:
+                still_on = self.on
+            if still_on:
                 log.info('Sleep sound %s: %s', p, why or f'made in {time.monotonic() - t0:.0f} s')
 
     def _make(self, p: str) -> str:
@@ -3340,25 +3530,71 @@ class _AmbientMaker:
         if not src:
             return why or 'QQ 音乐没有给出真实录音'
         part = AMBIENT_DIR / f'.{p}.part'
+        proc = None
         try:
             proc = subprocess.Popen(_ambient_cut_cmd(p, *src, part), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            self._proc = proc
+            with self._lock:
+                if self._stopped:
+                    _reap_subproc(proc)
+                    return '已停止'
+                self._proc = proc
+            deadline = time.monotonic() + 300.0
+            tail = bytearray()
+            loud_db = None
+            timed_out = False
+            fd = proc.stderr.fileno()
             try:
-                said = proc.communicate(timeout=300)[1].decode('utf-8', 'replace')
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                return '取录音太慢，过一会再试'
+                poller = select.poll() if hasattr(select, 'poll') else None
+                if poller is not None:
+                    poller.register(fd, select.POLLIN | select.POLLHUP | select.POLLERR)
+                while True:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        timed_out = True
+                        break
+                    if poller is not None:
+                        ev = poller.poll(min(1000, max(50, int(rem * 1000))))
+                        if not ev:
+                            continue
+                    else:
+                        rlist, _, _ = select.select([fd], [], [], min(1.0, rem))
+                        if not rlist:
+                            continue
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        break
+                    tail.extend(chunk)
+                    if len(tail) > 32768:
+                        del tail[:-16384]
+                    m_loud = re.search(rb'mean_volume:\s*(-?[\d.]+)\s*dB', tail)
+                    if m_loud:
+                        with contextlib.suppress(ValueError):
+                            loud_db = float(m_loud.group(1))
+                if timed_out:
+                    _reap_subproc(proc)
+                    return '取录音太慢，过一会再试'
+                rem_w = max(1.0, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=rem_w)
+                except subprocess.TimeoutExpired:
+                    _reap_subproc(proc)
+                    return '取录音太慢，过一会再试'
             finally:
-                self._proc = None
-            loud = re.search(r'mean_volume: (-?[\d.]+) dB', said)
-            if proc.returncode or _flac_frames(part) != AMBIENT_CUTS[p][1] * OUT_RATE or not loud or float(loud.group(1)) < -45:
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                if proc.stderr is not None:
+                    with contextlib.suppress(Exception):
+                        proc.stderr.close()
+            if proc.returncode or _flac_frames(part) != AMBIENT_CUTS[p][1] * OUT_RATE or loud_db is None or loud_db < -45:
                 return '录音没有取完整，过一会再试'
             with open(part, 'rb') as f:
                 os.fsync(f.fileno())
             os.replace(part, AMBIENT_DIR / f'{p}.flac')
             return ''
         finally:
+            if proc is not None and proc.poll() is None:
+                _reap_subproc(proc)
             with contextlib.suppress(OSError):
                 part.unlink()
 
@@ -3394,7 +3630,19 @@ class _AmbientJoin:
                     with contextlib.suppress(OSError):
                         self.proc, self._since = _ambient_decoder(path), now
             return None
-        return self.proc if now - self._since > 0.5 and select.select([self.proc.stdout], [], [], 0)[0] else None
+        if now - self._since <= 0.5 or self.proc.stdout is None:
+            return None
+        try:
+            fd = self.proc.stdout.fileno()
+            if hasattr(select, 'poll'):
+                p = select.poll()
+                p.register(fd, select.POLLIN)
+                ready = bool(p.poll(0))
+            else:
+                ready = bool(select.select([fd], [], [], 0)[0])
+        except (ValueError, OSError):
+            ready = False
+        return self.proc if ready else None
 
     def blend(self, buf: bytearray, plain: bytes) -> None:
         """buf holds the next block of the real loop, plain the one of the stand-in: both into buf, equal power."""
@@ -3426,15 +3674,24 @@ _PL_LIMIT = 1000     # songs of one playlist that the page and 小智 get
 def _rest_of_playlist(songs: list, limit: int, fetch) -> list:
     """The first page and the ones after it; fetch(begin) reads one. A page that fails ends the list, it does not empty it."""
     songs = list(songs or [])[:limit]
+    seen = {s.get('mid') or s.get('songmid') for s in songs if isinstance(s, dict) and (s.get('mid') or s.get('songmid'))}
     while songs and len(songs) % _PL_PAGE == 0 and len(songs) < limit:
         try:
             more = [s for s in fetch(len(songs)) or [] if isinstance(s, dict)]
         except Exception as e:
             log.warning('playlist page from %d failed: %s', len(songs), e)
             break
-        if not more or more[0].get('mid') in {s.get('mid') for s in songs}:
+        fresh = []
+        for s in more:
+            k = s.get('mid') or s.get('songmid')
+            if k:
+                if k in seen:
+                    continue
+                seen.add(k)
+            fresh.append(s)
+        if not fresh:
             break
-        songs.extend(more[:limit - len(songs)])
+        songs.extend(fresh[:limit - len(songs)])
     return songs
 
 
@@ -3479,7 +3736,7 @@ def qq_user_playlists(force: bool = False) -> list:
             with _safe_urlopen(req2, timeout=5) as r2:
                 j2 = json.loads(_read_http_bytes(r2).decode('utf-8', errors='replace'))
                 d2 = j2.get('data') or {}
-                ok_code = j2.get('code', j2.get('retcode', 0)) == 0 and ('disslist' in d2 or j2.get('code', 0) == 0)
+                ok_code = j2.get('code', j2.get('retcode', -1)) == 0 and ('disslist' in d2 or j2.get('code') == 0)
                 batch = []
                 for item in d2.get('disslist') or []:
                     tid = item.get('tid')
@@ -3502,7 +3759,8 @@ def qq_user_playlists(force: bool = False) -> list:
                         created_out.extend(batch)
         except Exception as e:
             log.warning('qq_user_playlists created_diss error: %s', e)
-            fail[0] = e
+            with created_lock:
+                fail[0] = e
 
     t_created = threading.Thread(target=_fetch_created, args=(has_ck,), daemon=True)
     t_created.start()
@@ -3560,7 +3818,8 @@ def qq_user_playlists(force: bool = False) -> list:
             })
     except Exception as e:
         log.warning('Failed to fetch dirid=201: %s', e)
-        fail[0] = e
+        with created_lock:
+            fail[0] = e
 
     t_created.join(timeout=6.0)
     with created_lock:
@@ -3574,6 +3833,7 @@ def qq_user_playlists(force: bool = False) -> list:
     with created_lock:
         res_pls = fav_out + list(created_out)
         whole = dir201_http_ok and created_http_ok[0]       # both requests were answered
+        last_fail = fail[0]
     if refreshed_ck:
         pls_key = (uin, str(cfg.get('qm_keyst') or '')[:16], _DIR201_GEN)
     if not whole:
@@ -3582,7 +3842,7 @@ def qq_user_playlists(force: bool = False) -> list:
                 known = _USER_PLS_CACHE['val'] if (_USER_PLS_CACHE['key'] or ('',))[0] == uin else None
             if known and len(known) > len(res_pls):
                 return list(known)      # half of the answer is missing: what was known before is better
-        _note_qq_error(fail[0] or TimeoutError())
+        _note_qq_error(last_fail or TimeoutError())
     if can_store and (res_pls or whole):
         with _USER_PLS_LOCK:
             _USER_PLS_CACHE['key'] = pls_key
@@ -3820,12 +4080,18 @@ def _qq_login_probe() -> str:
     return 'ok' if code == 0 else 'unknown'
 
 
-def _login_probe_record(res: str) -> None:
+def _login_probe_record(res: str, expected_uin: str = None, expected_sig: str = None) -> None:
     if res == 'unknown':
         return   # 网络抖一下不改结论
-    cfg = load_config()
     with _LOGIN_HEALTH_LOCK:
-        _LOGIN_HEALTH.update(probe=res, checked=time.time(), key=_login_key_sig(cfg))
+        cfg = load_config()
+        cur_uin = str(cfg.get('uin') or '').strip()
+        cur_sig = _login_key_sig(cfg)
+        if expected_uin is not None and cur_uin != expected_uin:
+            return
+        if expected_sig is not None and cur_sig != expected_sig and res != 'ok':
+            return
+        _LOGIN_HEALTH.update(probe=res, checked=time.time(), key=cur_sig)
 
 
 _LOGIN_HEALTH_MEMO = {'key': None, 'val': None}
@@ -3892,19 +4158,36 @@ def _login_remind_text(h: dict) -> str:
 
 def _load_remind_rec() -> dict:
     try:
-        d = json.loads(LOGIN_REMIND_PATH.read_text(encoding='utf-8'))
+        d = json.loads(_read_regular_text(LOGIN_REMIND_PATH, 65536, private=True))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def _save_remind_rec(d: dict) -> None:
+    tmp = LOGIN_REMIND_PATH.with_name(f'.{LOGIN_REMIND_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+    created = False
     try:
-        tmp = LOGIN_REMIND_PATH.with_name(LOGIN_REMIND_PATH.name + '.tmp')
-        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+        LOGIN_REMIND_PATH.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if LOGIN_REMIND_PATH.is_symlink():
+            raise OSError('Refusing symlink remind path')
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        created = True
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(json.dumps(d, ensure_ascii=False))
+            f.flush()
+            os.fsync(f.fileno())
+        if LOGIN_REMIND_PATH.is_symlink():
+            raise OSError('Refusing symlink remind path')
         os.replace(tmp, LOGIN_REMIND_PATH)
+        created = False
     except OSError as e:
         log.warning('login reminder state not saved (%s)', type(e).__name__)
+    finally:
+        if created:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
 
 
 def _say_local(text: str) -> bool:
@@ -3970,8 +4253,12 @@ async def login_watcher():
                 if cur_sig != last_probed_sig or (lh_cur.get('probe') == 'unknown' and lh_cur.get('state') == 'expired' and not last_probed_sig):
                     need_reprobe = True
             if need_reprobe:
+                def _snap_login():
+                    c = load_config()
+                    return str(c.get('uin') or '').strip(), _login_key_sig(c)
+                probed_uin, probed_sig = await loop.run_in_executor(None, _snap_login)
                 res = await loop.run_in_executor(None, _qq_login_probe)
-                await loop.run_in_executor(None, _login_probe_record, res)
+                await loop.run_in_executor(None, _login_probe_record, res, probed_uin, probed_sig)
                 last_probed_sig = await loop.run_in_executor(None, lambda: _login_key_sig(load_config()))
                 next_probe = time.monotonic() + (LOGIN_PROBE_EVERY if res != 'unknown' else 1800.0)
             await loop.run_in_executor(None, _warm_playlists)
@@ -4082,7 +4369,7 @@ def qq_playlist_tracks(dissid: str, limit: int = _PL_LIMIT) -> list:
 
 
 def local_lib_sig() -> str:
-    """本机歌曲文件夹（不含 U 盘，U 盘看 usb_sig）有没有变：加歌、删歌、改名都会改文件夹的 mtime。包含一级非隐藏子目录。"""
+    """本机歌曲文件夹（不含 U 盘，U 盘看 usb_sig）有没有变：加歌、删歌、改名都会改文件夹的 mtime。递归最多 3 层非隐藏子目录。"""
     parts = []
     for d in LOCAL_DIRS:
         if d == USB_MNT_DIR:
@@ -4091,22 +4378,32 @@ def local_lib_sig() -> str:
             st = d.stat()
             parts.append(f'{st.st_ino}:{st.st_mtime_ns}')
             subs = []
-            try:
-                with os.scandir(d) as it:
-                    for e in it:
-                        if e.name.startswith('.') or e.name.startswith('$') or e.is_symlink():
-                            continue
-                        if e.is_dir(follow_symlinks=False):
-                            try:
-                                ss = e.stat(follow_symlinks=False)
-                                subs.append((e.name, f'{e.name}:{ss.st_ino}:{ss.st_mtime_ns}'))
-                            except OSError:
-                                pass
-            except OSError:
-                pass
+            stack = [(d, '', 0)]
+            while stack and len(subs) < 256:
+                cur_d, rel_p, depth = stack.pop()
+                if depth >= 3:
+                    continue
+                try:
+                    with os.scandir(cur_d) as it:
+                        for e in it:
+                            if len(subs) >= 256:
+                                break
+                            if e.name.startswith('.') or e.name.startswith('$') or e.is_symlink():
+                                continue
+                            if e.is_dir(follow_symlinks=False):
+                                try:
+                                    ss = e.stat(follow_symlinks=False)
+                                    rname = f'{rel_p}/{e.name}' if rel_p else e.name
+                                    subs.append((rname, f'{rname}:{ss.st_ino}:{ss.st_mtime_ns}'))
+                                    if depth + 1 < 3:
+                                        stack.append((Path(e.path), rname, depth + 1))
+                                except OSError:
+                                    pass
+                except OSError:
+                    pass
             if subs:
                 subs.sort(key=lambda x: x[0])
-                parts.extend(x[1] for x in subs[:64])
+                parts.extend(x[1] for x in subs[:256])
         except OSError:
             parts.append('0')
     return '|'.join(parts)
@@ -4230,6 +4527,10 @@ def search_local(query: str = '', limit: int = 50) -> list:
                             continue
                         rp = p.resolve()
                         if not rp.is_file() or not any(rp.is_relative_to(rt) for rt in allowed_roots):
+                            continue
+                        try:
+                            str(rp).encode('utf-8')
+                        except UnicodeEncodeError:
                             continue
                         is_usb = _is_usb_path(str(rp))
                         title, artist = _split_local_filename(p.stem, is_usb)
@@ -4938,30 +5239,36 @@ def _norm_ep_dedup_key(title: str) -> str:
 
 
 def _extract_ep_num(title: str):
-    # 1. Graded stage-book pattern like "牛津树1-25" or "A-01" -> 1*1000 + 25
-    mg = re.search(r'(?:牛津树|level|book|stage)?\s*(\d{1,2})\s*[-—]\s*0*(\d{1,3})\b', title, re.I)
-    if mg:
-        return int(mg.group(1)) * 1000 + int(mg.group(2))
-    # 2. Explicit Chinese chapter/episode marker
+    # 1. Explicit Chinese chapter/episode marker takes precedence over date-like N-M tokens
     m = re.search(r'第\s*0*(\d{1,4})\s*[集回章课讲篇部节期]', title)
     if m:
         return int(m.group(1))
     m_cn = re.search(r'第\s*([一二三四五六七八九十百零两]{1,5})\s*[集回章课讲篇部节期]', title)
     if m_cn:
         cn_map = {'零': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
-        val, cur = 0, 0
-        for ch in m_cn.group(1):
-            if ch == '百':
-                val += (cur or 1) * 100
-                cur = 0
-            elif ch == '十':
-                val += (cur or 1) * 10
-                cur = 0
-            elif ch in cn_map:
-                cur = cn_map[ch]
-        val += cur
+        cn_str = m_cn.group(1)
+        if '百' not in cn_str and '十' not in cn_str and len(cn_str) >= 2 and all(ch in cn_map for ch in cn_str):
+            val = 0
+            for ch in cn_str:
+                val = val * 10 + cn_map[ch]
+        else:
+            val, cur = 0, 0
+            for ch in cn_str:
+                if ch == '百':
+                    val += (cur or 1) * 100
+                    cur = 0
+                elif ch == '十':
+                    val += (cur or 1) * 10
+                    cur = 0
+                elif ch in cn_map:
+                    cur = cn_map[ch]
+            val += cur
         if val > 0:
             return val
+    # 2. Graded stage-book pattern like "牛津树1-25" or "Book 2-03" -> 1*1000 + 25 (anchored so 2024-01 won't match)
+    mg = re.search(r'(?:牛津树|level|book|stage)?(?<!\d)(\d{1,2})\s*[-—]\s*0*(\d{1,3})\b', title, re.I)
+    if mg:
+        return int(mg.group(1)) * 1000 + int(mg.group(2))
     # 3. Leading 2-4 digit episode index (e.g. "001珍珠翡翠白玉汤", "三国演义0002", "我是小学生02")
     m2 = re.match(r'^\s*(?:[\[\(【（][^\]\)】）]{1,12}[\]\)】）]\s*)?0*(\d{1,4})(?:[\s._\-—:：集回]|[\u4e00-\u9fff])', title)
     if m2:
@@ -5059,7 +5366,7 @@ def qq_album_tracks(albummid: str, limit: int = 60) -> list:
                 with _safe_urlopen(req_retry, timeout=6) as rr:
                     dr = json.loads(_read_http_bytes(rr).decode('utf-8', errors='replace'))
                 rr0 = dr.get('req_0') or {}
-                r0_code = rr0.get('code') if 'code' in rr0 else dr.get('code', 0)
+                r0_code = _musicu_code(dr, rr0, 0)
                 raw = (rr0.get('data') or {}).get('songList') or raw
             if r0_code != 0 or not raw:
                 req_anon = urllib.request.Request(
@@ -5069,7 +5376,11 @@ def qq_album_tracks(albummid: str, limit: int = 60) -> list:
                 )
                 with _safe_urlopen(req_anon, timeout=6) as r2:
                     d2 = json.loads(_read_http_bytes(r2).decode('utf-8', errors='replace'))
-                raw = ((d2.get('req_0') or {}).get('data') or {}).get('songList') or raw
+                r2_0 = d2.get('req_0') or {}
+                r0_code = _musicu_code(d2, r2_0, 0)
+                raw = (r2_0.get('data') or {}).get('songList') or raw
+        if r0_code != 0 and not raw:
+            _note_qq_error()
         default_q = _default_quality_label(cfg)
         return [
             _format_qq_song(x.get('songInfo') or x, default_q=default_q)
@@ -5542,15 +5853,23 @@ class QQMusicEngine:
         self._proc2 = None
         self._pacat = None
         self._dur_probe_proc = None
+        self._prefetch_timer = None
         self._active_nas_tickets = set()
         self._decode_active_cnt = 0
         self._gen = 0
         self._starting_gen = -1
+        self._play_op_seq = 0
         self._fail_streak = 0
         self._nas_problem = None            # (song id, text, only this song) of the last NAS song that did not start
         self._shutting_down = False
         self.aec_clients = {}
         self._aec_lock = threading.Lock()
+        self._aec_io_lock = threading.Lock()
+        self._aec_flush_seq = 0
+        self._aec_flush_sent = 0
+        self._aec_flush_bg = False
+        self._vol_sync_ev = threading.Event()
+        self._vol_sync_thread = None
         self._defer_save_timer = None
         # Round 109 sleep timer: 'time' pauses at sleep_deadline (monotonic), 'tracks' pauses after
         # sleep_tracks_left tracks have ended naturally; the last SLEEP_FADE_SECONDS fade out smoothly.
@@ -5778,9 +6097,9 @@ class QQMusicEngine:
         if _LAST_SLEEP_WRITE_SIG is not None and cur_sig == _LAST_SLEEP_WRITE_SIG:
             self._sleep_disk_sig = cur_sig
             return False
-        self._sleep_disk_sig = cur_sig
         if getattr(self, 'sleep_session', None) is not None or getattr(self, '_sleep_starting', False):
             return False
+        self._sleep_disk_sig = cur_sig
         self._sleep_state = _read_sleep_state()
         self._sleep_recovered = False
         return True
@@ -6135,21 +6454,7 @@ class QQMusicEngine:
     def just_started(self, val: bool):
         self._just_started_mono = time.monotonic() if (val and (self.ducked or getattr(self, 'listen_duck', False))) else None
 
-    def set_volume(self, vol: int = None, delta: int = None) -> int:
-        if (vol is None and delta is None) or isinstance(vol, bool) or isinstance(delta, bool):
-            return self.volume
-        with self._lock:
-            try:
-                if delta is not None:
-                    self.volume = max(0, min(100, self.volume + int(float(delta))))
-                elif vol is not None:
-                    self.volume = max(0, min(100, int(float(vol))))
-            except (TypeError, ValueError, OverflowError):
-                return self.volume
-            self._vol_seq = getattr(self, '_vol_seq', 0) + 1
-            my_seq = self._vol_seq
-            self._local_vol_mono = time.monotonic()
-            new_vol = self.volume
+    def _sync_volume_once(self, my_seq: int) -> int:
         with self._vol_lock:
             with self._lock:
                 if getattr(self, '_vol_applied_seq', 0) >= my_seq:
@@ -6188,19 +6493,120 @@ class QQMusicEngine:
                 self._vol_synced_xz = synced
         return new_vol
 
+    def _vol_sync_loop(self):
+        ev = self._vol_sync_ev
+        while True:
+            ev.wait(30.0)
+            ev.clear()
+            with self._lock:
+                if getattr(self, '_shutting_down', False):
+                    self._vol_sync_thread = None
+                    return
+                target_seq = getattr(self, '_vol_seq', 0)
+                done_seq = getattr(self, '_vol_applied_seq', 0)
+            if target_seq > done_seq:
+                self._sync_volume_once(target_seq)
+            with self._lock:
+                if getattr(self, '_shutting_down', False):
+                    self._vol_sync_thread = None
+                    return
+
+    def set_volume(self, vol: int = None, delta: int = None, *, sync: bool = True) -> int:
+        if (vol is None and delta is None) or isinstance(vol, bool) or isinstance(delta, bool):
+            return self.volume
+        with self._lock:
+            try:
+                if delta is not None:
+                    self.volume = max(0, min(100, self.volume + int(float(delta))))
+                elif vol is not None:
+                    self.volume = max(0, min(100, int(float(vol))))
+            except (TypeError, ValueError, OverflowError):
+                return self.volume
+            self._vol_seq = getattr(self, '_vol_seq', 0) + 1
+            my_seq = self._vol_seq
+            self._local_vol_mono = time.monotonic()
+            new_vol = self.volume
+            ss_vol = getattr(self, 'sleep_session', None)
+            if isinstance(ss_vol, dict) and not ss_vol.get('stopping'):
+                ss_vol['volume'] = new_vol
+            if not sync and not getattr(self, '_shutting_down', False):
+                if self._vol_sync_thread is None or not self._vol_sync_thread.is_alive():
+                    t = threading.Thread(target=self._vol_sync_loop, daemon=True, name='qqm-vol-sync')
+                    self._vol_sync_thread = t
+                    t.start()
+        if not sync:
+            self._vol_sync_ev.set()
+            return new_vol
+        return self._sync_volume_once(my_seq)
+
     _AEC_FLUSH_PKT = b'QQM_FLUSH_BUFFER' * 480  # 7680 bytes
+
+    def _aec_drop_sock(self, sock) -> None:
+        with self._aec_lock:
+            self.aec_clients.pop(sock, None)
+        with contextlib.suppress(Exception):
+            sock.close()
+
+    def _aec_drain_flush_under_io(self) -> None:
+        with self._aec_lock:
+            target = self._aec_flush_seq
+            if self._aec_flush_sent >= target:
+                return
+            socks = list(self.aec_clients)
+            self._aec_flush_sent = target
+        for sock in socks:
+            try:
+                sock.sendall(self._AEC_FLUSH_PKT)
+            except Exception:
+                self._aec_drop_sock(sock)
+
+    def _aec_send_block(self, payload, should_abort) -> tuple[bool, bool]:
+        """Serialize AEC socket writes under _aec_io_lock without holding _aec_lock across blocking I/O."""
+        with self._aec_io_lock:
+            self._aec_drain_flush_under_io()
+            if should_abort():
+                return False, True
+            with self._aec_lock:
+                socks = list(self.aec_clients)
+            sent = False
+            for sock in socks:
+                try:
+                    sock.sendall(payload)
+                    sent = True
+                except Exception:
+                    self._aec_drop_sock(sock)
+            return sent, False
 
     def _send_aec_flush(self):
         with self._aec_lock:
-            for sock in list(self.aec_clients):
-                try:
-                    sock.sendall(self._AEC_FLUSH_PKT)
-                except Exception:
-                    self.aec_clients.pop(sock, None)
-                    try:
-                        sock.close()
-                    except Exception:
-                        pass
+            self._aec_flush_seq += 1
+            has_clients = bool(self.aec_clients)
+        if not has_clients:
+            with self._aec_lock:
+                self._aec_flush_sent = self._aec_flush_seq
+            return
+        if self._aec_io_lock.acquire(timeout=0.08):
+            try:
+                self._aec_drain_flush_under_io()
+            finally:
+                self._aec_io_lock.release()
+            return
+        # If an audio write is momentarily blocked on a slow/stalled AEC socket, finish the flush off-thread
+        # so ctrl_pool callers never stall.
+        with self._aec_lock:
+            if self._aec_flush_bg:
+                return
+            self._aec_flush_bg = True
+
+        def _bg_flush():
+            try:
+                with self._aec_io_lock:
+                    self._aec_drain_flush_under_io()
+            finally:
+                with self._aec_lock:
+                    self._aec_flush_bg = False
+
+        threading.Thread(target=_bg_flush, daemon=True, name='aec-flush').start()
 
     def set_ducked(self, ducked: bool):
         do_flush = False
@@ -6236,7 +6642,8 @@ class QQMusicEngine:
         self.sleep_fade = self.SLEEP_FADE_SECONDS
         self.sleep_night = False
         self.sleep_ends_wall = None
-        self._sg_last = (1.0, time.monotonic())
+        if not (self.playing and not self.paused) and not getattr(self, 'ambient_preset', None):
+            self._sg_last = (1.0, time.monotonic())
 
     def _sleep_track_left_locked(self):
         t = self.queue[self.index] if (self.playing and 0 <= self.index < len(self.queue)) else None
@@ -6351,13 +6758,19 @@ class QQMusicEngine:
                 msg = '好的，播完这首就停' if n == 1 else f'好的，再播 {n} 首就停'
             else:
                 return {'ok': False, 'error': '定时时长需在 1-480 分钟，或 1-50 首'}
+            self._amb_stop_fade = False
+            ss_cur = getattr(self, 'sleep_session', None)
+            if isinstance(ss_cur, dict):
+                ss_cur.pop('stopping', None)
+                ss_cur['night'] = bool(self.sleep_night)
+                ss_cur['fade'] = float(self.sleep_fade)
             pv = getattr(self, '_preview', None)
             st_snap = None
             if pv is not None:
                 self._preview = None
                 st = getattr(self, '_sleep_state', None)
                 if isinstance(st, dict) and not isinstance(st.get('restore'), dict) and type(pv.get('prev_volume')) is int and pv['prev_volume'] != self.volume:
-                    st['restore'] = {'day_volume': int(pv['prev_volume']), 'sleep_volume': int(self.volume), 'at': _next_sleep_restore_at()}
+                    st['restore'] = {'day_volume': int(pv['prev_volume']), 'sleep_volume': int(self.volume), 'at': _next_sleep_restore_at(self.sleep_ends_wall)}
                     st_snap = self._snap_sleep_state_locked()
             pub = self._sleep_public_locked()
         if st_snap is not None:
@@ -6437,12 +6850,18 @@ class QQMusicEngine:
             if abs(lg1 - lg0) < 1e-6:
                 g = np.float32(lg1)
                 hr = np.float32(1.0 / math.sqrt(1.0 + float(lg1 * lg1) * 0.45))
-                np.clip((a + b * g) * hr, -0.95, 0.95, out=a)
+                b *= g
+                a += b
+                a *= hr
+                np.clip(a, -0.95, 0.95, out=a)
             else:
                 ramp = np.linspace(lg0, lg1, frames, dtype=np.float32)[:, None]
                 mid_g = (lg0 + lg1) * 0.5
                 hr = np.float32(1.0 / math.sqrt(1.0 + mid_g * mid_g * 0.45))
-                np.clip((a + b * ramp) * hr, -0.95, 0.95, out=a)
+                b *= ramp
+                a += b
+                a *= hr
+                np.clip(a, -0.95, 0.95, out=a)
             return
         arr_a = _array('f')
         arr_b = _array('f')
@@ -6510,16 +6929,17 @@ class QQMusicEngine:
     def set_ambient(self, preset: str, volume=None, layer=None, layer_gain=None) -> dict:
         tls = getattr(self, '_preview_op_tls', None)
         internal_op = bool(getattr(self, '_in_preview_op', False) or (tls is not None and getattr(tls, 'active', False)))
-        if not internal_op:
-            self._abort_preview(restore_vol=(volume is None), clear_timer=True)
         p = str(preset or '').strip().lower()
         if p in ('', 'off', 'stop', 'none', 'cancel', '0', 'false', '关闭', '停止', '静音'):
-            if volume is not None and not isinstance(volume, bool):
+            if not internal_op:
+                self._abort_preview(restore_vol=(volume is None), clear_timer=True)
+            if volume is not None and not isinstance(volume, bool) and not getattr(self, 'alarm_ringing', False):
                 self.set_volume(volume)
             had = False
             flush = False
             end_sleep = False
             with self._lock:
+                self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
                 if not internal_op and not getattr(_SLEEP_START_TLS, 'in_sleep_start', False):
                     self._sleep_op_seq = getattr(self, '_sleep_op_seq', 0) + 1
                     self._sleep_replaced_seq = self._sleep_op_seq
@@ -6533,9 +6953,12 @@ class QQMusicEngine:
                     self._ambient_layer_buf = None
                     self._ambient_worker_gen = -1
                     flush = self._stop_proc_locked()
+                ss_cur = getattr(self, 'sleep_session', None)
+                ss_is_amb = isinstance(ss_cur, dict) and (ss_cur.get('sound') or {}).get('kind') == 'ambient'
                 if (not internal_op
                         and not getattr(_SLEEP_START_TLS, 'in_sleep_start', False)
-                        and getattr(self, 'sleep_session', None) is not None):
+                        and ss_cur is not None
+                        and (had or ss_is_amb)):
                     self._clear_sleep_locked()
                     end_sleep = True
                 elif not internal_op and getattr(self, '_amb_stop_fade', False):
@@ -6598,16 +7021,26 @@ class QQMusicEngine:
             if lg_f > 1.001:
                 lg_f = lg_f / 100.0
             lg = round(max(0.10, min(1.00, lg_f)), 2)
+        if getattr(self, '_shutting_down', False) or getattr(self, 'alarm_ringing', False):
+            return {'ok': False, 'error': '操作已被取消或替换'}
+        if not internal_op:
+            valid_vol = (volume is not None and not isinstance(volume, bool))
+            self._abort_preview(restore_vol=(not valid_vol), clear_timer=True)
         if volume is not None and not isinstance(volume, bool):
             self.set_volume(volume)
 
         with self._lock:
+            self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
+            my_play_seq = self._play_op_seq
             if not internal_op and not getattr(_SLEEP_START_TLS, 'in_sleep_start', False):
                 self._sleep_op_seq = getattr(self, '_sleep_op_seq', 0) + 1
                 self._sleep_replaced_seq = self._sleep_op_seq
             self._clear_duck_except_home_locked()
-            if getattr(self, '_amb_stop_fade', False) and not internal_op:
+            ss_cur = getattr(self, 'sleep_session', None)
+            if not internal_op and (getattr(self, '_amb_stop_fade', False) or (isinstance(ss_cur, dict) and ss_cur.get('stopping'))):
                 self._clear_sleep_locked()
+                if isinstance(ss_cur, dict):
+                    ss_cur.pop('stopping', None)
             if getattr(self, 'sleep_mode', None) == 'tracks':
                 m_conv = max(15, min(240, max(1, int(getattr(self, 'sleep_tracks_left', 1) or 1)) * 15))
                 now_m = time.monotonic()
@@ -6646,9 +7079,18 @@ class QQMusicEngine:
             lay_pcm = lcached[1] if (isinstance(lcached, tuple) and lcached[0] == lay) else _synth_ambient_pcm_for_play(lay)
         paused_song = False
         with self._lock:
+            if (
+                getattr(self, '_shutting_down', False)
+                or getattr(self, 'alarm_ringing', False)
+                or getattr(self, '_play_op_seq', my_play_seq) != my_play_seq
+            ):
+                return {'ok': False, 'error': '操作已被取消或替换'}
             self._clear_duck_except_home_locked()
-            if getattr(self, '_amb_stop_fade', False) and not internal_op:
+            ss_cur2 = getattr(self, 'sleep_session', None)
+            if not internal_op and (getattr(self, '_amb_stop_fade', False) or (isinstance(ss_cur2, dict) and ss_cur2.get('stopping'))):
                 self._clear_sleep_locked()
+                if isinstance(ss_cur2, dict):
+                    ss_cur2.pop('stopping', None)
             if getattr(self, 'sleep_mode', None) == 'tracks':
                 m_conv = max(15, min(240, max(1, int(getattr(self, 'sleep_tracks_left', 1) or 1)) * 15))
                 now_m = time.monotonic()
@@ -6917,15 +7359,19 @@ class QQMusicEngine:
 
                 blk_idx += 1
                 fade_in = min(1.0, blk_idx / 40.0)  # silky 0.8s fade-in on start / resume
-                tgt_g = fade_in * sleep_g
+                raw_tgt = fade_in * sleep_g
+                if raw_tgt > fade_prev + 0.04:
+                    tgt_g = min(raw_tgt, fade_prev + 0.04)
+                elif raw_tgt < fade_prev - 0.08:
+                    tgt_g = max(raw_tgt, fade_prev - 0.08)
+                else:
+                    tgt_g = raw_tgt
                 if tgt_g < 0.9999 or fade_prev < 0.9999:
                     self._apply_gain(buf, fade_prev, tgt_g)
                 fade_prev = tgt_g
 
-                sent_to_aec = False
-                abort_blk = False
-                with self._aec_lock:
-                    if (
+                def _amb_abort():
+                    return (
                         gen != self._gen
                         or getattr(self, 'ambient_preset', None) != preset
                         or getattr(self, 'ambient_layer', None) != layer
@@ -6933,17 +7379,9 @@ class QQMusicEngine:
                         or getattr(self, 'alarm_ringing', False)
                         or self.ducked
                         or time.monotonic() < getattr(self, 'study_duck_until', 0.0)
-                    ):
-                        abort_blk = True
-                    else:
-                        for sock in list(self.aec_clients):
-                            try:
-                                sock.sendall(mv)
-                                sent_to_aec = True
-                            except Exception:
-                                self.aec_clients.pop(sock, None)
-                                with contextlib.suppress(Exception):
-                                    sock.close()
+                    )
+
+                sent_to_aec, abort_blk = self._aec_send_block(mv, _amb_abort)
                 if abort_blk:
                     fade_prev = 0.0
                     continue
@@ -6967,9 +7405,6 @@ class QQMusicEngine:
                         pacat_retry_mono = time.monotonic() + 0.3
                         if pacat is not None:
                             _reap_subproc(pacat)
-                            if pacat.stdin:
-                                with contextlib.suppress(Exception):
-                                    pacat.stdin.close()
                             pacat = None
                         with self._lock:
                             if self._pacat is not None and gen == self._gen:
@@ -6978,9 +7413,6 @@ class QQMusicEngine:
                         time.sleep(0.02)
                 elif pacat is not None:
                     _reap_subproc(pacat)
-                    if pacat.stdin:
-                        with contextlib.suppress(Exception):
-                            pacat.stdin.close()
                     pacat = None
                     with self._lock:
                         if self._pacat is not None and gen == self._gen:
@@ -6989,7 +7421,7 @@ class QQMusicEngine:
                 if _output_spectrum.listeners and gen == self._gen and (sent_to_aec or pacat is not None):
                     _output_spectrum.publish(gen, mv)
 
-                if proc is None:
+                if proc is None and not sent_to_aec:
                     next_t += 0.02
                     rem = next_t - time.monotonic()
                     if rem > 0.001:
@@ -7082,6 +7514,7 @@ class QQMusicEngine:
             self._sleep_op_seq = getattr(self, '_sleep_op_seq', 0) + 1
             op_seq = self._sleep_op_seq
             self._sleep_active_start_seq = op_seq
+            self._sleep_last_start_seq = max(getattr(self, '_sleep_last_start_seq', 0), op_seq)
             st_init = self._snap_sleep_state_locked()
         try:
             last = st_init.get('last') if isinstance(st_init.get('last'), dict) else {}
@@ -7095,7 +7528,7 @@ class QQMusicEngine:
             if night is True:
                 timer = {'night': True}
             elif until:
-                timer = {'until': str(until)}
+                timer = {'until': str(until)[:16]}
             elif minutes is not None:
                 timer = {'minutes': minutes}
             elif use_last and isinstance(last.get('timer'), dict):
@@ -7104,6 +7537,14 @@ class QQMusicEngine:
                 timer = {'minutes': SLEEP_DEFAULT_MINUTES}
             if fade is None:
                 fade = last.get('fade', SLEEP_DEFAULT_FADE) if use_last else SLEEP_DEFAULT_FADE
+            if isinstance(fade, bool):
+                fade = SLEEP_DEFAULT_FADE
+            else:
+                try:
+                    fd_f = float(fade)
+                    fade = int(round(max(0.0, min(3600.0, fd_f)))) if math.isfinite(fd_f) else SLEEP_DEFAULT_FADE
+                except (TypeError, ValueError, OverflowError):
+                    fade = SLEEP_DEFAULT_FADE
             try:
                 raw_v = volume if (volume is not None and not isinstance(volume, bool)) else (st_init.get('sleep_volume') or SLEEP_DEFAULT_VOLUME)
                 vol = int(round(float(raw_v)))
@@ -7152,7 +7593,7 @@ class QQMusicEngine:
                 with self._lock:
                     pre_abort = getattr(self, '_sleep_op_seq', op_seq) != op_seq or getattr(self, 'alarm_ringing', False)
                     newer_start_pre = (
-                        getattr(self, '_sleep_active_start_seq', 0) not in (0, op_seq)
+                        getattr(self, '_sleep_last_start_seq', 0) > op_seq
                         and not getattr(self, 'alarm_ringing', False)
                     )
                 if pre_abort:
@@ -7163,7 +7604,7 @@ class QQMusicEngine:
                 with self._lock:
                     pre_abort = getattr(self, '_sleep_op_seq', op_seq) != op_seq or getattr(self, 'alarm_ringing', False)
                     newer_start_pre = (
-                        getattr(self, '_sleep_active_start_seq', 0) not in (0, op_seq)
+                        getattr(self, '_sleep_last_start_seq', 0) > op_seq
                         and not getattr(self, 'alarm_ringing', False)
                     )
                 if pre_abort:
@@ -7187,7 +7628,7 @@ class QQMusicEngine:
                     if getattr(self, '_sleep_op_seq', op_seq) != op_seq or getattr(self, 'alarm_ringing', False):
                         superseded_abort = True
                         newer_start_abort = (
-                            getattr(self, '_sleep_active_start_seq', 0) not in (0, op_seq)
+                            getattr(self, '_sleep_last_start_seq', 0) > op_seq
                             and not getattr(self, 'alarm_ringing', False)
                         )
                         replaced_abort = (
@@ -7217,7 +7658,7 @@ class QQMusicEngine:
                     if getattr(self, '_sleep_op_seq', op_seq) != op_seq or getattr(self, 'alarm_ringing', False):
                         superseded_commit = True
                         newer_start_commit = (
-                            getattr(self, '_sleep_active_start_seq', 0) not in (0, op_seq)
+                            getattr(self, '_sleep_last_start_seq', 0) > op_seq
                             and not getattr(self, 'alarm_ringing', False)
                         )
                         replaced_commit = (
@@ -7271,15 +7712,22 @@ class QQMusicEngine:
         except (TypeError, ValueError, OverflowError):
             add = 30
         with self._lock:
-            if self.sleep_mode != 'time':
+            ss_cur = getattr(self, 'sleep_session', None)
+            if (
+                self.sleep_mode != 'time'
+                or getattr(self, '_preview', None) is not None
+                or getattr(self, '_amb_stop_fade', False)
+                or (isinstance(ss_cur, dict) and ss_cur.get('stopping'))
+            ):
                 return {'ok': False, 'error': '现在没有定时'}
             if self.sleep_night:
                 return {'ok': False, 'error': '整夜模式会在早上自己停'}
             now = time.monotonic()
             left = max(self.sleep_deadline, now) - now
-            self.sleep_deadline = now + left + add * 60
+            new_left = min(480 * 60.0, left + add * 60)
+            self.sleep_deadline = now + new_left
             self.sleep_total = max(1, int(math.ceil((self.sleep_deadline - self.sleep_started_mono) / 60.0)))
-            self.sleep_ends_wall = time.time() + (self.sleep_deadline - now)
+            self.sleep_ends_wall = time.time() + new_left
             pub = self._sleep_session_public_locked()
             end_txt = time.strftime('%H:%M', time.localtime(self.sleep_ends_wall))
         log.info('Sleep timer extended by %d min (ends %s)', add, end_txt)
@@ -7311,13 +7759,19 @@ class QQMusicEngine:
                     return {'ok': True, 'message': '好的，已停止'}
             return {'ok': True, 'message': '睡眠模式未开启'}
         with self._lock:
+            ss_now = getattr(self, 'sleep_session', None)
+            if ss_now is None:
+                return {'ok': True, 'message': '好的，已停止'}
             sounding = bool(getattr(self, 'ambient_preset', None)) or (self.playing and not self.paused)
             if sounding:  # a short fade; sleep_tick stops the sound and ends the session
-                if isinstance(getattr(self, 'sleep_session', None), dict):
-                    self.sleep_session['stopping'] = 'wake' if for_wake else True
+                if isinstance(ss_now, dict):
+                    ss_now['stopping'] = 'wake' if for_wake else True
+                now_m = time.monotonic()
+                rem_left = (self.sleep_deadline - now_m) if self.sleep_mode == 'time' else 999.0
+                fade_s = max(0.3, min(2.5, rem_left)) if rem_left > 0 else 0.3
                 self.sleep_mode = 'time'
-                self.sleep_deadline = time.monotonic() + 2.5
-                self.sleep_fade = 2.5
+                self.sleep_deadline = now_m + fade_s
+                self.sleep_fade = fade_s
                 self.sleep_night = False
                 self.sleep_tracks_left = 0
             else:
@@ -7435,28 +7889,45 @@ class QQMusicEngine:
             if not superseded:
                 self._preview_end()
             return {'ok': False, 'error': res.get('error') or '声音没能播放'}
+        started_amb_seq = (res.get('ambient') or {}).get('seq')
+        rb_stop_amb = False
+        rb_restore_vol = False
         with self._lock:
             if self._preview is not preview_tok:
-                return {'ok': False, 'error': '试听已被新的操作替换'}
-            if (
+                if started_amb_seq is not None and getattr(self, 'ambient_seq', 0) == started_amb_seq and getattr(self, '_preview', None) is None and getattr(self, 'sleep_session', None) is None:
+                    rb_stop_amb = True
+                superseded_pv = True
+            elif (
                 getattr(self, '_sleep_op_seq', 0) != pv_op_seq
                 or getattr(self, 'sleep_session', None) is not None
                 or getattr(self, '_sleep_starting', False)
                 or getattr(self, 'alarm_ringing', False)
             ):
                 self._preview = None
-                return {'ok': False, 'error': '试听已被新的操作替换'}
-            now = time.monotonic()
-            self.sleep_mode = 'time'
-            self.sleep_deadline = now + secs
-            self.sleep_total = 1
-            self.sleep_tracks_left = 0
-            self.sleep_fade = 2.0
-            self.sleep_night = False
-            self.sleep_started_mono = now
-            self.sleep_ends_wall = time.time() + secs
-            self._sg_last = (1.0, now)
-            pub = self._preview_public_locked()
+                if started_amb_seq is not None and getattr(self, 'ambient_seq', 0) == started_amb_seq:
+                    rb_stop_amb = True
+                if not getattr(self, 'alarm_ringing', False) and getattr(self, 'sleep_session', None) is None and self.volume == vol and prev != vol:
+                    rb_restore_vol = True
+                superseded_pv = True
+            else:
+                superseded_pv = False
+                now = time.monotonic()
+                self.sleep_mode = 'time'
+                self.sleep_deadline = now + secs
+                self.sleep_total = 1
+                self.sleep_tracks_left = 0
+                self.sleep_fade = 2.0
+                self.sleep_night = False
+                self.sleep_started_mono = now
+                self.sleep_ends_wall = time.time() + secs
+                self._sg_last = (1.0, now)
+                pub = self._preview_public_locked()
+        if superseded_pv:
+            if rb_stop_amb:
+                self._call_set_ambient_internal('off')
+            if rb_restore_vol:
+                self.set_volume(prev)
+            return {'ok': False, 'error': '试听已被新的操作替换'}
         log.info('Sleep preview: %s at volume %d for %ds', pub['label'] if pub else '?', vol, int(secs))
         return {'ok': True, 'preview': pub, 'message': f'试听：{pub["label"] if pub else ""}'}
 
@@ -7508,10 +7979,11 @@ class QQMusicEngine:
         with self._lock:
             active = getattr(self, 'sleep_session', None) is not None
             alarm = getattr(self, 'alarm_ringing', False)
+            waking = getattr(self, '_wake', None) is not None
         if not active and not _is_sleep_evening():
             return {'ok': False, 'error': '睡眠模式没在进行'}
-        if alarm or CALL_FLAG_PATH.exists() or MIRROR_FLAG_PATH.exists():
-            return {'ok': False, 'error': '当前正在通话、投屏或响铃，不能熄屏'}
+        if alarm or waking or CALL_FLAG_PATH.exists() or MIRROR_FLAG_PATH.exists():
+            return {'ok': False, 'error': '当前正在通话、投屏、叫醒或响铃，不能熄屏'}
         try:
             if BACKLIGHT_PATH.is_symlink():
                 raise OSError('Refusing symlink backlight path')
@@ -7650,6 +8122,7 @@ class QQMusicEngine:
             music = getattr(self, 'playing', False) and not getattr(self, 'paused', False)
             preview = getattr(self, '_preview', None) is not None
             other = bool(getattr(self, 'ambient_preset', None)) and ss is None
+            bt_busy = bool(getattr(self, 'bt_streaming', False))
         if ss is not None and not alarm:   # the sleep sound is still on (all night / a long timer): it makes way
             if not ss.get('stopping'):
                 log.info('温柔叫醒: the sleep sound makes way')
@@ -7659,7 +8132,7 @@ class QQMusicEngine:
                 finally:
                     self._stopping_for_wake = False
             return
-        busy_ext = (alarm or music or preview or other or CALL_FLAG_PATH.exists()
+        busy_ext = (alarm or music or preview or other or bt_busy or CALL_FLAG_PATH.exists()
                     or MIRROR_FLAG_PATH.exists() or MIRROR_FLAG_PATH.with_name('uxplay-audio-active').exists())
         v0 = SLEEP_WAKE_VOLUME[0]
         mono = time.monotonic()
@@ -7712,6 +8185,7 @@ class QQMusicEngine:
             log.info('温柔叫醒 aborted before sound: preempted by alarm or playback')
             return
         with contextlib.suppress(OSError):
+            NIGHT_VIEW_PATH.unlink(missing_ok=True)
             _write_runtime_json(SUNRISE_PATH, {'start': int(now), 'ramp': SLEEP_WAKE_RAMP,
                                                'hold': SLEEP_WAKE_HOLD + SLEEP_WAKE_FADE, 'max': SLEEP_WAKE_SCREEN_MAX})
         res = self.set_ambient(SLEEP_WAKE_SOUND, None, 'off', None)
@@ -7828,8 +8302,7 @@ class QQMusicEngine:
                 _write_sleep_state(st_snap)
             elif not user_vol and cur == wk_vol and wk_day_vol != cur and not ext_busy:
                 self.set_volume(wk_day_vol)   # the volume from before (unless someone set one meanwhile)
-            if now_m < wk_end or not mine:
-                _sunrise_mark_stopped()
+            _sunrise_mark_stopped()
             log.info('温柔叫醒 finished%s', '' if mine and not music and not ext_busy else ' (the sound was changed / music / busy)')
             return
         if user_vol or stopping:
@@ -7855,6 +8328,7 @@ class QQMusicEngine:
             starting = bool(getattr(self, '_sleep_starting', False))
             if ss is None and pv is None and wk is None and not starting:
                 return False
+            self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
             self._sleep_op_seq = getattr(self, '_sleep_op_seq', 0) + 1
             self._sleep_active_start_seq = 0
             self._preview = None
@@ -7923,16 +8397,27 @@ class QQMusicEngine:
                     st_write = self._snap_sleep_state_locked()
         if st_write is not None:
             _write_sleep_state(st_write)
-        if isinstance(r, dict) and r.get('at') and time.time() >= float(r['at']) and not getattr(self, 'alarm_ringing', False):
+        r_due = False
+        if isinstance(r, dict) and r.get('at') is not None:
+            try:
+                r_at = float(r['at'])
+                r_due = math.isfinite(r_at) and time.time() >= r_at
+            except (TypeError, ValueError, OverflowError):
+                r_due = False
+        if r_due and not getattr(self, 'alarm_ringing', False):
             do_restore_vol = None
             st_clear = None
             with self._lock:
                 cur_r = self._sleep_state.get('restore')
                 cur = self.volume
-                busy = (getattr(self, 'sleep_session', None) is not None
+                busy = (getattr(self, 'alarm_ringing', False)
+                        or getattr(self, 'sleep_session', None) is not None
+                        or getattr(self, 'sleep_mode', None) is not None
                         or getattr(self, '_sleep_starting', False)
                         or getattr(self, '_preview', None) is not None
                         or getattr(self, '_wake', None) is not None
+                        or (getattr(self, 'playing', False) and not getattr(self, 'paused', False))
+                        or bool(getattr(self, 'ambient_preset', None))
                         or getattr(self, 'bt_streaming', False)
                         or CALL_FLAG_PATH.exists()
                         or MIRROR_FLAG_PATH.exists()
@@ -7990,7 +8475,7 @@ class QQMusicEngine:
                 return
             if time.monotonic() - self._sleep_idle_since < 8.0:
                 return
-            if self.sleep_mode == 'time':
+            if self.sleep_mode in ('time', 'tracks'):
                 self._clear_sleep_locked()
         self._sleep_session_end('sound stopped')
 
@@ -8424,6 +8909,7 @@ class QQMusicEngine:
         end_sleep = False
         had_nas_prev = False
         with self._lock:
+            self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
             had_nas_prev = any(isinstance(tr, dict) and tr.get('is_subsonic') for tr in self.queue[:3])
             self._snapshot_radio_progress_locked()
             self._clear_duck_except_home_locked()
@@ -8784,25 +9270,40 @@ class QQMusicEngine:
                 (rf'(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])' if p.lower() in _latin_tok else re.escape(p)) for p in pats
             ) + r')(?:音乐|共享|文件夹|曲库)?'
             sq = re.sub(r'^(?:里面的|里面|里的|里|的)+', '', re.sub(sub_pat, '', q).strip()).strip()
+            sq_low = sq.lower()
+            want_nas_fav = bool(
+                sq_low in ('收藏', '红心', '喜欢', '我喜欢', '喜欢的', '收藏的', '红心的', '收藏夹', '收藏歌单', '红心歌单')
+                or _FAV_LIST_RE.search(sq)
+            )
             sub_tr = []
             searched_names = []
             nas_err = ''
+            nas_deadline = time.monotonic() + 8.0
             for tgt in active_targets:
+                rem_nas = nas_deadline - time.monotonic()
+                if rem_nas <= 0.4:
+                    break
                 tgt_cfg = subsonic._extract_sub_dict(cfg_now, source=tgt)
-                searched_names.append(str(nas_pubs[tgt]['name']))
-                if any(k in raw_ql for k in ('收藏', '红心', '喜欢')) and tgt != 'smb':
-                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:starred')
-                elif not sq or sq.lower() in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
-                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:random')
+                if len(active_targets) > 1 and subsonic.is_away(tgt_cfg):
+                    rem_to = min(1.5, max(0.5, rem_nas))
                 else:
-                    sub_tr, err_t = subsonic.search_songs_checked(tgt_cfg, sq, limit=40)
+                    rem_to = min(5.5, max(0.8, rem_nas))
+                searched_names.append(str(nas_pubs[tgt]['name']))
+                if want_nas_fav and tgt != 'smb':
+                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:starred', timeout=rem_to)
+                elif not sq or sq_low in ('歌', '音乐', '歌曲', '随便', '随机', '漫游', '好听的歌', 'random'):
+                    sub_tr, err_t = subsonic.get_playlist_tracks_checked(tgt_cfg, f'{tgt}:random', timeout=rem_to)
+                else:
+                    sub_tr, err_t = subsonic.search_songs_checked(tgt_cfg, sq, limit=40, timeout=rem_to)
                     if not sub_tr and not err_t:
-                        sub_pls, _ = subsonic.get_playlists(tgt_cfg)
-                        for pl in sub_pls:
-                            if pl.get('kind') == 'playlist' and sq.lower() in str(pl.get('name') or '').lower():
-                                sub_tr = subsonic.get_playlist_tracks(tgt_cfg, pl['id'])
-                                if sub_tr:
-                                    break
+                        rem_pl = nas_deadline - time.monotonic()
+                        if rem_pl > 0.6:
+                            sub_pls, _ = subsonic.get_playlists(tgt_cfg, timeout=min(3.5, rem_pl))
+                            for pl in sub_pls:
+                                if pl.get('kind') == 'playlist' and sq_low in str(pl.get('name') or '').lower():
+                                    sub_tr = subsonic.get_playlist_tracks(tgt_cfg, pl['id'], timeout=min(4.0, max(0.8, nas_deadline - time.monotonic())))
+                                    if sub_tr:
+                                        break
                 if sub_tr:
                     break
                 if err_t and not nas_err:
@@ -8813,26 +9314,30 @@ class QQMusicEngine:
                 return self.play_tracks(sub_tr, 0)
             if nas_err:
                 return {'ok': False, 'error': nas_err}
-            if any(k in raw_ql for k in ('收藏', '红心', '喜欢')) and active_targets != ['smb']:
+            if want_nas_fav and active_targets != ['smb']:
                 return {'ok': False, 'error': f'{" / ".join(searched_names)} 里还没有收藏的歌'}
             return {'ok': False, 'error': f'未在 {" / ".join(searched_names)} 找到「{sq or q or "音乐"}」'}
 
-        cur_trk = self.current_track()
-        if any(k in raw_ql for k in ('收藏这首', '喜欢这首', '加入我喜欢', '加到我喜欢', '收藏当前')) and cur_trk:
+        if any(k in raw_ql for k in ('收藏这首', '喜欢这首', '加入我喜欢', '加到我喜欢', '收藏当前')):
+            cur_trk = self.current_track()
+            if not cur_trk:
+                return {'ok': False, 'mode_only': True, 'error': '现在没有正在播放的歌曲'}
             cur_mid = str(cur_trk.get('mid') or '').strip()
             cur_title = str(cur_trk.get('title') or '当前歌曲').strip()
             if cur_trk.get('is_subsonic') and cur_trk.get('subsonic_id'):
-                cur_src_cfg = subsonic._extract_sub_dict(cfg_now, source=_track_nas_source(cur_trk))
+                cur_src = _track_nas_source(cur_trk)
+                cur_src_cfg = subsonic._extract_sub_dict(cfg_now, source=cur_src)
                 fav_res = subsonic.set_star(cur_src_cfg, cur_trk['subsonic_id'], True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
                     _bump_fav_seq()
-                    return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到{nas_pubs[_track_nas_source(cur_trk)]["name"]}'}
-                return fav_res if isinstance(fav_res, dict) else {'ok': False, 'error': '收藏失败'}
+                    return {'ok': True, 'mode_only': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到{nas_pubs[cur_src]["name"]}'}
+                return dict(fav_res, mode_only=True) if isinstance(fav_res, dict) else {'ok': False, 'mode_only': True, 'error': '收藏失败'}
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
                 fav_res = qq_fav_set(cur_mid, True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
-                    return {'ok': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》加入我喜欢'}
-                return fav_res if isinstance(fav_res, dict) else {'ok': False, 'error': '收藏失败'}
+                    return {'ok': True, 'mode_only': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》加入我喜欢'}
+                return dict(fav_res, mode_only=True) if isinstance(fav_res, dict) else {'ok': False, 'mode_only': True, 'error': '收藏失败'}
+            return {'ok': False, 'mode_only': True, 'error': f'《{cur_title}》是本地或直播节目，暂不支持收藏'}
 
         own = self._play_own_list(q, shuffled)
         if own is not None:
@@ -8865,10 +9370,15 @@ class QQMusicEngine:
             if anything:        # any music will do: what is in the house needs no internet
                 tracks = search_local('', _LOCAL_LIST_MAX)
                 random.shuffle(tracks)
+                fb_deadline = time.monotonic() + 6.0
                 for _fb_src in () if tracks else subsonic.SOURCE_ORDER:
                     if nas_pubs[_fb_src].get('active'):
-                        tracks, _ = subsonic.get_playlist_tracks_checked(
-                            subsonic._extract_sub_dict(cfg_now, source=_fb_src), f'{_fb_src}:random')
+                        _fb_cfg = subsonic._extract_sub_dict(cfg_now, source=_fb_src)
+                        rem_fb = fb_deadline - time.monotonic()
+                        if rem_fb <= 0.4:
+                            break
+                        _fb_to = min(1.5 if subsonic.is_away(_fb_cfg) else 4.0, max(0.5, rem_fb))
+                        tracks, _ = subsonic.get_playlist_tracks_checked(_fb_cfg, f'{_fb_src}:random', timeout=_fb_to)
                         if tracks:
                             break
                 if tracks:
@@ -8878,9 +9388,18 @@ class QQMusicEngine:
 
         tracks, why = _qq_checked(qq_search, q, limit=20)
         if not tracks:
+            fb_deadline = time.monotonic() + 6.0
             for _fb_src in subsonic.SOURCE_ORDER:
                 if nas_pubs[_fb_src].get('active'):
-                    tracks = subsonic.search_songs(subsonic._extract_sub_dict(cfg_now, source=_fb_src), q, limit=20)
+                    rem_fb = fb_deadline - time.monotonic()
+                    if rem_fb <= 0.4:
+                        break
+                    tracks = subsonic.search_songs(
+                        subsonic._extract_sub_dict(cfg_now, source=_fb_src),
+                        q,
+                        limit=20,
+                        timeout=min(4.5, max(0.5, rem_fb)),
+                    )
                     if tracks:
                         break
         if not tracks and q:
@@ -9015,6 +9534,7 @@ class QQMusicEngine:
                 target_sec = float(dur - 1)
             if relative and abs(target_sec - self.elapsed_base) < .05:
                 return {'ok': True, 'elapsed': target_sec}
+            self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
             self._clear_duck_except_home_locked()
             was_amb = bool(getattr(self, 'ambient_preset', None))
             if was_amb:
@@ -9181,6 +9701,7 @@ class QQMusicEngine:
                 '下一台', '换台', '下一集', '上一台', '上一集',
                 'pause', '暂停', 'resume', 'play', '继续',
             ):
+                self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
                 self._clear_duck_except_home_locked()
                 if getattr(self, 'ambient_preset', None):
                     self.ambient_seq = getattr(self, 'ambient_seq', 0) + 1
@@ -9430,6 +9951,11 @@ class QQMusicEngine:
 
     def _stop_proc_locked(self) -> bool:
         self._gen += 1
+        old_pt = getattr(self, '_prefetch_timer', None)
+        self._prefetch_timer = None
+        if old_pt is not None:
+            with contextlib.suppress(Exception):
+                old_pt.cancel()
         p2 = getattr(self, '_proc2', None)
         dp = getattr(self, '_dur_probe_proc', None)
         had_proc = self._proc is not None or p2 is not None or self._pacat is not None
@@ -9750,11 +10276,16 @@ class QQMusicEngine:
 
         threading.Thread(target=self._start_decoder, args=(gen, track, seek_sec), daemon=True).start()
         with self._lock:
-            can_prefetch = (len(self.queue) > 1 and self.play_mode != 'single' and not getattr(self, '_shutting_down', False))
-        if can_prefetch:
-            pt = threading.Timer(5.0, self._prefetch_next_track, args=(gen,))
-            pt.daemon = True
-            pt.start()
+            can_prefetch = (gen == self._gen and len(self.queue) > 1 and self.play_mode != 'single' and not getattr(self, '_shutting_down', False))
+            if can_prefetch:
+                old_pt = getattr(self, '_prefetch_timer', None)
+                if old_pt is not None:
+                    with contextlib.suppress(Exception):
+                        old_pt.cancel()
+                pt = threading.Timer(5.0, self._prefetch_next_track, args=(gen,))
+                pt.daemon = True
+                self._prefetch_timer = pt
+                pt.start()
 
     def _prefetch_next_track(self, gen: int):
         mid = ''
@@ -10413,29 +10944,17 @@ class QQMusicEngine:
                 fade_prev = fade_blk
 
                 # Send PCM to our non-invasive AEC bridge inside thinksmart-client (serialized against flush)
-                sent_to_aec = False
-                abort_blk = False
-                with self._aec_lock:
-                    if (
+                def _dec_abort():
+                    return (
                         gen != self._gen
                         or not self.playing
                         or self.paused
                         or self.ducked
                         or getattr(self, 'alarm_ringing', False)
                         or time.monotonic() < getattr(self, 'study_duck_until', 0.0)
-                    ):
-                        abort_blk = True
-                    else:
-                        for sock in list(self.aec_clients):
-                            try:
-                                sock.sendall(pcm_mv)
-                                sent_to_aec = True
-                            except Exception:
-                                self.aec_clients.pop(sock, None)
-                                try:
-                                    sock.close()
-                                except Exception:
-                                    pass
+                    )
+
+                sent_to_aec, abort_blk = self._aec_send_block(pcm_mv, _dec_abort)
                 if abort_blk:
                     fade_prev = 0.0
                     unduck_left = 12
@@ -10500,8 +11019,8 @@ class QQMusicEngine:
                         if not self.play_started_mono:
                             self.play_started_mono = time.monotonic()
                         self.elapsed_base += 0.02
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning('Decoder worker loop error: %s', exc)
         finally:
             with self._lock:
                 if self._proc is proc:
@@ -11000,6 +11519,10 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                         log.info('XiaoZhi SSE watcher reconnecting (%s)', type(exc).__name__)
                     else:
                         log.warning('XiaoZhi SSE watcher reconnecting (%s)', type(exc).__name__)
+                if sse_err_streak == 1:
+                    # Brief SSE drop / keepalive rollover: reconnect fast without releasing active alarm/duck state.
+                    await asyncio.sleep(0.4)
+                    continue
                 voice_busy = False
                 listen_duck = False
                 alarm_ringing = False
@@ -11010,7 +11533,7 @@ async def watch_xiaozhi_events(ctrl_pool=None):
                     engine.bt_streaming = False
                 await asyncio.get_running_loop().run_in_executor(ctrl_pool, _apply_duck_state, False, False)
                 prev_state = 'idle'
-                await asyncio.sleep(3)
+                await asyncio.sleep(min(15.0, 0.5 * (2 ** min(sse_err_streak - 2, 5))))
 
 
 def make_app(ctrl_pool=None) -> web.Application:
@@ -11022,7 +11545,9 @@ def make_app(ctrl_pool=None) -> web.Application:
     nas_close_io = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='nas-close')
     local_cover_io = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix='local-cover')
     nas_stream_limit = asyncio.Semaphore(4)
+    nas_cover_limit = asyncio.Semaphore(4)
     subsonic_cfg_lock = asyncio.Lock()
+    quality_lock = asyncio.Lock()
 
     async def _close_nas_pools(_app):
         nas_io.shutdown(wait=False, cancel_futures=True)
@@ -11476,8 +12001,8 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def index(req):
         now_m = time.monotonic()
-        try:
-            if not (is_prod_qq_ui and ui_html_cache['key'] is not None and (now_m - ui_html_cache['checked_mono']) < 2.0):
+        if not (is_prod_qq_ui and ui_html_cache['key'] is not None and (now_m - ui_html_cache['checked_mono']) < 2.0):
+            def _load_ui_html():
                 st = os.lstat(UI_HTML_PATH)
                 if not stat.S_ISREG(st.st_mode) or st.st_size > 2 * 1024 * 1024:
                     raise OSError()
@@ -11487,8 +12012,10 @@ def make_app(ctrl_pool=None) -> web.Application:
                     _set_qq_ui_cache(key, raw_html, now_m)
                 else:
                     ui_html_cache['checked_mono'] = now_m
-        except OSError:
-            raise web.HTTPNotFound()
+            try:
+                await asyncio.get_running_loop().run_in_executor(ctrl_pool, _load_ui_html)
+            except OSError:
+                raise web.HTTPNotFound()
         gz = ui_html_cache.get('gz')
         want_gz = gz is not None and accepts_gzip(req.headers.get('Accept-Encoding'))
         out_etag = ui_html_cache['gz_etag'] if want_gz else ui_html_cache['etag']
@@ -11642,13 +12169,16 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.json_response(payload, headers=hdrs_full, dumps=_COMPACT_DUMPS)
 
     async def login_health_ep(_req):
-        return web.json_response(login_health(), headers={'Cache-Control': 'no-store'})
+        lh = await asyncio.get_running_loop().run_in_executor(ctrl_pool, login_health)
+        return web.json_response(lh, headers={'Cache-Control': 'no-store'})
 
     async def _json_body(req) -> dict:
         if req.method == 'GET':
             return {}
         try:
             raw = await req.read()
+        except web.HTTPException:
+            raise
         except Exception:
             raise web.HTTPBadRequest()
         if not raw or not raw.strip():
@@ -11769,7 +12299,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                     continue
             raw_url = item.get('url')
             valid_local = False
-            if item.get('is_local'):
+            if not valid_sub and item.get('is_local'):
                 if isinstance(raw_url, str) and raw_url.strip():
                     try:
                         rp = Path(raw_url).resolve()
@@ -11845,7 +12375,7 @@ def make_app(ctrl_pool=None) -> web.Application:
     async def volume(req):
         body = await _json_body(req)
         v = await asyncio.get_running_loop().run_in_executor(
-            ctrl_pool, engine.set_volume, body.get('volume'), body.get('delta')
+            ctrl_pool, lambda: engine.set_volume(body.get('volume'), body.get('delta'), sync=False)
         )
         return web.json_response({'ok': True, 'volume': v})
 
@@ -11940,15 +12470,18 @@ def make_app(ctrl_pool=None) -> web.Application:
         rq = req.query.get('id', '')
         top_id = int(rq) if (rq.isascii() and rq.isdigit() and len(rq) <= 9) else 26
         force = req.query.get('refresh') == '1'
+        loop = asyncio.get_running_loop()
+        q_lvl = (await loop.run_in_executor(ctrl_pool, load_config)).get('quality_level', 'lossless')
+        tl_key = (top_id, q_lvl)
         now_m = time.monotonic()
-        hit = toplist_http_memo.get(top_id)
+        hit = toplist_http_memo.get(tl_key)
         if not force and hit is not None and qq_toplist is _orig_qq_toplist and hit[0][0] > 0 and (now_m - hit[3]) < 300.0:
             raw_b, etag = hit[1], hit[2]
             hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
             if etag_matches(req.headers.get('If-None-Match'), etag):
                 return web.Response(status=304, headers=hdrs)
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
-        tracks, why = await asyncio.get_running_loop().run_in_executor(None, _qq_checked, qq_toplist, top_id, 40)
+        tracks, why = await loop.run_in_executor(None, _qq_checked, qq_toplist, top_id, 40)
         if why and not tracks and (hit is None or not hit[0][0]):
             return web.json_response({'ok': False, 'toplists': TOPLISTS, 'tracks': [], 'error': why}, status=502)
         tsig = (len(tracks), tuple(t.get('mid') for t in tracks), tracks[0].get('quality') if tracks else '')
@@ -11957,13 +12490,13 @@ def make_app(ctrl_pool=None) -> web.Application:
             raw_b, etag = hit[1], hit[2]
         elif hit is not None and hit[0] == tsig:
             raw_b, etag = hit[1], hit[2]
-            toplist_http_memo[top_id] = (tsig, raw_b, etag, now_m)
+            toplist_http_memo[tl_key] = (tsig, raw_b, etag, now_m)
         else:
             raw_b = _COMPACT_DUMPS({'ok': True, 'toplists': TOPLISTS, 'tracks': tracks}).encode('utf-8')
             etag = f'"tl-{_hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            if len(toplist_http_memo) >= 16 and top_id not in toplist_http_memo:
+            if len(toplist_http_memo) >= 16 and tl_key not in toplist_http_memo:
                 toplist_http_memo.clear()
-            toplist_http_memo[top_id] = (tsig, raw_b, etag, now_m)
+            toplist_http_memo[tl_key] = (tsig, raw_b, etag, now_m)
         hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
         if not force and etag_matches(req.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
@@ -11997,7 +12530,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         src_cfgs = subsonic.extract_all_sources(cfg)
         include_nas = req.query.get('nas') != '0'
         include_qq = req.query.get('qq') != '0'
-        force_local = force or refresh_local or refresh_nas
+        force_local = force or refresh_local
         force_bypass = force or refresh_local or (include_nas and refresh_nas)
         sub_tasks = [
             (
@@ -12012,8 +12545,18 @@ def make_app(ctrl_pool=None) -> web.Application:
             if include_qq else asyncio.sleep(0, result=([], '')),
             loop.run_in_executor(None, _cached_local_all, force_local),
             *sub_tasks,
+            return_exceptions=True,
         )
-        (pls, qq_error), usb, sub_results = gathered[0], gathered[1], gathered[2:]
+        qq_res, usb_res, sub_results_raw = gathered[0], gathered[1], gathered[2:]
+        if isinstance(qq_res, tuple) and len(qq_res) == 2:
+            pls, qq_error = qq_res
+        else:
+            pls, qq_error = [], _QQ_ODD_TEXT
+        usb = usb_res if isinstance(usb_res, list) else []
+        sub_results = [
+            (sr if isinstance(sr, tuple) and len(sr) == 2 else ([], 'NAS 曲库读取失败'))
+            for sr in sub_results_raw
+        ]
         if include_nas and nas_revision != _SUBSONIC_CFG_SEQ:
             return web.json_response({'ok': False, 'error': 'NAS 曲库配置已更新，请重试'},
                                      status=409, headers={'Cache-Control': 'no-store'})
@@ -12042,7 +12585,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             'error': nas_sources_out['subsonic']['error'],
         }
         sub_pls = nas_sources_out['subsonic']['playlists']
-        usb_on = _usb_mounted()
+        usb_on = await loop.run_in_executor(ctrl_pool, _usb_mounted)
         mkey = (include_qq, include_nas)
         psig = (
             include_nas,
@@ -12171,48 +12714,51 @@ def make_app(ctrl_pool=None) -> web.Application:
                         pass
                 save_config(cfg)
                 return cfg, prev_q
-        cfg, prev_q = await asyncio.get_running_loop().run_in_executor(None, _apply_quality)
-        new_q = cfg.get('quality_level', 'lossless')
+        async with quality_lock:
+            cfg, prev_q = await asyncio.get_running_loop().run_in_executor(None, _apply_quality)
+            new_q = cfg.get('quality_level', 'lossless')
+            if new_q != prev_q:
+                toplist_http_memo.clear()
 
-        def _apply_quality_engine():
-            with engine._lock:
-                engine._reload_config_if_changed_locked()
-                engine._reload_session_if_changed_locked()
-                applied_q = getattr(engine, '_applied_quality_level', prev_q)
-            if new_q == prev_q and new_q == applied_q:
-                return
-            dq = _default_quality_label(cfg)
-            stopped_paused = False
-            with engine._lock:
-                engine._applied_quality_level = new_q
-                engine._quality_seq = getattr(engine, '_quality_seq', 0) + 1
-                if engine.playing and engine.paused and not getattr(engine, 'ambient_preset', None):
-                    stopped_paused = engine._stop_proc_locked()
-                active_idx = engine.index if (engine.playing and not engine.paused) else -1
-                new_queue = []
-                for idx, tr in enumerate(engine.queue):
-                    if isinstance(tr, dict) and not tr.get('is_local') and not tr.get('is_live'):
-                        nt = dict(tr)
-                        if idx == active_idx:
-                            nt['_url_ts'] = 0
+            def _apply_quality_engine():
+                with engine._lock:
+                    engine._reload_config_if_changed_locked()
+                    engine._reload_session_if_changed_locked()
+                    applied_q = getattr(engine, '_applied_quality_level', prev_q)
+                if new_q == prev_q and new_q == applied_q:
+                    return
+                dq = _default_quality_label(cfg)
+                stopped_paused = False
+                with engine._lock:
+                    engine._applied_quality_level = new_q
+                    engine._quality_seq = getattr(engine, '_quality_seq', 0) + 1
+                    if engine.playing and engine.paused and not getattr(engine, 'ambient_preset', None):
+                        stopped_paused = engine._stop_proc_locked()
+                    active_idx = engine.index if (engine.playing and not engine.paused) else -1
+                    new_queue = []
+                    for idx, tr in enumerate(engine.queue):
+                        if isinstance(tr, dict) and not tr.get('is_local') and not tr.get('is_live'):
+                            nt = dict(tr)
+                            if idx == active_idx:
+                                nt['_url_ts'] = 0
+                            else:
+                                nt['url'] = None
+                                nt['_url_ts'] = None
+                                if not tr.get('is_subsonic'):
+                                    nt['quality'] = dq
+                            nt.pop('_retried', None)
+                            nt.pop('_drop_retries', None)
+                            new_queue.append(nt)
                         else:
-                            nt['url'] = None
-                            nt['_url_ts'] = None
-                            if not tr.get('is_subsonic'):
-                                nt['quality'] = dq
-                        nt.pop('_retried', None)
-                        nt.pop('_drop_retries', None)
-                        new_queue.append(nt)
-                    else:
-                        new_queue.append(tr)
-                engine.queue = new_queue
-                engine.queue_seq += 1
-                engine._cached_q_seq = 0
-            if stopped_paused:
-                engine._send_aec_flush()
-            engine.save_session()
+                            new_queue.append(tr)
+                    engine.queue = new_queue
+                    engine.queue_seq += 1
+                    engine._cached_q_seq = 0
+                if stopped_paused:
+                    engine._send_aec_flush()
+                engine.save_session()
 
-        await asyncio.get_running_loop().run_in_executor(ctrl_pool, _apply_quality_engine)
+            await asyncio.get_running_loop().run_in_executor(ctrl_pool, _apply_quality_engine)
         return web.json_response({'ok': True, 'quality_level': new_q, 'max_cache_mb': cfg.get('max_cache_mb', 200)})
 
     async def cache_maintainer():
@@ -12300,10 +12846,14 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.json_response(res)
 
     async def sleep_timer(req):
-        body = await _json_body(req)
+        loop = asyncio.get_running_loop()
         if req.method == 'GET':
-            return web.json_response({'ok': True, 'sleep': engine.sleep_status()})
-        res = await asyncio.get_running_loop().run_in_executor(
+            st = await loop.run_in_executor(ctrl_pool, engine.sleep_status)
+            return web.json_response({'ok': True, 'sleep': st})
+        body = await _json_body(req)
+        if body.get('night') is True and not _plg_on('sleep'):
+            return web.json_response({'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}, status=409)
+        res = await loop.run_in_executor(
             ctrl_pool, lambda: engine.set_sleep(body.get('minutes'), body.get('tracks'), body.get('cancel') is True,
                                                 body.get('fade'), body.get('until'), body.get('night') is True))
         return web.json_response(res, status=200 if res.get('ok') else 400)
@@ -12330,6 +12880,8 @@ def make_app(ctrl_pool=None) -> web.Application:
             return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
         body = await _json_body(req)
         act = body.get('action') or 'start'
+        if act not in ('stop', 'preview_stop', 'night_view') and not _plg_on('sleep'):
+            return web.json_response({'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}, status=409)
         loop = asyncio.get_running_loop()
         if act == 'start':
             snd = body.get('sound')
@@ -12363,15 +12915,17 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.json_response(res, status=200 if res.get('ok') else 400)
 
     async def lyrics_api(req):
-        with engine._lock:
-            seq = getattr(engine, 'lyrics_seq', 1)
-            t = engine.queue[engine.index] if (engine.playing and 0 <= engine.index < len(engine.queue)) else None
-            mid = str(t.get('mid') or '') if t else ''
-            lrc_len = len(engine.lyrics[:300]) if engine.playing else 0
-            lkey = (seq, mid, lrc_len)
-            lrc = None
-            if lyrics_http_memo['key'] != lkey:
-                lrc = list(engine.lyrics[:300]) if engine.playing else []
+        def _snap_lrc():
+            with engine._lock:
+                seq = getattr(engine, 'lyrics_seq', 1)
+                t = engine.queue[engine.index] if (engine.playing and 0 <= engine.index < len(engine.queue)) else None
+                mid = str(t.get('mid') or '') if t else ''
+                lrc_len = len(engine.lyrics[:300]) if engine.playing else 0
+                lkey = (seq, mid, lrc_len)
+                lrc = None if lyrics_http_memo['key'] == lkey else (list(engine.lyrics[:300]) if engine.playing else [])
+            return seq, mid, lrc_len, lkey, lrc
+
+        seq, mid, lrc_len, lkey, lrc = await asyncio.get_running_loop().run_in_executor(ctrl_pool, _snap_lrc)
         mid_tag = _hashlib.blake2b(mid.encode('utf-8', errors='replace'), digest_size=6).hexdigest() if mid else ''
         etag = f'"{seq}-{mid_tag}-{lrc_len}"'
         hdrs = {'ETag': etag, 'Cache-Control': 'no-cache'}
@@ -12381,8 +12935,9 @@ def make_app(ctrl_pool=None) -> web.Application:
             raw_b = lyrics_http_memo['body']
         else:
             if lrc is None:
-                with engine._lock:
-                    lrc = list(engine.lyrics[:300]) if engine.playing else []
+                lrc = await asyncio.get_running_loop().run_in_executor(
+                    ctrl_pool, lambda: list(engine.lyrics[:300]) if engine.playing else []
+                )
             raw_b = _COMPACT_DUMPS({'ok': True, 'seq': seq, 'mid': mid, 'lyrics': lrc}).encode('utf-8')
             lyrics_http_memo['key'] = lkey
             lyrics_http_memo['body'] = raw_b
@@ -12390,12 +12945,17 @@ def make_app(ctrl_pool=None) -> web.Application:
         return web.Response(body=raw_b, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def ambient_api(req):
+        loop = asyncio.get_running_loop()
         if req.method == 'GET':
-            with engine._lock:
-                cur = engine._ambient_public_locked() if hasattr(engine, '_ambient_public_locked') else None
-                vol = getattr(engine, 'volume', 55)
+            def _snap_amb():
+                with engine._lock:
+                    cur = engine._ambient_public_locked() if hasattr(engine, '_ambient_public_locked') else None
+                    vol = getattr(engine, 'volume', 55)
+                return cur, vol
+            cur, vol = await loop.run_in_executor(ctrl_pool, _snap_amb)
             akey = (
                 cur.get('preset') if isinstance(cur, dict) else None,
+                cur.get('seq') if isinstance(cur, dict) else None,
                 cur.get('layer') if isinstance(cur, dict) else None,
                 cur.get('layer_gain') if isinstance(cur, dict) else None,
                 cur.get('recipe') if isinstance(cur, dict) else None,
@@ -12424,7 +12984,10 @@ def make_app(ctrl_pool=None) -> web.Application:
         preset = body.get('preset', 'off')
         if not isinstance(preset, str):
             return web.json_response({'ok': False, 'error': '无效环境音'}, status=400)
-        res = await asyncio.get_running_loop().run_in_executor(
+        p_low = preset.strip().lower()
+        if p_low not in ('', 'off', 'stop', 'none', 'cancel', '0', 'false', '关闭', '停止', '静音') and not _plg_on('sleep'):
+            return web.json_response({'ok': False, 'disabled': True, 'plugin_disabled': 'sleep', 'error': '助眠睡眠插件未开启'}, status=409)
+        res = await loop.run_in_executor(
             None,
             engine.set_ambient,
             preset,
@@ -12689,7 +13252,8 @@ def make_app(ctrl_pool=None) -> web.Application:
             nas_io, subsonic.get_albums, src_cfg, atype, size, offset, 5.0
         )
         if err:
-            return web.json_response({'ok': False, 'albums': [], 'error': err}, status=400)
+            st_code = 400 if '未启用' in str(err) else 502
+            return web.json_response({'ok': False, 'albums': [], 'error': err}, status=st_code)
         return web.json_response({'ok': True, 'albums': albums, 'has_more': atype != 'random' and len(albums) >= size}, dumps=_COMPACT_DUMPS)
 
     async def subsonic_cover_api(req):
@@ -12704,18 +13268,22 @@ def make_app(ctrl_pool=None) -> web.Application:
         except (TypeError, ValueError):
             sz = 500
         loop = asyncio.get_running_loop()
-        cfg = await loop.run_in_executor(ctrl_pool, load_config)
-        src_q = str(req.query.get('source') or '').strip().lower()
-        if src_q in subsonic.VALID_PROTOCOLS:
-            src_id = src_q
-        elif cid.startswith(('smbc_', 'smbe_')) and subsonic.is_subsonic_active(cfg, source='smb'):
-            src_id = 'smb'
-        else:
-            src_id = 'subsonic'
-        src_cfg = subsonic._extract_sub_dict(cfg, source=src_id)
-        hit = await loop.run_in_executor(
-            nas_cover_io, subsonic.fetch_cover, src_cfg, cid, sz, 5.0
-        )
+        async with nas_cover_limit:
+            tr2 = req.transport
+            if tr2 is None or (hasattr(tr2, 'is_closing') and tr2.is_closing()):
+                return web.Response(status=499)
+            cfg = await loop.run_in_executor(ctrl_pool, load_config)
+            src_q = str(req.query.get('source') or '').strip().lower()
+            if src_q in subsonic.VALID_PROTOCOLS:
+                src_id = src_q
+            elif cid.startswith(('smbc_', 'smbe_')) and subsonic.is_subsonic_active(cfg, source='smb'):
+                src_id = 'smb'
+            else:
+                src_id = 'subsonic'
+            src_cfg = subsonic._extract_sub_dict(cfg, source=src_id)
+            hit = await loop.run_in_executor(
+                nas_cover_io, subsonic.fetch_cover, src_cfg, cid, sz, 5.0
+            )
         if not hit:
             return web.Response(status=404)
         data, ctype = hit
@@ -12826,6 +13394,7 @@ async def main():
                 engine.playing = False
                 procs = [p for p in (engine._proc, getattr(engine, '_proc2', None), engine._pacat) if p is not None]
                 engine._stop_proc_locked()
+        engine._vol_sync_ev.set()
         for p in procs:
             try:
                 p.wait(timeout=1.0)
