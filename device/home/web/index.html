@@ -2272,7 +2272,7 @@ body.paused .pf-page * { animation-play-state: paused !important; }
 .pf-page:not(.show) * { animation: none !important; }
 .pf-page.pf-empty-on .pf-bot { opacity: 0 !important; pointer-events: none !important; }
 .pf-stage { position: absolute; inset: 0; overflow: hidden; background: #07080c; touch-action: none; }
-.pf-layer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; will-change: opacity; overflow: hidden; }
+.pf-layer { position: absolute; inset: 0; opacity: 0; background: #07080c; transition: opacity 1.2s ease; will-change: opacity; overflow: hidden; }      /* 有底色：双拼中间那条缝里不会透出上一张 */
 .pf-layer.active { opacity: 1; z-index: 2; }
 /* 换张时旧照片垫在下面不动，新照片盖上去：两张都变淡的话，中间会暗一下 */
 .pf-layer.leaving { opacity: 1; z-index: 1; transition: none; }
@@ -2306,7 +2306,7 @@ body.paused .pf-page * { animation-play-state: paused !important; }
 .pf-cap-box { max-width: 560px; min-width: 0; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .72); }
 .pf-mem { height: 34px; padding: 0 14px; border-radius: 999px; background: rgba(236, 72, 153, .88); color: #ffffff; font-size: 16px; line-height: 34px; font-weight: 700; white-space: nowrap; text-shadow: none; margin-bottom: 2px; }
 .pf-mem[hidden] { display: none; }
-.pf-cap { font-size: 24px; line-height: 32px; font-weight: 700; color: #ffffff; overflow-wrap: anywhere; }
+.pf-cap { font-size: 24px; line-height: 32px; font-weight: 700; color: #ffffff; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pf-cap:empty { display: none; }
 .pf-sub { font-size: 18px; line-height: 24px; font-weight: 400; color: rgba(255, 255, 255, .88); }
 .pf-sub[hidden] { display: none; }
@@ -2316,6 +2316,7 @@ body.paused .pf-page * { animation-play-state: paused !important; }
 .pf-page.ctl-on .pf-top { opacity: 1; pointer-events: auto; transform: translateY(0); }
 .pf-page.ctl-on .pf-bot { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 .pf-btn { height: 56px; padding: 0 18px; border-radius: 16px; border: 0; background: rgba(255, 255, 255, .09); color: #f8fafc; font-size: 18px; line-height: 24px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
+.pf-btn[hidden] { display: none; }
 .pf-btn svg.i { width: 22px; height: 22px; }
 .pf-btn.main { min-width: 132px; background: #f6f7fb; color: #0b0d12; }
 .pf-btn.on { background: rgba(236, 72, 153, .24); color: #ffd1e6; }
@@ -2331,7 +2332,7 @@ body.paused .pf-page * { animation-play-state: paused !important; }
 .pf-bot-sep { flex: none; width: 1px; height: 32px; margin: 0 4px; background: rgba(255, 255, 255, .16); }
 .pf-albums { position: absolute; top: 98px; left: 18px; right: 18px; z-index: 9; display: none; flex-wrap: wrap; gap: 10px; padding: 14px; max-height: 45vh; overflow-y: auto; border-radius: 20px; background: rgba(12, 14, 20, .94); border: 1px solid rgba(255, 255, 255, .14); }
 .pf-albums.show { display: flex; }
-.pf-alb-chip { height: 48px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 17px; line-height: 22px; font-weight: 700; }
+.pf-alb-chip { height: 48px; max-width: 100%; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #e2e8f0; font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-alb-chip.on { background: #f472b6; border-color: #f472b6; color: #160912; }
 .pf-pick { top: auto; bottom: 104px; left: 50%; right: auto; width: max-content; max-width: calc(100% - 36px); align-items: center; transform: translateX(-50%); }
 .pf-pick b { padding: 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; color: #ffffff; }
@@ -5285,7 +5286,13 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && tpOpen()) { e.preventDefault(); closeTimerPage(); return; }
     if (e.key === 'Escape' && wpOpen()) { e.preventDefault(); closeWeatherPage(); return; }
     if (e.key === 'Escape' && cpOpen()) { e.preventDefault(); closeCountdownPage(); return; }
-    if (e.key === 'Escape' && typeof pfOpen === 'function' && pfOpen()) { e.preventDefault(); closePhotoFrame(); return; }
+    if (e.key === 'Escape' && typeof pfOpen === 'function' && pfOpen()) {
+      e.preventDefault();
+      if ($('pfPick')?.classList.contains('show')) { $('pfPick').classList.remove('show'); pfShowControls(true); }
+      else if ($('pfAlbumDrawer')?.classList.contains('show')) { $('pfAlbumDrawer').classList.remove('show'); pfShowControls(true); }
+      else closePhotoFrame();
+      return;
+    }
     if (e.key === 'Escape' && mpMuseOpen()) {
       e.preventDefault();
       if ($('museQrModal')?.classList.contains('show')) closeMuseQr();
@@ -9320,21 +9327,21 @@ function setVisible(v, bySaver = false) {
     }
     if (typeof pfOpen === 'function' && pfOpen()) {
       clearInterval(pfClockT);
-      pfUpdateHudClock();
-      pfClockT = setInterval(pfUpdateHudClock, 15000);
       if (!pfSlides.length) {
         if (!pfFetching) pfLoadData(false);
       } else if (pfNeedRelayout || (!$('pfLayerA')?.classList.contains('active') && !$('pfLayerB')?.classList.contains('active'))) {
         if (pfNeedRelayout && pfSettings.fit_mode === 'collage' && pfPhotos.length) pfArrange();
         pfNeedRelayout = false;
-        if (!pfLoading && !pfFetching) pfShowSlide(pfIdx, 0, 1);
+        if (!pfFetching) pfShowSlide(pfIdx, 0, 1);
       } else if (!pfLoading && !pfFetching && !pfTimer) {
         pfScheduleNext();
       }
+      pfUpdateHudClock();
+      pfClockT = setInterval(pfUpdateHudClock, 15000);
     }
     syncSaverHold();
   }
-  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfRenderGen++; if (typeof pfAbortInflight === 'function') pfAbortInflight(); if (typeof pfResetStagePtr === 'function') pfResetStagePtr(); for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
+  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfCtlT); pfCtlT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfFetching = false; pfRenderGen++; pfLoadGen++; if (typeof pfAbortFetches === 'function') pfAbortFetches(); if (typeof pfClearReady === 'function') pfClearReady(); if (typeof pfAbortInflight === 'function') pfAbortInflight(); if (typeof pfResetStagePtr === 'function') pfResetStagePtr(); for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
@@ -11902,9 +11909,42 @@ let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, p
 let pfLoading = false, pfFetching = false, pfLoadStartedAt = 0, pfLastAdvanceAt = 0, pfMetaPollT = 0, pfLoadRetryT = 0;
 let pfNeedRelayout = false, pfFailedCurrent = false, pfMutating = 0, pfResetStagePtr = null;
 let pfReady = new Map(), pfSeenRev = 0, pfTotal = 0, pfFavTotal = 0;
+let pfLoadCtl = null, pfPrefetchCtl = null;
 const PF_FIT_LABELS = { collage: '智能双拼', blur: '完整显示', cover: '全屏铺满' };
 const PF_FIT_CYCLE = ['collage', 'blur', 'cover'];
 const pfInflightImgs = new Set();
+function pfAbortFetches() {
+  if (pfLoadCtl) { try { pfLoadCtl.abort(); } catch (_) {} pfLoadCtl = null; }
+  if (pfPrefetchCtl) { try { pfPrefetchCtl.abort(); } catch (_) {} pfPrefetchCtl = null; }
+}
+function pfDropReadyEntry(ent) {
+  if (!ent) return;
+  ent.dropped = true;
+  try { if (ent.ctl) ent.ctl.abort(); } catch (_) {}
+  if (ent.img) { try { ent.img.src = ''; } catch (_) {} ent.img = null; }
+}
+function pfClearReady() {
+  for (const ent of pfReady.values()) pfDropReadyEntry(ent);
+  pfReady.clear();
+}
+function pfCheckPendingRev() {
+  if (pfMutating === 0 && pfOpen() && visible && !document.hidden && pfSeenRev && pfSeenRev !== pfRev && !pfFetching) {
+    pfLoadData(true);
+  }
+}
+async function pfPostJson(url, body, timeoutMs = 10000) {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    const d = r.ok ? await r.json().catch(() => null) : null;
+    return { ok: !!(r.ok && d && d.ok !== false), d };
+  } catch (_) {
+    return { ok: false, d: null };
+  } finally {
+    clearTimeout(to);
+  }
+}
 function pfAbortInflight() {
   for (const abort of Array.from(pfInflightImgs)) {
     try { abort(); } catch (_) {}
@@ -12016,11 +12056,11 @@ function pfPreload(url, timeoutMs = 18000, track = true, signal = null) {
       img.onerror = null;
       if (track) pfInflightImgs.delete(abortFn);
       if (signal) signal.removeEventListener('abort', abortFn);
-      if (!ok) {
+      if (!ok || !img.naturalWidth || !img.naturalHeight) {
         try { img.src = ''; } catch (_) {}
         resolve({ ok: false, w: 0, h: 0, img: null, timedOut });
       } else {
-        resolve({ ok: true, w: img.naturalWidth || 0, h: img.naturalHeight || 0, img, timedOut: false });
+        resolve({ ok: true, w: img.naturalWidth, h: img.naturalHeight, img, timedOut: false });
       }
     };
     const abortFn = () => finish(false, false);
@@ -12028,9 +12068,12 @@ function pfPreload(url, timeoutMs = 18000, track = true, signal = null) {
     const tid = setTimeout(() => finish(false, true), timeoutMs);
     if (signal) {
       if (signal.aborted) { abortFn(); return; }
-      signal.addEventListener('abort', abortFn, { once:true });
+      signal.addEventListener('abort', abortFn, { once: true });
     }
-    img.onload = () => finish(true, false);
+    img.onload = () => {
+      if (typeof img.decode === 'function') img.decode().then(() => finish(true, false), () => finish(true, false));
+      else finish(true, false);
+    };
     img.onerror = () => finish(false, false);
     img.src = url;
   });
@@ -12040,15 +12083,57 @@ function pfHoldNext() {
   const keep = new Map(), nxt = pfSlides[pfIdx + 1];
   for (const p of (nxt ? nxt.items : [])) {
     const u = pfPhotoUrl(p);
-    keep.set(u, pfReady.get(u) || pfPreload(u, 12000, false));
+    let ent = pfReady.get(u);
+    if (!ent) {
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      ent = { ctl, img: null, dropped: false, taken: false, promise: null };
+      ent.promise = pfPreload(u, 12000, false, ctl ? ctl.signal : null).then(r => {
+        if (r && r.ok && r.img) {
+          if (ent.dropped) {
+            try { r.img.src = ''; } catch (_) {}
+            return { ok: false, w: 0, h: 0, img: null, timedOut: false };
+          }
+          if (!ent.taken) ent.img = r.img;
+        }
+        return r;
+      });
+    }
+    keep.set(u, ent);
+  }
+  for (const [u, ent] of pfReady.entries()) {
+    if (!keep.has(u)) {
+      ent.dropped = true;
+      try { if (ent.ctl) ent.ctl.abort(); } catch (_) {}
+      if (ent.img) { try { ent.img.src = ''; } catch (_) {} ent.img = null; }
+    }
   }
   pfReady = keep;
 }
-async function pfTake(u) {
-  const held = pfReady.get(u);
+async function pfTake(u, gen) {
+  const ent = pfReady.get(u);
   pfReady.delete(u);
-  const r = held && await held;
-  return r && r.ok && r.img ? r : pfPreload(u, 18000, true);
+  const stale = () => (gen !== undefined && typeof pfRenderGen === 'number' && gen !== pfRenderGen)
+    || (typeof pfOpen === 'function' && !pfOpen())
+    || (typeof visible === 'boolean' && !visible);
+  if (ent) {
+    ent.taken = true;
+    const hasInflight = typeof pfInflightImgs !== 'undefined' && pfInflightImgs;
+    const abortHeld = () => { ent.dropped = true; try { if (ent.ctl) ent.ctl.abort(); } catch (_) {} };
+    if (hasInflight) pfInflightImgs.add(abortHeld);
+    try {
+      const r = await ent.promise;
+      ent.img = null;
+      if (stale()) {
+        if (r && r.img) { try { r.img.src = ''; } catch (_) {} }
+        return { ok: false, w: 0, h: 0, img: null, timedOut: false };
+      }
+      if (r && r.ok && r.img) return r;
+    } finally {
+      if (hasInflight) pfInflightImgs.delete(abortHeld);
+    }
+  }
+  if (stale()) return { ok: false, w: 0, h: 0, img: null, timedOut: false };
+  return pfPreload(u, 18000, true);
 }
 function pfClearLayer(el) {
   if (!el) return;
@@ -12073,6 +12158,7 @@ function tsFrostPad(i, w, h) {
   const x = c.getContext('2d', { willReadFrequently: true });
   x.globalAlpha = 1;
   x.globalCompositeOperation = 'source-over';
+  if (typeof x.clearRect === 'function') x.clearRect(0, 0, w, h);
   x.imageSmoothingEnabled = true;
   return x;
 }
@@ -12187,8 +12273,9 @@ function pfCollectUpcomingRemoteIds(startIdx, maxCount = 24) {
 }
 async function pfPrefetchWindow(startIdx, waitFirst = false, followUpsLeft = 2) {
   const ids = pfCollectUpcomingRemoteIds(startIdx, 24);
-  if (!ids.length) return null;
-  const ctl = new AbortController();
+  if (!ids.length || !pfOpen() || !visible || document.hidden) return null;
+  if (pfPrefetchCtl) { try { pfPrefetchCtl.abort(); } catch (_) {} }
+  const ctl = pfPrefetchCtl = new AbortController();
   const to = setTimeout(() => ctl.abort(), 10000);
   try {
     const r = await fetch('/api/home/photos/prefetch', {
@@ -12197,14 +12284,15 @@ async function pfPrefetchWindow(startIdx, waitFirst = false, followUpsLeft = 2) 
       body: JSON.stringify({ ids, wait_first: !!waitFirst }),
       signal: ctl.signal,
     });
-    if (!r.ok) return null;
+    if (!r.ok || !pfOpen() || pfPrefetchCtl !== ctl) return null;
     const d = await r.json();
+    if (!pfOpen() || pfPrefetchCtl !== ctl) return null;
     if (d && d.meta) pfMergeRemoteMeta(d.meta);
     const remFollow = typeof followUpsLeft === 'number' ? followUpsLeft : (followUpsLeft ? 2 : 0);
-    if (remFollow > 0 && pfOpen() && d && Number(d.unknown_count) > 0 && !pfMetaPollT) {
+    if (remFollow > 0 && pfOpen() && visible && !document.hidden && d && Number(d.unknown_count) > 0 && !pfMetaPollT) {
       pfMetaPollT = setTimeout(() => {
         pfMetaPollT = 0;
-        if (pfOpen() && visible) pfPrefetchWindow(pfIdx + 1, false, remFollow - 1);
+        if (pfOpen() && visible && !document.hidden) pfPrefetchWindow(pfIdx + 1, false, remFollow - 1);
       }, 2600);
     }
     return d;
@@ -12212,6 +12300,7 @@ async function pfPrefetchWindow(startIdx, waitFirst = false, followUpsLeft = 2) 
     return null;
   } finally {
     clearTimeout(to);
+    if (pfPrefetchCtl === ctl) pfPrefetchCtl = null;
   }
 }
 function pfUpdateHudClock() {
@@ -12233,11 +12322,11 @@ function pfUpdateHudClock() {
     hud.style.setProperty('--pf-dy', (((slot * 3) % 7) - 3) + 'px');
   }
   // 播放看门狗：避免任何单次图片超时、网络抖动或后台刷新异常导致轮播永久卡停
-  if (visible && !document.hidden && !pfPaused && !pfFetching) {
+  if (visible && !document.hidden && !pfPaused && !pfFetching && !pfNeedRelayout) {
     if (pfSlides.length > 1) {
       const ivMs = Math.max(5, Math.min(300, Number(pfSettings.interval) || 15)) * 1000;
-      const nowMs = Date.now();
-      if (pfLoading && pfLoadStartedAt && (nowMs - pfLoadStartedAt) > 25000) {
+      const nowMs = monoNow();
+      if (pfLoading && pfLoadStartedAt && (nowMs - pfLoadStartedAt) > 32000) {
         pfLoading = false;
         pfAbortInflight();
         pfShowSlide(pfIdx + 1, 0, 1);
@@ -12252,9 +12341,7 @@ function pfUpdateHudClock() {
 }
 function pfCurrentSlide() { return pfSlides.length ? pfSlides[((pfIdx % pfSlides.length) + pfSlides.length) % pfSlides.length] : null; }
 function pfActiveItems() {
-  if (pfShownItems.length) return pfShownItems;
-  const sl = pfCurrentSlide();
-  return (sl && sl.items) || [];
+  return pfShownItems.length ? pfShownItems : [];
 }
 function pfSyncControls() {
   const page = $('photoFramePage');
@@ -12272,12 +12359,15 @@ function pfSyncControls() {
     if (f) albLabel = f.name;
   }
   setText($('pfAlbumTxt'), albLabel);
+  const albBtn = $('pfAlbumBtn');
+  if (albBtn) albBtn.setAttribute('aria-expanded', $('pfAlbumDrawer')?.classList.contains('show') ? 'true' : 'false');
   setText($('pfCount'), pfSlides.length ? `${(pfIdx % pfSlides.length) + 1} / ${pfSlides.length}` : '');
   const items = pfActiveItems();
   const favBtn = $('pfFavBtn');
   if (favBtn) {
     const isFav = items.length > 0 && items.every(p => p.favorite);
     favBtn.classList.toggle('on', isFav);
+    favBtn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
     setText($('pfFavTxt'), isFav ? '已收藏' : '收藏');
   }
 }
@@ -12313,6 +12403,7 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
     pfLoading = false;
     pfShownItems = [];
     pfFailedCurrent = false;
+    pfClearReady();
     pfAbortInflight();
     if (emptyEl) emptyEl.classList.add('show');
     if (emptyAllBtn) emptyAllBtn.hidden = !(pfSettings.active_album && pfSettings.active_album !== '');
@@ -12342,12 +12433,15 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
   const gen = ++pfRenderGen;
   pfAbortInflight();
   pfLoading = true;
-  pfLoadStartedAt = Date.now();
+  pfLoadStartedAt = monoNow();
   const slowT = setTimeout(() => { if (gen === pfRenderGen && pfLoading) setText($('pfCount'), '正在读取…'); }, 900);      // NAS 慢的时候，点了「下一张」看得出在动
   try {
     const urls = sl.items.map(p => pfPhotoUrl(p));
-    const resList = await Promise.all(urls.map(pfTake));
-    if (gen !== pfRenderGen || !pfOpen() || !visible) return;
+    const resList = await Promise.all(urls.map(u => pfTake(u, gen)));
+    if (gen !== pfRenderGen || !pfOpen() || !visible) {
+      resList.forEach(r => { if (r && r.img) { try { r.img.src = ''; } catch (_) {} r.img = null; } });
+      return;
+    }
     let learnedOri = false;
     resList.forEach((lr, i) => {
       const p = sl.items[i];
@@ -12363,11 +12457,21 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
       if (pfSlides.length > 1 && skipTry < Math.min(4, pfSlides.length - 1)) {
         return pfShowSlide(pfIdx + (dir < 0 ? -1 : 1), skipTry + 1, dir);
       }
+      const isRemote = sl.items.some(p => p && p.remote);
       // 断线期间每隔十几秒会再试一次，提示只在刚断的时候说一遍
-      if (!pfFailedCurrent) toast(sl.items.some(p => p && p.remote) ? 'NAS 暂时离线，稍后自动重试' : '照片加载失败，稍后自动重试');
+      if (!pfFailedCurrent) toast(isRemote ? 'NAS 暂时离线，稍后自动重试' : '照片加载失败，稍后自动重试');
       pfFailedCurrent = true;
+      const hasActiveLayer = !!($('pfLayerA')?.classList.contains('active') || $('pfLayerB')?.classList.contains('active'));
+      if (!hasActiveLayer && emptyEl) {
+        setText($('pfEmptyH'), isRemote ? '暂时连不上 NAS 照片' : '照片暂时无法读取');
+        setText($('pfEmptyP'), '会自动重试，也可以点左上角切换其他相册或返回主页。');
+        setDisp($('pfEmptySteps'), 'none');
+        if (emptyAllBtn) emptyAllBtn.hidden = !(pfSettings.active_album && pfSettings.active_album !== '');
+        emptyEl.classList.add('show');
+        pfShowControls(true);
+      }
       pfSyncControls();
-      pfLastAdvanceAt = Date.now();
+      pfLastAdvanceAt = monoNow();
       if (pfSlides.length <= 1) {
         if (pfOpen() && !pfPaused && visible && !document.hidden) {
           pfTimer = setTimeout(() => { pfTimer = 0; pfShowSlide(pfIdx, 0, 1); }, 15000);
@@ -12428,7 +12532,7 @@ async function pfShowSlide(index, skipTry = 0, dir = 1) {
     clearTimeout(pfClearT);
     pfClearT = setTimeout(() => { pfClearT = 0; if (outEl && !outEl.classList.contains('active')) pfClearLayer(outEl); }, 1350);
     pfActiveSlot = nextSlot;
-    pfLastAdvanceAt = Date.now();
+    pfLastAdvanceAt = monoNow();
     pfRenderSlideMeta(pfShownItems);
     pfSyncControls();
 
@@ -12460,7 +12564,9 @@ function pfShowControls(on) {
   const effOn = !pfSlides.length ? true : !!on;
   page.classList.toggle('ctl-on', effOn);
   if (!effOn) for (const id of ['pfAlbumDrawer', 'pfPick']) $(id)?.classList.remove('show');
-  if (effOn && pfSlides.length && !$('pfAlbumDrawer')?.classList.contains('show')) {
+  const albBtn = $('pfAlbumBtn');
+  if (albBtn) albBtn.setAttribute('aria-expanded', $('pfAlbumDrawer')?.classList.contains('show') ? 'true' : 'false');
+  if (effOn && pfSlides.length && !$('pfAlbumDrawer')?.classList.contains('show')) {      // 「隐藏哪一张」也一起收：没人选就接着放，不能一直停在那里
     pfCtlT = setTimeout(() => { pfCtlT = 0; pfShowControls(false); }, 8000);
   }
 }
@@ -12478,16 +12584,24 @@ function pfRenderAlbumDrawer() {
 async function pfLoadData(keepIndex = false) {
   if (!pluginOn('photos')) return;
   clearTimeout(pfLoadRetryT); pfLoadRetryT = 0;
+  if (!keepIndex) pfClearReady();
+  if (pfLoadCtl) { try { pfLoadCtl.abort(); } catch (_) {} }
   const loadGen = ++pfLoadGen;
   pfFetching = true;
   const was = { fit: pfSettings.fit_mode, order: pfSettings.order, album: pfSettings.active_album || '' };
-  const ctl = new AbortController();
+  const ctl = pfLoadCtl = new AbortController();
   const to = setTimeout(() => ctl.abort(), 12000);
   const recoverOnFail = () => {
-    if (loadGen !== pfLoadGen || !pfOpen()) return;
+    if (loadGen !== pfLoadGen || !pfOpen() || !visible || document.hidden) return;
     const hasActiveLayer = !!($('pfLayerA')?.classList.contains('active') || $('pfLayerB')?.classList.contains('active'));
-    if (pfSlides.length > 1 && hasActiveLayer) pfScheduleNext();
-    else pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen()) pfLoadData(keepIndex); }, 15000);
+    if (pfSlides.length > 1 && hasActiveLayer) {
+      pfScheduleNext();
+      if (pfSeenRev && pfSeenRev !== pfRev) {
+        pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen() && visible && !document.hidden && !pfFetching) pfLoadData(true); }, 15000);
+      }
+    } else {
+      pfLoadRetryT = setTimeout(() => { pfLoadRetryT = 0; if (pfOpen() && visible && !document.hidden) pfLoadData(keepIndex); }, 15000);
+    }
   };
   try {
     const r = await fetch('/api/home/photos', { cache: 'no-store', signal: ctl.signal });
@@ -12541,12 +12655,14 @@ async function pfLoadData(keepIndex = false) {
     recoverOnFail();
   } finally {
     clearTimeout(to);
+    if (pfLoadCtl === ctl) pfLoadCtl = null;
     if (loadGen === pfLoadGen) pfFetching = false;
   }
 }
 function openPhotoFrame() {
   if (!pluginOn('photos')) return toast('电子相框插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
+  if (typeof closeMarket === 'function' && marketFrame) closeMarket();
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
@@ -12564,15 +12680,16 @@ function openPhotoFrame() {
   page.classList.remove('ctl-on');
   for (const id of ['pfAlbumDrawer', 'pfPick']) $(id)?.classList.remove('show');
   syncSaverHold();
-  clearInterval(pfClockT);
+  clearInterval(pfClockT); pfClockT = 0;
   if (!wasOpen || !pfSlides.length) {
     pfLoadData(false);
     pfUpdateHudClock();
   } else {
+    pfSyncControls();
     pfUpdateHudClock();
     pfScheduleNext();
   }
-  pfClockT = setInterval(pfUpdateHudClock, 15000);
+  if (visible && !document.hidden) pfClockT = setInterval(pfUpdateHudClock, 15000);
   if (tValidFocus(page)) page.focus({ preventScroll: true });
 }
 function closePhotoFrame() {
@@ -12589,11 +12706,14 @@ function closePhotoFrame() {
   pfNeedRelayout = false;
   pfFailedCurrent = false;
   pfLastAdvanceAt = 0;
+  pfPhotos = [];
+  pfAlbums = [];
   pfSlides = [];
   pfShownItems = [];
-  pfReady.clear();
+  pfClearReady();
   pfRenderGen++;
   pfLoadGen++;
+  pfAbortFetches();
   pfAbortInflight();
   if (typeof pfResetStagePtr === 'function') pfResetStagePtr();
   page.classList.remove('show', 'ctl-on', 'pf-paused', 'pf-empty-on');
@@ -12654,17 +12774,17 @@ function handlePhotoStateSync(p) {
   let sx = 0, sy = 0, pid = null, ptrDownAt = 0, lastTouchAt = 0;
   stage.addEventListener('pointerdown', e => {
     if (e.button && e.button !== 0) return;
-    if (pid !== null && !(e.isPrimary && (Date.now() - ptrDownAt) > 2500)) return;
-    if (e.pointerType === 'mouse' && Date.now() - lastTouchAt < 900) return;
+    if (pid !== null && !(e.isPrimary && (monoNow() - ptrDownAt) > 2500)) return;
+    if (e.pointerType === 'mouse' && monoNow() - lastTouchAt < 900) return;
     if (e.cancelable) e.preventDefault();   // 告知 tapguard.js 已接管本次触摸，拦截 WebKitGTK 补发的鼠标幽灵事件避免菜单闪一下又消失
-    sx = e.clientX; sy = e.clientY; pid = e.pointerId; ptrDownAt = Date.now();
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId; ptrDownAt = monoNow();
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
   });
   stage.addEventListener('pointerup', e => {
     if (pid === null || e.pointerId !== pid) return;
     pid = null; ptrDownAt = 0;
     try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (e.pointerType !== 'mouse') lastTouchAt = Date.now();
+    if (e.pointerType !== 'mouse') lastTouchAt = monoNow();
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       if (pfSlides.length > 1) pfShowSlide(dx < 0 ? pfIdx + 1 : pfIdx - 1, 0, dx < 0 ? 1 : -1);
@@ -12678,7 +12798,7 @@ function handlePhotoStateSync(p) {
     if (pid !== null && (!e || e.pointerId === pid)) {
       const oldPid = pid;
       pid = null; ptrDownAt = 0;
-      if (e && e.pointerType !== 'mouse') lastTouchAt = Date.now();
+      if (e && e.pointerType !== 'mouse') lastTouchAt = monoNow();
       try { stage.releasePointerCapture(oldPid); } catch (_) {}
     }
   };
@@ -12699,20 +12819,41 @@ function handlePhotoStateSync(p) {
       pfShowControls(true);
     });
   }
-  if ($('pfEmptyAll')) {
-    $('pfEmptyAll').onclick = async () => {
-      pfSettings.active_album = '';
-      pfMutating++;
-      try {
-        const r = await fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active_album: '' }) });
-        const d = r.ok ? await r.json() : null;
-        if (d && d.rev) pfRev = Number(d.rev) || pfRev;
-      } catch (_) {
-      } finally {
-        pfMutating = Math.max(0, pfMutating - 1);
+  let pfAlbSaving = false, pfAlbPending = null;
+  async function pfSwitchAlbum(alb) {
+    pfAlbPending = alb;
+    if (pfAlbSaving) return;
+    pfAlbSaving = true;
+    pfMutating++;
+    let ok = false;
+    try {
+      while (pfAlbPending !== null) {
+        const targetAlb = pfAlbPending;
+        pfAlbPending = null;
+        const prevAlb = pfSettings.active_album || '';
+        pfSettings.active_album = targetAlb;
+        pfSyncControls();
+        const { ok: reqOk, d } = await pfPostJson('/api/home/photos/settings', { active_album: targetAlb }, 10000);
+        if (reqOk) {
+          ok = true;
+          if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+        } else {
+          if (pfAlbPending === null) {
+            pfSettings.active_album = prevAlb;
+            if (pfOpen()) { pfSyncControls(); pfRenderAlbumDrawer(); toast('切换相册失败，请稍后重试'); }
+          }
+        }
       }
-      pfLoadData(false);
-    };
+    } finally {
+      pfAlbSaving = false;
+      pfMutating = Math.max(0, pfMutating - 1);
+    }
+    if (!pfOpen()) return;
+    if (ok) pfLoadData(false);
+    else pfCheckPendingRev();
+  }
+  if ($('pfEmptyAll')) {
+    $('pfEmptyAll').onclick = () => pfSwitchAlbum('');
   }
   $('pfPrevBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx - 1, 0, -1); };
   $('pfNextBtn').onclick = () => { pfShowControls(true); if (pfSlides.length) pfShowSlide(pfIdx + 1, 0, 1); };
@@ -12733,15 +12874,14 @@ function handlePhotoStateSync(p) {
       while (pfFitPending) {
         const modeToSave = pfFitPending;
         pfFitPending = '';
-        try {
-          const r = await fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fit_mode: modeToSave }) });
-          const d = r.ok ? await r.json() : null;
-          if (d && d.ok && d.rev) pfRev = Number(d.rev) || pfRev;
-        } catch (_) {}
+        const { ok, d } = await pfPostJson('/api/home/photos/settings', { fit_mode: modeToSave }, 10000);
+        if (ok && d && d.rev) pfRev = Number(d.rev) || pfRev;
+        else if (!ok && pfOpen()) toast('显示模式保存失败，下次打开会恢复原设置');
       }
     } finally {
       pfFitSaving = false;
       pfMutating = Math.max(0, pfMutating - 1);
+      pfCheckPendingRev();
     }
   }
   $('pfFitBtn').onclick = async () => {
@@ -12786,29 +12926,25 @@ function handlePhotoStateSync(p) {
     try {
       for (let i = 0; i < items.length; i++) {
         const p = items[i];
-        try {
-          const r = await fetch('/api/home/photos/favorite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id, favorite: want }) });
-          const d = r.ok ? await r.json().catch(() => null) : null;
-          if (!r.ok || !d || !d.ok) {
-            p.favorite = prevFavs[i];
-            failedCount++;
-          } else {
-            if (d.rev) pfRev = Number(d.rev) || pfRev;
-            if (prevFavs[i] !== want) pfFavTotal = Math.max(0, pfFavTotal + (want ? 1 : -1));
-          }
-        } catch (_) {
+        const { ok, d } = await pfPostJson('/api/home/photos/favorite', { id: p.id, favorite: want }, 10000);
+        if (!ok) {
           p.favorite = prevFavs[i];
           failedCount++;
+        } else {
+          if (d && d.rev) pfRev = Number(d.rev) || pfRev;
+          if (prevFavs[i] !== want) pfFavTotal = Math.max(0, pfFavTotal + (want ? 1 : -1));
         }
       }
     } finally {
       pfFavBusy = false;
       pfMutating = Math.max(0, pfMutating - 1);
     }
+    if (!pfOpen()) return;
     pfSyncControls();
     pfRenderAlbumDrawer();
     if (failedCount === items.length) {
       toast('收藏状态保存失败，请稍后重试');
+      pfCheckPendingRev();
       return;
     }
     if (failedCount > 0) {
@@ -12819,10 +12955,11 @@ function handlePhotoStateSync(p) {
     if (!want && pfSettings.active_album === '__fav__') {
       pfDrop(items.filter(p => !p.favorite).map(p => p.id));
     }
+    pfCheckPendingRev();
   };
   // 从正在放的清单里拿掉几张：同组的另一张留在屏幕上，后面的顺序不变
   function pfDrop(ids) {
-    if (!ids.length) return;
+    if (!ids.length || !pfOpen()) return;
     const onScreen = pfShownItems.some(p => ids.includes(p.id));
     pfPhotos = pfPhotos.filter(p => !ids.includes(p.id));
     pfArrange({ hold: !onScreen });
@@ -12837,25 +12974,25 @@ function handlePhotoStateSync(p) {
     const done = [];
     try {
       for (const p of items) {
-        const r = await fetch('/api/home/photos/hide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id, hidden: true }) });
-        const d = r.ok ? await r.json().catch(() => null) : null;
-        if (!d || !d.ok) break;
-        if (d.rev) pfRev = Number(d.rev) || pfRev;
+        const { ok, d } = await pfPostJson('/api/home/photos/hide', { id: p.id, hidden: true }, 10000);
+        if (!ok) break;
+        if (d && d.rev) pfRev = Number(d.rev) || pfRev;
         done.push(p.id);
         pfTotal = Math.max(0, pfTotal - 1);
         if (p.favorite) pfFavTotal = Math.max(0, pfFavTotal - 1);
         const alb = pfAlbums.find(a => a.id === p.album);
         if (alb && alb.count > 0) alb.count--;
       }
-    } catch (_) {
     } finally {
       pfHideBusy = false;
       pfMutating = Math.max(0, pfMutating - 1);
     }
+    if (!pfOpen()) return;
     if (done.length < items.length) toast('隐藏照片失败，请稍后重试');
     else toast(done.length > 1 ? '已隐藏这两张照片（后台可恢复）' : '已隐藏该照片（后台可恢复）');
     pfRenderAlbumDrawer();
     pfDrop(done);
+    pfCheckPendingRev();
   }
   let pfPickItems = [];
   $('pfHideBtn').onclick = () => {
@@ -12877,7 +13014,9 @@ function handlePhotoStateSync(p) {
     const which = Number(btn.dataset.pfHide);
     $('pfPick').classList.remove('show');
     pfShowControls(true);
-    pfHide(which === 2 ? pfPickItems : [pfPickItems[which]]);
+    const chosen = which === 2 ? pfPickItems.slice() : [pfPickItems[which]].filter(Boolean);
+    pfPickItems = [];
+    pfHide(chosen);
   };
   $('pfAlbumBtn').onclick = () => {
     const dr = $('pfAlbumDrawer');
@@ -12886,36 +13025,35 @@ function handlePhotoStateSync(p) {
     dr.classList.toggle('show', willOpen);
     pfShowControls(true);
   };
-  $('pfAlbumDrawer').onclick = async e => {
+  $('pfAlbumDrawer').onclick = e => {
     const btn = e.target.closest('[data-pf-alb]');
     if (!btn) return;
     const alb = btn.dataset.pfAlb || '';
     $('pfAlbumDrawer').classList.remove('show');
     pfShowControls(true);
-    pfSettings.active_album = alb;
-    pfMutating++;
-    try {
-      const r = await fetch('/api/home/photos/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active_album: alb }) });
-      const d = r.ok ? await r.json() : null;
-      if (d && d.rev) pfRev = Number(d.rev) || pfRev;
-    } catch (_) {
-    } finally {
-      pfMutating = Math.max(0, pfMutating - 1);
-    }
-    pfLoadData(false);
+    pfSwitchAlbum(alb);
   };
+  let pfResizeT = 0, pfLastViewport = `${window.innerWidth}x${window.innerHeight}`;
   window.addEventListener('resize', () => {
+    const vp = `${window.innerWidth}x${window.innerHeight}`;
+    if (vp === pfLastViewport) return;
+    pfLastViewport = vp;
     if (!pfOpen() || !pfPhotos.length) return;
     if (!visible) {
       pfNeedRelayout = true;
       return;
     }
-    if (pfSettings.fit_mode === 'collage') {
-      pfArrange();
-      pfShowSlide(pfIdx, 0, 1);
-    } else if (pfSettings.fit_mode === 'blur') {
-      pfShowSlide(pfIdx, 0, 1);
-    }
+    clearTimeout(pfResizeT);
+    pfResizeT = setTimeout(() => {
+      pfResizeT = 0;
+      if (!pfOpen() || !pfPhotos.length || !visible) return;
+      if (pfSettings.fit_mode === 'collage') {
+        pfArrange();
+        pfShowSlide(pfIdx, 0, 1);
+      } else if (pfSettings.fit_mode === 'blur') {
+        pfShowSlide(pfIdx, 0, 1);
+      }
+    }, 120);
   });
 })();
 </script>

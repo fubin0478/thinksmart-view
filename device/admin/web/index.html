@@ -4235,7 +4235,7 @@ function leaveView(id) {
     if ($('mLanAuthVal')) { $('mLanAuthVal').value = ''; $('mLanAuthVal').type = 'password'; }
   }
   if (id === 'themes' && typeof _tsCancelDrag === 'function') _tsCancelDrag();
-  if (id === 'photos') { stopPfNasPoll(); stopPfImmichPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; }
+  if (id === 'photos') { stopPfNasPoll(); stopPfImmichPoll(); pfCancelThumbQueue(); if ($('pfEditModal')) $('pfEditModal').hidden = true; if ($('pfNasPass')) $('pfNasPass').value = ''; if ($('pfImmichKey')) $('pfImmichKey').value = ''; }
   if (id === 'cfg') leaveCfgPage(cfgUi.page);
   if (id === 'songs') { stopPreview(); hideNasPass(); }
 }
@@ -9407,6 +9407,17 @@ function teardownBg() {
   _otaSeq++;
   _pfDisplayDirty = false;
   _pfNasDirty = false;
+  _pfImmichDirty = false;
+  _pfImmichRunning = false;
+  _pfImmichLoaded = false;
+  _pfImmichFails = 0;
+  _pfNasPollFails = 0;
+  _pfLoadSeq++;
+  _pfImmichSeq++;
+  if ($('pfSaveBar')) $('pfSaveBar').hidden = true;
+  $('pfSubTabs')?.querySelector('[data-pftab="display"]')?.classList.remove('dirty');
+  if ($('pfNasPass')) $('pfNasPass').value = '';
+  if ($('pfImmichKey')) $('pfImmichKey').value = '';
   _icCheck.seq++;
   _apiGetCache.clear();
   syncTimers();
@@ -13407,7 +13418,7 @@ $('btnMuseInboxClear')?.addEventListener('click', async e => {
 
 /* ---------------- 电子相框 ---------------- */
 let _pfData = null, _pfFilterAlb = '', _pfSelIds = new Set(), _pfEditId = '', _pfEditOrigDate = '', _pfNasPollT = 0, _pfNasPollFails = 0, _pfUpBusy = false;
-let _pfDisplayDirty = false, _pfNasDirty = false;
+let _pfDisplayDirty = false, _pfNasDirty = false, _pfLoadSeq = 0, _pfImmichSeq = 0, _pfImmichLoaded = false;
 const _PF_PAGE_SIZE = 24;
 let _pfShownCount = _PF_PAGE_SIZE, _pfThumbTok = 0, _pfThumbQueue = [], _pfThumbActive = 0, _pfThumbObs = null;
 const _pfThumbInflight = new Set();
@@ -13502,6 +13513,9 @@ function pfSyncBatchBar() {
   $('pfSelCount').textContent = `已选 ${_pfSelIds.size} 张`;
   $('pfBatchMoveSel').value = '';
   $('btnPfBatchLocalize').hidden = !photos.some(p => p.remote && _pfSelIds.has(p.id));
+  const picked = photos.filter(p => _pfSelIds.has(p.id));
+  const allFav = picked.length > 0 && picked.every(p => p.favorite);
+  if ($('btnPfBatchFav')) $('btnPfBatchFav').textContent = allFav ? '取消精选' : '设为精选';
 }
 const pfSourceName = p => p.source === 'immich' ? 'Immich' : pfFromNas(p) ? 'NAS' : '';
 function pfCardHtml(p, albNameMap, mixed) {
@@ -13591,12 +13605,13 @@ function pfRenderNasForm() {
   if (!d) return;
   const albums = Array.isArray(d.albums) ? d.albums : [];
   const nas = d.nas || {};
-  const albOpts = albums.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${a.count || 0})</option>`).join('');
+  const nasAlbums = albums.filter(a => a.id !== 'immich');
+  const albOpts = nasAlbums.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${a.count || 0})</option>`).join('');
   const nasAlb = $('pfNasAlbum');
   if (nasAlb) {
-    const hasNasAlb = albums.some(a => a.id === 'nas');
+    const hasNasAlb = nasAlbums.some(a => a.id === 'nas');
     nasAlb.innerHTML = (hasNasAlb ? '' : '<option value="nas">NAS 相册（会自动建）</option>') + albOpts;
-    const wantAlb = nas.album || 'nas';
+    const wantAlb = (nas.album && nas.album !== 'immich') ? nas.album : 'nas';
     nasAlb.value = Array.from(nasAlb.options).some(o => o.value === wantAlb) ? wantAlb : (nasAlb.options[0]?.value || 'nas');
   }
   if ($('pfNasProto')) $('pfNasProto').value = nas.protocol || 'webdav';
@@ -13752,19 +13767,19 @@ function pfRenderNasSyncStatus(ss, nas) {
   }
 }
 async function loadPhotos(silent) {
-  const gen = _authGen;
+  const gen = _authGen, seq = ++_pfLoadSeq;
   try {
     const j = await api('api/photos', { noEtag: true, timeout: 10000 });
-    if (gen !== _authGen || !loggedIn) return;
+    if (gen !== _authGen || !loggedIn || seq !== _pfLoadSeq) return;
     _pfData = j;
     if (j.plugin_enabled === false) {
       applyAdminPluginViews({ ...adminPluginFlags, photos: false });
       return;
     }
     pfRenderAll(!!silent);
-    if (j.sync_status && j.sync_status.running) pfPollNasSync();
+    if (cur === 'photos' && !document.hidden && j.sync_status && j.sync_status.running) pfPollNasSync();
   } catch (err) {
-    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    if (gen !== _authGen || !loggedIn || seq !== _pfLoadSeq || err?.status === 401) return;
     if (!silent) toast('没读到照片：' + err.message);
   }
 }
@@ -13776,7 +13791,7 @@ function pfPollNasSync() {
     if (gen !== _authGen || !loggedIn || cur !== 'photos' || document.hidden) return;
     try {
       const j = await api('api/photos/nas/status', { noEtag: true, timeout: 8000 });
-      if (gen !== _authGen || !loggedIn) return;
+      if (gen !== _authGen || !loggedIn || cur !== 'photos' || document.hidden) return;
       _pfNasPollFails = 0;
       if (j.plugin_enabled === false) {
         applyAdminPluginViews({ ...adminPluginFlags, photos: false });
@@ -13788,12 +13803,16 @@ function pfPollNasSync() {
       if (j.sync_status && j.sync_status.running) pfPollNasSync();
       else loadPhotos(true);
     } catch (err) {
-      if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+      if (gen !== _authGen || !loggedIn || cur !== 'photos' || document.hidden || err?.status === 401) return;
       if (_pfNasPollFails < 5) {
         _pfNasPollFails += 1;
         pfPollNasSync();
       } else {
         _pfNasPollFails = 0;
+        if ($('pfNasStatPill')) { $('pfNasStatPill').className = 'pill bad'; $('pfNasStatPill').innerHTML = '<i></i>状态获取超时'; }
+        if ($('pfNasProg')) $('pfNasProg').hidden = false;
+        if ($('pfNasMsg')) $('pfNasMsg').textContent = '同步状态连续获取失败，请点右上角刷新查看';
+        if ($('pfNasBarWrap')) $('pfNasBarWrap').hidden = true;
       }
     }
   }, 1500);
@@ -13812,7 +13831,7 @@ async function pfUploadFiles(fileList) {
   const alb = $('pfUpAlbumSel')?.value || 'default';
   const box = $('pfUpProgBox'), txt = $('pfUpTxt'), pctEl = $('pfUpPct'), bar = $('pfUpBar');
   if (box) box.hidden = false;
-  let okN = 0, failN = 0, lastErr = '', abortedAuth = false;
+  let okN = 0, failN = 0, skippedN = 0, lastErr = '', abortedAuth = false;
   for (let i = 0; i < files.length; i++) {
     if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
     const f = files[i];
@@ -13820,18 +13839,29 @@ async function pfUploadFiles(fileList) {
     if (txt) txt.textContent = `正在上传 ${i + 1} / ${files.length}：${f.name}`;
     if (pctEl) pctEl.textContent = pct + '%';
     if (bar) bar.style.width = pct + '%';
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 90000 + Math.round((f.size || 0) / 60));      // 大照片从外面慢慢传也传得完（每秒 60 KB 起算），真断了才放弃
     try {
       const qs = new URLSearchParams({ album: alb, name: f.name }).toString();
       const resp = await fetch(`api/photos/upload?${qs}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-TS-Admin': '1' },
         body: f,
+        signal: ctl.signal,
       });
       const j = await resp.json().catch(() => ({}));
+      if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
       if (resp.status === 401) {
         abortedAuth = true;
         toast('登录过期了，重新登录一下');
         showLogin();
+        break;
+      }
+      if (resp.status === 409 && j.plugin_enabled === false) {
+        failN++;
+        skippedN = files.length - i - 1;
+        lastErr = j.error || '电子相框功能已关闭';
+        applyAdminPluginViews({ ...adminPluginFlags, photos: false });
         break;
       }
       if (!resp.ok || !j.ok) {
@@ -13841,21 +13871,31 @@ async function pfUploadFiles(fileList) {
       }
       okN++;
     } catch (err) {
+      if (gen !== _authGen || !loggedIn) { abortedAuth = true; break; }
       failN++;
-      lastErr = err.message || '未知错误';
+      lastErr = err?.name === 'AbortError' ? '上传超时' : (err.message || '未知错误');
       toast(`${f.name} 没传上：${lastErr}`, null, null, 6000);
-      if (err.status === 409 || err.status === 507) break;
+      if (err.status === 409 || err.status === 507) {
+        skippedN = files.length - i - 1;
+        break;
+      }
+    } finally {
+      clearTimeout(to);
     }
   }
+  if (abortedAuth || gen !== _authGen || !loggedIn) {
+    if (gen === _authGen) _pfUpBusy = false;
+    return;
+  }
+  const skipTxt = skippedN > 0 ? `，其余 ${skippedN} 张未上传` : '';
   if (bar) bar.style.width = '100%';
   if (pctEl) pctEl.textContent = '100%';
-  if (txt) txt.textContent = `传好了 ${okN} 张` + (failN ? `，${failN} 张没传上` : '');
+  if (txt) txt.textContent = `传好了 ${okN} 张` + (failN ? `，${failN} 张没传上` : '') + skipTxt;
   _pfUpHideT = setTimeout(() => { _pfUpHideT = 0; if (box && !_pfUpBusy) box.hidden = true; }, 2600);
   _pfUpBusy = false;
   if ($('pfFileInput')) $('pfFileInput').value = '';
-  if (abortedAuth || gen !== _authGen || !loggedIn) return;
-  if (okN > 0) toast(`传好了 ${okN} 张` + (failN ? `，${failN} 张没传上：${lastErr}` : ''), null, null, failN ? 6000 : 3400);
-  else if (failN > 0) toast(`${failN} 张都没传上：${lastErr}`, null, null, 6500);
+  if (okN > 0) toast(`传好了 ${okN} 张` + (failN ? `，${failN} 张没传上：${lastErr}` : '') + skipTxt, null, null, (failN || skippedN) ? 6000 : 3400);
+  else if (failN > 0) toast(`${failN} 张没传上：${lastErr}${skipTxt}`, null, null, 6500);
   loadPhotos(true);
 }
 function pfFromNas(p) {
@@ -13892,7 +13932,10 @@ $('pfSubTabs')?.addEventListener('click', e => {
     if (p) p.hidden = k !== tab;
   }
   if (tab === 'immich') pfImmichLoad(true);
-  else if (_pfImmichRunning) loadPhotos(true);
+  else {
+    stopPfImmichPoll();
+    if (_pfImmichRunning) loadPhotos(true);
+  }
 });
 $('btnPfPickFiles')?.addEventListener('click', () => $('pfFileInput')?.click());
 $('pfFileInput')?.addEventListener('change', e => pfUploadFiles(e.target.files));
@@ -13900,7 +13943,7 @@ $('pfFileInput')?.addEventListener('change', e => pfUploadFiles(e.target.files))
   const dz = $('pfDropZone');
   if (!dz) return;
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('dragleave', e => { if (e.relatedTarget && dz.contains(e.relatedTarget)) return; dz.classList.remove('over'); });
   dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); pfUploadFiles(e.dataTransfer?.files); });
 })();
 $('pfAlbumBar')?.addEventListener('click', async e => {
@@ -13996,10 +14039,13 @@ $('pfBatchMoveSel').addEventListener('change', async e => {
 $('btnPfBatchFav')?.addEventListener('click', async e => {
   const ids = Array.from(_pfSelIds);
   if (!ids.length) return;
+  const photos = Array.isArray(_pfData?.photos) ? _pfData.photos : [];
+  const picked = photos.filter(p => _pfSelIds.has(p.id));
+  const nextFav = !(picked.length > 0 && picked.every(p => p.favorite));
   const b = e.currentTarget; b.disabled = true;
   try {
-    const j = await api('api/photos/update', { method: 'POST', json: { ids, favorite: true } });
-    _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(`${ids.length} 张放进了精选`);
+    const j = await api('api/photos/update', { method: 'POST', json: { ids, favorite: nextFav } });
+    _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(nextFav ? `${ids.length} 张放进了精选` : `已将 ${ids.length} 张移出精选`);
   } catch (err) { toast('操作失败：' + err.message); }
   finally { b.disabled = false; }
 });
@@ -14085,7 +14131,7 @@ $('btnPfEditSave')?.addEventListener('click', async e => {
       json: payload,
     });
     _pfData = j;
-    if ($('pfEditModal')) $('pfEditModal').hidden = true;
+    if (_pfEditId === pid && $('pfEditModal')) $('pfEditModal').hidden = true;
     pfRenderAll();
     toast('保存好了');
   } catch (err) { toast('保存失败：' + err.message); }
@@ -14123,7 +14169,7 @@ $('btnPfEditDel')?.addEventListener('click', async e => {
   try {
     const j = await api('api/photos/delete', { method: 'POST', json: { ids: [pid] } });
     _pfData = j;
-    if ($('pfEditModal')) $('pfEditModal').hidden = true;
+    if (_pfEditId === pid && $('pfEditModal')) $('pfEditModal').hidden = true;
     pfRenderAll();
     toast('删掉了');
   } catch (err) { toast('删除失败：' + err.message); }
@@ -14137,9 +14183,10 @@ $('pfFitGrid').addEventListener('click', e => {
 });
 $('pfCfgCard').addEventListener('change', pfCfgTouched);
 $('btnPfCfgReset').addEventListener('click', () => { _pfDisplayDirty = false; pfRenderCfg(); });
-$('pfPane-nas')?.addEventListener('input', () => { _pfNasDirty = true; });
-$('pfPane-nas')?.addEventListener('change', () => { _pfNasDirty = true; });
+$('pfPane-nas')?.addEventListener('input', () => { if (_pfData) _pfNasDirty = true; });
+$('pfPane-nas')?.addEventListener('change', () => { if (_pfData) _pfNasDirty = true; });
 $('btnPfSaveCfg')?.addEventListener('click', async e => {
+  if (!_pfData) { toast('正在加载配置，请稍候'); return; }
   const fitBtn = document.querySelector('#pfFitGrid .pf-fit-opt.on');
   const b = e.currentTarget; b.disabled = true;
   try {
@@ -14202,6 +14249,7 @@ function pfCollectNasBody(action) {
   };
 }
 $('btnPfNasTest')?.addEventListener('click', async e => {
+  if (!_pfData) { toast('正在加载配置，请稍候'); return; }
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('test'), timeout: 18000 });
@@ -14211,6 +14259,7 @@ $('btnPfNasTest')?.addEventListener('click', async e => {
   finally { b.disabled = false; }
 });
 $('btnPfNasSave')?.addEventListener('click', async e => {
+  if (!_pfData) { toast('正在加载配置，请稍候'); return; }
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('save'), timeout: 10000 });
@@ -14221,12 +14270,17 @@ $('btnPfNasSave')?.addEventListener('click', async e => {
   finally { b.disabled = false; }
 });
 $('btnPfNasSync')?.addEventListener('click', async e => {
+  if (!_pfData) { toast('正在加载配置，请稍候'); return; }
   const b = e.currentTarget; b.disabled = true;
   _pfNasPollFails = 0;
   try {
     const saveRes = await api('api/photos/nas', { method: 'POST', json: pfCollectNasBody('save'), timeout: 10000 });
     _pfNasDirty = false;
     if (_pfData && saveRes?.nas) { _pfData.nas = saveRes.nas; }
+    if ($('pfNasPass')) {
+      $('pfNasPass').value = '';
+      $('pfNasPass').placeholder = saveRes?.nas?.has_password ? '已保存，留空就不改' : '没有密码就留空';
+    }
     const j = await api('api/photos/nas/sync', { method: 'POST', json: {}, timeout: 10000 });
     if (_pfData) _pfData.sync_status = j.sync_status;
     pfRenderNasSyncStatus(j.sync_status, _pfData?.nas);
@@ -14295,38 +14349,52 @@ function pfImmichShow(im) {
 async function pfImmichLoad(fill) {
   stopPfImmichPoll();
   if (cur !== 'photos' || $('pfPane-immich').hidden) return;
-  const gen = _authGen, wasRunning = _pfImmichRunning;
+  const gen = _authGen, seq = ++_pfImmichSeq, wasRunning = _pfImmichRunning;
   try {
-    const { immich } = await api(pfImmichPath, { noEtag: true });
-    if (gen !== _authGen || !loggedIn) return;
+    const j = await api(pfImmichPath, { noEtag: true });
+    if (gen !== _authGen || !loggedIn || seq !== _pfImmichSeq) return;
+    if (j.plugin_enabled === false) {
+      applyAdminPluginViews({ ...adminPluginFlags, photos: false });
+      return;
+    }
+    const immich = j.immich;
+    if (!immich) return;
     _pfImmichFails = 0;
+    _pfImmichLoaded = true;
+    if (cur !== 'photos' || $('pfPane-immich').hidden) {
+      _pfImmichRunning = !!immich.running;
+      return;
+    }
     if (fill && !_pfImmichDirty) pfImmichFill(immich);
     pfImmichShow(immich);
     if (wasRunning && !immich.running) loadPhotos(true);
   } catch (err) {
-    if (gen !== _authGen || !loggedIn || err?.status === 401) return;
+    if (gen !== _authGen || !loggedIn || seq !== _pfImmichSeq || err?.status === 401) return;
+    if (cur !== 'photos' || $('pfPane-immich').hidden) return;
     if (_pfImmichRunning && _pfImmichFails < 5) _pfImmichFails += 1;
-    else { _pfImmichRunning = false; pfImmichSay(err.message, 'bad'); }
+    else { _pfImmichRunning = false; $('btnPfImmichSync').disabled = false; pfImmichSay(err.message, 'bad'); }
   }
   pfImmichAgain(2000);
 }
 function pfImmichAgain(ms) {
-  if (_pfImmichRunning && !_pfImmichPollT && !document.hidden) _pfImmichPollT = setTimeout(() => pfImmichLoad(false), ms);
+  if (_pfImmichRunning && !_pfImmichPollT && !document.hidden && cur === 'photos' && !$('pfPane-immich').hidden) {
+    _pfImmichPollT = setTimeout(() => pfImmichLoad(false), ms);
+  }
 }
 async function pfImmichRun(btn, job, fill) {
   btn.disabled = true;
   stopPfImmichPoll();
   try {
     await job();
-    btn.disabled = false;
-    pfImmichLoad(fill);
+    await pfImmichLoad(fill);
+    if (btn !== $('btnPfImmichSync') || !_pfImmichRunning) btn.disabled = false;
   } catch (err) {
     btn.disabled = false;
     pfImmichSay(err.message, 'bad');
     pfImmichAgain(5000);
   }
 }
-$('pfPane-immich').addEventListener('input', () => { _pfImmichDirty = true; $('btnPfImmichSync').disabled = false; });
+$('pfPane-immich').addEventListener('input', () => { if (_pfImmichLoaded) _pfImmichDirty = true; $('btnPfImmichSync').disabled = false; });
 $('btnPfImmichAlbums').addEventListener('click', async e => {
   const b = e.currentTarget;
   b.disabled = true;
@@ -14371,8 +14439,12 @@ $('btnPfImmichPlay').addEventListener('click', async e => {
     if (!pick.querySelector('[value="immich"]')) pick.add(new Option('Immich 相册', 'immich'));
     pick.value = 'immich';
     toast('大屏现在只放 Immich 相册');
-  } catch (err) { toast(err.message); }
-  pfImmichLoad(false);
+  } catch (err) {
+    toast(err.message);
+    b.disabled = false;
+  } finally {
+    await pfImmichLoad(false);
+  }
 });
 
 buildNav();

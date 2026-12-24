@@ -3968,23 +3968,34 @@ class Admin:
             except (aiohttp.ClientPayloadError, ConnectionError):
                 buf.clear()
                 raise ApiError('图片没有上传完，请重试', 400)
+            def _ingest_and_clear():
+                try:
+                    with memoryview(buf) as mv:
+                        return _ts_photos.ingest_photo_bytes(
+                            mv,
+                            filename=raw_name,
+                            album=album,
+                            caption=caption,
+                            source='upload',
+                            home_state=HOME_STATE,
+                        )
+                finally:
+                    buf.clear()
+
+            submitted = False
             try:
-                entry = await loop.run_in_executor(
-                    _ADM_PHOTO_POOL,
-                    lambda: _ts_photos.ingest_photo_bytes(
-                        memoryview(buf),
-                        filename=raw_name,
-                        album=album,
-                        caption=caption,
-                        source='upload',
-                        home_state=HOME_STATE,
-                    ),
-                )
+                submitted = True
+                entry = await loop.run_in_executor(_ADM_PHOTO_POOL, _ingest_and_clear)
             except _ts_photos.PhotoError as e:
                 raise ApiError(e.message, 400 if e.status == 401 else e.status)
             finally:
-                buf.clear()
-            lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
+                if not submitted:
+                    buf.clear()
+            summary_fn = getattr(_ts_photos, 'get_library_summary', None)
+            if callable(summary_fn):
+                lib = await loop.run_in_executor(None, lambda: summary_fn(HOME_STATE))
+            else:
+                lib = await loop.run_in_executor(None, lambda: _ts_photos.list_library(HOME_STATE, redact_nas=True))
         pub_entry = _ts_photos._public_photo_dict(entry) if hasattr(_ts_photos, '_public_photo_dict') else entry
         return jok(photo=pub_entry, storage=lib['storage'], albums=lib['albums'], rev=lib['rev'])
 
@@ -4188,7 +4199,8 @@ class Admin:
             ) as r:
                 data = await r.json()
                 if r.status != 200 or data.get('ok') is False:
-                    raise ApiError(str(data.get('text') or data.get('error') or '大屏未响应'), 502)
+                    err_st = r.status if 400 <= r.status < 500 else (400 if r.status == 200 else 502)
+                    raise ApiError(str(data.get('text') or data.get('error') or '大屏未响应'), err_st)
                 return jok(message=str(data.get('text') or '已发送指令到大屏'))
         except ApiError:
             raise
@@ -4201,6 +4213,8 @@ class Admin:
         _require_photos_plugin()
         body = await json_body(request, 16384)
         act = str(body.get('action') or 'save').strip().lower()
+        if act not in ('test', 'save'):
+            raise ApiError('不支持的 NAS 操作', 400)
         loop = asyncio.get_running_loop()
         try:
             if act == 'test':
@@ -4288,10 +4302,13 @@ class Admin:
     async def immich_photos_ep(self, request):
         if _ts_photos is None:
             raise ApiError('电子相框模块未安装', 500)
-        _require_photos_plugin()
         try:
             if request.method == 'GET':
-                return jok(immich=await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE))
+                return jok(
+                    plugin_enabled=_photos_plugin_enabled(),
+                    immich=await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE),
+                )
+            _require_photos_plugin()
             body = await json_body(request, 4096)
             action = body.get('action')
             if action == 'albums':
@@ -4308,15 +4325,21 @@ class Admin:
                 status = await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE)
                 if not status['album_id'] or not status['has_key']:
                     raise ApiError('请先保存要跟随的 Immich 相册', 400)
+                started_ev = threading.Event()
 
                 def sync():
-                    # A sync for the previous settings needs a moment to notice the change and let go of the lock.
-                    # If the home service is already syncing these settings, there is nothing left to do here.
+                    # A sync for the previous settings needs a moment to notice the change and let go of the lock, and the
+                    # photos put back are not on its list: so this one always runs, after the other.
+                    # Signal once sync_immich has entered and raised _IMMICH_ACTIVE so Admin's immediate GET sees running=True.
                     with contextlib.suppress(_ts_photos.PhotoError):
+                        started_ev.set()
                         _ts_photos.sync_immich(HOME_STATE, wait=30.0, keep_going=_photos_plugin_enabled)
 
                 threading.Thread(target=sync, name='adm-immich-sync', daemon=True).start()
-                return jok(message='正在同步 Immich 相册')
+                await asyncio.to_thread(started_ev.wait, 1.0)
+                await asyncio.sleep(0.05)
+                st_now = await asyncio.to_thread(_ts_photos.immich_status, HOME_STATE)
+                return jok(immich=st_now, message='正在同步 Immich 相册')
             raise ApiError('不支持的 Immich 操作', 400)
         except _ts_photos.PhotoError as exc:
             raise ApiError(exc.message, exc.status)
@@ -10705,6 +10728,10 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'tide.json', 'target': HOME_STATE / 'tide.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/holidays_extra.json', 'module': 'home', 'label': '自定义节假日调休表',
          'src': HOME_STATE / 'holidays_extra.json', 'target': HOME_STATE / 'holidays_extra.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
+        {'arc': 'home/photos_immich.json', 'module': 'home', 'label': '电子相框 Immich 同步配置',
+         'src': HOME_STATE / 'photos' / 'immich.json', 'target': HOME_STATE / 'photos' / 'immich.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
+        {'arc': 'home/photos_immich.json', 'module': 'home', 'label': '电子相框 Immich 同步配置',
+         'src': HOME_STATE / 'photos' / 'immich.json', 'target': HOME_STATE / 'photos' / 'immich.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
         {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
@@ -11164,6 +11191,10 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                                     p_sub['subsonic_password'] = ''
                                     if p_key[0] != 'smb':
                                         p_sub['enabled'] = False
+                    elif arc == 'home/photos_immich.json':
+                        # The key was given out by the server it was entered for: never send it to another address.
+                        if str(parsed.get('server') or '').rstrip('/').lower() != str(old_obj.get('server') or '').rstrip('/').lower():
+                            parsed['api_key'] = ''
                     elif arc == 'client/muse_ops.json':
                         old_rules = {
                             str(r.get('id') or ''): r

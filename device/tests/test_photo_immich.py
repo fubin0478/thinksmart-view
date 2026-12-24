@@ -484,9 +484,10 @@ class ImmichAdminTest(ImmichCase):
         for action in ('sync', 'restore', 'nonsense'):
             with self.assertRaises(self.admin.ApiError):
                 self.call(action)
-        self.plugin_on = False
+        self.plugin_on = False                 # the page hides the photo part itself, as it does for /api/photos
+        self.assertFalse(self.call()['plugin_enabled'])
         with self.assertRaises(self.admin.ApiError):
-            self.call()
+            self.call('save', **login, album_id=ALBUM)
 
 
 @unittest.skipUnless(IN_REPO, 'reads the source tree')

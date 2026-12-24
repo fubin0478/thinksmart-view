@@ -1926,6 +1926,10 @@ def register_hook_routes(
                     applied['screensaver'] = 'wake'
                     notes.append('已退出屏保')
                 else:
+                    if saver == 'photo' and not _plg_on('photos'):
+                        return web.json_response({'ok': False, 'error': '电子相框插件未开启'}, status=409)
+                    if getattr(client, 'ring', None) is not None or str(getattr(client, 'state', 'idle') or 'idle') != 'idle':
+                        return web.json_response({'ok': False, 'error': '当前正在响铃或语音对话，暂不能预览屏保'}, status=409)
                     if (
                         saver in ('flip', 'classic', 'photo')
                         and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank'
@@ -3360,10 +3364,14 @@ def register_hook_routes(
             if st_p != 200 or not isinstance(pj, dict):
                 return web.json_response({'ok': False, 'error': '读取电子相框状态失败'}, status=502)
             albums = [{'id': a.get('id'), 'name': a.get('name'), 'count': a.get('count')} for a in (pj.get('albums') or []) if isinstance(a, dict)]
+            active_cnt = len(pj.get('photos') or [])
+            total_vis = int(pj['total_visible']) if pj.get('total_visible') is not None else active_cnt
             return web.json_response({
                 'ok': True,
                 'action': 'status',
-                'photo_count': len(pj.get('photos') or []),
+                'photo_count': total_vis,
+                'active_album_count': active_cnt,
+                'favorite_count': int(pj.get('favorite_count') or 0),
                 'albums': albums,
                 'settings': pj.get('settings') or {},
                 'rev': pj.get('rev'),
@@ -3380,6 +3388,16 @@ def register_hook_routes(
         if act == 'settings':
             allowed_s = {'fit_mode', 'order', 'interval', 'show_clock', 'show_weather', 'show_caption', 'ken_burns', 'active_album'}
             patch = {k: b[k] for k in allowed_s if k in b and b[k] is not None}
+            if 'interval' in patch:
+                iv = patch['interval']
+                if isinstance(iv, bool) or not isinstance(iv, int) or not (5 <= iv <= 300):
+                    return web.json_response({'ok': False, 'error': 'interval 须为 5~300 的整数秒'}, status=400)
+            for bk in ('show_clock', 'show_weather', 'show_caption', 'ken_burns'):
+                if bk in patch:
+                    bv, b_err = _opt_bool_strict(b, bk)
+                    if b_err is not None:
+                        return web.json_response({'ok': False, 'error': f'{bk} 须为布尔值'}, status=400)
+                    patch[bk] = bv
             if 'fit_mode' in patch:
                 fm = str(patch['fit_mode'] or '').strip().lower()
                 fm = 'collage' if fm == 'auto' else fm
@@ -3392,22 +3410,31 @@ def register_hook_routes(
                 if od not in ('shuffle', 'newest', 'oldest'):
                     return web.json_response({'ok': False, 'error': 'order 须为 shuffle / newest / oldest'}, status=400)
                 patch['order'] = od
-            if 'active_album' not in patch and isinstance(b.get('album'), str) and b['album'].strip():
+            if 'active_album' not in patch and isinstance(b.get('album'), str) and b['album'].strip():      # left empty is not 「全部照片」
                 patch['active_album'] = b['album'].strip()[:48]
             if 'active_album' in patch and isinstance(patch['active_album'], str):
                 raw_alb = patch['active_album'].strip()
                 alb_low = raw_alb.lower()
                 if alb_low in ('', 'all', '全部', '所有'):
                     patch['active_album'] = ''
-                elif alb_low in ('__fav__', 'fav', 'favorites', '收藏', '精选', '喜欢', '我的收藏'):
-                    patch['active_album'] = '__fav__'
                 else:
                     st_al, alj = await _local_http(_home_base(), '/api/home/photos', timeout_s=5.0)
-                    albs = (alj.get('albums') or []) if (st_al == 200 and isinstance(alj, dict)) else []
-                    hit = next((a for a in albs if isinstance(a, dict) and (str(a.get('id') or '').lower() == alb_low or str(a.get('name') or '').lower() == alb_low)), None)
-                    if hit is None:
-                        hit = next((a for a in albs if isinstance(a, dict) and alb_low in str(a.get('name') or '').lower()), None)
-                    if hit is not None and hit.get('id'):
+                    if st_al != 200 or not isinstance(alj, dict):      # not knowing the albums is not the same as 「没有这个相册」
+                        return web.json_response({'ok': False, 'error': '暂时读不到相框里的相册，请稍后再试'}, status=502)
+                    albs = alj.get('albums') or []
+                    if alb_low in ('__fav__', 'fav', 'favorites', '收藏', '精选', '喜欢', '我的收藏'):
+                        if int(alj.get('favorite_count') or 0) <= 0:
+                            return web.json_response({'ok': False, 'error': '还没有收藏的照片，先不切换到精选收藏'}, status=400)
+                        patch['active_album'] = '__fav__'
+                    else:
+                        hit = next((a for a in albs if isinstance(a, dict) and (str(a.get('id') or '').lower() == alb_low or str(a.get('name') or '').lower() == alb_low)), None)
+                        if hit is None:
+                            hit = next((a for a in albs if isinstance(a, dict) and alb_low in str(a.get('name') or '').lower()), None)
+                        if hit is None or not hit.get('id'):
+                            avail = '、'.join(str(a.get('name') or '') for a in albs if isinstance(a, dict) and a.get('name')) or '家庭相册'
+                            return web.json_response({'ok': False, 'error': f'没有找到相册「{raw_alb}」，可用相册：{avail}'}, status=400)
+                        if int(hit.get('count') or 0) <= 0:
+                            return web.json_response({'ok': False, 'error': f'「{hit.get("name") or raw_alb}」里还没有照片，先不切换'}, status=400)
                         patch['active_album'] = str(hit['id'])
             if not patch:
                 return web.json_response({'ok': False, 'error': '请至少指定一项相框设置参数'}, status=400)
@@ -3426,11 +3453,16 @@ def register_hook_routes(
             if not ok_t:
                 err_txt = str(tj.get('error') or tj.get('text') or '相框控制失败')
                 return web.json_response({'ok': False, 'action': act, 'error': err_txt, 'message': err_txt}, status=400)
-            if act in ('open', 'album'):
-                scr = getattr(client, 'screen', None)
-                if scr is not None and callable(getattr(scr, 'poke', None)):
+            if act in ('open', 'album', 'next', 'prev'):
+                wake_fn = getattr(client, 'wake_screensaver', None)
+                if callable(wake_fn):
                     with contextlib.suppress(Exception):
-                        scr.poke()
+                        await wake_fn()
+                else:
+                    scr = getattr(client, 'screen', None)
+                    if scr is not None and callable(getattr(scr, 'poke', None)):
+                        with contextlib.suppress(Exception):
+                            scr.poke()
             return web.json_response({'ok': True, 'action': act, 'message': str(tj.get('text') or '操作已完成')})
         return web.json_response({'ok': False, 'error': f'不支持的相框操作: {act}'}, status=400)
 
@@ -4647,23 +4679,20 @@ async def execute_card_action(
                     fail_extra = {'forbidden': True, 'permission': 'photo_control'}
                 else:
                     try:
-                        home_u = (os.environ.get('THINKSMART_HOME_URL') or DEFAULT_HOME_URL).strip().rstrip('/')
-                        async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=25.0)) as sess:
-                            async with sess.post(home_u + '/api/home/photos/sync', json={}, headers={'X-TS-Internal': '1'}) as r:
-                                rj = await r.json(content_type=None)
-                                ok_exec = (r.status == 200 and bool(isinstance(rj, dict) and rj.get('ok', True)))
-                                if not ok_exec:
-                                    fail_status = r.status if 400 <= r.status < 600 else 502
-                                    fail_retryable = fail_status not in (400, 403, 409)
-                                    if fail_status == 409:
-                                        err_s = str((rj or {}).get('error') or '')
-                                        if isinstance(rj, dict) and (rj.get('plugin_disabled') or '插件未开启' in err_s):
-                                            fail_retryable = False
-                                            fail_extra = {'feature_disabled': str(rj.get('plugin_disabled') or 'photos')}
-                                        elif isinstance(rj, dict) and (rj.get('busy') or '正在同步' in err_s):
-                                            fail_retryable = True
-                                            fail_extra = {'busy': True}
-                                exec_msg = str((rj or {}).get('message') or (rj or {}).get('error') or ('已同步 NAS 照片' if ok_exec else 'NAS 同步失败'))[:160]
+                        st_s, rj = await _standalone_local_http(_home_base(), '/api/home/photos/sync', method='POST', payload={}, timeout_s=25.0)
+                        ok_exec = (st_s == 200 and bool(isinstance(rj, dict) and rj.get('ok', True)))
+                        if not ok_exec:
+                            fail_status = st_s if 400 <= st_s < 600 else 502
+                            fail_retryable = fail_status not in (400, 403, 409, 507)
+                            if fail_status == 409:
+                                err_s = str((rj or {}).get('error') or '') if isinstance(rj, dict) else ''
+                                if isinstance(rj, dict) and (rj.get('plugin_disabled') or '插件未开启' in err_s):
+                                    fail_retryable = False
+                                    fail_extra = {'feature_disabled': str(rj.get('plugin_disabled') or 'photos')}
+                                elif isinstance(rj, dict) and (rj.get('busy') or '正在同步' in err_s):
+                                    fail_retryable = True
+                                    fail_extra = {'busy': True}
+                        exec_msg = str((rj or {}).get('message') or (rj or {}).get('error') or ('已同步 NAS 照片' if ok_exec else 'NAS 同步失败'))[:160] if isinstance(rj, dict) else '相框没有回应，可能还在同步，过几分钟再看一下'
                     except Exception as exc:
                         ok_exec, fail_status, exec_msg = False, 502, f'相框同步失败: {type(exc).__name__}'
             elif kind == 'sys_remediate':

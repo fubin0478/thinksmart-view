@@ -811,6 +811,7 @@ def _run_loop(fds, preview=None):
     saver_preview_style = ""
     saver_active  = False
     saver_is_preview = False
+    saver_notified_night = None
     saver_started_at = None
     saver_touch_wake_at = None
     saver_touch_ignore_until = 0.0
@@ -849,7 +850,7 @@ def _run_loop(fds, preview=None):
         return _dim_for_saver(awake_brightness())
 
     def enter_saver(why, reason="idle"):
-        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness
+        nonlocal saver_active, saver_is_preview, saver_notified_night, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness
         if blanked:
             return
         saver_active = True
@@ -864,14 +865,16 @@ def _run_loop(fds, preview=None):
         write_screen_phase_state("saver", _active_saver_style())
         set_brightness(sv_bl)
         target_brightness = sv_bl
-        notify_screen_phase("saver", night=bool(night_hold or in_saver_night()), reason=reason)
+        saver_notified_night = bool(night_hold or in_saver_night())
+        notify_screen_phase("saver", night=saver_notified_night, reason=reason)
 
     def exit_saver(why, restore_bl=True):
-        nonlocal saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness, last_wake
+        nonlocal saver_active, saver_is_preview, saver_notified_night, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, target_brightness, last_wake
         saver_touch_wake_at = None
         saver_touch_ignore_until = 0.0
         black_blank_at = None
         saver_is_preview = False
+        saver_notified_night = None
         if not saver_active:
             return
         logger.info(f"{why} -- exiting screensaver")
@@ -965,7 +968,7 @@ def _run_loop(fds, preview=None):
     def _tick():
         nonlocal switched_to_auto, last_rescan, last_logged_hold_to, preview_level, mode_sig, mode_data, hint_mtime, hint_seq, last_blank_seq, last_saver_preview_seq, last_saver_keep_seq
         nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold, ui_hold
-        nonlocal saver_after, saver_night_skip, saver_style, saver_preview_style, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll
+        nonlocal saver_after, saver_night_skip, saver_style, saver_preview_style, saver_active, saver_is_preview, saver_notified_night, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll
         nonlocal last_flags, night_view, target_brightness, sunrise_seen, sunrise, sunrise_lvl, back
         nonlocal blanked, last_render_check, last_logged_als, last_written_ub, prev_overlay_active
         nonlocal last_blank_clock_min, clock_pulse_until, physical_blank
@@ -1212,6 +1215,11 @@ def _run_loop(fds, preview=None):
                 logger.info("Daytime reached -- clearing night_hold")
                 target_brightness = saver_brightness() if saver_active else awake_brightness()
                 set_brightness(target_brightness)
+            if saver_active and not blanked and sunrise is None:
+                cur_sv_night = bool(night_hold or in_saver_night())
+                if saver_notified_night is not None and cur_sv_night != saver_notified_night:
+                    saver_notified_night = cur_sv_night
+                    notify_screen_phase("saver", night=cur_sv_night, reason="preview" if saver_is_preview else "night_shift")
             sr = read_sunrise()
             if sr is not None and sr["start"] != sunrise_seen and not sr["stopped"]:
                 if saver_active and not blanked:

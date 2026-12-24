@@ -46,6 +46,7 @@
   let photos = [], pSet = {}, slides = [], sIdx = 0, sTimer = 0, showGen = 0, loadGen = 0, pLoading = false, showing = false;
   let photoSource = null, listCtl = null, slideCtl = null;
   let pLoadedSig = null, pRetryT = 0, pFail = 0, layerNo = 0, clearT = 0, kbFlip = false, photoShown = false;
+  let shownId = '', goneT = 0;            // 现在画着的是哪一张；它被删掉、藏起来以后最多再留三秒
 
   /* ---------- 样式 ---------- */
   const CSS = `
@@ -63,6 +64,7 @@ html.gal-cov .gal-kb { animation-play-state: paused; }
 html.gal-cov .gal-fx, html.gal-night .gal-fx, html.gal-photo .gal-fx { display: none; }
 html.gal-photo .gal-scene { visibility: hidden; }
 .gal-bg, .gal-scene, .gal-fx, .gal-layer, .gal-shade, .gal-dim, .gal-info, .gal-nl { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.gal-bg { z-index: 0; }      /* 自成一层：里面照片的上下次序只在底图里算，不会盖住后面的时间、天气和文字 */
 .gal-scene svg { display: block; width: 100%; height: 100%; }
 .gal-wp { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; transition: opacity 1.4s ease; will-change: opacity; }
 .gal-wp.on { opacity: 1; }
@@ -76,19 +78,20 @@ html.gal-photo .gal-scene { visibility: hidden; }
 .gal-fx i.snow { animation-duration: 16s; }
 .gal-fx i.snow.b { animation-duration: 26s; }
 @keyframes galFall { from { transform: translate3d(0px, 0px, 0px); } to { transform: translate3d(0px, 240px, 0px); } }
-body.still .gal-fx i, body.paused .gal-fx i { animation-play-state: paused; }
-.gal-layer { opacity: 0; overflow: hidden; transition: opacity 1.4s ease; will-change: opacity; }
-.gal-layer.on { opacity: 1; }
-.gal-kb { position: absolute; left: 0; top: 0; right: 0; bottom: 0; will-change: transform; }
+body.still .gal-fx i, body.paused .gal-fx i, body.overlay-open .gal-fx i { animation-play-state: paused; }
+.gal-layer { opacity: 0; overflow: hidden; background: #07090d; transition: opacity 1.4s ease; will-change: opacity; }
+.gal-layer.on { opacity: 1; z-index: 2; }
+.gal-layer.leaving { opacity: 1; z-index: 1; transition: none; }
+.gal-kb { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 2; will-change: transform; }
 .gal-kb.kb-in { animation: galKbIn 33s ease-out forwards; }
 .gal-kb.kb-out { animation: galKbOut 33s ease-out forwards; }
 @keyframes galKbIn { from { transform: scale(1); } to { transform: scale(1.06); } }
 @keyframes galKbOut { from { transform: scale(1.06); } to { transform: scale(1); } }
-body.paused .gal-kb { animation-play-state: paused; }
+body.paused .gal-kb, body.overlay-open .gal-kb { animation-play-state: paused; }
 .gal-img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .gal-img.cover { object-fit: cover; }
 .gal-img.contain { object-fit: contain; }
-.gal-blur { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: .8; }
+.gal-blur { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 1; opacity: .8; }
 .gal-shade { pointer-events: none; background: linear-gradient(180deg, rgba(4,6,10,.42) 0px, rgba(4,6,10,0) 200px), linear-gradient(0deg, rgba(4,6,10,.8) 0px, rgba(4,6,10,.46) 230px, rgba(4,6,10,0) 480px); }
 html[data-theme="light"] .gal-shade { background: linear-gradient(180deg, rgba(4,6,10,.3) 0px, rgba(4,6,10,0) 190px), linear-gradient(0deg, rgba(250,248,244,.97) 0px, rgba(250,248,244,.92) 200px, rgba(250,248,244,.6) 270px, rgba(250,248,244,0) 400px); }
 .gal-dim { pointer-events: none; background: rgba(4,6,10,.52); opacity: 0; transition: opacity .2s ease; will-change: opacity; }
@@ -104,7 +107,12 @@ html[data-theme="light"] .gal-info { color: #1c1812; }
 .gal-wx { display: flex; align-items: center; gap: 14px; padding-top: 8px; }
 .gal-wx:empty { display: none; }
 @media (orientation: landscape) {
+  .gal-clock { max-width: calc(100% - 436px); }
+  .gal-wx { min-width: 0; }
+  .gal-wx .gw-t { min-width: 0; }
+  .gal-wx small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .gal-wx.wide { align-self: flex-start; padding-top: 6px; }
+  .gal-music { max-width: 340px; }
 }
 .gal-wx .gw-i svg { display: block; width: 76px; height: 76px; }
 .gal-wx b { display: block; font-size: 64px; line-height: 70px; font-weight: 700; letter-spacing: -1px; text-shadow: 0 1px 12px rgba(0,0,0,.3); }
@@ -190,6 +198,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   .gal-wimg { object-position: var(--pp, 50% 50%); }
   .gal-nt b { font-size: 180px; line-height: 170px; }
   .gal-img.contain { object-position: 50% 22%; }   /* 竖屏放不满的横图往上挪，避开下面的时钟 */
+  .gal-kb.kb-port-contain { transform-origin: 50% 25%; }
 }
 `;
 
@@ -445,11 +454,17 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
       const t = e.target;
       if (t && t.closest && t.closest('.wrap, #tsGalTop')) { e.preventDefault(); e.stopPropagation(); }
     }, true);
-    const mo = new MutationObserver(() => { if (active) sync(); });
-    COVER_PAGES.forEach(id => { const el = byId(id); if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] }); });
-    mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    galMo = new MutationObserver(() => { if (active) sync(); });
     document.addEventListener('visibilitychange', () => { if (active) sync(); });
     window.addEventListener('resize', onResize);
+  }
+  let galMo = null, needRelayout = false;
+  function bindGalMo(on) {
+    if (!galMo) return;
+    galMo.disconnect();
+    if (!on) return;
+    COVER_PAGES.forEach(id => { const el = byId(id); if (el) galMo.observe(el, { attributes: true, attributeFilter: ['class'] }); });
+    galMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   function openChip(go) {
@@ -465,19 +480,33 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     active = on;
     if (on) {
       build();
+      bindGalMo(true);
       night = isNight();
       orientKey = innerWidth >= innerHeight ? 'land' : 'port';
+      needRelayout = false;
       de.classList.add('gal-on');
       de.classList.toggle('gal-night', night);
       sceneKey = '';
       onState();
     } else {
+      bindGalMo(false);
       clearTimeout(hideT); hideT = 0;
       clearInterval(chipT); chipT = 0;
+      needRelayout = false;
       resetPhotos(null);
       uiOn = false;
       de.classList.remove('gal-on', 'gal-ui', 'gal-night', 'gal-photo', 'gal-cov');
-      if (built) { clearPoster(); byId('galFx').innerHTML = ''; }
+      delete de.dataset.galScene;
+      if (built) {
+        clearPoster();
+        byId('galFx').innerHTML = '';
+        const muImg = byId('galMuCover');
+        if (muImg) muImg.removeAttribute('src');
+        const muEl = byId('galMusic');
+        if (muEl) muEl.hidden = true;
+        sig.music = '';
+      }
+      if (typeof tsFrostFree === 'function') { try { tsFrostFree(); } catch (_) {} }
       sceneKey = '';
     }
     holdSig = '';
@@ -529,7 +558,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     const source = !night && wantPhotos() ? photoSig() : null;
     if (source !== photoSource) resetPhotos(source);
     if (running()) {
-      refreshScene(false);
+      if (!photoShown) refreshScene(false);
       if (source !== null) resumeBackdrop();
     } else pausePhotos();
     if (uiOn) { if (covered()) { clearTimeout(hideT); hideT = 0; } else if (!hideT) armHide(); }
@@ -561,8 +590,11 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     const o = innerWidth >= innerHeight ? 'land' : 'port';
     if (o === orientKey) return;
     orientKey = o;
-    refreshScene(true);
-    if (slides.length && photoShown && !showing && running()) showSlide(sIdx);   // 同一张照片按新的横竖重新铺一遍
+    if (!photoShown) refreshScene(true);
+    if (slides.length && photoShown) {
+      if (!showing && running()) { needRelayout = false; showSlide(sIdx); }
+      else needRelayout = true;
+    }
   }
 
   /* ---------- 时间、天气、接下来、留言、音乐 ---------- */
@@ -764,7 +796,15 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     el.appendChild(img);
     if (pk.tint) { const t = document.createElement('i'); t.className = `gal-wt ${pk.tint === 'night' ? 'gal-wtn' : 'gal-wtd'}`; el.appendChild(t); }
     const show = () => {
-      if (wxSlot !== slot || !el.isConnected) return;
+      if (wxSlot !== slot || !el.isConnected || !active || night || photoShown) {
+        img.removeAttribute('src');
+        el.remove();
+        return;
+      }
+      if (!img.naturalWidth || !img.naturalHeight) {
+        img.onerror();
+        return;
+      }
       delete wxFail[pk.name];
       void el.offsetWidth;
       el.classList.add('on');
@@ -778,7 +818,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     };
     img.onload = () => { if (typeof img.decode === 'function') img.decode().then(show, show); else show(); };   // 先解码好再淡入，不卡那一下
     img.onerror = () => {
-      if (!el.isConnected || wxSlot !== slot) { el.remove(); return; }
+      if (!el.isConnected || wxSlot !== slot || !active || night || photoShown) { el.remove(); return; }
       wxFail[pk.name] = Date.now();
       clearPoster();
       box.innerHTML = sceneSvg(kind, per, innerWidth, innerHeight);
@@ -807,6 +847,7 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   }
   function refreshScene(force) {
     if (!built || !running()) return;
+    if (photoShown && !sceneOverride) return;
     const W = Math.max(1, Math.round(innerWidth)), H = Math.max(1, Math.round(innerHeight));
     const kind = sceneKind(), per = scenePeriod();
     const key = `${kind}|${per}|${W}x${H}|${new Date().toDateString()}`;
@@ -846,21 +887,37 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   // 关闭照片、换相册或删除照片时，旧列表、图片和轮播回调都不能再把旧照片画回来。
   function pausePhotos() {
     clearTimeout(sTimer); sTimer = 0;
+    if (clearT) {
+      clearTimeout(clearT); clearT = 0;
+      const idle = byId('galLayer' + (1 - layerNo));
+      if (idle) { idle.classList.remove('on', 'leaving'); clearLayer(idle); }
+      if (photoShown) de.classList.add('gal-photo');
+    }
     if (listCtl) { loadGen++; listCtl.abort(); listCtl = null; pLoading = false; }
     if (slideCtl) { showGen++; slideCtl.abort(); slideCtl = null; showing = false; }
   }
+  function albumOfSig(sig) {
+    if (typeof sig !== 'string') return '';
+    const parts = sig.split('|');
+    return parts.length >= 5 ? parts.slice(4).join('|') : '';
+  }
   function resetPhotos(source) {
+    const keepVisible = source !== null && photoSource !== null && photoShown && albumOfSig(source) === albumOfSig(photoSource);
     pausePhotos();
     clearTimeout(pRetryT); pRetryT = 0;
     photoSource = source;
-    photos = []; slides = []; pSet = {}; sIdx = 0; pFail = 0; pLoadedSig = null;
+    pLoadedSig = null;
+    if (keepVisible) return;
+    photos = []; slides = []; pSet = {}; sIdx = 0; pFail = 0; needRelayout = false;
     if (photoShown) clearPhotoLayers();
   }
   function resumeBackdrop() {
     if (pLoading || showing || pRetryT || photoSource === null) return;
     const sig = photoSource;
     if (sig !== pLoadedSig) { loadPhotos(sig); return; }
-    if (!slides.length || sTimer) return;
+    if (!slides.length) return;
+    if (needRelayout && photoShown) { needRelayout = false; showSlide(sIdx); return; }
+    if (sTimer) return;
     if (!photoShown) showSlide(sIdx); else schedule();
   }
   async function loadPhotos(sig) {
@@ -868,6 +925,8 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     const gen = ++loadGen;
     const ctl = listCtl = new AbortController();
     const deadline = setTimeout(() => ctl.abort(), 15000);
+    const prevShownId = photoShown ? shownId : '';
+    const prevFit = pSet.fit_mode;
     let ok = false;
     try {
       const r = await fetch('/api/home/photos', { cache: 'no-store', signal: ctl.signal });
@@ -889,13 +948,31 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
     }
     if (gen !== loadGen || !active) return;
     if (!ok) {
+      // 照片库变过了又读不到新清单：正在看的这张可能就是刚被删掉的，先撤下来，不拿旧清单接着放
+      photos = []; slides = []; sIdx = 0;
+      if (photoShown) clearPhotoLayers();
       pLoadedSig = sig;                       // 先别连着重试，一分钟后再来
       clearTimeout(pRetryT);
       pRetryT = setTimeout(() => { pRetryT = 0; pLoadedSig = null; if (running()) resumeBackdrop(); }, 60000);
       return;
     }
     if (!slides.length) { clearPhotoLayers(); return; }
-    if (running()) showSlide(0);
+    if (photoShown && shownId && !photos.some(p => p.id === shownId)) {
+      // 正在看的这张没了：下一张取好就换上；三秒还没换成（NAS 不在线）也先撤下来
+      const goneId = shownId;
+      clearTimeout(goneT);
+      goneT = setTimeout(() => { goneT = 0; if (photoShown && shownId === goneId) clearPhotoLayers(); }, 3000);
+    }
+    const keptIdx = (photoShown && prevShownId && !needRelayout && prevFit === pSet.fit_mode)
+      ? slides.findIndex(sl => sl.items && sl.items[0] && sl.items[0].id === prevShownId)
+      : -1;
+    if (keptIdx >= 0) {
+      sIdx = keptIdx;
+      paintCaption(slides[sIdx]);
+      if (running()) schedule();
+      return;
+    }
+    if (running()) { needRelayout = false; showSlide(0); }
   }
   function cropFrac(iw, ih, W, H) {
     if (!iw || !ih) return 1;
@@ -905,26 +982,35 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   async function showSlide(i) {
     clearTimeout(sTimer); sTimer = 0;
     if (!slides.length || !running() || !wantPhotos() || photoSource !== photoSig()) return;
+    if (slideCtl) { try { slideCtl.abort(); } catch (_) {} slideCtl = null; }
     const ctl = slideCtl = new AbortController();
     const gen = ++showGen, n = slides.length;
+    const maxTries = Math.min(n, 5);
     showing = true;                             // 正在等图片：状态刷新别从头再来一遍
     try {
-      for (let tries = 0; tries < Math.min(n, 5); tries++) {
+      for (let tries = 0; tries < maxTries; tries++) {
         const idx = (((i + tries) % n) + n) % n, sl = slides[idx];
         let res = [];
         try {
           res = await Promise.all(sl.items.map(p => (typeof pfPreload === 'function' && typeof pfPhotoUrl === 'function') ? pfPreload(pfPhotoUrl(p), 18000, false, ctl.signal) : Promise.resolve({ ok: false })));
         } catch (_) { res = [{ ok: false }]; }
-        if (gen !== showGen || !running() || !wantPhotos() || photoSource !== photoSig()) return;
+        if (gen !== showGen || !running() || !wantPhotos() || photoSource !== photoSig()) {
+          for (const item of res) { if (item && item.img) { try { item.img.src = ''; } catch (_) {} } }
+          return;
+        }
         if (res.length && res.every(x => x && x.ok && x.img)) {
           sIdx = idx;
           pFail = 0;
+          needRelayout = false;
           paintSlide(sl, res);
           showing = false;
           schedule();
           return;
         }
+        for (const item of res) { if (item && item.img) { try { item.img.src = ''; } catch (_) {} } }
       }
+      // Advance past the failed batch so the next retry probes subsequent slides instead of looping forever on the same 5 broken items.
+      sIdx = (((i + maxTries - 1) % n) + n) % n;
       if (++pFail >= 2) clearPhotoLayers();     // 照片一直打不开（NAS 不在线），先看天气画报
       showing = false;
       sTimer = setTimeout(() => { sTimer = 0; if (running()) showSlide(sIdx + 1); }, 60000);
@@ -948,41 +1034,58 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   function clearPhotoLayers() {
     if (!built) return;
     clearTimeout(clearT); clearT = 0;
-    for (const id of ['galLayer0', 'galLayer1']) { const el = byId(id); el.classList.remove('on'); clearLayer(el); }
+    clearTimeout(goneT); goneT = 0; shownId = '';
+    for (const id of ['galLayer0', 'galLayer1']) { const el = byId(id); el.classList.remove('on', 'leaving'); clearLayer(el); }
     photoShown = false;
     de.classList.remove('gal-photo');
     paintPosterCap();                           // 换回天气照片的署名（画出来的那套没有署名，就空着）
+    if (running() && !night) refreshScene(true);
   }
   function paintSlide(sl, res) {
     const next = byId('galLayer' + (1 - layerNo)), cur = byId('galLayer' + layerNo);
     clearTimeout(clearT);
     clearLayer(next);
+    next.classList.remove('on', 'leaving');
     const W = innerWidth, H = innerHeight;
-    const box = document.createElement('div');
-    box.className = 'gal-kb';
-    if (pSet.ken_burns !== false) {
-      box.classList.add(kbFlip ? 'kb-out' : 'kb-in');
-      box.style.animationDuration = `${Math.round(intervalMs() / 1000) + 3}s`;
-      kbFlip = !kbFlip;
-    }
     const x = res[0];
     let fit = sl.mode;
     if (fit !== 'cover' && fit !== 'blur') fit = cropFrac(x.w, x.h, W, H) <= COVER_CROP ? 'cover' : 'blur';
     if (fit === 'blur') {
       let c = null;
       try { c = typeof pfMakeBackdrop === 'function' ? pfMakeBackdrop(x.img, W, H) : null; } catch (_) {}
-      if (c) { c.className = 'gal-blur'; box.appendChild(c); }
+      // Keep static blur canvas outside .gal-kb so Adreno 506 does not transform-composite the full-screen canvas every frame.
+      if (c) { c.className = 'gal-blur'; next.appendChild(c); }
+    }
+    const box = document.createElement('div');
+    box.className = 'gal-kb' + (fit === 'blur' && H > W ? ' kb-port-contain' : '');
+    if (pSet.ken_burns !== false) {
+      box.classList.add(kbFlip ? 'kb-out' : 'kb-in');
+      box.style.animationDuration = `${Math.round(intervalMs() / 1000) + 3}s`;
+      kbFlip = !kbFlip;
     }
     x.img.className = 'gal-img ' + (fit === 'blur' ? 'contain' : 'cover');
     x.img.alt = '';
     box.appendChild(x.img);
     next.appendChild(box);
     void next.offsetWidth;
+    if (photoShown) { cur.classList.remove('on'); cur.classList.add('leaving'); }
     next.classList.add('on');
-    cur.classList.remove('on');
     layerNo = 1 - layerNo;
     photoShown = true;
-    clearT = setTimeout(() => { clearT = 0; clearLayer(cur); if (photoShown) de.classList.add('gal-photo'); }, 1700);
+    shownId = String((sl.items[0] || {}).id || '');
+    clearTimeout(goneT); goneT = 0;
+    clearT = setTimeout(() => {
+      clearT = 0;
+      cur.classList.remove('on', 'leaving');
+      clearLayer(cur);
+      if (photoShown) {
+        de.classList.add('gal-photo');
+        // Free ~10 MB weather poster bitmap & weather FX while photos cover the screen.
+        clearPoster();
+        byId('galFx').innerHTML = '';
+        sceneKey = '';
+      }
+    }, 1700);
     paintCaption(sl);
   }
   function paintCaption(sl) {

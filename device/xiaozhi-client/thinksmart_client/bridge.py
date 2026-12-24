@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import datetime
 import email.message
 import http.client
@@ -1422,17 +1423,6 @@ def _call_home_photos(args_: dict) -> str:
     alb = str(args_.get('album') or '').strip()[:32]
     if alb:
         body['album'] = alb
-    if act in ('open', 'album', 'next', 'prev', '打开', '开始', '播放', '看照片', '电子相框', '相框', '切换相册', '相册', '下一张', '上一张'):
-        try:
-            wreq = urllib.request.Request(
-                'http://127.0.0.1:8090/api/screensaver/wake',
-                headers={'Host': '127.0.0.1:8090'},
-                method='POST',
-            )
-            with _NO_PROXY_OPENER.open(wreq, timeout=2):
-                pass
-        except Exception:
-            pass
     req = urllib.request.Request(
         'http://127.0.0.1:8095/api/home/photos/tool',
         data=json.dumps(body).encode('utf-8'),
@@ -1447,9 +1437,30 @@ def _call_home_photos(args_: dict) -> str:
             detail = e.read(4096).decode('utf-8', errors='replace').strip()
         finally:
             e.close()
-        raise RuntimeError(detail or str(e)) from None
+        msg = detail
+        with contextlib.suppress(Exception):
+            parsed = json.loads(detail)
+            if isinstance(parsed, dict):
+                msg = str(parsed.get('text') or parsed.get('error') or detail).strip()
+        raise RuntimeError(msg or str(e)) from None
     if not isinstance(data, dict):
         raise RuntimeError('电子相框服务没有回应')
+    if data.get('ok') and act in (
+        'open', 'album', 'next', 'prev',
+        '打开', '开始', '播放', '看照片', '电子相框', '相框',
+        '切换相册', '相册', '下一张', '换一张', '切换', '下张',
+        '上一张', '上张', '前一张',
+    ):
+        try:
+            wreq = urllib.request.Request(
+                'http://127.0.0.1:8090/api/screensaver/wake',
+                headers={'Host': '127.0.0.1:8090'},
+                method='POST',
+            )
+            with _NO_PROXY_OPENER.open(wreq, timeout=2):
+                pass
+        except Exception:
+            pass
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
 

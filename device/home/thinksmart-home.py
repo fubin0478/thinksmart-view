@@ -12094,6 +12094,8 @@ def make_app(inbox=None, countdowns=None):
             res = await _io(lambda: _ts_photos.update_photos([pid], {'favorite': fav}, home_state=STATE))
         except _ts_photos.PhotoError as e:
             return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        if int(res.get('updated') or 0) == 0:
+            return web.json_response({'ok': False, 'error': '照片不存在或已删除'}, status=404)
         _forget_state()
         return web.json_response({'ok': True, 'id': pid, 'favorite': fav, 'rev': res.get('rev')})
 
@@ -12109,6 +12111,8 @@ def make_app(inbox=None, countdowns=None):
             res = await _io(lambda: _ts_photos.update_photos([pid], {'hidden': hid}, home_state=STATE))
         except _ts_photos.PhotoError as e:
             return web.json_response({'ok': False, 'error': e.message}, status=e.status)
+        if int(res.get('updated') or 0) == 0:
+            return web.json_response({'ok': False, 'error': '照片不存在或已删除'}, status=404)
         _forget_state()
         return web.json_response({'ok': True, 'id': pid, 'hidden': hid, 'rev': res.get('rev')})
 
@@ -12175,7 +12179,7 @@ def make_app(inbox=None, countdowns=None):
                 chosen_album = match['id']
                 chosen_label = match['name']
             # Do not switch to an empty album: the choice is saved, the frame and the screensaver would stay without photos.
-            if chosen_album and vis_cnt > 0:
+            if chosen_album:
                 n_in = int(lib.get('favorite_count') or 0) if chosen_album == '__fav__' else int(match.get('count') or 0)
                 if n_in <= 0:
                     return web.json_response({'ok': False, 'text': '还没有收藏的照片。看照片时点一下屏幕，再点收藏就有了。' if chosen_album == '__fav__'
@@ -12242,8 +12246,8 @@ def make_app(inbox=None, countdowns=None):
                     if (now_m - last_nas_check) >= 600.0:
                         last_nas_check = now_m
                         with contextlib.suppress(Exception):
-                            lib = await _photo_bg_io(lambda: _ts_photos.list_library(STATE, redact_nas=False))
-                            nas = lib.get('nas') or {}
+                            snap = await _photo_bg_io(lambda: _ts_photos.get_nas_poll_state(STATE))
+                            nas = snap.get('nas') or {}
                             hrs = int(nas.get('auto_sync_hours') or 0)
                             if nas.get('enabled') and nas.get('host') and hrs > 0:
                                 last_at = int(nas.get('last_sync_at') or 0)
@@ -12302,18 +12306,32 @@ def make_app(inbox=None, countdowns=None):
 
     async def post_photo_sync(request):
         internal(request)
-        if not _plg_on('photos') or _ts_photos is None:
+        if _ts_photos is None:
+            return web.json_response({'ok': False, 'error': '电子相框模块未安装'}, status=503)
+        if not _plg_on('photos'):
             return web.json_response({'ok': False, 'plugin_disabled': 'photos', 'error': '电子相框插件未开启'}, status=409)
+        cur_st = await _io(lambda: _ts_photos.get_sync_status(STATE))
+        if isinstance(cur_st, dict) and cur_st.get('running'):
+            return web.json_response({'ok': False, 'busy': True, 'error': 'NAS 正在同步中，请稍候'}, status=409)
         try:
-            res = await _photo_bg_io(lambda: _ts_photos.sync_nas_blocking(STATE, prefetch_after=False))
+            # Run on _PHOTO_POOL (not single-worker _PHOTO_BG_POOL) so background tasks never head-of-line block
+            # incoming sync calls; sync_nas_blocking() enforces cross-process mutual exclusion via non-blocking flock.
+            res = await _photo_io(lambda: _ts_photos.sync_nas_blocking(STATE, prefetch_after=False))
             _forget_state()
-            return web.json_response({
-                'ok': bool(res.get('ok', True)) if isinstance(res, dict) else True,
+            ok_sync = bool(res.get('ok', True)) if isinstance(res, dict) else True
+            msg_sync = str((res or {}).get('message') or ('NAS 照片同步完成' if ok_sync else 'NAS 照片同步未完全成功')) if isinstance(res, dict) else 'NAS 照片同步完成'
+            payload: dict[str, object] = {
+                'ok': ok_sync,
                 'added': int((res or {}).get('added', 0)) if isinstance(res, dict) else 0,
                 'removed': int((res or {}).get('pruned', (res or {}).get('removed', 0))) if isinstance(res, dict) else 0,
                 'total': int((res or {}).get('total', 0)) if isinstance(res, dict) else 0,
-                'message': str((res or {}).get('message') or 'NAS 照片同步完成') if isinstance(res, dict) else 'NAS 照片同步完成',
-            })
+                'message': msg_sync,
+            }
+            if not ok_sync:
+                payload['error'] = msg_sync
+                st_fail = 507 if ('上限' in msg_sync or '空间' in msg_sync) else 502
+                return web.json_response(payload, status=st_fail)
+            return web.json_response(payload)
         except Exception as exc:
             st_err = int(getattr(exc, 'status', 502) or 502)
             if not (400 <= st_err < 600):

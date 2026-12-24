@@ -1583,13 +1583,14 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
           s.down(200, 300); s.move(330, 302); s.up(330, 302);  // -> photo
           s.phase('saver', 'style', { style: 'flip' });        // stale echo from swipe 1 ignored!
           const afterStaleSwipe = s.look().style;
-          // Simulate photo active then tap-to-wake: has-photos persists during fade, clears after 240ms; stale style SSE ignored!
+          // Simulate photo active then tap-to-wake: has-photos persists during the .22s fade and is cleared after 420ms (a busy
+          // main thread starts the fade late: clearing sooner would let the flip clock shine through); stale style SSE ignored!
           s.layer.classList.add('has-photos');
           s.down(300, 300); s.up(300, 300);
           const duringFadeHasPhotos = s.layer.classList.contains('has-photos');
           s.phase('saver', 'style', { style: 'photo' });       // delayed echo after tap-to-wake ignored!
           const afterStaleWakeEcho = s.look().on;
-          s.run(260);
+          s.run(440);
           const afterFadeHasPhotos = s.layer.classList.contains('has-photos');
           out.races = { afterStaleSwipe, duringFadeHasPhotos, afterStaleWakeEcho, afterFadeHasPhotos };
         }
