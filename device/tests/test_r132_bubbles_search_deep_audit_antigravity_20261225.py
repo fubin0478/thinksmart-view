@@ -156,8 +156,10 @@ class BubbleDeepAudit(unittest.TestCase):
             r.morphed = show();
             r.sameNode = body.kids[0].kids[0] === el;
         """)
-        self.assertEqual(out['twoBusy'], ['busy:正在连接 NAS…', 'busy:正在同步照片…'])
-        self.assertEqual(out['withFav'], ['busy:正在连接 NAS…', 'busy:正在同步照片…', 'love:已收藏'])
+        # r133（Claude）：两条「正在……」并排时，结果只替掉其中一条，另一条会一直转到自己消失（屏幕上看是「好了」旁边还在转）；
+        # 所以没起名字的「正在……」只留最新一条，起了名字的（收藏）照旧各走各的。
+        self.assertEqual(out['twoBusy'], ['busy:正在同步照片…'])
+        self.assertEqual(out['withFav'], ['busy:正在同步照片…', 'love:已收藏'])
         self.assertEqual(out['morphed'], ['ok:已保存'])
         self.assertTrue(out['sameNode'])
 
@@ -269,8 +271,8 @@ class AdminSearchAndStickyDeepAudit(unittest.TestCase):
     def setUpClass(cls):
         cls.src = text(PAGES['后台'])
         cls.words = re.search(r'^const FIND_WORDS = \{.*?^\};$', cls.src, re.S | re.M).group(0)
-        cls.norm = re.search(r'^const findNorm = .*$', cls.src, re.M).group(0)
-        cls.funcs = '\n'.join(re.search(rf'^function {n}\(.*?^\}}$', cls.src, re.S | re.M).group(0) for n in ('findCovers', 'findRun', 'findMark'))
+        cls.norm = '\n'.join(re.search(rf'^const {n} = .*$', cls.src, re.M).group(0) for n in ('findNorm', 'findWords', 'FIND_ASK', 'FIND_EDGE'))
+        cls.funcs = '\n'.join(re.search(rf'^function {n}\(.*?^\}}$', cls.src, re.S | re.M).group(0) for n in ('findSteps', 'findCovers', 'findRun', 'findClose', 'findMark'))
 
     def test_body_uses_overflow_x_clip_for_sticky_bars(self):
         body_css = re.search(r'^body\s*\{[^}]*\}', self.src, re.S | re.M).group(0)
@@ -293,7 +295,7 @@ class AdminSearchAndStickyDeepAudit(unittest.TestCase):
         out = run_js(self, '\n'.join([
             "const esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));",
             self.norm,
-            re.search(r'^function findMark\(.*?^\}$', self.src, re.S | re.M).group(0),
+            self.funcs,
             """globalThis.out = {
                 wifi: findMark('Wi-Fi', 'wifi'),
                 voice: findMark('音色', '怎么换音色'),

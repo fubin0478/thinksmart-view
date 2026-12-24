@@ -228,8 +228,8 @@ class FindASetting(unittest.TestCase):
     def setUpClass(cls):
         cls.src = text(PAGES['后台'])
         cls.words = re.search(r'^const FIND_WORDS = \{.*?^\};$', cls.src, re.S | re.M).group(0)
-        cls.norm = re.search(r'^const findNorm = .*$', cls.src, re.M).group(0)
-        cls.funcs = '\n'.join(re.search(rf'^function {n}\(.*?^\}}$', cls.src, re.S | re.M).group(0) for n in ('findCovers', 'findRun'))
+        cls.norm = '\n'.join(re.search(rf'^const {n} = .*$', cls.src, re.M).group(0) for n in ('findNorm', 'findWords', 'FIND_ASK', 'FIND_EDGE'))
+        cls.funcs = '\n'.join(re.search(rf'^function {n}\(.*?^\}}$', cls.src, re.S | re.M).group(0) for n in ('findSteps', 'findCovers', 'findRun', 'findClose'))
 
     def ask(self, *qs):
         items = [  # 名字、所在的位置、去哪里、说明、别的叫法、底分

@@ -595,6 +595,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 @media (hover: hover) { .cfg-hit.on { background: var(--surface-2); } }
 .cfg-hit.else { cursor: default; }
 .cfg-hit-tip { margin: 10px 6px 0; font-size: 14px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+.cfg-hit-tip:first-child { margin: 4px 6px 8px; }
 /* 从搜索结果过来的那一项，圈一下 */
 .find-hit { outline: 3px solid var(--accent); outline-offset: 5px; border-radius: 12px !important; scroll-margin: calc(var(--tb) + 18px) 0 max(24px, var(--save-bar, 0px)); }
 .find-hit.card { outline-offset: 0; border-radius: 20px !important; }
@@ -1737,7 +1738,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 
             <div class="card">
               <div class="card-hd">
-                <h2>夜里不打扰</h2>
+                <h2 data-find="勿扰 免打扰 别吵 夜间">夜里不打扰</h2>
                 <span class="pill acc" id="museDndPill" hidden><i></i>现在正在生效</span>
               </div>
               <div class="sw-list">
@@ -1788,7 +1789,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
           <!-- 家庭与文件 -->
           <div class="muse-sec" id="museSec-family" hidden>
             <div class="card" id="mfaCard">
-              <div class="card-hd"><h2>每日简报</h2></div>
+              <div class="card-hd"><h2 data-find="早报 晚报">每日简报</h2></div>
               <div class="sw-list">
                 <div class="sw-row"><label for="mfaMorningOn">早上</label><input class="inp" type="time" id="mfaMorning" value="08:00" aria-label="早上几点"><input class="sw" type="checkbox" id="mfaMorningOn"></div>
                 <div class="sw-row"><label for="mfaEveningOn">晚上</label><input class="inp" type="time" id="mfaEvening" value="21:00" aria-label="晚上几点"><input class="sw" type="checkbox" id="mfaEveningOn"></div>
@@ -2299,7 +2300,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <button type="button" class="pf-fit-opt" data-pffit="cover"><b>铺满屏幕</b><span>没有空白，照片边上会裁掉一点</span></button>
             </div>
             <div class="cfg-grid three">
-              <label class="field">多久换一张
+              <label class="field" data-find="几秒换一张 切换">多久换一张
                 <select class="sel" id="pfCfgInterval">
                   <option value="5">5 秒</option>
                   <option value="10">10 秒</option>
@@ -2556,7 +2557,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                       <label class="field">随机度（0~2，留空用默认）
                         <input class="inp" type="number" id="llmTemp" placeholder="默认" min="0" max="2" step="0.1">
                       </label>
-                      <label class="field">最长回答（tokens，留空不限）
+                      <label class="field" data-find="回答太长 太长 啰嗦 话太多">最长回答（tokens，留空不限）
                         <input class="inp" type="number" id="llmMaxTokens" placeholder="不限" min="64" max="32768" step="64">
                       </label>
                     </div>
@@ -2630,14 +2631,14 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   </label>
                 </div>
                 <div id="ttsBox-EdgeTTS" hidden>
-                  <label class="field">音色
+                  <label class="field" data-find="换声音 换个声音 男生 女生">音色
                     <select class="sel" id="ttsEdgeVoice"></select>
                   </label>
                   <div class="cfg-grid three">
                     <label class="field">音量（-50~100，默认 50）
                       <input class="inp" type="number" id="ttsEdgeVolume" min="-50" max="100" step="5" value="50">
                     </label>
-                    <label class="field">语速（-50~50，默认 0）
+                    <label class="field" data-find="说话快 说话慢 太快 太慢">语速（-50~50，默认 0）
                       <input class="inp" type="number" id="ttsEdgeRate" min="-50" max="50" step="5" value="0">
                     </label>
                     <label class="field">音调（-50~50，默认 0）
@@ -2666,7 +2667,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                       <input class="inp" type="text" id="ttsOaModel" placeholder="tts-1" spellcheck="false">
                       <div class="chips" id="ttsOaModelChips"></div>
                     </div>
-                    <div class="field">音色
+                    <div class="field" data-find="换声音 换个声音 男生 女生">音色
                       <input class="inp" type="text" id="ttsOaVoice" placeholder="alloy" spellcheck="false">
                       <div class="chips" id="ttsOaVoiceChips"></div>
                     </div>
@@ -2679,7 +2680,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                         <option value="wav">wav</option>
                       </select>
                     </label>
-                    <label class="field">语速（0.5~2，默认 1）
+                    <label class="field" data-find="说话快 说话慢 太快 太慢">语速（0.5~2，默认 1）
                       <input class="inp" type="number" id="ttsOaSpeed" min="0.5" max="2.0" step="0.1" value="1">
                     </label>
                   </div>
@@ -2833,7 +2834,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
                 <div class="chk-grid" id="wkPresetsBox"></div>
                 <div class="wk-adm-box">
-                  <div class="lbl-row">
+                  <div class="lbl-row" data-find="换名字 改名字 起名字">
                     <span class="f-l">自己起一个（4~5 个常用汉字）</span>
                     <span class="f-h" id="wkCustomCount"></span>
                   </div>
@@ -2848,7 +2849,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <span id="wkMuseNoteTxt">Muse 有自己的唤醒词</span>
                   <button type="button" class="btn sm" id="btnJumpMuseCfg">去 Muse 设置</button>
                 </div>
-                <div class="field" data-find="误唤醒 叫不醒 叫不应 没反应 太灵敏 防误醒">唤醒灵敏度
+                <div class="field" data-find="误唤醒 自己醒 乱醒 叫不醒 叫不应 没反应 太灵敏 防误醒">唤醒灵敏度
                   <div class="seg wk-lv" id="wkLevels" role="group" aria-label="唤醒灵敏度三档"></div>
                   <div class="rng-row">
                     <span>微调</span>
@@ -2875,7 +2876,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <h2>对话</h2>
                 </div>
                 <div class="cfg-grid">
-                  <label class="field" data-find="连续对话 追问 不用再叫">答完后继续听（秒，0 不听）
+                  <label class="field" data-find="连续对话 接着聊 追问 不用再叫">答完后继续听（秒，0 不听）
                     <input class="inp" type="number" id="wkFollowUp" min="0" max="30" value="10">
                   </label>
                   <label class="field" data-find="抢话 没说完 打断">停顿多久算说完（毫秒，默认 800）
@@ -2912,13 +2913,13 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <textarea class="txt" id="memSummaryTxt" rows="5" maxlength="5000" placeholder="还没有内容。可以自己写，也可以等聊天后自动整理。"></textarea>
                 </div>
                 <div class="act-bar">
-                  <button class="btn sm" type="button" id="btnClearMemOnly">清空家庭记忆</button>
+                  <button class="btn sm" type="button" id="btnClearMemOnly" data-find="忘掉">清空家庭记忆</button>
                 </div>
               </div>
 
               <div class="card" id="cfgChatHistCard">
                 <div class="card-hd">
-                  <h2>对话记录</h2>
+                  <h2 data-find="聊天记录">对话记录</h2>
                   <span class="muted small" id="chatHistMeta">正在读取…</span>
                   <button class="btn sm" type="button" id="btnReloadChatHist"><svg class="i s"><use href="#i-refresh"/></svg>刷新</button>
                 </div>
@@ -2926,7 +2927,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="chat-hist-list" id="chatHistList"></div>
                 <div class="act-bar">
                   <button class="btn sm bad" type="button" id="btnClearModelChat" hidden><svg class="i s"><use href="#i-trash"/></svg>清空这个模型的记录</button>
-                  <button class="btn sm bad" type="button" id="btnClearAllHist"><svg class="i s"><use href="#i-trash"/></svg>全部清空</button>
+                  <button class="btn sm bad" type="button" id="btnClearAllHist" data-find="删除聊天记录 清空聊天记录"><svg class="i s"><use href="#i-trash"/></svg>全部清空</button>
                 </div>
               </div>
             </div>
@@ -3503,7 +3504,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <span id="devDeskTimerTxt"></span>
                   <button class="btn sm" type="button" id="btnStopDeskTimer">关掉计时器</button>
                 </div>
-                <div class="field" data-find="太亮 太暗 刺眼">
+                <div class="field" data-find="太亮 太暗 刺眼 晚上">
                   <div class="lbl-row">
                     <span>亮度</span>
                     <span class="live-st" id="devBriLive"></span>
@@ -3514,8 +3515,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   </div>
                 </div>
                 <div class="sw-list">
-                  <label class="sw-row"><span>按周围光线自动调亮度</span><input class="sw" type="checkbox" id="devAutoBri" checked></label>
-                  <div class="sw-row" data-find="熄屏 关屏 黑屏 待机 常亮">
+                  <label class="sw-row" data-find="自动亮度"><span>按周围光线自动调亮度</span><input class="sw" type="checkbox" id="devAutoBri" checked></label>
+                  <div class="sw-row" data-find="熄屏 关屏 锁屏 黑屏 待机 省电 常亮 一直亮着 半夜 亮屏">
                     <label for="devScreenOffEn">没人用时自动息屏</label>
                     <select class="sel" id="devScreenOffMin" aria-label="多久后息屏">
                       <option value="1">1 分钟后</option>
@@ -3537,7 +3538,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <h2>声音</h2>
                 </div>
                 <div class="note warn" id="devMicWarnNote" hidden>麦克风开关关着，拨回来才能说话和对讲。</div>
-                <div class="field" data-find="声音大小 太吵 太小 听不见">
+                <div class="field" data-find="声音 声音大小 声音小 调大 调小 太吵 太小 听不见 没声音 静音">
                   <div class="lbl-row">
                     <span>音量</span>
                     <span class="live-st" id="devVolLive"></span>
@@ -3557,7 +3558,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                     <span class="rng-val" id="devAlarmVolVal">70%</span>
                   </div>
                 </div>
-                <div class="field">闹钟铃声
+                <div class="field" data-find="闹铃 起床铃">闹钟铃声
                   <div class="inp-row">
                     <select class="sel" id="devAlarmTone"></select>
                     <button class="btn sm tint" type="button" id="btnPreviewAlarmTone"><svg class="i s"><use href="#i-play"/></svg>试听</button>
@@ -3574,7 +3575,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
                 <div class="sw-list">
                   <label class="sw-row" data-find="投影 镜像 苹果 iPhone"><span>AirPlay 投屏<small>苹果手机、电脑投画面或放歌</small></span><input class="sw" type="checkbox" id="devAirplayEn" checked></label>
-                  <label class="sw-row" data-find="连蓝牙 手机放歌"><span>蓝牙音箱<small>手机连上后从大屏放声音</small></span><input class="sw" type="checkbox" id="devBtEn" checked></label>
+                  <label class="sw-row" data-find="连蓝牙 连手机 手机放歌"><span>蓝牙音箱<small>手机连上后从大屏放声音</small></span><input class="sw" type="checkbox" id="devBtEn" checked></label>
                 </div>
                 <div class="lead" id="devAirplayNote"></div>
                 <div class="chips" id="devBtDevsBox"></div>
@@ -3714,7 +3715,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <p class="lead">改了就生效。加速站只转发公开的更新包，安装前会逐个文件和 GitHub 核对。</p>
                 </details>
                 <details class="cfg-adv" id="otaBkFold">
-                  <summary><span>退回旧版本</span></summary>
+                  <summary data-find="回退 降级 回滚"><span>退回旧版本</span></summary>
                   <div class="ota-bk-list" id="otaBkList"><div class="lead">还没有旧版本</div></div>
                 </details>
               </div>
@@ -3835,7 +3836,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <div class="cfg-page" id="cfgPage-maintain" hidden>
               <div class="card" id="cfgSysUpdCard">
                 <div class="card-hd">
-                  <h2>运行情况</h2>
+                  <h2 data-find="内存 温度 CPU 太卡 卡顿 变慢">运行情况</h2>
                   <span class="pill" id="sysHealthPill"><i></i>检测中</span>
                 </div>
                 <div class="stats" id="sysHwStats" hidden>
@@ -3848,11 +3849,11 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="chips" id="hubEnvChecksBox" hidden></div>
                 <div class="act-bar">
                   <button class="btn sm" type="button" id="btnRestartXz">重启小智</button>
-                  <button class="btn sm bad" type="button" id="btnRebootDevice" data-find="死机 卡住 开机">重启大屏</button>
+                  <button class="btn sm bad" type="button" id="btnRebootDevice" data-find="死机 卡住 开机 触摸没反应 点不动">重启大屏</button>
                 </div>
               </div>
 
-              <div class="card" id="sysStorageBox" data-find="磁盘 硬盘 满了 占用" hidden>
+              <div class="card" id="sysStorageBox" data-find="磁盘 硬盘 空间不够 满了 占用" hidden>
                 <div class="card-hd">
                   <h2>存储空间</h2>
                   <span class="pill" id="sysStoragePill"><i></i>正常</span>
@@ -3874,7 +3875,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <div class="act-bar">
                   <button class="btn solid sm" type="button" id="btnExportFull"><svg class="i s"><use href="#i-download"/></svg>导出完整备份</button>
                   <button class="btn sm" type="button" id="btnExportSanitized">导出不含密钥的</button>
-                  <button class="btn sm" type="button" id="btnImportBackup"><svg class="i s"><use href="#i-upload"/></svg>从备份恢复</button>
+                  <button class="btn sm" type="button" id="btnImportBackup" data-find="导入备份 还原"><svg class="i s"><use href="#i-upload"/></svg>从备份恢复</button>
                   <input type="file" id="backupFileInp" accept=".tar.gz,.tgz,application/gzip" hidden>
                 </div>
               </div>
@@ -3884,7 +3885,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <div class="cfg-page" id="cfgPage-account" hidden>
               <div class="card" id="cfgPwCard">
                 <div class="card-hd">
-                  <h2>账号和密码</h2>
+                  <h2 data-find="忘记密码 改密码">账号和密码</h2>
                   <span class="pill" id="acctPill"><i></i>读取中</span>
                 </div>
                 <form id="acctForm" autocomplete="on">
@@ -3901,8 +3902,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <div class="card" id="cfgWanCard">
                 <div class="card-hd"><h2>从哪里打开后台</h2></div>
                 <div class="sw-list">
-                  <div class="sw-row"><span>在家里<small class="url" id="acctLanUrl"></small></span><button class="btn sm" type="button" data-copyurl="lan" id="acctLanCopy">复制</button></div>
-                  <div class="sw-row"><label for="acctWan">在外面<small id="acctWanNote"></small><small class="url" id="acctWanUrl" hidden></small></label><button class="btn sm" type="button" data-copyurl="wan" id="acctWanCopy" hidden>复制</button><input class="sw" type="checkbox" id="acctWan"></div>
+                  <div class="sw-row" data-find="IP地址 网址 端口"><span>在家里<small class="url" id="acctLanUrl"></small></span><button class="btn sm" type="button" data-copyurl="lan" id="acctLanCopy">复制</button></div>
+                  <div class="sw-row" data-find="网址 公司 出门"><label for="acctWan">在外面<small id="acctWanNote"></small><small class="url" id="acctWanUrl" hidden></small></label><button class="btn sm" type="button" data-copyurl="wan" id="acctWanCopy" hidden>复制</button><input class="sw" type="checkbox" id="acctWan"></div>
                   <div class="sw-row" id="acctVpnRow" hidden><span>私有隧道<small class="url" id="acctVpnUrl"></small></span><button class="btn sm" type="button" data-copyurl="vpn" id="acctVpnCopy">复制</button></div>
                 </div>
               </div>
@@ -3949,7 +3950,7 @@ html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
 .tsb-i[data-kind="unlove"] > svg { color: inherit; }
 .tsb-i > i { flex: none; width: 26px; font-size: 22px; font-style: normal; text-align: center; }
 .tsb-i.swap > :is(svg, i) { animation: tsbPop .22s ease-out; }
-.tsb-i[data-kind="busy"] > svg { color: inherit; animation: tsbTurn 1s steps(8) 12; }
+.tsb-i[data-kind="busy"] > svg { color: inherit; animation: tsbTurn 1s steps(8) 90; }
 .tsb-i > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .tsb-i > button { flex: none; min-height: 44px; margin: -7px -12px -7px 4px; padding: 0 16px; border: 0; border-radius: 15px; background: var(--tsb-btn); color: inherit; font: inherit; cursor: pointer; }
 @keyframes tsbTurn { to { transform: rotate(360deg); } }
@@ -3963,10 +3964,11 @@ body.motion-paused .tsb-i > svg, body.motion-paused .tsb-i.swap > :is(svg, i) { 
 <script>
 /* tsBubble('已保存')，或 tsBubble(文字, { kind, ms, act: '撤销', fn, id })。kind 不写就按文字认：ok 成了、bad 没成、info 说明、busy 正在做、love / unlove 收藏；
    没成的那条路上写 'error'：不管文字怎么说都不会打勾，「请先……」这种还是说明。
-   字多留得久；「正在……」那一条原地变成结果；说同一件事的（或者 id 一样的）只留一条；最多三条；碰一下或划一下就走，按住不走。 */
+   字多留得久；「正在……」只留最新的一条，原地变成结果；说同一件事的（或者 id 一样的）只留一条；最多三条；碰一下或划一下就走，按住不走。
+   发请求的地方写 tsBubble.until(请求)：「正在……」一直转到它回来；回来了没说结果，弹窗自己走。 */
 const tsBubble = (() => {
   const EMO = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E3✓✔]+/u, CHEER = /^\s*(🎉|👏|🏆|👑|🏅|👍)/u, TICK = /^\s*[✅✓✔]/u, WARN = /^\s*(?:⚠|❌|⛔|🚫)/u;
-  const WAIT = /正在.*…$|(?:稍等|稍候|马上就好)…$/;
+  const WAIT = /正在.*…$|^正在.*…」$|(?:稍等|稍候|马上就好)…$/;
   const HINT = /插件(?:已关闭|未开启)|均已关闭$|还没保存|连不上时|已经有|已更新，请|哦[，！～~!]|哦$|^(?:请(?!求)|先|再点|正在|录音中|至少|最多|不能|外网能)/;
   const FAIL = /失败|出错(?![题因词字])|错误|[没未](?:能|成|完成|保存|存|发|打开|放|记|改|撤|删|加上|装|移|建|导|卸|传|补|读到|查到|找到|连|听清|录到|识别)|没有(?:成功|保存|存|发|放|记|改|撤|删|开始|声音|响应|回应|反应|权限|找到)|无法|连不上|超时|重试|稍后再试|再试一次/;
   const DONE = /^已(?!有|经|满|过|达|到|被|在|是|离线|断|失效|中断|拒绝|超出|存在|下架|超时)|^(?:好了|好的|完成|收到|开始|答对|算对|密码设好)|成功|完成|(?!不)[\u4e00-\u9fff](?:好|成|齐|上|空|新)了|(?![不断])[\u4e00-\u9fff]开了|(?![不断挂])[\u4e00-\u9fff]掉了|^已在.{0,3}大屏|^能用|连接正常|已(?:保存|删除|发送|发出|添加|加入|移除|收藏|取消|更新|切换|打开|关闭|开启|恢复|清空|清除|复制|设好|记下|停止|启动|生效|同步|投送|生成|启用)/;
@@ -3996,10 +3998,21 @@ const tsBubble = (() => {
     const i = live.indexOf(b);
     if (i < 0) return;
     live.splice(i, 1); clearTimeout(b.timer);
-    b.el.style.transition = ''; b.el.style.pointerEvents = 'none'; b.el.style.transform = to; b.el.classList.remove('on');
+    b.el.style.transition = ''; b.el.style.transform = to; b.el.classList.remove('on');      // 淡出的这一会儿还占着地方：这时候按下来不会按到底下的按钮
     setTimeout(() => flow(() => b.el.remove()), 170);
   };
-  const run = (b, ms) => { clearTimeout(b.timer); b.left = ms; if (b.held) return; b.end = now() + ms; b.timer = setTimeout(close, ms, b); };
+  const run = (b, ms) => {          // 还有没回来的请求就不走；请求都有自己的时限，90 秒只是兜底
+    b.left = ms;
+    if (b.held) return;
+    clearTimeout(b.timer); b.end = now() + ms; b.timer = setTimeout(close, b.wait.n ? 90000 : ms, b);
+  };
+  const until = job => {
+    const b = live.find(x => x.kind === 'busy' && !x.id);
+    if (!b) return job;
+    const w = b.wait, done = () => { if (!--w.n && b.wait === w && live.indexOf(b) >= 0) run(b, Math.max(1200, b.born + 2400 - now())); };
+    w.n++; run(b, b.left); job.then(done, done);
+    return job;
+  };
   const inv = () => {               // 屏幕上的方向换成弹窗自己的方向（竖屏时外面一层转了 90 度）；按下时算一次
     if (typeof DOMMatrix !== 'function' || typeof getComputedStyle !== 'function') return [1, 0, 0, 1];
     try {
@@ -4010,55 +4023,48 @@ const tsBubble = (() => {
     } catch (_) { return [1, 0, 0, 1]; }
   };
   const touch = b => {
-    const el = b.el;
-    let p = null, btn = false;
-    const endBtn = () => {
-      if (typeof window !== 'undefined' && window.removeEventListener) {
-        window.removeEventListener('pointerup', endBtn);
-        window.removeEventListener('pointercancel', endBtn);
-      }
-      if (!btn) return;
-      btn = false; b.held = false;
+    const el = b.el, win = typeof window === 'object' && window.addEventListener ? window : el;
+    const own = e => live.indexOf(b) >= 0 && !!(e.target && e.target.closest && e.target.closest('button'));      // 按的是弹窗自己的按钮
+    let p = null;                   // 按着它的那根手指
+    const free = () => {
+      p = null; b.drag = b.held = false; el.style.transition = el.style.transform = '';
+      win.removeEventListener('pointerup', up); win.removeEventListener('pointercancel', up);
       if (live.indexOf(b) >= 0) run(b, Math.max(1200, b.left));
     };
+    const up = e => {
+      if (!p || e.pointerId !== p.id) return;
+      const q = p, moved = b.drag, away = !q.btn && e.type === 'pointerup' && (!moved || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45);
+      free();
+      if (away) close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
+    };
+    /* 弹窗一碰就走，浏览器在抬手以后才补来的那一下点击就会落到底下的按钮上。这一下归弹窗管，不许再补：
+       大屏（WebKitGTK）看按下时的 preventDefault，由 tapguard.js 丢掉；手机看 touchend 的。 */
+    el.addEventListener('touchend', e => { if (!own(e)) e.preventDefault(); });
     el.addEventListener('mousedown', e => e.preventDefault());        // 输入框的光标和键盘不动
     el.addEventListener('pointerdown', e => {
-      if (p || btn) return;
-      b.held = true; b.left = Math.max(0, b.end - now()); clearTimeout(b.timer);
-      if (e.target && e.target.closest && e.target.closest('button')) {
-        btn = true;
-        if (typeof window !== 'undefined' && window.addEventListener) {
-          window.addEventListener('pointerup', endBtn);
-          window.addEventListener('pointercancel', endBtn);
-        }
-        return;
-      }
-      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), v: [0, 0], far: 0, m: inv() };
-      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      if (p) { if (e.isPrimary === false) return; free(); }           // 第二根手指不算；上一下的「抬起」丢了，就从这一下重新算
+      const btn = own(e);
+      if (!btn) e.preventDefault();
+      if (live.indexOf(b) < 0) return;
+      b.left = Math.max(0, b.end - now()); b.held = true;
+      clearTimeout(b.timer); b.timer = setTimeout(free, 20000);       // 「抬起」丢了也不会一直留着
+      p = { id: e.pointerId, btn, x: e.clientX, y: e.clientY, t: now(), v: [0, 0], far: 0, m: btn ? null : inv() };
+      if (btn) { win.addEventListener('pointerup', up); win.addEventListener('pointercancel', up); }      // 按在按钮上、滑到外面才松开
+      else try { el.setPointerCapture(e.pointerId); } catch (_) {}
     });
     el.addEventListener('pointermove', e => {
-      if (!p || e.pointerId !== p.id) return;
+      if (!p || p.btn || e.pointerId !== p.id) return;
       const dx = e.clientX - p.x, dy = e.clientY - p.y, [a, c, d, f] = p.m;
       p.v = [Math.round(a * dx + c * dy), Math.round(d * dx + f * dy)]; p.far = Math.hypot(...p.v);
       if (p.far > 8) b.drag = true;
       if (b.drag) { el.style.transition = 'none'; el.style.transform = `translate(${p.v[0]}px, ${p.v[1]}px)`; }
     });
-    const up = e => {
-      if (btn) return endBtn();
-      if (!p || e.pointerId !== p.id) return;
-      const q = p, away = e.type === 'pointerup' && (!b.drag || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45), moved = b.drag;
-      p = null; b.drag = false; b.held = false;
-      if (live.indexOf(b) < 0) return;
-      if (away) return close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
-      el.style.transition = el.style.transform = '';
-      run(b, Math.max(1200, b.left));
-    };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('lostpointercapture', up);
   };
   const fill = (b, say, kind, key, o, cheer) => {
-    Object.assign(b, { say, kind, key, act: o.act || '', fn: o.fn || null });
+    Object.assign(b, { say, kind, key, id: o.id || '', act: o.act || '', fn: o.fn || null, born: now(), wait: kind === 'busy' && b.wait || { n: 0 } });
     b.el.dataset.kind = kind;
     b.el.innerHTML = (cheer ? `<i>${cheer}</i>` : `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind] || ICON.info}</svg>`) + '<span></span>';
     b.el.lastChild.textContent = say;
@@ -4077,7 +4083,7 @@ const tsBubble = (() => {
     }
     const kind = o.kind === 'error' ? (HINT.test(say) ? 'info' : 'bad') : o.kind || kindOf(raw), key = o.id || topic(say), cheer = kind === 'ok' && (CHEER.exec(raw) || [])[1];
     const act = o.act || '', fn = o.fn || null;
-    let b = live.find(x => x.key === key) || (!o.id && kind !== 'busy' ? live.find(x => x.kind === 'busy') : null);
+    let b = live.find(x => x.key === key) || (o.id ? null : live.find(x => x.kind === 'busy' && !x.id));
     if (!b) {
       b = { el: document.createElement('div'), left: 0, end: 0 };
       b.el.className = 'tsb-i';
@@ -4090,7 +4096,7 @@ const tsBubble = (() => {
     }
     run(b, Math.max(o.ms || 0, act ? 8000 : 0, stay(say, kind)));
   };
-  return Object.assign(show, { kindOf, stay, hide: () => live.slice().forEach(b => close(b)) });
+  return Object.assign(show, { kindOf, stay, until, hide: () => live.slice().forEach(b => close(b)) });
 })();
 </script>
 <!-- tsBubble 结束 -->
@@ -4188,7 +4194,7 @@ async function api(path, opts = {}) {
   const tid = setTimeout(() => ctl.abort(), opts.timeout || 20000);
   o.signal = ctl.signal;
   let r;
-  try { r = await fetch(path, o); } catch (e) {
+  try { const job = fetch(path, o); r = await (o.method === 'GET' ? job : tsBubble.until(job)); } catch (e) {      // 「正在……」的弹窗一直转到这一次回来
     const cancelled = !!(extSig && extSig.aborted);
     const netErr = new Error(cancelled ? '请求已取消' : (e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络'));
     netErr.isNetwork = !cancelled;
@@ -6359,36 +6365,45 @@ cfgWideMq.addEventListener && cfgWideMq.addEventListener('change', () => {
    找的就是各页上写着的字，每次现读，不另记一份清单；FIND_WORDS 只补页面上没写、但人会这么叫的词。
    点了结果只是带过去、圈出来，不会替你改任何东西。 */
 const FIND_WORDS = {
-  'cfg-model': 'AI LLM GPT ChatGPT DeepSeek 豆包 千问 Qwen Claude Gemini Ollama API 密钥 key token 网关 中转 角色 性格 提示词 智能体',
+  'cfg-model': 'AI LLM GPT ChatGPT DeepSeek 豆包 千问 Qwen Claude Gemini Ollama API 密钥 key token 网关 中转 角色 性格 提示词 智能体 反应慢 答非所问',
   'cfg-tts': '音色 嗓音 播报 朗读 换声音 语音合成 TTS',
   'cfg-asr': '听不懂 听错 听写 语音转文字 STT ASR Whisper 方言 英文',
   'cfg-wake': '叫醒 叫不醒 没反应 误唤醒 灵敏度 名字 你好小智 你好缪斯 二次确认 连续对话 打断',
   'cfg-memory': '聊天记录 历史 隐私 记住 忘记',
   'cfg-backup-line': '断网 断线 故障 连不上 网关 豆包 火山 DeepSeek',
-  'cfg-weather': '城市 位置 地区 气温 下雨 预警 QWeather',
+  'cfg-weather': '城市 位置 地区 气温 下雨提醒 预警 台风 空气质量 QWeather',
   'cfg-search': '上网 联网 地图 路线 热榜 热搜 技能',
-  'cfg-music': 'QQ 会员 扫码 微信 歌单 音质 无损 电台',
+  'cfg-music': 'QQ 会员 扫码 二维码 微信 歌单 收藏 我喜欢 歌词 音质 无损 电台',
   'cfg-study': '坐姿 专注 摄像头 看图 孩子',
   'cfg-tutor': '作业 题目 拍题 摄像头 难题',
   'cfg-monitor': '哪吒 Nezha Uptime Kuma 探针 掉线',
   'cfg-screen': '亮度 自动亮度 音量 静音 声音 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
   'cfg-features': '插件 模块 关闭功能 打开功能 隐藏',
-  'cfg-clash': 'VPN Clash Mihomo 梯子 节点 订阅 规则 分流 测速 科学上网',
-  'cfg-update': '升级 新版本 OTA GitHub 组件 安装 卸载 退回',
+  'cfg-clash': 'VPN Clash Mihomo 梯子 翻墙 节点 订阅 规则 分流 测速 网速 科学上网',
+  'cfg-update': '升级 新版本 关于 OTA GitHub 组件 安装 卸载 退回',
   'cfg-maintain': '关机 导出 导入 备份 还原 恢复 磁盘 空间 缓存 清理 温度 内存 卡 慢 死机',
   'cfg-account': '密码 登录 用户名 远程 外网 公网 隧道 网址 域名 VPS 下线',
-  study: '坐姿 专注 摄像头', call: '看家 监听 视频 通话 摄像头', tutor: '作业 错题 拍题',
-  songs: '上传 音乐 导入 MP3 FLAC', msg: '提醒 定时 录音', cd: '生日 考试 纪念日',
-  photos: '照片 相册 图片 上传 屏保 Immich WebDAV 幻灯片 轮播', market: '股票 基金 黄金 指数 K线', 'remote-mic': '遥控器 蓝牙 语音键',
-  themes: '桌面 壁纸 背景 底栏 图标 排序 隐藏按钮 换肤 界面 经典 极简 光谱 窗景', muse: 'Meta 你好缪斯 token 配对 权限 通知 勿扰 夜间 场景 汇报 简报',
+  study: '坐姿 专注 摄像头', call: '看家 看孩子 监听 视频 通话 摄像头', tutor: '作业 错题 拍题',
+  songs: '上传 音乐 导入 USB MP3 FLAC', msg: '提醒 定时 录音 早上叫我起床', cd: '生日 考试 纪念日',
+  photos: '照片 相册 图片 上传 屏保 Immich WebDAV 幻灯片 轮播', market: '股票 A股 港股 美股 基金 黄金 指数 期货 K线', 'remote-mic': '遥控器 蓝牙 语音键 麦克风',
+  themes: '桌面 壁纸 背景 底栏 图标 排序 隐藏 按钮 换肤 界面 经典桌面 画报 小伙伴 球球 光谱 窗景', muse: 'Meta 你好缪斯 权限 通知 场景 汇报 简报',
 };
 const FIND_SCREEN = [   // 只在大屏上能改的：说清楚去哪里
-  ['Wi-Fi', '网络', '无线 网络 联网 路由器'], ['屏保样式', '显示', '屏保 时钟 待机'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏'],
+  ['Wi-Fi', '网络', '无线网 WLAN 网络 联网 连网 没网 断网 上不了网 路由器'], ['屏保样式', '显示', '屏保 时钟 待机'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏 倒了 反了 歪了'],
   ['深色和浅色', '显示', '外观 暗色 夜间模式 白天'], ['关机', '系统', '断电'],
 ];
+const FIND_PLUG = { schedule: '课表 排课', checkins: '药 服药 打卡', dict: '查单词 背单词 翻译', fx: '换钱 美元', sleep: '白噪音 雨声 睡觉', calc: '算数', alarms: '起床' };   // 功能开关里的那几行
 const FIND_NAS = { subsonic: 'Subsonic 群晖', fnmusic: 'fnOS', smb: 'NAS Samba 群晖 威联通' };
+const FIND_ASK = /^(?:我们?|你)?(?:想要?|要)|帮我|给我|不想要?|不要|能不能|可不可以|怎么样|怎么办|怎样|怎么|如何|为什么|什么|在哪里|在哪儿|在哪|哪里|哪儿|哪个|查询|查看|查找|设置|修改|更改|更换|调整|调节|打开|关闭|关掉|开启|老是|总是|连不上|打不开|放不了|用不了|不能用|不好用|不显示|不更新|不响|没声音|没画面|没反应|掉线|过期|失效|坏了|不对|不准|太[快慢吵响]/g;
+const FIND_EDGE = /^[把让给改换调弄看查找开关用个我你它]+|[把让给改换调弄看查找开关用个我你它]+$/g;
 const findNorm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-const findUi = { hits: [], at: -1, asked: false, run: 0, box: null };
+const findWords = s => String(s || '').split(/\s+/).map(findNorm).filter(Boolean).join('|');      // 补的词一个一个隔开，不会前一个的尾巴接上后一个的头
+/* 一句平常话分三步找，前一步找到就停：原话；去掉问法和毛病（「蓝牙连不上」找蓝牙）；再去掉「的、了」和词头词尾的「换、看、用」 */
+function findSteps(q) {
+  const cut = s => s.split(/\s+/).map(findNorm).filter(Boolean), less = q.trim().replace(/一[下点]儿?/g, '').replace(FIND_ASK, ' ');
+  return [cut(q), cut(less), cut(less.replace(/[的了吗呢吧啊]/g, ' ')).map(k => k.replace(FIND_EDGE, '')).filter(Boolean)];
+}
+const findUi = { hits: [], at: -1, asked: false, run: 0, box: null, was: '' };      // was：开始打拼音以前框里的字
 var _findCache = null, _findCacheAt = 0;
 function invalidateFindCache() { _findCache = null; _findCacheAt = 0; }
 /* 一个控件前面写的字，不算里面的输入框、按钮和现状 */
@@ -6396,7 +6411,7 @@ function findName(el) {
   let t = '';
   for (const n of el.childNodes) {
     if (n.nodeType === 3) t += n.data;
-    else if (n.nodeType === 1 && /^(B|SPAN|LABEL|H2|H3)$/.test(n.tagName) && !n.matches('.pill, .sub, .live-st, .rng-val, .f-h, [hidden]')) t += findName(n);
+    else if (n.nodeType === 1 && /^(B|SPAN|LABEL|H2|H3)$/.test(n.tagName) && !n.matches('.pill, .sub, .muted, .live-st, .rng-val, .f-h, [hidden]')) t += findName(n);
   }
   return t.replace(/\s+/g, ' ').trim();
 }
@@ -6409,7 +6424,7 @@ function findIndex() {
     const key = o.go + '|' + o.t + '|' + o.sub;
     if (!o.t || seen.has(key)) return;
     seen.add(key);
-    out.push(Object.assign(o, { nt: findNorm(o.t), ns: findNorm(o.s), np: findNorm(o.sub), nw: findNorm(words), nf: findNorm(more) }));
+    out.push(Object.assign(o, { nt: findNorm(o.t), ns: findNorm(o.s), np: findNorm(o.sub), nw: findWords(words), nf: findWords(more) }));
   };
   const scan = (root, go, icon, title, pane) => {
     if (!root) return;
@@ -6426,7 +6441,7 @@ function findIndex() {
       const words = head ? Array.from((el.closest('details, .card') || el).querySelectorAll('button.chip, .chk-card')).filter(x => !findSkip(x)).map(x => x.textContent).join(' ')
         : Array.from(el.querySelectorAll('option')).map(x => x.textContent).filter(x => /[\u4e00-\u9fff]{2}/.test(x)).join(' ');
       add({ t, s: small ? small.textContent : '', sub: [title, sec && sec !== t && sec !== title ? sec : ''].filter(Boolean).join(' · '), go, icon, pane, el, head,
-        base: (go.startsWith('cfg-') ? 25 : 0) + (plg ? -35 : el.matches('h2, h3') ? 30 : head ? 10 : el.matches('.chk-card') ? -20 : 0) }, words.slice(0, 400), (el.dataset.find ? el : el.closest(head ? '.card, details' : '.field, .sw-row') || el).dataset.find);
+        base: (go.startsWith('cfg-') ? 25 : go === 'muse' && !head ? -25 : 0) + (plg ? -35 : el.matches('h2, h3') ? 30 : head ? 10 : el.matches('.chk-card') ? -20 : 0) }, words.slice(0, 400), (el.dataset.find ? el : el.closest(head ? '.card, details' : '.field, .sw-row') || el).dataset.find);
     }
   };
   for (const p of CFG_PAGES) {
@@ -6437,7 +6452,7 @@ function findIndex() {
   for (const v of VIEWS) {
     if (v.id === 'cfg') continue;
     const ok = adminViewAllowed(v.id), root = document.querySelector(`[data-view="${v.id}"]`);
-    add({ t: v.t, s: SUBS[v.id], sub: ok ? SUBS[v.id] : '现在关着，点这里去打开', go: ok ? v.id : 'cfg-features', icon: v.i, plug: ok ? '' : ADMIN_VIEW_TO_PLUGIN[v.id], page: 1, base: 40 }, FIND_WORDS[v.id]);
+    add({ t: v.t, s: SUBS[v.id], sub: ok ? SUBS[v.id] : '现在关着，点这里去打开', go: ok ? v.id : 'cfg-features', icon: v.i, plug: ok ? '' : ADMIN_VIEW_TO_PLUGIN[v.id], page: 1, base: 40 }, '', FIND_WORDS[v.id]);
     if (!ok) continue;
     const panes = { songs: ['libTabs', 'tab', ''], photos: ['pfSubTabs', 'pftab', 'pfPane-'], muse: ['museSubTabs', 'msub', 'museSec-'] }[v.id];
     const tabBox = panes && $(panes[0]);
@@ -6464,60 +6479,77 @@ function findCovers(all, q) {
 }
 function findRun(q) {
   const list = findIndex(), about = {};   // about：每一页说的是什么，搜「音量」先给讲声音的那一页
-  for (const k in FIND_WORDS) about[k] = findNorm(FIND_WORDS[k]);
-  const pass = (toks, loose, some) => {   // loose：连着写的词可以分开对；some：几个词里对上一部分也给，对得多的在前
-    const hits = [], near = [];             // near：只有所在的页名对上，别的都没有时才列
+  for (const k in FIND_WORDS) about[k] = findWords(FIND_WORDS[k]);
+  const pass = (toks, loose) => {         // loose：连着写的词可以分开对
+    const hits = [], near = [];           // near：只有所在的页名对上，别的都没有时才列
     for (const e of list) {
-      let n = 0, miss = 0, own = false;
+      let n = 0, own = false;
       for (const k of toks) {
         const i = e.nt.indexOf(k);
-        const got = i === 0 ? (e.nt === k ? 120 : 110) : i > 0 ? 90 : e.nf.includes(k) ? 95 : e.nw.includes(k) ? 50 : e.ns.includes(k) ? 45 : e.np.includes(k) ? 30
-          : loose && k.length > 2 && findCovers([e.nt, e.np, e.nw, e.nf].join(' '), k) ? (e.page ? -20 : 20) : 0;
-        if (!got) miss++; else n += got + ((about[e.go] || '').includes(k) ? 10 : 0);
-        if (got && got !== 30) own = true;
+        const name = i < 0 ? 0 : i === 0 ? (e.nt === k ? 120 : 110) : e.nt.endsWith(k) ? 104 : 84;      // 名字里：开头、结尾比夹在中间的准（搜「行情」，「运行情况」不算数）
+        const got = Math.max(name, e.nf.includes(k) ? 96 : e.nw.includes(k) ? 48 : e.ns.includes(k) ? 45 : e.np.includes(k) ? 30 : 0)
+          || (loose && k.length > 2 && findCovers([e.nt, e.np, e.nw, e.nf].join(' '), k) ? (e.page ? -20 : 20) : 0);
+        if (!got) { n = 0; own = null; break; }
+        n += got + ((about[e.go] || '').includes(k) ? 10 : 0);
+        if (got !== 30) own = true;
       }
-      if (miss < toks.length && (!miss || some)) (own ? hits : near).push([n + e.base - miss * 200, e]);
+      if (own !== null) (own ? hits : near).push([n + e.base, e]);
     }
     return (hits.length ? hits : near).sort((a, b) => b[0] - a[0]).map(h => h[1]);
   };
-  const toks = s => s.split(/\s+/).map(findNorm).filter(Boolean);
-  const plain = toks(q);
-  if (!plain.length) return [];
-  let hits = pass(plain);
-  if (!hits.length) hits = pass(plain, true);
-  if (!hits.length) {   // 「怎么换音色」：去掉问法再找一遍
-    const bare = toks(q.replace(/查询|查看|查找|查一下|怎么查|怎么找|怎么|如何|哪里|在哪儿?|我要看?|我想看?|设置|修改|更改|调整|调节|调一?下|打开|关闭|关掉|开启|一下|[吗呢的把改换调开关]/g, ' '));
-    if (bare.length && bare.join() !== plain.join()) { hits = pass(bare); if (!hits.length) hits = pass(bare, true); }
-    if (!hits.length && plain.length > 1) hits = pass(plain, true, true).slice(0, 8);
+  const steps = findSteps(q), tried = new Set();
+  if (!steps[0].length) return [];
+  let hits = [];
+  for (const [i, all] of steps.entries()) {
+    const long = i ? all.filter(k => k.length > 1) : all, t = long.length ? long : all;      // 去掉问法以后落单的字不算，除非只剩它
+    if (!t.length || tried.has(t.join())) continue;
+    tried.add(t.join());
+    hits = pass(t);
+    if (!hits.length) hits = pass(t, true);
+    if (hits.length && (!i || long.length)) return hits;
+    if (hits.length) break;
   }
+  if (!hits.length) hits = findClose(list, (steps[1].length ? steps[1] : steps[0]).join('|'));
+  hits = hits.slice(0, 8);
+  hits.close = true;
   return hits;
 }
-function findMark(t, q) {
-  const low = t.toLowerCase(), raw = q.trim().split(/\s+/).filter(Boolean);
-  const bare = q.replace(/查询|查看|查找|查一下|怎么查|怎么找|怎么|如何|哪里|在哪儿?|我要看?|我想看?|设置|修改|更改|调整|调节|调一?下|打开|关闭|关掉|开启|一下|[吗呢的把改换调开关]/g, ' ').trim().split(/\s+/).filter(Boolean);
-  const cands = [...raw, ...bare];
-  for (const k of cands) {
-    const i = low.indexOf(k.toLowerCase());
-    if (i >= 0) return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + k.length)) + '</mark>' + esc(t.slice(i + k.length));
-  }
-  const nt = findNorm(t);
-  for (const k of cands) {
-    const nk = findNorm(k);
-    if (nk.length >= 2 && nt && (nt === nk || nk.includes(nt))) return '<mark>' + esc(t) + '</mark>';
-  }
-  for (const k of cands) {
-    for (let len = Math.min(k.length, t.length); len >= 2; len--) {
-      for (let s = 0; s + len <= k.length; s++) {
-        const sub = k.slice(s, s + len), i = low.indexOf(sub.toLowerCase());
-        if (i >= 0) return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + len)) + '</mark>' + esc(t.slice(i + len));
+/* 整句对不上：看话里有几个字落在这一条的名字里（连着两个字起，英文三个），或者正好是给它补的词；多的在前 */
+function findClose(list, q) {
+  const out = [];
+  for (const e of list) {
+    const got = new Array(q.length).fill(0);
+    const mark = (w, v) => { for (let i = q.indexOf(w); i >= 0; i = q.indexOf(w, i + 1)) for (let j = i; j < i + w.length; j++) got[j] = Math.max(got[j], v); };
+    const bits = (s, v) => {
+      for (let i = 0, l; i < q.length; i += l) {
+        for (l = q.length - i; l > 1 && !s.includes(q.slice(i, i + l)); l--);
+        if (l > 2 || l === 2 && !/^[a-z0-9]+$/.test(q.slice(i, i + 2))) mark(q.slice(i, i + l), v);
       }
+    };
+    bits(e.ns, 1);
+    for (const w of e.nw.split('|')) if (w.length > 1) mark(w, 2);
+    bits(e.nt, 3);
+    for (const w of e.nf.split('|')) if (w.length > 1) mark(w, e.page ? 2 : 4);
+    const n = got.reduce((a, b) => a + b, 0);
+    if (n > 3) out.push([n * 10 + e.base / 10, e]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).map(x => x[1]);
+}
+function findMark(t, q) {
+  const low = t.toLowerCase(), nt = findNorm(t), cands = [...new Set([...q.trim().split(/\s+/), ...findSteps(q).flat()])].filter(Boolean);
+  const mark = (i, n) => esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + n)) + '</mark>' + esc(t.slice(i + n));
+  for (const k of cands) { const i = low.indexOf(k.toLowerCase()); if (i >= 0) return mark(i, k.length); }
+  if (nt && cands.some(k => { const nk = findNorm(k); return nk.length > 1 && nk.includes(nt); })) return mark(0, t.length);
+  for (const k of cands) {
+    for (let len = Math.min(k.length, t.length); len > 1; len--) {
+      for (let s = 0; s + len <= k.length; s++) { const i = low.indexOf(k.slice(s, s + len).toLowerCase()); if (i >= 0) return mark(i, len); }
     }
   }
   return esc(t);
 }
 const FIND_MAX = 24;
-function renderFind() {
-  const inp = $('cfgFind'), q = inp.value.trim(), box = $('cfgHits');
+function renderFind(q = $('cfgFind').value.trim()) {
+  const inp = $('cfgFind'), box = $('cfgHits');
   if ($('cfgFindClr')) $('cfgFindClr').hidden = !inp.value;
   $('cfgList').hidden = !!q;
   box.hidden = !q;
@@ -6529,7 +6561,7 @@ function renderFind() {
   const rows = findUi.hits.map((h, i) => h.go
     ? `<button type="button" class="cfg-hit" id="cfgHit${i}" role="option" tabindex="-1" data-hit="${i}">${ico(h.icon)}<span>${findMark(h.t, q)}<small>${esc(h.sub)}</small></span></button>`
     : `<div class="cfg-hit else" id="cfgHit${i}" role="option" aria-disabled="true">${ico(h.icon)}<span>${findMark(h.t, q)}<small>${esc(h.sub)}</small></span></div>`).join('');
-  box.innerHTML = (rows ? `<div class="cfg-rows" role="listbox" aria-label="找到的设置">${rows}</div>` : '')
+  box.innerHTML = (rows && all.close ? '<p class="cfg-hit-tip" role="status">没有正好对上的，这几处比较接近：</p>' : '') + (rows ? `<div class="cfg-rows" role="listbox" aria-label="找到的设置">${rows}</div>` : '')
     + (rows ? (all.length > FIND_MAX ? `<p class="cfg-hit-tip" role="status">还有 ${all.length - FIND_MAX} 处，多打几个字会更准。</p>` : '') : `<p class="cfg-hit-tip" role="status">没找到「${esc(q)}」。换个短一点的词再试，比如「音量」。</p>`);
   box.scrollTop = 0;
   syncFindAt();
@@ -6599,8 +6631,14 @@ function findReveal(run, h) {
   const evs = ['wheel', 'touchmove', 'mousedown'];
   evs.forEach(n => window.addEventListener(n, mine, { passive: true }));
   const end = () => evs.forEach(n => window.removeEventListener(n, mine));
+  const pick = el => {      // 自己已经动手翻了，就不再替他展开
+    for (let d = busy ? null : el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) if (!d.open) d.open = true;   // 有的折叠会在数据到了以后自己收起来
+    const b = h.head && el.matches('h2, summary') ? el.closest('details, .card') || el : el.closest('.plg-row, .sw-row, .field, .v-card, .chk-card') || el;
+    let up = b;
+    while (up && !up.getClientRects().length) up = up.parentElement;
+    return up === b ? b : up && up.closest('.card, details');      // 数据到了以后这一项用不上、收起来了（比如已经配对过）：圈它所在的那一块
+  };
   const place = () => {
-    for (let d = box.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) if (!d.open) d.open = true;   // 有的折叠会在数据到了以后自己收起来
     const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight);
     const r = box.getBoundingClientRect(), top = $('topbar').getBoundingClientRect().bottom + 8, low = window.innerHeight - (bar ? bar.offsetHeight + 24 : 0) - 8;
     if (r.top < top || r.bottom > low) box.scrollIntoView({ block: r.height > (low - top) * .7 ? 'start' : 'center' });
@@ -6608,14 +6646,9 @@ function findReveal(run, h) {
   const step = () => {
     const late = performance.now() - t0;
     if (run !== findUi.run) return end();
-    if (!box || !box.isConnected) {
-      const el = findTarget(h);
-      if (el) {
-        box = h.head && el.matches('h2, summary') ? el.closest('details, .card') || el : el.closest('.plg-row, .sw-row, .field, .v-card, .chk-card') || el;
-        findRing(box);
-      }
-    }
-    if (box && !busy) place();
+    const el = findTarget(h), b = el && pick(el);
+    if (b && b !== box) findRing(box = b);
+    if (box && box.isConnected && !busy) place();
     if (late < (box ? 1600 : 2600)) return setTimeout(step, 160);
     end();
     if (!box) return;
@@ -6632,8 +6665,14 @@ $('cfgFind').addEventListener('focus', () => {   // 功能开关那一页没开�
 });
 $('cfgFindClr').addEventListener('mousedown', e => e.preventDefault());
 $('cfgFindClr').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); clearFind(); $('cfgFind').focus(); });
-$('cfgFind').addEventListener('input', e => { if (!e.isComposing) renderFind(); });
-$('cfgFind').addEventListener('compositionend', renderFind);
+/* 拼音没选好字时不找；手机上的中文键盘打英文（wifi、muse）也一直算「没选好」，所以满三个字母、又真是哪个词的开头，就先给出来 */
+$('cfgFind').addEventListener('compositionstart', () => { findUi.was = $('cfgFind').value.trim(); });
+$('cfgFind').addEventListener('input', e => {
+  if (!e.isComposing) return renderFind();
+  const k = findNorm($('cfgFind').value), hits = /^[a-z0-9]{3,}$/.test(k) ? findRun(k) : [];
+  renderFind(!hits.close && hits.some(h => new RegExp('(^|[^a-z0-9])' + k).test([h.nt, h.nf, h.nw].join('|'))) ? k : findUi.was);
+});
+$('cfgFind').addEventListener('compositionend', () => renderFind());
 $('cfgFind').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
   const n = findUi.hits.length;
@@ -10351,7 +10390,7 @@ function renderPlugins(data) {
     const ctlHtml = notInst
       ? `<button type="button" class="btn sm" data-plg-install="${esc(it.id)}">去安装</button>`
       : `<button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(it.name)}" data-plg-id="${esc(it.id)}" data-plg-next="${on ? '0' : '1'}" ${plgBusy ? 'disabled' : ''}></button>`;
-    return `<div class="plg-row">
+    return `<div class="plg-row" data-find="${FIND_PLUG[it.id] || ''}">
       <div class="plg-info">
         <div class="plg-title"><span>${esc(it.name)}</span>${badge}</div>
         <div class="plg-desc">${esc(it.desc)}${mem}</div>${warnHtml}

@@ -768,7 +768,7 @@ html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
 .tsb-i[data-kind="unlove"] > svg { color: inherit; }
 .tsb-i > i { flex: none; width: 26px; font-size: 22px; font-style: normal; text-align: center; }
 .tsb-i.swap > :is(svg, i) { animation: tsbPop .22s ease-out; }
-.tsb-i[data-kind="busy"] > svg { color: inherit; animation: tsbTurn 1s steps(8) 12; }
+.tsb-i[data-kind="busy"] > svg { color: inherit; animation: tsbTurn 1s steps(8) 90; }
 .tsb-i > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .tsb-i > button { flex: none; min-height: 44px; margin: -7px -12px -7px 4px; padding: 0 16px; border: 0; border-radius: 15px; background: var(--tsb-btn); color: inherit; font: inherit; cursor: pointer; }
 @keyframes tsbTurn { to { transform: rotate(360deg); } }
@@ -782,10 +782,11 @@ body.motion-paused .tsb-i > svg, body.motion-paused .tsb-i.swap > :is(svg, i) { 
 <script>
 /* tsBubble('已保存')，或 tsBubble(文字, { kind, ms, act: '撤销', fn, id })。kind 不写就按文字认：ok 成了、bad 没成、info 说明、busy 正在做、love / unlove 收藏；
    没成的那条路上写 'error'：不管文字怎么说都不会打勾，「请先……」这种还是说明。
-   字多留得久；「正在……」那一条原地变成结果；说同一件事的（或者 id 一样的）只留一条；最多三条；碰一下或划一下就走，按住不走。 */
+   字多留得久；「正在……」只留最新的一条，原地变成结果；说同一件事的（或者 id 一样的）只留一条；最多三条；碰一下或划一下就走，按住不走。
+   发请求的地方写 tsBubble.until(请求)：「正在……」一直转到它回来；回来了没说结果，弹窗自己走。 */
 const tsBubble = (() => {
   const EMO = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E3✓✔]+/u, CHEER = /^\s*(🎉|👏|🏆|👑|🏅|👍)/u, TICK = /^\s*[✅✓✔]/u, WARN = /^\s*(?:⚠|❌|⛔|🚫)/u;
-  const WAIT = /正在.*…$|(?:稍等|稍候|马上就好)…$/;
+  const WAIT = /正在.*…$|^正在.*…」$|(?:稍等|稍候|马上就好)…$/;
   const HINT = /插件(?:已关闭|未开启)|均已关闭$|还没保存|连不上时|已经有|已更新，请|哦[，！～~!]|哦$|^(?:请(?!求)|先|再点|正在|录音中|至少|最多|不能|外网能)/;
   const FAIL = /失败|出错(?![题因词字])|错误|[没未](?:能|成|完成|保存|存|发|打开|放|记|改|撤|删|加上|装|移|建|导|卸|传|补|读到|查到|找到|连|听清|录到|识别)|没有(?:成功|保存|存|发|放|记|改|撤|删|开始|声音|响应|回应|反应|权限|找到)|无法|连不上|超时|重试|稍后再试|再试一次/;
   const DONE = /^已(?!有|经|满|过|达|到|被|在|是|离线|断|失效|中断|拒绝|超出|存在|下架|超时)|^(?:好了|好的|完成|收到|开始|答对|算对|密码设好)|成功|完成|(?!不)[\u4e00-\u9fff](?:好|成|齐|上|空|新)了|(?![不断])[\u4e00-\u9fff]开了|(?![不断挂])[\u4e00-\u9fff]掉了|^已在.{0,3}大屏|^能用|连接正常|已(?:保存|删除|发送|发出|添加|加入|移除|收藏|取消|更新|切换|打开|关闭|开启|恢复|清空|清除|复制|设好|记下|停止|启动|生效|同步|投送|生成|启用)/;
@@ -815,10 +816,21 @@ const tsBubble = (() => {
     const i = live.indexOf(b);
     if (i < 0) return;
     live.splice(i, 1); clearTimeout(b.timer);
-    b.el.style.transition = ''; b.el.style.pointerEvents = 'none'; b.el.style.transform = to; b.el.classList.remove('on');
+    b.el.style.transition = ''; b.el.style.transform = to; b.el.classList.remove('on');      // 淡出的这一会儿还占着地方：这时候按下来不会按到底下的按钮
     setTimeout(() => flow(() => b.el.remove()), 170);
   };
-  const run = (b, ms) => { clearTimeout(b.timer); b.left = ms; if (b.held) return; b.end = now() + ms; b.timer = setTimeout(close, ms, b); };
+  const run = (b, ms) => {          // 还有没回来的请求就不走；请求都有自己的时限，90 秒只是兜底
+    b.left = ms;
+    if (b.held) return;
+    clearTimeout(b.timer); b.end = now() + ms; b.timer = setTimeout(close, b.wait.n ? 90000 : ms, b);
+  };
+  const until = job => {
+    const b = live.find(x => x.kind === 'busy' && !x.id);
+    if (!b) return job;
+    const w = b.wait, done = () => { if (!--w.n && b.wait === w && live.indexOf(b) >= 0) run(b, Math.max(1200, b.born + 2400 - now())); };
+    w.n++; run(b, b.left); job.then(done, done);
+    return job;
+  };
   const inv = () => {               // 屏幕上的方向换成弹窗自己的方向（竖屏时外面一层转了 90 度）；按下时算一次
     if (typeof DOMMatrix !== 'function' || typeof getComputedStyle !== 'function') return [1, 0, 0, 1];
     try {
@@ -829,55 +841,48 @@ const tsBubble = (() => {
     } catch (_) { return [1, 0, 0, 1]; }
   };
   const touch = b => {
-    const el = b.el;
-    let p = null, btn = false;
-    const endBtn = () => {
-      if (typeof window !== 'undefined' && window.removeEventListener) {
-        window.removeEventListener('pointerup', endBtn);
-        window.removeEventListener('pointercancel', endBtn);
-      }
-      if (!btn) return;
-      btn = false; b.held = false;
+    const el = b.el, win = typeof window === 'object' && window.addEventListener ? window : el;
+    const own = e => live.indexOf(b) >= 0 && !!(e.target && e.target.closest && e.target.closest('button'));      // 按的是弹窗自己的按钮
+    let p = null;                   // 按着它的那根手指
+    const free = () => {
+      p = null; b.drag = b.held = false; el.style.transition = el.style.transform = '';
+      win.removeEventListener('pointerup', up); win.removeEventListener('pointercancel', up);
       if (live.indexOf(b) >= 0) run(b, Math.max(1200, b.left));
     };
+    const up = e => {
+      if (!p || e.pointerId !== p.id) return;
+      const q = p, moved = b.drag, away = !q.btn && e.type === 'pointerup' && (!moved || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45);
+      free();
+      if (away) close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
+    };
+    /* 弹窗一碰就走，浏览器在抬手以后才补来的那一下点击就会落到底下的按钮上。这一下归弹窗管，不许再补：
+       大屏（WebKitGTK）看按下时的 preventDefault，由 tapguard.js 丢掉；手机看 touchend 的。 */
+    el.addEventListener('touchend', e => { if (!own(e)) e.preventDefault(); });
     el.addEventListener('mousedown', e => e.preventDefault());        // 输入框的光标和键盘不动
     el.addEventListener('pointerdown', e => {
-      if (p || btn) return;
-      b.held = true; b.left = Math.max(0, b.end - now()); clearTimeout(b.timer);
-      if (e.target && e.target.closest && e.target.closest('button')) {
-        btn = true;
-        if (typeof window !== 'undefined' && window.addEventListener) {
-          window.addEventListener('pointerup', endBtn);
-          window.addEventListener('pointercancel', endBtn);
-        }
-        return;
-      }
-      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), v: [0, 0], far: 0, m: inv() };
-      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      if (p) { if (e.isPrimary === false) return; free(); }           // 第二根手指不算；上一下的「抬起」丢了，就从这一下重新算
+      const btn = own(e);
+      if (!btn) e.preventDefault();
+      if (live.indexOf(b) < 0) return;
+      b.left = Math.max(0, b.end - now()); b.held = true;
+      clearTimeout(b.timer); b.timer = setTimeout(free, 20000);       // 「抬起」丢了也不会一直留着
+      p = { id: e.pointerId, btn, x: e.clientX, y: e.clientY, t: now(), v: [0, 0], far: 0, m: btn ? null : inv() };
+      if (btn) { win.addEventListener('pointerup', up); win.addEventListener('pointercancel', up); }      // 按在按钮上、滑到外面才松开
+      else try { el.setPointerCapture(e.pointerId); } catch (_) {}
     });
     el.addEventListener('pointermove', e => {
-      if (!p || e.pointerId !== p.id) return;
+      if (!p || p.btn || e.pointerId !== p.id) return;
       const dx = e.clientX - p.x, dy = e.clientY - p.y, [a, c, d, f] = p.m;
       p.v = [Math.round(a * dx + c * dy), Math.round(d * dx + f * dy)]; p.far = Math.hypot(...p.v);
       if (p.far > 8) b.drag = true;
       if (b.drag) { el.style.transition = 'none'; el.style.transform = `translate(${p.v[0]}px, ${p.v[1]}px)`; }
     });
-    const up = e => {
-      if (btn) return endBtn();
-      if (!p || e.pointerId !== p.id) return;
-      const q = p, away = e.type === 'pointerup' && (!b.drag || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45), moved = b.drag;
-      p = null; b.drag = false; b.held = false;
-      if (live.indexOf(b) < 0) return;
-      if (away) return close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
-      el.style.transition = el.style.transform = '';
-      run(b, Math.max(1200, b.left));
-    };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('lostpointercapture', up);
   };
   const fill = (b, say, kind, key, o, cheer) => {
-    Object.assign(b, { say, kind, key, act: o.act || '', fn: o.fn || null });
+    Object.assign(b, { say, kind, key, id: o.id || '', act: o.act || '', fn: o.fn || null, born: now(), wait: kind === 'busy' && b.wait || { n: 0 } });
     b.el.dataset.kind = kind;
     b.el.innerHTML = (cheer ? `<i>${cheer}</i>` : `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind] || ICON.info}</svg>`) + '<span></span>';
     b.el.lastChild.textContent = say;
@@ -896,7 +901,7 @@ const tsBubble = (() => {
     }
     const kind = o.kind === 'error' ? (HINT.test(say) ? 'info' : 'bad') : o.kind || kindOf(raw), key = o.id || topic(say), cheer = kind === 'ok' && (CHEER.exec(raw) || [])[1];
     const act = o.act || '', fn = o.fn || null;
-    let b = live.find(x => x.key === key) || (!o.id && kind !== 'busy' ? live.find(x => x.kind === 'busy') : null);
+    let b = live.find(x => x.key === key) || (o.id ? null : live.find(x => x.kind === 'busy' && !x.id));
     if (!b) {
       b = { el: document.createElement('div'), left: 0, end: 0 };
       b.el.className = 'tsb-i';
@@ -909,7 +914,7 @@ const tsBubble = (() => {
     }
     run(b, Math.max(o.ms || 0, act ? 8000 : 0, stay(say, kind)));
   };
-  return Object.assign(show, { kindOf, stay, hide: () => live.slice().forEach(b => close(b)) });
+  return Object.assign(show, { kindOf, stay, until, hide: () => live.slice().forEach(b => close(b)) });
 })();
 </script>
 <!-- tsBubble 结束 -->
@@ -969,7 +974,8 @@ const tsBubble = (() => {
     }
     const t = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      return await fetch(url, Object.assign({}, opts, { signal: ctl.signal }));
+      const job = fetch(url, Object.assign({}, opts, { signal: ctl.signal }));
+      return await (opts.method === 'POST' ? tsBubble.until(job) : job);      // 「正在……」的弹窗一直转到这一次回来
     } finally {
       clearTimeout(t);
     }
@@ -1461,7 +1467,7 @@ const tsBubble = (() => {
       const hitPg = (serverPages || []).find(p => pageId ? p.id === pageId : p.active) || serverPages[0] || null;
       const targetId = pageId || (hitPg ? hitPg.id : '') || activeServerPageId;
       const qs = targetId ? ('id=' + encodeURIComponent(targetId) + '&t=' + Date.now()) : ('t=' + Date.now());
-      const r = await fetchWithTimeout('api/mobile/page.jpg?' + qs, { cache: 'no-store' }, 12000);
+      const r = await tsBubble.until(fetchWithTimeout('api/mobile/page.jpg?' + qs, { cache: 'no-store' }, 12000));
       if (myLoadSeq !== pageLoadSeq) return;
       if (!r.ok) throw new Error('not_found');
       const blob = await r.blob();
