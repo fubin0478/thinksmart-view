@@ -1953,6 +1953,9 @@ def main():
             print(f'<4>thinksmart-kiosk: hung_watchdog_tick error: {type(exc).__name__}', flush=True)
         return True
 
+    # Started while the screen is dark (an update at night): idle-blanker stops the web process 2 s later and
+    # the home page would stay half loaded until the first touch. Ask for the same 45 s as the night recycle.
+    _write_recycle_flag(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), 0, 0, seconds=45.0)
     reload()
     selfcheck.start()
     GLib.timeout_add_seconds(NIGHT_RECYCLE_CHECK_SECONDS, night_recycle_tick)
