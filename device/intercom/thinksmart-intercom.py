@@ -17,6 +17,11 @@ import signal
 import subprocess
 import threading
 import time
+
+try:
+    threading.stack_size(1048576)
+except ValueError:
+    pass
 import urllib.parse
 from pathlib import Path
 import contextlib
@@ -1319,7 +1324,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   </details>
   <details class="msg-quick" id="msgQuickBox"><summary>屏幕上的快捷回复（孩子点一下就能回）</summary>
     <textarea id="quickEdit" placeholder="一行一条，最多 8 条，每条 14 个字以内"></textarea>
-    <button type="button" onclick="saveQuick()">保存</button>
+    <button type="button" id="quickSaveBtn" onclick="saveQuick()">保存</button>
   </details>
 </div>
 
@@ -1438,6 +1443,7 @@ let flipH = true;
 let lastBmp = null;
 
 let audioCtx = null;
+let _unlockAudioFn = null;
 let nextPlayTime = 0;
 let lastAudioRxTs = 0;
 let localStream = null;
@@ -2004,12 +2010,19 @@ async function toggleCall(opts) {
     }
 
     await ensureAudioCtx();
+    if (_unlockAudioFn) {
+      window.removeEventListener('pointerdown', _unlockAudioFn, true);
+      window.removeEventListener('click', _unlockAudioFn, true);
+      _unlockAudioFn = null;
+    }
     if (audioCtx && audioCtx.state !== 'running') {
       const _unlockAudio = () => {
         if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+        if (_unlockAudioFn === _unlockAudio) _unlockAudioFn = null;
         window.removeEventListener('pointerdown', _unlockAudio, true);
         window.removeEventListener('click', _unlockAudio, true);
       };
+      _unlockAudioFn = _unlockAudio;
       window.addEventListener('pointerdown', _unlockAudio, true);
       window.addEventListener('click', _unlockAudio, true);
       toast('已接通，轻点屏幕开启声音');
@@ -2184,6 +2197,11 @@ function stopCallLocal() {
   callSeq++;
   switchingCam = false;
   callStartTs = 0;
+  if (_unlockAudioFn) {
+    window.removeEventListener('pointerdown', _unlockAudioFn, true);
+    window.removeEventListener('click', _unlockAudioFn, true);
+    _unlockAudioFn = null;
+  }
   if (!listenOnly) {
     nextPlayTime = 0;
     lastAudioRxTs = 0;
@@ -2310,6 +2328,7 @@ window.addEventListener('pagehide', () => {
   if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
   if (msgPollTimer) { clearInterval(msgPollTimer); msgPollTimer = 0; }
   if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
+  if (msgRecallT) { clearTimeout(msgRecallT); msgRecallT = 0; }
   hiddenJpeg = null; hiddenJpegTs = 0; pendingJpeg = null;
   if (typeof stopPhoneVoiceRec === 'function') stopPhoneVoiceRec(false);
   if (typeof stopPhoneVoicePlay === 'function') stopPhoneVoicePlay(false);
@@ -2439,7 +2458,16 @@ function msgDue() {
   const monthly = !!rp && rp.repeat === 'monthly', dayOff = rp && !monthly ? 0 : msgDayOff();
   if (!Number.isFinite(dayOff)) return NaN;
   let targetMs = devWallMs(n.y, n.mo, n.d + dayOff, hh, mm);
-  if (rp && targetMs < Date.now() + 60000) targetMs = monthly ? devWallMs(n.y, n.mo + 1, n.d, hh, mm) : devWallMs(n.y, n.mo, n.d + 1, hh, mm);
+  if (rp && targetMs < Date.now() + 60000) {
+    if (monthly) {
+      const base = new Date(Date.UTC(n.y, n.mo, n.d + dayOff));
+      const ny = base.getUTCFullYear(), nmo = base.getUTCMonth() + 1, wantD = base.getUTCDate();
+      const lastD = new Date(Date.UTC(ny, nmo + 1, 0)).getUTCDate();
+      targetMs = devWallMs(ny, nmo, Math.min(wantD, lastD), hh, mm);
+    } else {
+      targetMs = devWallMs(n.y, n.mo, n.d + 1, hh, mm);
+    }
+  }
   return Math.floor(targetMs / 1000);
 }
 const MSG_RECALL_SEC = 120;
@@ -2529,23 +2557,29 @@ function fillQuick(list) {
   const ta = $('quickEdit');
   if (document.activeElement !== ta && !ta.dataset.dirty) ta.value = list.join('\n');
 }
+let quickSaving = false;
 async function saveQuick() {
-  const ta = $('quickEdit');
+  if (quickSaving) return;
+  const ta = $('quickEdit'), btn = $('quickSaveBtn');
   const quick = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+  quickSaving = true;
+  if (btn) btn.disabled = true;
   try {
-    const r = await fetch('api/message/quick', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify({ quick }) });
-    const j = await r.json().catch(() => null);
-    if (r.ok && j && j.ok) { ta.dataset.dirty = ''; fillQuick(j.quick); toast('屏幕快捷回复已更新'); msgEtag = ''; }
-    else toast((j && j.error) || '保存失败');
-  } catch (e) { toast('保存失败，请检查网络'); }
+    const j = await msgPostSmall('api/message/quick', { quick });
+    ta.dataset.dirty = ''; fillQuick(j.quick); toast('屏幕快捷回复已更新'); msgEtag = '';
+  } catch (e) { toast(e.message || '保存失败，请检查网络'); }
+  finally { quickSaving = false; if (btn) btn.disabled = false; }
 }
-async function cancelRemind(id) {
+async function cancelRemind(id, btn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   try {
-    const r = await fetch('api/message/cancel', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify({ id }) });
-    if (r.ok) { toast('已取消这条提醒'); msgEtag = ''; msgSig = ''; loadMsgs(); } else toast('取消失败（可能已经提醒过了）');
-  } catch (e) { toast('取消失败，请检查网络'); }
+    await msgPostSmall('api/message/cancel', { id });
+    toast('已取消这条提醒'); msgEtag = ''; msgSig = ''; loadMsgs();
+  } catch (e) {
+    if (btn && btn.isConnected) btn.disabled = false;
+    toast(e.message || '取消失败（可能已经提醒过了）');
+  }
 }
 function syncMsgBtns() {
   $('msgSend').disabled = msgInFlight > 0 || !!vRecStream || vRecStarting;
@@ -2555,7 +2589,7 @@ let playingMsgId = '', msgAudioEl = null, msgBlobUrl = '', voicePlaySeq = 0, voi
 function stopPhoneVoicePlay(rerender = false) {
   ++voicePlaySeq;
   if (voicePlayAc) { try { voicePlayAc.abort(); } catch (e) {} voicePlayAc = null; }
-  if (msgAudioEl) { try { msgAudioEl.onended = msgAudioEl.onerror = null; msgAudioEl.pause(); } catch (e) {} msgAudioEl = null; }
+  if (msgAudioEl) { try { msgAudioEl.onended = msgAudioEl.onerror = null; msgAudioEl.pause(); msgAudioEl.removeAttribute('src'); msgAudioEl.load(); } catch (e) {} msgAudioEl = null; }
   if (msgBlobUrl) { try { URL.revokeObjectURL(msgBlobUrl); } catch (e) {} msgBlobUrl = ''; }
   const had = !!playingMsgId;
   playingMsgId = '';
@@ -2625,7 +2659,7 @@ function renderMsgs(list, force = false) {
     const isPl = playingMsgId === m.id;
     const isRem = !!m.due, pending = isRem && !m.fired;
     const whoTxt = m.who || (fromScr ? '家里' : '');
-    const whoHtml = isRem ? `<span class="who"><svg class="i"><use href="#i-alarm"/></svg>${m.who ? '提醒' + msgEsc(m.who) : '提醒'}</span>` : (whoTxt ? `<span class="who">${msgEsc(whoTxt)}${fromScr ? '' : ''}</span>` : '');
+    const whoHtml = isRem ? `<span class="who"><svg class="i"><use href="#i-alarm"/></svg>${m.who ? '提醒' + msgEsc(m.who) : '提醒'}</span>` : (whoTxt ? `<span class="who">${msgEsc(whoTxt)}</span>` : '');
     const trHtml = isVoice && m.transcript ? `<span class="tr">“${msgEsc(m.transcript)}”</span>` : (isVoice && m.no_speech ? '<span class="tr dim">（没听清）</span>' : '');
     const bodyHtml = isVoice
       ? whoHtml + `<button type="button" class="v-pill${isPl ? ' playing' : ''}" data-vid="${msgEsc(m.id)}" data-unr="${fromScr && !m.read_at ? '1' : '0'}">${isPl ? '■ 正在播放' : '▶ 点击收听'} · ${sec}″</button>` + trHtml
@@ -2636,12 +2670,12 @@ function renderMsgs(list, force = false) {
     const stLbl = msgManage ? `<button type="button" class="rdel" data-did="${msgEsc(m.id)}">删除</button>`
       : (pending ? `<button type="button" class="rcancel" data-rid="${msgEsc(m.id)}">${rpl ? '不再提醒' : '取消'}</button>` : (m.read_at ? ('已读 · ' + msgTime(m.read_at).replace('今天 ', '')) : (fromScr ? '新回复' : (isRem ? '在屏幕上' : '未读'))))
       + (!msgManage && canRecall ? `<button type="button" class="rrecall" data-xid="${msgEsc(m.id)}">撤回</button>` : '');
-    return `<div class="msg-item${m.read_at ? ' read' : ''}${fromScr ? ' from-screen' : ''}${isRem ? ' remind' : ''}"><div class="mt">${bodyHtml}<span class="mtime">${timeLbl}</span></div><div class="ms">${stLbl}</div></div>`;
+    return `<div class="msg-item${m.read_at ? ' read' : ''}${fromScr ? ' from-screen' : ''}${isRem ? ' remind' : ''}"><div class="mt">${bodyHtml}<span class="mtime">${msgEsc(timeLbl)}</span></div><div class="ms">${stLbl}</div></div>`;
   }).join('') + (pendMore > 0 ? `<div class="al-med">还有 ${pendMore} 条更晚的提醒，点「管理」看全部</div>` : '');
   $('msgList').querySelectorAll('.v-pill').forEach(b => {
     b.onclick = () => playPhoneVoice(b.dataset.vid, b.dataset.unr === '1');
   });
-  $('msgList').querySelectorAll('.rcancel').forEach(b => { b.onclick = () => cancelRemind(b.dataset.rid); });
+  $('msgList').querySelectorAll('.rcancel').forEach(b => { b.onclick = () => cancelRemind(b.dataset.rid, b); });
   $('msgList').querySelectorAll('.rrecall').forEach(b => { b.onclick = () => { b.disabled = true; recallMsg(b.dataset.xid); }; });
   clearTimeout(msgRecallT); msgRecallT = 0;   // 「撤回」 disappears when its 2 minutes are up
   const recallLeft = shown.filter(m => m.source !== 'screen' && !m.due).map(m => (Number(m.at) || 0) + MSG_RECALL_SEC - Date.now() / 1000).filter(x => x > 0);
@@ -2782,11 +2816,14 @@ async function togglePhoneVoiceRec() {
       }
       vPhase -= inp.length;
       if (!out.length) return;
-      const pcm = new Int16Array(out);
-      const n = pcm.length;
-      vRecChunks.push(pcm);
-      vRecSamples += n;
-      if (vRecSamples >= 16000 * 60) {
+      const maxSamples = 16000 * 60;
+      const take = Math.min(out.length, Math.max(0, maxSamples - vRecSamples));
+      if (take > 0) {
+        const pcm = new Int16Array(take === out.length ? out : out.slice(0, take));
+        vRecChunks.push(pcm);
+        vRecSamples += take;
+      }
+      if (vRecSamples >= maxSamples) {
         if (vRecProc) vRecProc.onaudioprocess = null;
         setTimeout(() => { if (vRecStream) stopPhoneVoiceRec(true); }, 0);
       }
@@ -2840,7 +2877,7 @@ async function stopPhoneVoiceRec(commit) {
       toast('语音留言已发到家里的屏幕');
       ++msgReqSeq; msgEtag = '';
       if (j.message && j.message.id) {
-        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 20), true);
+        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 40), true);
       } else { msgSig = ''; loadMsgs(); }
     } else {
       if (r.status === 409) memberChanged(who);
@@ -2919,7 +2956,7 @@ async function sendMsg() {
       ++msgReqSeq;
       msgEtag = '';
       if (j.message && j.message.id && typeof j.message.text === 'string' && typeof j.message.at === 'number') {
-        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 20));
+        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 40));
       } else {
         msgSig = ''; loadMsgs();
       }
@@ -3147,7 +3184,6 @@ if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAl
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && _msgVisibleInEmbed()) {
     if (msgPollTimer) { clearInterval(msgPollTimer); msgPollTimer = 0; }
-  if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
     if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
     loadMsgs(); loadAlarms();
   }
@@ -3541,6 +3577,7 @@ window.tsEmbedSetActive = (active) => {
     if (typeof stopPhoneVoiceRec === 'function' && (vRecStream || vRecStarting)) stopPhoneVoiceRec(false);
     if (typeof stopPhoneVoicePlay === 'function') stopPhoneVoicePlay(false);
     if (wsReconnectTimer && !inCall && !listenOnly) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+    if (msgRecallT) { clearTimeout(msgRecallT); msgRecallT = 0; }
     syncVideoRx();
     syncCdPollTimer();
     syncMsgPollTimer();
@@ -5135,6 +5172,10 @@ class IntercomServer:
                     await asyncio.sleep(5.0)
                     if ws.closed:
                         break
+                    if not _plugin_enabled("intercom"):
+                        with contextlib.suppress(Exception):
+                            await ws.close(code=1008, message=b"Intercom plugin disabled")
+                        break
                     now_g = time.monotonic()
                     if not is_priv_ws and (now_g - last_wan_chk) >= 8.0:
                         last_wan_chk = now_g
@@ -5614,6 +5655,8 @@ def _pub_msg(m):
 
 async def handle_messages(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5633,8 +5676,10 @@ async def handle_messages(request):
         if not isinstance(data, dict) or not isinstance(data.get("text"), str):
             raise web.HTTPBadRequest()
         body = {"text": data["text"][:400]}
-        if isinstance(data.get("who"), str) and 0 < len(data["who"]) <= 8:   # 2026-11-12: 署名, reminders
-            body["who"] = data["who"]
+        if isinstance(data.get("who"), str):
+            who_s = data["who"].strip()
+            if 0 < len(who_s) <= 8:   # 2026-11-12: 署名, reminders
+                body["who"] = who_s
         if data.get("due") is not None:
             if isinstance(data["due"], bool) or not isinstance(data["due"], (int, float)) or not math.isfinite(data["due"]):
                 raise web.HTTPBadRequest()
@@ -5723,6 +5768,8 @@ async def handle_messages(request):
 
 async def handle_message_voice(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5739,7 +5786,7 @@ async def handle_message_voice(request):
     _MSG_RELAY_EPOCH += 1
     _MSG_RELAY_CACHE.update(up_etag="", etag="", body=b"")
     try:
-        who = request.query.get("who") or ""
+        who = (request.query.get("who") or "").strip()
         async with sess.post(
             f"{HOME_API}/api/home/messages/voice",
             params={"who": who} if 0 < len(who) <= 8 else None,
@@ -5763,6 +5810,8 @@ async def handle_message_voice(request):
 
 
 async def handle_message_audio(request):
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5797,6 +5846,8 @@ async def handle_message_audio(request):
 
 async def handle_message_ack(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5828,6 +5879,8 @@ async def handle_message_ack(request):
 async def _relay_small_post(request, home_path, limit=4096):
     """2026-11-12: quick replies and reminder cancel, same checks as the other message routes."""
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()

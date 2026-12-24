@@ -156,12 +156,15 @@ async def _nominatim(name: str):
             _nominatim_last = time.monotonic()
     resp.raise_for_status()
     items = resp.json()
-    if not items:
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         return None
     item = items[0]
+    lat_f, lon_f = float(item["lat"]), float(item["lon"])
+    if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+        return None
     # display_name 例如「天河区, 广州市, 广东省, 中国」；国外的会带几种写法，例如「纽约;紐約, 纽约州;紐約州, 美国;美國」「东京都/東京都, 日本」
-    parts = [p.split(";")[0].split("/")[0].strip() for p in item.get("display_name", name).split(",")]
-    return Place(_label(parts), float(item["lat"]), float(item["lon"]))
+    parts = [p.split(";")[0].split("/")[0].strip() for p in str(item.get("display_name") or name).split(",")]
+    return Place(_label(parts) or name, lat_f, lon_f)
 
 
 def _label(parts) -> str:
@@ -174,15 +177,42 @@ def _label(parts) -> str:
     return parts[0] + (f"（{''.join(upper)}）" if upper else "")
 
 
+_GEO_CITY_SUFFIXES = ("特别行政区", "自治州", "自治县", "新区", "市", "区", "县", "盟", "旗")
+_GEO_SKIP_FEATURES = frozenset({"AIRP", "AIRF", "AIRH", "RSTN", "HTL", "MALL", "PK"})
+
+
+def _strip_cn_geo_suffix(name: str) -> str:
+    s = (name or "").strip()
+    for suf in _GEO_CITY_SUFFIXES:
+        if s.endswith(suf) and len(s) - len(suf) >= 2:
+            return s[:-len(suf)]
+    return s
+
+
 async def _open_meteo_geo(name: str):
-    """Open-Meteo 的地名查询只认得大城市，而且不认「市」「区」后缀；按人口挑最大的那个。"""
+    """Open-Meteo 的地名查询只认得大城市，而且不认「市」「区」「新区」等后缀；优先居民点按人口挑最大的那个。"""
+    cands = list(dict.fromkeys(x for x in (name, _strip_cn_geo_suffix(name)) if x))
     async with _client() as client:
-        for q in dict.fromkeys([name, name.rstrip("市")]):
+        for q in cands:
             resp = await client.get(OM_GEO_URL, params={"name": q, "count": 10, "language": "zh", "format": "json"})
             resp.raise_for_status()
-            results = [r for r in resp.json().get("results") or [] if isinstance(r, dict) and r.get("name") and r.get("latitude") is not None and r.get("longitude") is not None]
+            payload = resp.json()
+            if not isinstance(payload, dict):
+                continue
+            results = []
+            for r in payload.get("results") or []:
+                if not isinstance(r, dict) or not r.get("name"):
+                    continue
+                try:
+                    lat_f, lon_f = float(r["latitude"]), float(r["longitude"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if math.isfinite(lat_f) and math.isfinite(lon_f):
+                    results.append(r)
             if results:
-                r = max(results, key=lambda r: r.get("population") or 0)
+                settlements = [r for r in results if str(r.get("feature_code") or "").upper() not in _GEO_SKIP_FEATURES]
+                pool = settlements or results
+                r = max(pool, key=lambda r: r.get("population") or 0)
                 admin = r.get("admin1")
                 label = r["name"] + (f"（{admin}）" if admin and admin != r["name"] else "")
                 return Place(label, float(r["latitude"]), float(r["longitude"]))
@@ -190,7 +220,9 @@ async def _open_meteo_geo(name: str):
 
 
 async def find_place(name: str) -> Place:
-    name = name.strip()
+    name = (name or "").strip()[:64]
+    if not name:
+        raise WeatherError("请告诉我具体的城市名称")
     cached = _places.get(name)
     if cached and (cached[1] is not None or time.time() - cached[0] < PLACE_MISS_TTL):
         if cached[1] is None:
@@ -228,18 +260,43 @@ _reports = {}  # 经纬度 -> (时间, 报告)
 
 
 def _num(value, digits=0):
-    if value is None:
+    if value is None or isinstance(value, bool):
         return "?"
-    return f"{value:.{digits}f}" if digits else f"{round(value)}"
+    try:
+        fv = float(value)
+    except (TypeError, ValueError):
+        return "?"
+    if not math.isfinite(fv):
+        return "?"
+    if digits:
+        rv = round(fv, digits)
+        return f"{0.0 if rv == 0 else rv:.{digits}f}"
+    iv = int(round(fv))
+    return f"{0 if iv == 0 else iv}"
 
 
 def _wind(speed_kmh, degrees) -> str:
-    if speed_kmh is None:
+    if speed_kmh is None or isinstance(speed_kmh, bool):
         return ""
-    level = next((i for i, top in enumerate(BEAUFORT) if speed_kmh < top), 12)
+    try:
+        sp = float(speed_kmh)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(sp):
+        return ""
+    sp = max(0.0, sp)
+    level = next((i for i, top in enumerate(BEAUFORT) if sp < top), 12)
     if level == 0:
         return "无风"
-    direction = WIND_DIRS[round((degrees or 0) / 45) % 8] + "风" if degrees is not None else "风"
+    deg_f = None
+    if degrees is not None and not isinstance(degrees, bool):
+        try:
+            cand = float(degrees)
+            if math.isfinite(cand):
+                deg_f = cand
+        except (TypeError, ValueError):
+            deg_f = None
+    direction = WIND_DIRS[round(deg_f / 45) % 8] + "风" if deg_f is not None else "风"
     return f"{direction} {level} 级"
 
 
@@ -275,7 +332,14 @@ def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
         prob = probs[i] if i < len(probs) else 0
         mm = mms[i] if i < len(mms) else 0
         code = codes[i] if i < len(codes) else None
-        start = datetime.fromisoformat(t)
+        try:
+            start = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            continue
+        if start.tzinfo is not None and now.tzinfo is None:
+            start = start.replace(tzinfo=None)
+        elif start.tzinfo is None and now.tzinfo is not None:
+            start = start.replace(tzinfo=now.tzinfo)
         if start + timedelta(hours=1) <= now or start > now + timedelta(hours=hours):
             continue
         known = known or prob is not None or mm is not None
@@ -355,9 +419,13 @@ async def fetch_report(place: Place) -> str:
             raise forecast_resp
         forecast_resp.raise_for_status()
         forecast = forecast_resp.json()
+        if not isinstance(forecast, dict) or forecast.get("error") is True:
+            raise ValueError("open-meteo returned error payload")
         air = None
         if isinstance(air_resp, httpx.Response) and air_resp.status_code == 200:
-            air = air_resp.json()
+            raw_air = air_resp.json()
+            if isinstance(raw_air, dict) and raw_air.get("error") is not True:
+                air = raw_air
         else:
             logger.bind(tag=TAG).warning(f"空气质量没查到: {air_resp!r}")
         report = format_report(place, forecast, air)
@@ -423,9 +491,15 @@ def _format_home_weather_report(data: dict) -> str:
         return s if s else "?"
 
     lines = [f"地点：{city}（主页同源实况）"]
-    # 2026-12-23 Claude r108：有气象预警先说预警（原来语音从来不提）
-    alerts = [a for a in (data.get("alerts") if isinstance(data.get("alerts"), list) else [])
-              if isinstance(a, dict) and not a.get("lifted") and "解除" not in str(a.get("title") or "")]
+    # 2026-12-23 Claude r108：有气象预警先说预警（原来语音从来不提）；同时过滤已过期的预警
+    now_wall = time.time()
+    alerts = [
+        a for a in (data.get("alerts") if isinstance(data.get("alerts"), list) else [])
+        if isinstance(a, dict)
+        and not a.get("lifted")
+        and "解除" not in str(a.get("title") or "")
+        and not (isinstance(a.get("ends"), (int, float)) and not isinstance(a.get("ends"), bool) and a["ends"] > 0 and a["ends"] <= now_wall)
+    ]
     if alerts:
         def _short(a) -> str:
             return str(a.get("short") or a.get("title") or "气象预警").strip()[:30]
@@ -489,6 +563,8 @@ def _format_home_weather_report(data: dict) -> str:
             if isinstance(hts, (int, float)) and not isinstance(hts, bool) and math.isfinite(hts):
                 if hts <= now_ts - 3600:
                     continue
+            elif age_min >= 180:
+                continue
             fresh_h.append(h)
         wet, fresh_h = [], fresh_h[:12]
         for h in fresh_h:

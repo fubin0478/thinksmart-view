@@ -7,6 +7,11 @@ import threading
 import time
 import gi
 
+try:
+    threading.stack_size(1048576)
+except ValueError:
+    pass
+
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('GdkPixbuf', '2.0')
@@ -212,8 +217,20 @@ class IntercomWindow(Gtk.Window):
         )
 
         self._apply_chrome_orientation(0)
+        self.connect("key-press-event", self._on_key_press)
         GLib.timeout_add(500, self.on_tick)
         threading.Thread(target=self._decode_worker_loop, daemon=True).start()
+
+    def _on_key_press(self, _widget, event):
+        kv = getattr(event, "keyval", 0)
+        hangup_keys = tuple(
+            getattr(Gdk, name, None)
+            for name in ("KEY_Escape", "KEY_BackSpace", "KEY_XF86Back", "KEY_XF86HomePage", "KEY_AudioStop")
+        )
+        if kv and kv in hangup_keys:
+            self.on_hangup(None)
+            return True
+        return False
 
     @staticmethod
     def _reset_margins(w):

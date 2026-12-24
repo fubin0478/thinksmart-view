@@ -59,8 +59,9 @@ body.no-tide #tlTabs [data-tl="tide"] { display: none; }
 body:not(.no-worldclock) .h-left { cursor: pointer; transition: opacity .12s ease; }
 body:not(.no-worldclock) .h-left:active { opacity: .82; transition-duration: .05s; }
 body.no-focus #mdFocus, body.no-focus #tpLive { display: none !important; }
-body.no-sleep #mdSleep, body.no-sleep #spLive { display: none !important; }
-body.no-study #tpStudyLiveBtn, body.no-study .tp-study, body.no-study #trRowStudy { display: none !important; }
+body.no-sleep #mdSleep, body.no-sleep #spLive, body.no-sleep .tp-amb, body.no-sleep #trRowAmb { display: none !important; }
+body.no-sleep .tp-grid { grid-template-columns: minmax(0, 1fr); }
+body.no-study #tpStudyLiveBtn, body.no-study .tp-study, body.no-study #trRowStudy, body.no-study .tp-brk-row { display: none !important; }
 body.no-tutor #tpCowriteBtn, body.no-tutor #trRowCowrite { display: none !important; }
 body.no-study.no-tutor #tpStudyLiveBar { display: none !important; }
 body.no-alarms #mpTabAlarm { display: none; }
@@ -497,6 +498,7 @@ body.no-photos .app[data-app="photos"] { display: none; }
 .tp-md.on { background: var(--card); color: var(--t1); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
 #mdSleep.on { color: var(--xz-ink, var(--sv-ink)); }
 .sp-live { background: var(--sv-soft); color: var(--sv-ink); }
+.tpage[data-mode="focus"] #spLive { display: none !important; }
 .tpage[data-mode="sleep"] .tp-grid, .tpage[data-mode="sleep"] .tp-stat, .tpage[data-mode="sleep"] #tpLive { display: none !important; }
 .tpage[data-mode="sleep"] .tp-clock { margin-left: auto; }
 .sp-grid { flex: 1; min-height: 0; display: none; grid-template-columns: 746px 1fr; gap: 14px; }
@@ -1527,8 +1529,8 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   .tp-head { gap: 10px; }
   .tp-md { padding: 0 22px; font-size: 22px; }
   .tp-stat { font-size: 16px; }
-  #tpLive[style*="inline-flex"] ~ #tpStat, #spLive[style*="inline-flex"] ~ #tpStat { display: none; }
-  #tpLive[style*="inline-flex"] ~ #tpClock, #spLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }
+  #tpLive[style*="inline-flex"] ~ #tpStat { display: none; }
+  #tpLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }
   .tp-live { padding: 0 14px; font-size: 17px; }
   .tp-grid, .tp-grid + .sp-grid, .sp-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; overflow-y: auto; scrollbar-width: none; }
   .tp-left { padding: 20px 26px 22px; }
@@ -2985,7 +2987,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
             <button class="tp-pm" id="tpPlus" aria-label="增加时长（按住逐分钟）"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
           </div>
           <div class="tp-presets" id="tpPresets"><button class="tp-opt" data-m="15">15 分钟</button><button class="tp-opt" data-m="25">25 分钟</button><button class="tp-opt" data-m="45">45 分钟</button><button class="tp-opt" data-m="60">60 分钟</button></div>
-          <div class="tp-row"><span>到点后</span><div id="tpBrk"><button class="tp-opt" data-b="0">不休息</button><button class="tp-opt" data-b="5">休息 5 分钟</button><button class="tp-opt" data-b="10">休息 10 分钟</button></div></div>
+          <div class="tp-row tp-brk-row"><span>到点后</span><div id="tpBrk"><button class="tp-opt" data-b="0">不休息</button><button class="tp-opt" data-b="5">休息 5 分钟</button><button class="tp-opt" data-b="10">休息 10 分钟</button></div></div>
           <div class="tp-study"><div><b>开始专注时一起开学习陪伴</b><small>摄像头每分钟看一次坐姿和专注度，专注结束后自动关闭</small></div><button class="switch" id="tpStudy" role="switch" aria-checked="true" aria-label="开始专注时一起开学习陪伴"></button></div>
           <button class="tp-go" id="tpGo">开始专注 25 分钟</button>
         </div>
@@ -3634,7 +3636,7 @@ function wxAtTxt(sec) {   // 「00:41」；不是今天的写上日期「12/22 2
 const wxOld = sec => !sec || Date.now() - sec * 1000 > 1800000;
 const WP_EXTRA_CITIES = ['上海', '广州', '深圳'];
 let weatherBusy = false, weatherLoaded = false, weatherDomSig = '', lastWeatherBase = null;
-let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpDayIdx = 0;
+let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpRefSeq = 0, wpDayIdx = 0;
 let lastWeatherCity = '', lastWeatherSig = '';
 const weatherCityMap = new Map(), weatherCityInflight = new Map();
 const homeCityName = () => (Array.isArray(lastWeatherBase && lastWeatherBase.cities) && lastWeatherBase.cities[0]) || wpCities[0] || (lastWeatherBase && lastWeatherBase.city) || '北京';
@@ -3678,7 +3680,7 @@ function weatherFailed() {
   $('weather').classList.add('stale');
   $('wUpd').textContent = '点此重试';
   if (!weatherLoaded) $('wEmpty').textContent = '天气暂时不可用，稍后自动重试';
-  weatherAt = Date.now() - 555000;
+  weatherAt = (monoNow() - 555000) || -1;
 }
 async function loadWeather(force = false) {
   if (weatherBusy) return;
@@ -3709,7 +3711,7 @@ async function loadWeather(force = false) {
     $('weather').classList.toggle('stale', stale);
     setDisp($('wEmpty'), 'none'); setDisp($('wBody'), 'flex');
     setText($('wUpd'), w.updated ? `${wxAtTxt(w.updated)} ${stale ? '待更新' : '更新'}` : '点此刷新');
-    if (stale) weatherAt = Date.now() - 555000;
+    if (stale) weatherAt = (monoNow() - 555000) || -1;
     syncWpCities((Array.isArray(w.cities) && w.cities.length) ? w.cities : [w.city || '北京', ...WP_EXTRA_CITIES]);
     if (wpOpen()) { renderWpCityTabs(); if (!weatherCityMap.has(wpCurCity)) renderWeatherPage(); }
     paintWxDays(w);
@@ -3783,6 +3785,7 @@ function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sent
   return out.join('');
 }
 function openWeatherPage(dayIdx = 0, city = '') {
+  closeMarket();
   if (!pluginOn('weather')) return toast('天气插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -3862,6 +3865,9 @@ function selectWpCity(city) {
   if (city === wpCurCity) { $('wpHourly').scrollLeft = 0; return; }
   wpCurCity = city;
   wpDayIdx = 0;
+  wpRefSeq++;
+  weatherDetailBusy = false;
+  $('wpRef').disabled = false;
   $('wpHourly').scrollLeft = 0;
   renderWpCityTabs();
   const hit = weatherCityMap.get(city);
@@ -3880,7 +3886,8 @@ function selectWpCity(city) {
 async function loadWeatherDetail(force = false, city = wpCurCity) {
   if (force && weatherDetailBusy) return;
   const forCur = () => city === wpCurCity;
-  if (forCur()) {
+  const mySeq = forCur() ? ++wpRefSeq : 0;
+  if (mySeq) {
     weatherDetailBusy = true;
     $('wpRef').disabled = true;
     setText($('wpRefTxt'), '更新中…');
@@ -3898,7 +3905,7 @@ async function loadWeatherDetail(force = false, city = wpCurCity) {
   } catch (e) {
     if (forCur() && !curWpDetail()) setText($('wpReg'), '网络暂时繁忙，请稍后刷新');
   } finally {
-    if (forCur()) {
+    if (mySeq && mySeq === wpRefSeq) {
       weatherDetailBusy = false;
       $('wpRef').disabled = false;
       updateWpRefLabel();
@@ -3964,6 +3971,7 @@ function renderWeatherPage() {
     setDisp(alBtn, 'inline-flex');
     alBtn.onclick = () => openModal(`<h3>气象预警${closeBtn}</h3><div class="wp-al-list">${alerts.map(a => `<div class="wp-al lv-${esc(a.color || 'blue')}${alLifted(a) ? ' lifted' : ''}"><b>${esc(a.title || '')}</b><p>${esc(a.text || '')}</p></div>`).join('')}</div><div class="m-actions" style="margin-top:20px"><button class="btn sky" onclick="closeModal()">知道了</button></div>`);
   } else {
+    alBtn.onclick = null;
     setDisp(alBtn, 'none');
   }
 
@@ -4031,13 +4039,15 @@ function renderWeatherPage() {
     const showIdxs = idxs.slice(0, 6);
     $('wpIdxs').innerHTML = showIdxs.map((x, i) => `<button class="wp-idx" data-idx="${i}"><span>${esc(x.name)}</span><b>${esc(x.category)}</b></button>`).join('');
     $('wpIdxs').onclick = e => {
-      const btn = e.target.closest('.wp-idx');
+      const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+      const btn = t && t.closest ? t.closest('.wp-idx') : null;
       if (!btn) return;
       const item = showIdxs[+btn.dataset.idx];
       if (!item) return;
       openModal(`<h3>${esc(item.name)}指数 · ${esc(item.category)}${closeBtn}</h3><div class="sub" style="font-size:21px;line-height:1.65;margin-top:14px;color:var(--t1)">${esc(item.text || item.category)}</div><div class="m-actions" style="margin-top:22px"><button class="btn sky" onclick="closeModal()">好的</button></div>`);
     };
   } else {
+    $('wpIdxs').onclick = null;
     $('wpIdxs').innerHTML = ['穿衣', '感冒', '运动', '紫外线', '舒适度', '洗车'].map(nm => `<div class="wp-idx"><span>${nm}</span><b>--</b></div>`).join('');
   }
 
@@ -4115,7 +4125,8 @@ function renderWpDays(daily, nowTemp, tz) {
   }).join('');
   updateWpDaySum(daily[wpDayIdx], wpDayIdx, tz);
   box.onclick = e => {
-    const row = e.target.closest('.wp-drow');
+    const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+    const row = t && t.closest ? t.closest('.wp-drow') : null;
     if (!row) return;
     wpDayIdx = +row.dataset.di || 0;
     box.querySelectorAll('.wp-drow').forEach((el, k) => el.classList.toggle('on', k === wpDayIdx));
@@ -4260,6 +4271,8 @@ function applyPluginUi(p) {
   lastPluginSig = sig;
   pluginFlags = { ...p };
   if (!pluginOn('market')) closeMarket();
+  if (!pluginOn('weather') && wpOpen()) closeWeatherPage();
+  if (!pluginOn('monitor')) { srvBadgeState = { text: '', amber: false, bad: false }; applySrvBadge(); }
   const tbAny = enabledToolTabs().length > 0;
   const slOk = sleepEnabled();
   document.body.classList.remove('no-music', 'no-weather', 'no-calendar', 'no-messages');
@@ -4287,8 +4300,21 @@ function applyPluginUi(p) {
   }
   if (tpOpen()) {
     const curMode = $('tpage')?.dataset.mode || 'focus';
+    const curView = $('tpage')?.dataset.view || 'setup';
     if (!focusEnabled() && !slOk) closeTimerPage();
-    else if (curMode === 'focus' && !focusEnabled()) { setTpMode('sleep'); renderTpage(); }
+    else if (curView === 'night' && !slOk) {
+      ntDisarm();
+      ntBlanked = false;
+      document.body.classList.remove('tp-night');
+      $('tpage').dataset.view = 'setup';
+      setTpMode('focus');
+      syncNightWatch();
+      renderTpage();
+    } else if (curView === 'run' && !focusEnabled()) {
+      $('tpage').dataset.view = 'setup';
+      setTpMode('sleep');
+      renderTpage();
+    } else if (curMode === 'focus' && !focusEnabled()) { setTpMode('sleep'); renderTpage(); }
     else if (curMode === 'sleep' && !slOk) { setTpMode('focus'); renderTpage(); }
   }
   if (!pluginOn('countdown') && cpOpen()) closeCountdownPage();
@@ -4360,6 +4386,7 @@ function setToolTab(tab, fromTab = false) {
   }
 }
 function openToolPage(tab = 'calc') {
+  closeMarket();
   if (!enabledToolTabs().length) return toast('学习工具箱插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (wpOpen()) closeWeatherPage();
@@ -4392,22 +4419,38 @@ function closeToolPage() {
 let marketFrame = null;
 function closeMarket() {
   if (!marketFrame) return;
+  try { marketFrame.src = 'about:blank'; } catch (_) {}
   marketFrame.remove();
   $('marketPage').hidden = true;
   $('marketPage').classList.remove('show');
   marketFrame = null;
+  post({ ts: 'touch', on: false });
+  syncOverlayOpenCls();
   syncSaverHold();
 }
 function openMarket() {
   if (!pluginOn('market') || marketFrame) return;
+  if ($('modal').classList.contains('show')) closeModal();
+  if (wpOpen()) closeWeatherPage();
+  if (cpOpen()) closeCountdownPage();
+  if (tlOpen()) closeToolPage();
+  if (tpOpen()) closeTimerPage();
+  if (mpMuseOpen()) closeMusePage();
+  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   const f = document.createElement('iframe');
   f.title = '金融行情';
   f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg);z-index:62';   // 载入那一下和当前深浅色一致，浅色时不闪黑
+  f.addEventListener('load', () => {
+    if (marketFrame !== f) return;
+    try { f.contentWindow?.postMessage({ ts: 'marketVisible', on: visible }, location.origin); } catch (_) {}
+    try { f.focus(); f.contentWindow?.focus?.(); } catch (_) {}
+  });
   f.src = '/market';
   marketFrame = f;
   $('marketPage').hidden = false;
   $('marketPage').classList.add('show');
   $('marketPage').appendChild(f);
+  syncOverlayOpenCls();
   syncSaverHold();
 }
 window.addEventListener('message', e => {
@@ -5241,7 +5284,7 @@ $('mSleep').onclick = () => { if (sleepNow()) { openTimerPage('setup', 'sleep');
 
 /* ---------- modal helpers ---------- */
 function syncOverlayOpenCls() {
-  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('musePage')?.classList.contains('show') || $('photoFramePage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
+  document.body.classList.toggle('overlay-open', !!($('tpage')?.classList.contains('show') || $('cpage')?.classList.contains('show') || $('musePage')?.classList.contains('show') || $('photoFramePage')?.classList.contains('show') || $('marketPage')?.classList.contains('show') || $('modal')?.classList.contains('show')));
 }
 let modalEpoch = 0, modalFocus = null, modalCleanT = 0, onModalCloseHook = null;
 function openModal(html, wide = false, setup = null) {
@@ -5272,6 +5315,7 @@ function closeModal() {
 }
 document.addEventListener('keydown', e => {
   if (!$('modal').classList.contains('show')) {
+    if (e.key === 'Escape' && marketFrame) { e.preventDefault(); closeMarket(); return; }
     if (e.key === 'Escape' && tlOpen()) {
       e.preventDefault();
       if (typeof window.cancelStudyIme === 'function' && window.cancelStudyIme()) return;
@@ -5284,7 +5328,19 @@ document.addEventListener('keydown', e => {
       return;
     }
     if (e.key === 'Escape' && tpOpen()) { e.preventDefault(); closeTimerPage(); return; }
-    if (e.key === 'Escape' && wpOpen()) { e.preventDefault(); closeWeatherPage(); return; }
+    if (wpOpen()) {
+      if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'BrowserBack') { e.preventDefault(); closeWeatherPage(); return; }
+      const ae = document.activeElement;
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) && wpCities.length > 1) {
+        const idx = wpCities.indexOf(wpCurCity);
+        if (idx >= 0) {
+          e.preventDefault();
+          const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + wpCities.length) % wpCities.length;
+          selectWpCity(wpCities[next]);
+          return;
+        }
+      }
+    }
     if (e.key === 'Escape' && cpOpen()) { e.preventDefault(); closeCountdownPage(); return; }
     if (e.key === 'Escape' && typeof pfOpen === 'function' && pfOpen()) {
       e.preventDefault();
@@ -5724,15 +5780,21 @@ function renderTimerUi() {
     openTimerFull();
   }
 }
+let timerBusy = false;
 async function toggleTimerRun() {
+  if (timerBusy) return;
   const x = timerNow(); if (!x) return;
+  timerBusy = true;
   invalidateStateEtag();
   try {
     const j = await api('/api/home/timer', { action: x.t.phase === 'paused' ? 'resume' : 'pause' });
     if (j && j.ok) { st.timer = j.timer; lastStateAt = monoNow(); render(); }
   } catch (e) {}
+  finally { timerBusy = false; }
 }
 async function stopTimerRun() {
+  if (timerBusy) return;
+  timerBusy = true;
   invalidateStateEtag();
   try {
     await api('/api/home/timer', { action: 'stop' });
@@ -5741,13 +5803,16 @@ async function stopTimerRun() {
     if (st) render();
     setTimeout(poll, 120);
   } catch (e) {}
+  finally { timerBusy = false; }
 }
 // stopwatch: 计次 (lap); countdown: +1 分钟, or 再计时 5 分钟 once it has rung
 async function timerLapOrAdd() {
+  if (timerBusy) return;
   const x = timerNow(); if (!x) return;
+  timerBusy = true;
   invalidateStateEtag();
   try {
-    const wasDone = x.t.phase === 'done';
+    const wasDone = x.t.phase === 'done' || (!x.isSw && x.t.phase === 'running' && x.rem <= 0.2);
     const body = x.isSw ? { action: 'lap' } : { action: 'add', seconds: wasDone ? 300 : 60 };
     const j = await api('/api/home/timer', body);
     if (j && j.ok) {
@@ -5757,6 +5822,7 @@ async function timerLapOrAdd() {
       else if (!x.isSw) toast(wasDone ? '已再计时 5 分钟' : '已延长 1 分钟');
     }
   } catch (e) {}
+  finally { timerBusy = false; }
 }
 
 async function toggleStudy() {
@@ -5791,8 +5857,9 @@ const saveTpPick = () => { try { localStorage.setItem(TP_KEY, JSON.stringify(tpP
 
 let tpRepT = 0, tpRepI = 0, tpRepFired = false, taDragVol = false;
 function tpOpen() { return $('tpage').classList.contains('show'); }
-function stopTpRepeat() { clearTimeout(tpRepT); clearInterval(tpRepI); tpRepT = 0; tpRepI = 0; }
+function stopTpRepeat(resetFired = false) { clearTimeout(tpRepT); clearInterval(tpRepI); tpRepT = 0; tpRepI = 0; if (resetFired) tpRepFired = false; }
 function openTimerPage(view = 'setup', tab = '') {
+  closeMarket();
   if (!focusEnabled() && !sleepEnabled()) return toast('专注与睡眠插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -5800,6 +5867,7 @@ function openTimerPage(view = 'setup', tab = '') {
   if (cpOpen()) closeCountdownPage();
   if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
   if (mpMuseOpen()) closeMusePage();
+  spLayerPick = false;
   const tp = $('tpage');
   if (view === 'run' && (!focusEnabled() || (!focusNow() && !timerNow()))) view = 'setup';
   if (view === 'night' && !sleepEnabled()) view = 'setup';
@@ -5812,7 +5880,7 @@ function openTimerPage(view = 'setup', tab = '') {
     if (!focusEnabled() && sleepEnabled()) setTpMode('sleep');
     else if (!sleepEnabled() && focusEnabled()) setTpMode('focus');
   }
-  if (view === 'night') { ntShowCtl(false); ntArmOff(60000); } else ntDisarm();
+  if (view === 'night') { ntBlanked = false; ntShowCtl(false); ntArmOff(60000); } else { ntBlanked = false; ntDisarm(); }
   tp.dataset.view = view;
   if (!tp.classList.contains('show')) { tp.classList.add('show'); tp.setAttribute('aria-hidden', 'false'); }
   document.body.classList.toggle('tp-night', view === 'night');
@@ -5825,10 +5893,13 @@ function openTimerPage(view = 'setup', tab = '') {
 }
 function closeTimerPage() {
   const tp = $('tpage');
-  stopTpRepeat();
+  stopTpRepeat(true);
+  taDragVol = false;
+  spLayerPick = false;
   clearTimeout(spTryT); spTryT = 0;
   clearInterval(spTryI); spTryI = 0;
   if (!tp.classList.contains('show')) return;
+  ntBlanked = false;
   ntDisarm();
   if (spPreviewNow()) spPreview(false);
   if (tp.dataset.view === 'night') tp.dataset.view = 'setup';
@@ -5964,51 +6035,59 @@ function renderTpRun() {
   renderTpAmb();
 }
 
+let focusStarting = false;
 async function startFocus() {
+  if (focusStarting) return;
   invalidateStateEtag();
   if ($('modal').classList.contains('show')) closeModal();
   if (!focusEnabled()) return toast('专注计时插件已关闭');
+  focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
-  if (!pluginOn('study')) {
-    const tmrBody = { action: 'start', mode: 'countdown', seconds: tpPick.minutes * 60, label: '专注倒计时' };
-    if (tpPick.auto_amb && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
-      tmrBody.ambient = tpPick.ambient;
-      if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { tmrBody.layer = liveAmb.layer; tmrBody.layer_gain = liveAmb.layer_gain; }
+  try {
+    if (!pluginOn('study')) {
+      const tmrBody = { action: 'start', mode: 'countdown', seconds: tpPick.minutes * 60, label: '专注倒计时' };
+      if (tpPick.auto_amb && sleepEnabled() && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
+        tmrBody.ambient = tpPick.ambient;
+        if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { tmrBody.layer = liveAmb.layer; tmrBody.layer_gain = liveAmb.layer_gain; }
+      }
+      try {
+        const j = await api('/api/home/timer', tmrBody);
+        if (j && j.ok) {
+          st = st || {};
+          if (st.study) st.study.focus = null;
+          st.timer = j.timer; lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 200);
+          if (j.note) toast(j.note, 4200);
+        } else toast('专注计时没有开始，请重试');
+      } catch (e) { toast('专注计时启动失败，请重试'); }
+      return;
+    }
+    const focBody = { action: 'start', minutes: tpPick.minutes, break_minutes: tpPick.break_minutes, with_study: tpPick.with_study };
+    // 自动播放 on: the picked scene plays for this session only; off: a scene the user started by hand keeps playing
+    if (tpPick.auto_amb && sleepEnabled() && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
+      focBody.ambient = tpPick.ambient;
+      if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { focBody.layer = liveAmb.layer; focBody.layer_gain = liveAmb.layer_gain; }
     }
     try {
-      const j = await api('/api/home/timer', tmrBody);
+      const j = await api('/api/home/focus', focBody);
       if (j && j.ok) {
         st = st || {};
-        if (st.study) st.study.focus = null;
-        st.timer = j.timer; lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 200);
+        st.timer = null;
+        st.study = Object.assign(st.study || {}, { focus: j }); lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 300);
         if (j.note) toast(j.note, 4200);
-      } else toast('专注计时没有开始，请重试');
-    } catch (e) { toast('专注计时启动失败，请重试'); }
-    return;
-  }
-  const focBody = { action: 'start', minutes: tpPick.minutes, break_minutes: tpPick.break_minutes, with_study: tpPick.with_study };
-  // 自动播放 on: the picked scene plays for this session only; off: a scene the user started by hand keeps playing
-  if (tpPick.auto_amb && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
-    focBody.ambient = tpPick.ambient;
-    if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { focBody.layer = liveAmb.layer; focBody.layer_gain = liveAmb.layer_gain; }
-  }
-  try {
-    const j = await api('/api/home/focus', focBody);
-    if (j && j.ok) {
-      st = st || {};
-      st.timer = null;
-      st.study = Object.assign(st.study || {}, { focus: j }); lastStateAt = monoNow(); render(); openTimerPage('run'); setTimeout(poll, 300);
-      if (j.note) toast(j.note, 4200);
-    }
-    else toast('专注没有开始，请重试');
-  } catch (e) { toast('学习陪伴服务暂时不可用'); }
+      }
+      else toast('专注没有开始，请重试');
+    } catch (e) { toast('学习陪伴服务暂时不可用'); }
+  } finally { focusStarting = false; }
 }
 async function startStopwatch() {
+  if (focusStarting) return;
   invalidateStateEtag();
   if ($('modal').classList.contains('show')) closeModal();
+  if (!focusEnabled()) return toast('专注计时插件已关闭');
+  focusStarting = true;
   const liveAmb = st && st.music && st.music.ambient;
   const tmrBody = { action: 'start', mode: 'stopwatch', label: tpPick.label };
-  if (tpPick.auto_amb && ambMeta(tpPick.ambient)) {
+  if (tpPick.auto_amb && sleepEnabled() && pluginOn('qqmusic') && ambMeta(tpPick.ambient)) {
     tmrBody.ambient = tpPick.ambient;
     if (liveAmb && liveAmb.preset === tpPick.ambient && liveAmb.layer) { tmrBody.layer = liveAmb.layer; tmrBody.layer_gain = liveAmb.layer_gain; }
   }
@@ -6022,6 +6101,7 @@ async function startStopwatch() {
     }
     else toast('正向计时没有开始，请重试');
   } catch (e) { toast('正向计时启动失败，请重试'); }
+  finally { focusStarting = false; }
 }
 let focusStopping = false;
 async function stopFocus() {
@@ -6113,6 +6193,8 @@ $('taAuto').onclick = () => { tpPick.auto_amb = !tpPick.auto_amb; saveTpPick(); 
   const off = () => { taDragVol = false; };
   r.addEventListener('pointerdown', () => { taDragVol = true; });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'change']) r.addEventListener(ev, off);
+  window.addEventListener('pointerup', off);
+  window.addEventListener('blur', () => { off(); stopTpRepeat(true); stopNtVolRep(); });
   r.oninput = e => sendHomeVol(+e.target.value);
 })();
 $('trHome').onclick = closeTimerPage;
@@ -6180,7 +6262,7 @@ function setTpMode(m) {   // 约定: the page always opens on 专注计时, so t
   if (m === 'sleep' && !sleepEnabled() && focusEnabled()) m = 'focus';
   else if (m !== 'sleep' && !focusEnabled() && sleepEnabled()) m = 'sleep';
   const tp = $('tpage');
-  if (tp.dataset.mode !== m) tp.dataset.mode = m;
+  if (tp.dataset.mode !== m) { spLayerPick = false; tp.dataset.mode = m; }
   if (m !== 'sleep' && spPreviewNow()) spPreview(false);
 }
 function renderTpMode() {
@@ -6293,14 +6375,19 @@ function renderSpSetup() {
 async function startSleep(body, msgOk = '') {
   if (spBusy) return;
   spBusy = true;
+  clearTimeout(spTryT); spTryT = 0;
+  clearInterval(spTryI); spTryI = 0;
+  spPreviewSeq++;
   setText($('spGo'), '正在开始…');
   invalidateStateEtag();
   try {
     const j = await api('/api/home/sleepmode', body);
     if (st && st.music && j.session) {
       st.music.sleep_session = j.session;
+      st.music.sleep_preview = null;
       if (typeof j.session.volume === 'number') st.music.volume = j.session.volume;
     }
+    slBase = null;
     lastSsStarted = (j.session && j.session.started) || lastSsStarted;
     toast(msgOk || `开始睡眠：${(j.session && j.session.label) || ''}`);
     spFetchedAt = -1e9;
@@ -6310,7 +6397,7 @@ async function startSleep(body, msgOk = '') {
   finally { spBusy = false; if (tpOpen()) renderTpage(); }
 }
 /* 试听: the chosen sound at the sleep volume for 30 s (no session, no dark screen); a new pick while it plays switches it */
-let spTryT = 0, spTryEnd = 0, spTryI = 0;
+let spTryT = 0, spTryEnd = 0, spTryI = 0, spPreviewSeq = 0;
 const spPreviewNow = () => (st && st.music && st.music.sleep_preview) || null;
 function spTrySync(pv) {
   if (pv) {
@@ -6331,16 +6418,22 @@ function spTrySync(pv) {
 async function spPreview(play) {
   clearTimeout(spTryT); spTryT = 0;
   clearInterval(spTryI); spTryI = 0;
+  const seq = ++spPreviewSeq;
   invalidateStateEtag();
   try {
     if (play) {
       const j = await api('/api/home/sleepmode', { action: 'preview', sound: spPick.sound, volume: spPick.volume, seconds: 30 });
+      if (seq !== spPreviewSeq || !tpOpen() || $('tpage').dataset.view !== 'setup' || $('tpage').dataset.mode !== 'sleep' || sleepNow()) {
+        if (st && st.music) st.music.sleep_preview = null;
+        if (seq === spPreviewSeq && !sleepNow()) api('/api/home/sleepmode', { action: 'preview_stop' }).catch(() => {});
+        return;
+      }
       if (st && st.music) st.music.sleep_preview = j.preview || null;
     } else {
       if (st && st.music) st.music.sleep_preview = null;
       await api('/api/home/sleepmode', { action: 'preview_stop' });
     }
-  } catch (e) { if (play) toast(e.message || '试听没能开始'); }
+  } catch (e) { if (play && seq === spPreviewSeq) toast(e.message || '试听没能开始'); }
   if (tpOpen()) renderTpage();
   setTimeout(poll, 400);
 }
@@ -6354,6 +6447,7 @@ function startSleepFromPage() {
   startSleep(body);
 }
 function quickSleep() {
+  if (!sleepEnabled()) return toast('助眠睡眠插件已关闭');
   if (sleepNow()) { openTimerPage('night'); return; }
   if (!spServerSeen) { openTimerPage('setup', 'sleep'); return; }
   startSleep({ action: 'start', sound: 'last' });
@@ -6371,12 +6465,14 @@ function renderSleepBits() {
   }
 }
 /* night view: black, dim clock; screen off 1 minute after opening and 20 s after wake/tap (12 s when controls hidden); wake shows controls */
-let ntOffT = 0, ntWatchT = 0, ntLastOffAt = -1e9, ntCtlOn = false, ntWakeCtlUntil = 0;
-function ntDisarm() { clearTimeout(ntOffT); ntOffT = 0; clearInterval(ntWatchT); ntWatchT = 0; ntWakeCtlUntil = 0; }
+let ntOffT = 0, ntWatchT = 0, ntLastOffAt = -1e9, ntCtlOn = false, ntWakeCtlUntil = 0, ntBlanked = false, ntVolT1 = 0, ntVolT2 = 0, ntMoreBusy = false, ntStopBusy = false, spWakeBusy = false;
+function stopNtVolRep() { clearTimeout(ntVolT1); clearInterval(ntVolT2); ntVolT1 = 0; ntVolT2 = 0; }
+function ntDisarm() { clearTimeout(ntOffT); ntOffT = 0; clearInterval(ntWatchT); ntWatchT = 0; ntWakeCtlUntil = 0; stopNtVolRep(); }
 function ntArmOff(ms) { clearTimeout(ntOffT); ntOffT = setTimeout(ntScreenOff, ms); }
 function ntShowCtl(on) { ntCtlOn = !!on; toggleCls($('tpNight'), 'ctl', ntCtlOn); }
 function ntOnScreenWake() {
   if (!tpOpen() || $('tpage').dataset.view !== 'night') return;
+  ntBlanked = false;
   ntWakeCtlUntil = monoNow() + 1800;
   ntShowCtl(true);
   ntArmOff(20000);
@@ -6396,7 +6492,8 @@ async function syncNightDim() {
   } catch (e) {
     failed = true;
     if (ntDimSent === want) ntDimSent = null;
-    if (!ntDimRetryT) ntDimRetryT = setTimeout(() => { ntDimRetryT = 0; syncNightDim(); }, 2500);
+    const permOff = !want && (!sleepEnabled() || (e && (e.status === 409 || e.status === 503)));
+    if (!permOff && !ntDimRetryT) ntDimRetryT = setTimeout(() => { ntDimRetryT = 0; syncNightDim(); }, 2500);
   } finally {
     ntDimBusy = false;
     // 2026-11-23 Claude：失败时只等上面 2.5 秒的重试；原来这里立刻再调一次（还会取消那个重试），服务没响应时每秒狂发上千次
@@ -6407,10 +6504,10 @@ async function syncNightDim() {
 function syncNightWatch() {
   syncNightDim();
   syncSaverHold();
-  const want = visible && !document.hidden && tpOpen() && $('tpage').dataset.view === 'night';
+  const want = visible && !document.hidden && !ntBlanked && tpOpen() && $('tpage').dataset.view === 'night';
   if (want) {
     if (!ntWatchT) ntWatchT = setInterval(() => {
-      if (!visible || document.hidden || !tpOpen() || $('tpage').dataset.view !== 'night') { clearInterval(ntWatchT); ntWatchT = 0; return; }
+      if (!visible || document.hidden || ntBlanked || !tpOpen() || $('tpage').dataset.view !== 'night') { clearInterval(ntWatchT); ntWatchT = 0; return; }
       renderNight();
       if (!ntOffT && monoNow() - ntLastOffAt > 15000) ntArmOff(ntCtlOn ? 20000 : 12000);
       if (ntDimSent === null) syncNightDim();
@@ -6419,11 +6516,15 @@ function syncNightWatch() {
 }
 async function ntScreenOff() {
   ntOffT = 0;
+  if (ntBlanked || monoNow() < ntWakeCtlUntil) return;
   if (!tpOpen() || $('tpage').dataset.view !== 'night' || !visible || document.hidden || (st && st.music && st.music.sunrise_wake)) return;
   if ($('modal').classList.contains('show')) { ntArmOff(10000); return; }
   ntShowCtl(false);
   ntLastOffAt = monoNow();
-  try { await api('/api/home/sleepmode', { action: 'screen_off' }); } catch (e) {}
+  try {
+    const j = await api('/api/home/sleepmode', { action: 'screen_off' });
+    if (j && j.ok) { ntBlanked = true; ntDisarm(); }
+  } catch (e) {}
 }
 function renderNight() {
   const ss = sleepNow(), sl = st && st.music && st.music.sleep;
@@ -6448,7 +6549,12 @@ function renderNight() {
   setDisp($('ntStop'), ss ? '' : 'none');
   setDisp($('ntDn'), ss ? '' : 'none'); setDisp($('ntUp'), ss ? '' : 'none');
 }
-$('tpNight').addEventListener('pointerdown', () => { if (tpOpen() && $('tpage').dataset.view === 'night') ntArmOff(20000); }, { passive: true });
+$('tpNight').addEventListener('pointerdown', () => {
+  if (tpOpen() && $('tpage').dataset.view === 'night') {
+    if (ntBlanked) { ntBlanked = false; syncNightWatch(); }
+    ntArmOff(20000);
+  }
+}, { passive: true });
 $('tpNight').addEventListener('click', e => {
   if (e.target.closest('.nt-btn')) return;
   if (ntCtlOn && monoNow() < ntWakeCtlUntil) { ntArmOff(20000); return; }
@@ -6457,17 +6563,35 @@ $('tpNight').addEventListener('click', e => {
 });
 $('ntCtl').addEventListener('click', () => ntArmOff(20000));
 $('ntMore').onclick = async () => {
+  if (ntMoreBusy) return;
   if (sleepNow()) {
+    ntMoreBusy = true;
     invalidateStateEtag();
-    try { const j = await api('/api/home/sleepmode', { action: 'extend', minutes: 15 }); toast(j.message || '再放 15 分钟'); setTimeout(poll, 200); } catch (e) { toast(e.message || '没能延长'); }
+    try {
+      const j = await api('/api/home/sleepmode', { action: 'extend', minutes: 15 });
+      if (j && j.ok) {
+        if (st && st.music && j.session) st.music.sleep_session = j.session;
+        if (st && st.music && j.sleep) {
+          st.music.sleep = j.sleep;
+          if (typeof j.sleep.remaining === 'number') slBase = { rem: j.sleep.remaining, at: monoNow() };
+        }
+        renderNight();
+      }
+      toast((j && j.message) || '再放 15 分钟');
+      setTimeout(poll, 200);
+    } catch (e) { toast(e.message || '没能延长'); }
+    finally { ntMoreBusy = false; }
   } else startSleep({ action: 'start', sound: 'last', minutes: 15, fade: 300 }, '再放 15 分钟');
 };
-$('ntPick').onclick = () => { ntDisarm(); $('tpage').dataset.view = 'setup'; setTpMode('sleep'); syncNightWatch(); renderTpage(); syncSecTimer(); };
+$('ntPick').onclick = () => { ntBlanked = false; ntDisarm(); document.body.classList.remove('tp-night'); $('tpage').dataset.view = 'setup'; setTpMode('sleep'); syncNightWatch(); renderTpage(); syncSecTimer(); };
 const ntVol = dv => {
   const ss = sleepNow();
-  const v = (ss && typeof ss.volume === 'number') ? ss.volume : ((st && st.music && typeof st.music.volume === 'number') ? st.music.volume : spPick.volume);
+  const v = (st && st.music && typeof st.music.volume === 'number')
+    ? st.music.volume
+    : ((ss && typeof ss.volume === 'number') ? ss.volume : spPick.volume);
   const nv = Math.max(5, Math.min(60, v + dv));
   if (ss) ss.volume = nv;
+  if (st && st.music) st.music.volume = nv;
   sendHomeVol(nv);
   toast(`音量 ${nv}%`);
 };
@@ -6476,16 +6600,13 @@ $('ntUp').onclick = () => ntVol(5);
 [['ntDn', -5], ['ntUp', 5]].forEach(([id, dv]) => {
   const b = $(id);
   if (!b) return;
-  let t1 = 0, t2 = 0, held = false;
-  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = 0; t2 = 0; };
+  let held = false;
   b.addEventListener('pointerdown', e => {
     if (e.button && e.button !== 0) return;
-    stop(); held = false;
-    t1 = setTimeout(() => { held = true; ntArmOff(20000); ntVol(dv); t2 = setInterval(() => { ntArmOff(20000); ntVol(dv); }, 120); }, 400);
+    stopNtVolRep(); held = false;
+    ntVolT1 = setTimeout(() => { held = true; ntArmOff(20000); ntVol(dv); ntVolT2 = setInterval(() => { ntArmOff(20000); ntVol(dv); }, 120); }, 400);
   });
-  b.addEventListener('pointerup', stop);
-  b.addEventListener('pointercancel', stop);
-  b.addEventListener('pointerleave', stop);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) b.addEventListener(ev, stopNtVolRep);
   b.addEventListener('click', e => { if (held) { e.preventDefault(); e.stopImmediatePropagation(); held = false; } }, true);
 });
 async function stopSleepSession() {
@@ -6501,9 +6622,15 @@ async function stopSleepSession() {
   setTimeout(poll, 2900);
 }
 $('ntStop').onclick = async () => {
-  ntDisarm();
-  $('tpage').dataset.view = 'setup'; setTpMode('sleep'); syncNightWatch();
-  await stopSleepSession();
+  if (ntStopBusy) return;
+  ntStopBusy = true;
+  try {
+    ntBlanked = false;
+    ntDisarm();
+    document.body.classList.remove('tp-night');
+    $('tpage').dataset.view = 'setup'; setTpMode('sleep'); syncNightWatch();
+    await stopSleepSession();
+  } finally { ntStopBusy = false; }
 };
 $('ntHome').onclick = closeTimerPage;
 setTimeout(syncNightDim, 1500);   // a reload while the night view was up: tell it it is gone
@@ -6552,10 +6679,9 @@ function tsSciCalcCore() {
   const OPS = '+−×÷^';
   const clean = v => {
     if (!Number.isFinite(v)) return v;
-    if (Math.abs(v) < 1e-13) return 0;
-    if (Number.isSafeInteger(v)) return v;
-    if (Math.abs(v) < 1e15 && Math.abs(v) >= 1e-11) return Number(v.toPrecision(12));
-    return v;
+    if (v === 0) return 0;
+    if (Number.isSafeInteger(v) || Math.abs(v) >= 1e15) return v;
+    return Number(v.toPrecision(12));
   };
   function fmt(v) {
     if (!Number.isFinite(v)) return '超出范围';
@@ -6601,7 +6727,7 @@ function tsSciCalcCore() {
   }
   // 分数 / 带分数 / π 的倍数 / 根式；没有简单形式就是空串
   function exactSym(val) {
-    if (!Number.isFinite(val) || val === 0 || Number.isInteger(clean(val))) return '';
+    if (!Number.isFinite(val) || Math.abs(val) < 1e-9 || Number.isInteger(clean(val))) return '';
     let out = '';
     const r0 = rat(val, 2400);
     if (r0 && r0.q > 1) {
@@ -6742,7 +6868,10 @@ function tsSciCalcCore() {
     }
     function pExpr() {
       let l = pTerm();
-      while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { const op = next().v, r = pTerm(); l = op === '+' ? l + r : l - r; }
+      while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        const op = next().v, r = pTerm(), sum = op === '+' ? l + r : l - r;
+        l = Math.abs(sum) <= 1e-13 * Math.max(Math.abs(l), Math.abs(r)) ? 0 : sum;
+      }
       return l;
     }
     function pTerm() {
@@ -6934,9 +7063,10 @@ function tsSciCalcCore() {
       s = /(^|[+−×÷^(])0$/.test(s) ? s.slice(0, -1) + k : s + k;
     } else if (k === '.') {
       const tail = (s.match(/[\d.]+$/) || [''])[0];
-      if (!tail.includes('.') && !/E−?\d*$/.test(s)) s += tail ? '.' : '0.';
+      if (!tail.includes('.') && !/E−?\d*$/.test(s)) s += tail ? '.' : (/(?:[)πe²³!%]|Ans)$/.test(s) ? '×0.' : '0.');
     } else if (bin) {
       if (!s) s = k === '−' ? '−' : '0' + k;
+      else if (k === '−' && s.endsWith('^')) s += '−';                             // 5^ 后按 − 写负指数 5^−2
       else if (/[+−×÷^]$/.test(s)) {
         let base = s.slice(0, -1);
         if (s.endsWith('−') && /[+−×÷^]$/.test(base)) base = base.slice(0, -1);   // 5×− 再按 + 就是 5+
@@ -7108,7 +7238,12 @@ function buildCalcPad() {
     const ck = btn.dataset.ck;
     handleCalcKey(ck);
     if (ck === 'bs') {
-      ckBsT1 = setTimeout(() => { ckBsT2 = setInterval(() => handleCalcKey('bs'), 75); }, 400);
+      ckBsT1 = setTimeout(() => {
+        ckBsT2 = setInterval(() => {
+          if (!tlOpen() || $('toolPage').dataset.tool !== 'calc') { endPadPress(); return; }
+          handleCalcKey('bs');
+        }, 75);
+      }, 400);
     }
   });
   const endPadPress = () => {
@@ -7121,6 +7256,8 @@ function buildCalcPad() {
   pad.addEventListener('pointerup', endPadPress);
   pad.addEventListener('pointercancel', endPadPress);
   pad.addEventListener('pointerleave', endPadPress);
+  window.addEventListener('blur', endPadPress);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) endPadPress(); });
   pad.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') {
       const btn = e.target.closest('[data-ck]');
@@ -7271,7 +7408,9 @@ function renderCalcUi() {
   }
 }
 window.addEventListener('keydown', e => {
-  if (!tlOpen() || $('toolPage').dataset.tool !== 'calc' || $('modal').classList.contains('show')) return;
+  if (e.defaultPrevented || !tlOpen() || $('toolPage').dataset.tool !== 'calc' || $('modal').classList.contains('show')) return;
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const map = { '-': '−', '*': '×', '/': '÷', '=': '=', Enter: '=', Backspace: 'bs', Delete: 'ac' };
   const k = map[e.key] || (/^[0-9.+^%()!]$/.test(e.key) ? e.key : '');
@@ -7339,6 +7478,8 @@ $('spVol').oninput = e => { spPick.volume = +e.target.value; setText($('spVolVal
 $('spVol').onchange = () => { saveSpPick(); spRepreview(); };
 $('spGo').onclick = startSleepFromPage;
 $('spWake').onclick = async () => {
+  if (spWakeBusy) return;
+  spWakeBusy = true;
   const want = !spWakeOn;
   spWakeOn = want; renderSpSetup();
   try {
@@ -7347,6 +7488,7 @@ $('spWake').onclick = async () => {
     renderSpSetup();
     toast(j.message || (want ? '温柔叫醒已打开' : '温柔叫醒已关闭'));
   } catch (e) { spWakeOn = !want; renderSpSetup(); toast('没能保存，请再试一次'); }
+  finally { spWakeBusy = false; }
 };
 // the time: − / + by 5 minutes (held: fast), saved a moment after the last change
 const wakeMinOf = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : 390; };
@@ -7843,7 +7985,7 @@ function prependLocalSentMsg(item, list, epoch) {
   invalidateStateEtag();
   msgReqSeq++;
   etagCache.delete('/api/home/messages?limit=20');
-  msgCache = [item, ...(Array.isArray(msgCache) ? msgCache.filter(x => x.id !== item.id) : [])].slice(0, 20);
+  msgCache = [item, ...(Array.isArray(msgCache) ? msgCache.filter(x => x.id !== item.id) : [])].slice(0, 40);
   if (st && st.messages) {
     st.messages.recent = [item, ...(Array.isArray(st.messages.recent) ? st.messages.recent.filter(x => x.id !== item.id) : [])].slice(0, 3);
     msgStateKey = `${st.messages.unread || 0}:${msgSig(st.messages.recent)}`;
@@ -8360,6 +8502,7 @@ function renderCheckinListHtml(data) {
 }
 
 async function openMessages(initTab) {
+  closeMarket();
   const mAvail = enabledMsgTabs();
   if (!mAvail.length) return toast('闹钟、留言与吃药提醒均已关闭');
   if (tlOpen()) closeToolPage();
@@ -9148,6 +9291,7 @@ async function openMessages(initTab) {
       ++alToneSeq;
       stopAlStepRep();
       clearTimeout(alVolTimer); alVolTimer = 0;
+      clearTimeout(msgRecallT); msgRecallT = 0;
       api('/api/home/alarms', { action: 'stop_preview' }).catch(() => {});
       abortScrRec = null;
       cleanupRec(true);
@@ -9160,8 +9304,11 @@ async function openMessages(initTab) {
       }
     };
     cBtn.onclick = async () => {
+      if (!scrRecOn || cBtn.disabled) return;
+      cBtn.disabled = true;
       cleanupRec(false);
       try { await api('/api/home/voice_reply', { action: 'cancel' }); toast('已取消录音'); } catch (e) {}
+      finally { if (cBtn.isConnected) cBtn.disabled = false; }
     };
     vBtn.onclick = async () => {
       if (scrRecBusy) return;
@@ -9254,7 +9401,7 @@ async function openMessages(initTab) {
         try {
           await api('/api/home/messages/recall', { id: r.dataset.xid });
           toast('已撤回');
-          etagCache.delete('/api/home/messages?limit=20'); refreshMsgCache(true); setTimeout(poll, 160);
+          invalidateStateEtag(); etagCache.delete('/api/home/messages?limit=20'); refreshMsgCache(true); setTimeout(poll, 160);
         } catch (err) { toast(err.message || '撤回失败'); r.disabled = false; }
         return;
       }
@@ -9263,7 +9410,7 @@ async function openMessages(initTab) {
       try {
         await api('/api/home/messages/cancel', { id: b.dataset.rid });
         toast('已取消这条提醒');
-        etagCache.delete('/api/home/messages?limit=20'); refreshMsgCache(true); setTimeout(poll, 160);
+        invalidateStateEtag(); etagCache.delete('/api/home/messages?limit=20'); refreshMsgCache(true); setTimeout(poll, 160);
       } catch (err) { toast('取消失败（可能已经提醒过了）'); b.disabled = false; }
     });
   });
@@ -9318,7 +9465,7 @@ function setVisible(v, bySaver = false) {
       setTimeout(prefetchOtherWpCities, 360);
     }
     if (tpOpen()) renderTpage();
-    if (tpOpen() && $('tpage').dataset.view === 'night') { ntArmOff(15000); syncNightWatch(); }
+    if (tpOpen() && $('tpage').dataset.view === 'night') { if (!ntBlanked) { ntArmOff(15000); syncNightWatch(); } }
     else syncNightDim();
     if (tlOpen() && ['fx', 'sched', 'worldclock', 'tide'].includes($('toolPage').dataset.tool) && typeof window.resumeStudyTools === 'function') window.resumeStudyTools();
     if (mpMuseOpen() || isMuseCallActive()) {
@@ -9341,7 +9488,7 @@ function setVisible(v, bySaver = false) {
     }
     syncSaverHold();
   }
-  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfCtlT); pfCtlT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfFetching = false; pfRenderGen++; pfLoadGen++; if (typeof pfAbortFetches === 'function') pfAbortFetches(); if (typeof pfClearReady === 'function') pfClearReady(); if (typeof pfAbortInflight === 'function') pfAbortInflight(); if (typeof pfResetStagePtr === 'function') pfResetStagePtr(); for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); syncNightDim(); ntDisarm(); resetCalDrag(); cancelHomeScrub(); stopTpRepeat(); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
+  else { if (typeof pfOpen === 'function' && pfOpen()) { clearTimeout(pfTimer); pfTimer = 0; clearInterval(pfClockT); pfClockT = 0; clearTimeout(pfCtlT); pfCtlT = 0; clearTimeout(pfClearT); pfClearT = 0; clearTimeout(pfMetaPollT); pfMetaPollT = 0; clearTimeout(pfLoadRetryT); pfLoadRetryT = 0; pfLoading = false; pfFetching = false; pfRenderGen++; pfLoadGen++; if (typeof pfAbortFetches === 'function') pfAbortFetches(); if (typeof pfClearReady === 'function') pfClearReady(); if (typeof pfAbortInflight === 'function') pfAbortInflight(); if (typeof pfResetStagePtr === 'function') pfResetStagePtr(); for (const lid of ['pfLayerA', 'pfLayerB']) { const lel = $(lid); if (lel && lel.classList.contains('leaving')) pfClearLayer(lel); } } if (typeof hideMuseKeyboard === 'function') hideMuseKeyboard(); if (typeof stopMusePtt === 'function') stopMusePtt(true); clearTimeout(musePttFollowT); musePttFollowT = 0; clearTimeout(musePollT); musePollT = 0; clearInterval(museCallTimerT); museCallTimerT = 0; if (typeof clearMuseReconnTimers === 'function') clearMuseReconnTimers(); clearTimeout(ntDimRetryT); ntDimRetryT = 0; syncNightDim(); ntDisarm(); taDragVol = false; spLayerPick = false; resetCalDrag(); cancelHomeScrub(); stopTpRepeat(true); if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll(); if (typeof window.stopStudyTools === 'function') window.stopStudyTools(); clearTimeout(spTryT); spTryT = 0; clearInterval(spTryI); spTryI = 0; if (spPreviewNow()) spPreview(false); if (bySaver) syncSaverMeta({ timerAt: saverTimerAt() }); else { if ($('modal').classList.contains('show')) closeModal(); stopActiveScrClip(); }   /* 屏保只是盖一下：开着的弹窗、正在放的留言都留着，点一下还是原来那页 */ clearTimeout(ambientT); ambientT = 0; clearTimeout(pollT); clearTimeout(clockT); syncSecTimer(); syncLrcTimer(); syncWeatherTimer(); syncBgTimerWake(); if (!bySaver) syncSaverHold(); }
 }
 window.addEventListener('message', e => {
   if (e.origin !== PARENT && e.origin !== 'http://localhost:8090') return;
@@ -9352,6 +9499,7 @@ window.addEventListener('message', e => {
   if (typeof d.visible === 'boolean') { parentVisible = d.visible; syncNightDim(); setVisible(parentVisible, !!d.saver); if (!parentVisible && d.saver && !visible) syncSaverMeta({ timerAt: saverTimerAt() }); }
   if (d.saverTick) saverTick();
   if (d.clockTick) tickClock();
+  if (d.screenBlank) { ntBlanked = true; ntDisarm(); }
   if (d.screenWake) ntOnScreenWake();
   if (d.theme === 'light' || d.theme === 'dark') applyTheme(d.theme);
   if (typeof d.notice === 'boolean') document.documentElement.classList.toggle('ts-notice-on', d.notice);   // 顶部提醒胶囊在不在（home_overlay.js 发来）
@@ -9369,7 +9517,7 @@ window.addEventListener('message', e => {
   }
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
-  if (marketFrame && (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.photoCmd)) closeMarket();
+  if (marketFrame && (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.photoCmd)) closeMarket();
   if (d.goHome) {
     if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
     if (typeof tsVistaGoHome === 'function') tsVistaGoHome();
@@ -9399,6 +9547,7 @@ window.addEventListener('message', e => {
     if (typeof d.museReceipt==='string') window.openMuseReceipt?.(d.museReceipt);
   }
   if (d.openPhotos) { if (pluginOn('photos')) openPhotoFrame(); }
+  if (d.openMarket) { if (pluginOn('market')) openMarket(); }
   if (d.photoCmd && typeof d.photoCmd === 'string' && pluginOn('photos')) pfCommand(d.photoCmd, Number(d.photoSeq) || 0, d.photoAlbum);
 });
 document.addEventListener('visibilitychange', () => setVisible(parentVisible));
@@ -9411,7 +9560,7 @@ function syncWeatherTimer() {
   weatherTimer = setTimeout(() => { weatherTimer = 0; if (visible) refreshWeather(false); }, due);
 }
 $('wUpd').onclick = e => { e.stopPropagation(); etagCache.delete('/api/home/weather'); refreshWeather(true); };
-$('weather').onclick = e => { if (e.target.closest('#wUpd')) return; if (e.target.closest('#wAlert')) return openWxAlert(); openWeatherPage(0); };
+$('weather').onclick = e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; if (t && t.closest && t.closest('#wUpd')) return; if (t && t.closest && t.closest('#wAlert')) return openWxAlert(); openWeatherPage(0); };
 (() => {
   const hl = document.querySelector('#clockCard .h-left');
   if (hl) {
@@ -9420,9 +9569,9 @@ $('weather').onclick = e => { if (e.target.closest('#wUpd')) return; if (e.targe
     hl.onclick = () => { if (pluginOn('worldclock')) openToolPage('worldclock'); };
   }
 })();
-$('wDays').onclick = e => { const c = e.target.closest('.w-day'); if (c) openWeatherPage(+c.dataset.day || 0); };
+$('wDays').onclick = e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; const c = t && t.closest ? t.closest('.w-day') : null; if (c) openWeatherPage(+c.dataset.day || 0); };
 $('wpHome').onclick = closeWeatherPage;
-$('wpCities').onclick = e => { const b = e.target.closest('.wp-ctab'); if (b) selectWpCity(b.dataset.city); };
+$('wpCities').onclick = e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; const b = t && t.closest ? t.closest('.wp-ctab') : null; if (b) selectWpCity(b.dataset.city); };
 $('wpRef').onclick = () => loadWeatherDetail(true, wpCurCity);
 (() => {
   const hs = $('wpHourly');
@@ -9589,6 +9738,7 @@ $('cpCleanBtn').onclick = async () => {
 };
 
 function openCountdownPage(selectId = null, prefillDate = '') {
+  closeMarket();
   if (!pluginOn('countdown')) return toast('倒数日插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();
@@ -11243,6 +11393,7 @@ async function stopMusePtt(silent = false) {
 }
 
 function openMusePage() {
+  closeMarket();
   if (!pluginOn('muse')) return toast('Muse 云电脑插件已关闭');
   if ($('modal').classList.contains('show')) closeModal();
   if (tlOpen()) closeToolPage();

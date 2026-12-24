@@ -139,7 +139,7 @@
     const city = homeCityName(), hit = weatherCityMap.get(city);
     if (hit && hit.data && wxDays(hit.data).length > 3) far = { city, data: hit.data, at: hit.at };
     const own = far && far.city === city;
-    if ((!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
+    if ((typeof visible === 'undefined' || visible) && (!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
       farTry = { city, at: monoNow() };
       fetchCityDetail(city, false).then(() => { if (on) update(); }).catch(() => {});
     }
@@ -230,7 +230,8 @@
 <div class="vs-cred"></div>`;
     document.querySelector('.wrap').prepend(root);
     root.addEventListener('click', e => {
-      const b = e.target.closest('[data-vs]');
+      const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+      const b = t && t.closest ? t.closest('[data-vs]') : null;
       if (!b) return;
       const a = b.dataset.vs;
       if (a === 'clock') { if (pluginOn('worldclock')) openToolPage('worldclock'); }
@@ -246,7 +247,7 @@
     tabs.className = 'vs-wxtabs';
     tabs.innerHTML = [['h', '24 小时'], ['d', '7 天'], ['a', '空气'], ['l', '穿衣出行']].map(([t, n]) => `<button type="button" data-t="${t}">${n}</button>`).join('');
     wp.querySelector('.wp-grid').prepend(tabs);
-    tabs.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) wxTab(b.dataset.t); });
+    tabs.addEventListener('click', e => { const t = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target; const b = t && t.closest ? t.closest('[data-t]') : null; if (b) wxTab(b.dataset.t); });
     wxTab('h');
     addEventListener('resize', () => { if (on) { upSig = ''; update(); } });
     $('dock').addEventListener('scroll', () => { if (on) dockMoved(); }, { passive: true });

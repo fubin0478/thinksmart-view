@@ -265,6 +265,22 @@ def _om_local_proxy(target_url: str) -> str | None:
     return found
 
 
+async def _om_local_proxy_async(target_url: str) -> str | None:
+    """Non-blocking wrapper for _om_local_proxy so event loop is never stalled by Clash socket probe."""
+    if not _OM_CLASH_PROXY:
+        return None
+    now_m = time.monotonic()
+    if now_m - _OM_PROXY_CACHE['at'] < 5.0:
+        try:
+            host = (urllib.parse.urlsplit(target_url).hostname or '').lower()
+        except ValueError:
+            return None
+        if not host or host in ('127.0.0.1', 'localhost', '::1') or host.startswith('127.'):
+            return None
+        return _OM_PROXY_CACHE['url']
+    return await asyncio.get_running_loop().run_in_executor(_IO_POOL, _om_local_proxy, target_url)
+
+
 def _qw_jwt_configured() -> bool:
     """True when Ed25519 JWT credentials exist on disk (even before NTP sync or during temporary lockout)."""
     hit, _ = _qw_jwt_prod_fast()
@@ -493,7 +509,7 @@ def load_config():
                     for item in raw['extra_cities'][:8]:
                         if isinstance(item, str):
                             s = item.strip()
-                            if 0 < len(s) <= _CITY_NAME_MAX and s not in extras:
+                            if 0 < len(s) <= _CITY_NAME_MAX and s != cfg['city'] and s not in extras:
                                 extras.append(s)
                     cfg['extra_cities'] = extras
                 cfg['city_ids'] = _clean_city_ids(raw.get('city_ids'), [cfg['city']] + cfg['extra_cities'])
@@ -732,7 +748,7 @@ def remind_next(due, repeat, days=None):
     tz = _local_tz()
     d0 = dt.datetime.fromtimestamp(due, tz)
     base_date = d0.date()
-    for i in range(1, 32):
+    for i in range(1, 35):
         nd = base_date + dt.timedelta(days=i)
         n = _make_local_dt(nd, d0.hour, d0.minute, tz, d0.second, d0.microsecond)
         if _repeat_hits(n, repeat, days):
@@ -1122,7 +1138,9 @@ def _clean_alerts(raw) -> list[dict]:
         lifted = s(mt.get('code') if isinstance(mt, dict) else mt, 12).lower() == 'cancel' or '解除' in title
         ends = 0
         with contextlib.suppress(ValueError, TypeError, OverflowError, OSError):
-            ends = int(dt.datetime.fromisoformat(s(al.get('expireTime'), 40)).timestamp())
+            exp_raw = s(al.get('expireTime'), 40)
+            if exp_raw:
+                ends = int(dt.datetime.fromisoformat(exp_raw.replace('Z', '+00:00')).timestamp())
         out.append({
             'title': title, 'type': name, 'color': code, 'text': s(al.get('description') or al.get('text'), 500),
             'short': f'{name}{_ALERT_CN[code]}预警' if name and code in _ALERT_CN else (f'{name}预警' if name else title[:16]),
@@ -1791,12 +1809,12 @@ class Weather:
             with _QW_JWT_LOCK:
                 jwt_sig = None if _QW_JWT.get('sig') == 'absent' else _QW_JWT.get('sig')
                 jwt_ready = _QW_JWT.get('cfg') is not None
-                jwt_usable = bool(jwt_ready and time.time() >= 1700000000 and time.monotonic() >= float(_QW_JWT.get('reject_until') or 0.0))
+                jwt_usable = bool(jwt_ready and time.time() >= 1700000000 and time.monotonic() >= float(_QW_JWT.get('bad_until_mono') or 0.0))
         else:
             with _QW_JWT_LOCK:
                 jwt_ready = _qw_jwt_cfg() is not None
                 jwt_sig = _QW_JWT.get('sig')
-                jwt_usable = bool(jwt_ready and time.time() >= 1700000000 and time.monotonic() >= float(_QW_JWT.get('reject_until') or 0.0))
+                jwt_usable = bool(jwt_ready and time.time() >= 1700000000 and time.monotonic() >= float(_QW_JWT.get('bad_until_mono') or 0.0))
         cur = (*weather_credentials(), jwt_sig if jwt_ready else None, jwt_usable)
         if self.cred_sig is not None and cur != self.cred_sig:
             if cur[0] != self.cred_sig[0]:
@@ -1931,7 +1949,7 @@ class Weather:
     async def _om_get_json(self, session, url: str, params: dict, *, max_bytes: int = 512 * 1024, timeout_s: int = 10) -> dict:
         if session is None:
             raise ConnectionError('open-meteo session unavailable')
-        prx = _om_local_proxy(url)
+        prx = await _om_local_proxy_async(url)
         prx_list = (None, prx) if prx else (None,)
         last_exc: Exception | None = None
         for idx, cand_p in enumerate(prx_list):
@@ -2615,7 +2633,7 @@ class Weather:
             }
             with contextlib.suppress(ValueError, TypeError):
                 if fxt:
-                    parsed_dt = dt.datetime.fromisoformat(fxt)
+                    parsed_dt = dt.datetime.fromisoformat(fxt.replace('Z', '+00:00'))
                     if parsed_dt.tzinfo is None:
                         if city_zi is not None:
                             parsed_dt = parsed_dt.replace(tzinfo=city_zi)
@@ -2865,7 +2883,7 @@ class Weather:
                 }
                 with contextlib.suppress(ValueError, TypeError):
                     if fxt:
-                        item_h['ts'] = int(dt.datetime.fromisoformat(fxt).timestamp())
+                        item_h['ts'] = int(dt.datetime.fromisoformat(fxt.replace('Z', '+00:00')).timestamp())
                 hourly.append(item_h)
 
         air_short = None
@@ -4283,6 +4301,7 @@ class DeskTimer:
         self._on_change = on_change
         self._on_alarm = on_alarm
         self._io_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
         self._save_gen = 0
         self._defer_io_depth = 0
         self._pending_io = None
@@ -4337,8 +4356,9 @@ class DeskTimer:
             self._defer_io_depth = max(0, self._defer_io_depth - 1)
 
     def flush_pending_io(self) -> None:
-        job = self._pending_io
-        self._pending_io = None
+        with self._pending_lock:
+            job = self._pending_io
+            self._pending_io = None
         if job is not None:
             self._commit_state_io(*job)
 
@@ -4347,7 +4367,8 @@ class DeskTimer:
             return
         job = self._prepare_state_io()
         if self._defer_io_depth > 0:
-            self._pending_io = job
+            with self._pending_lock:
+                self._pending_io = job
             return
         self._commit_state_io(*job)
 
@@ -4372,6 +4393,13 @@ class DeskTimer:
                 dt_sec = max(0.0, now_m - saved_mono)
             elif saved_wall > 1700000000.0 and now_w >= saved_wall:
                 dt_sec = max(0.0, now_w - saved_wall)
+            elif cur_boot and raw.get('boot_id') and raw.get('boot_id') != cur_boot and saved_wall > 1700000000.0 and now_w < saved_wall:
+                # Cold boot before NTP sync: drop stale cross-boot running countdown instead of ringing days later
+                if mode == 'countdown' and phase == 'running':
+                    self.phase = None
+                    self._save_state()
+                    return
+                dt_sec = 0.0
             else:
                 dt_sec = 0.0
             self.mode = mode
@@ -4485,7 +4513,6 @@ class DeskTimer:
         if self.phase == 'done':
             self.phase = None
             self.seq += 1
-            self._save_state()
             self._on_change()
 
     def start(self, seconds: int, label: str = '') -> dict:
@@ -4550,7 +4577,7 @@ class DeskTimer:
             return {'ok': False, 'error': '计时器未在运行'}
         now = time.monotonic()
         if self.mode == 'stopwatch':
-            self.elapsed_acc += max(0.0, now - self.started_at)
+            self.elapsed_acc = min(86400.0, self.elapsed_acc + max(0.0, now - self.started_at))
         else:
             self.paused_rem = max(0.5, self.deadline - now)
         self.phase = 'paused'
@@ -4563,6 +4590,8 @@ class DeskTimer:
     def resume(self) -> dict:
         if self.phase != 'paused':
             return {'ok': False, 'error': '计时器未处于暂停态'}
+        if self.mode == 'stopwatch' and self.elapsed_acc >= 86400.0:
+            return {'ok': False, 'error': '正向计时已达 24 小时上限'}
         now = time.monotonic()
         self.phase = 'running'
         if self.mode == 'stopwatch':
@@ -4617,7 +4646,7 @@ class DeskTimer:
             return None
         now = time.monotonic()
         if self.mode == 'stopwatch':
-            el = self.elapsed_acc + (max(0.0, now - self.started_at) if self.phase == 'running' else 0.0)
+            el = min(86400.0, self.elapsed_acc + (max(0.0, now - self.started_at) if self.phase == 'running' else 0.0))
             return {
                 'mode': 'stopwatch',
                 'phase': self.phase,
@@ -4774,6 +4803,8 @@ def _music_problem(t: dict) -> str:
 def _music_public(st):
     if not st:
         return None
+    if st.get('disabled') is True:
+        return {'disabled': True, 'playing': False, 'paused': False, 'track': None}
     t = st.get('track') if isinstance(st.get('track'), dict) else None
     vol = st.get('volume')
     pm = st.get('play_mode')
@@ -6005,28 +6036,27 @@ def make_app(inbox=None, countdowns=None):
         if kind == 'focus':
             _cancel_focus_amb()
         sent_off = False
-        if not any(ambient_owner.values()):
+        if was and not any(ambient_owner.values()):
             amb_op_gen[0] += 1
             my_amb_gen = amb_op_gen[0]
             exp_seq = owned_amb_seq[0]
             owned_amb_seq[0] = None
             ambient_seen[0] = False
-            if was:
-                sess = app.get(SESSION)
-                if sess is not None and not sess.closed:
-                    should_stop = True
-                    if exp_seq is not None:
-                        cur_st = await _get_json(sess, f'{MUSIC}/status?lite=1', 1.2)
-                        if isinstance(cur_st, dict):
-                            cur_amb = cur_st.get('ambient')
-                            if not isinstance(cur_amb, dict) or (type(cur_amb.get('seq')) is int and cur_amb['seq'] != exp_seq):
-                                should_stop = False
-                    if amb_op_gen[0] != my_amb_gen or any(ambient_owner.values()) or owned_amb_seq[0] is not None:
-                        should_stop = False
-                    if should_stop:
-                        await _post_json(sess, f'{MUSIC}/ambient', {'preset': 'off'}, 3.0)
-                        sent_off = True
-                    _forget_state()
+            sess = app.get(SESSION)
+            if sess is not None and not sess.closed:
+                should_stop = True
+                if exp_seq is not None:
+                    cur_st = await _get_json(sess, f'{MUSIC}/status?lite=1', 1.2)
+                    if isinstance(cur_st, dict):
+                        cur_amb = cur_st.get('ambient')
+                        if not isinstance(cur_amb, dict) or (type(cur_amb.get('seq')) is int and cur_amb['seq'] != exp_seq):
+                            should_stop = False
+                if amb_op_gen[0] != my_amb_gen or any(ambient_owner.values()) or owned_amb_seq[0] is not None:
+                    should_stop = False
+                if should_stop:
+                    await _post_json(sess, f'{MUSIC}/ambient', {'preset': 'off'}, 3.0)
+                    sent_off = True
+                _forget_state()
         return sent_off
 
     async def _ensure_ambient_off(sess):
@@ -6050,9 +6080,12 @@ def make_app(inbox=None, countdowns=None):
         async def _check():
             if not ambient_owner['focus']:
                 return
+            my_gen = amb_op_gen[0]
             sess = app.get(SESSION)
             if sess is not None and not sess.closed:
                 st = await _get_json(sess, f'{STUDY}/api/study', 1.5)
+                if amb_op_gen[0] != my_gen or not ambient_owner['focus']:
+                    return
                 if st is None:
                     focus_amb_retries[0] += 1
                     if focus_amb_retries[0] <= 6:
@@ -6065,6 +6098,8 @@ def make_app(inbox=None, countdowns=None):
                         rem = max(2.0, float(foc.get('remaining') or 2.0) + 1.0)
                         _arm_focus_amb_check(rem)
                         return
+            if amb_op_gen[0] != my_gen or not ambient_owner['focus']:
+                return
             await _stop_owned_ambient('focus')
 
         focus_amb_handle[0] = loop.call_later(max(1.0, delay_sec), lambda: _spawn_bg(_check()))
@@ -6353,7 +6388,8 @@ def make_app(inbox=None, countdowns=None):
                             manual_amb_guard[0] = True
                 elif m_pub.get('playing') or ambient_seen[0]:
                     manual_amb_guard[0] = False
-                    _clear_all_amb_owners()
+                    if any(ambient_owner.values()) or owned_amb_seq[0] is not None or ambient_seen[0]:
+                        _clear_all_amb_owners()
         inbox.sync_disk()
         ver = inbox.version
         if inbox_state_memo['ver'] == ver and inbox_state_memo['msgs'] is not None:
@@ -6554,6 +6590,7 @@ def make_app(inbox=None, countdowns=None):
                 _HOME_CFG_MEMO['checked_mono'] = 0.0
                 weather_memo.clear()
                 weather_detail_memo.clear()
+                wc_wx.clear()
                 _forget_state()
                 if inbox.path == Path('/var/lib/thinksmart-home/messages.json'):
                     async def _warm_cfg_cities(sess, c_main, c_extras):
@@ -6587,8 +6624,13 @@ def make_app(inbox=None, countdowns=None):
     async def post_weather_invalidate(request):
         """Fast local-only cache invalidation called by Admin after saving weather APIs / JWT / cities."""
         _HOME_CFG_MEMO['checked_mono'] = 0.0
+        _WEATHER_CREDS_CACHE.clear()
+        with _QW_JWT_LOCK:
+            _QW_JWT['checked_mono'] = 0.0
+            _QW_JWT['bad_until_mono'] = 0.0
         weather_memo.clear()
         weather_detail_memo.clear()
+        wc_wx.clear()
         weather.loc = None
         weather.locs.clear()
         weather.locs_by_id.clear()
@@ -6694,6 +6736,8 @@ def make_app(inbox=None, countdowns=None):
         return _memo_resp(request, cal_memo, (y, mo, today_iso, china_tz, cd_ver, hol_stamp), _build_cal, 12)
 
     async def get_music_lyrics(request):
+        if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('qqmusic'):
+            return web.json_response({'ok': False, 'disabled': True, 'seq': 0, 'lyrics': []}, status=409)
         data = await _get_json(request.app[SESSION], f'{MUSIC}/lyrics', 2.0, max_bytes=262144, etag_box=lyrics_etag_box)
         if not isinstance(data, dict):
             return web.json_response({'ok': False, 'seq': 0, 'lyrics': []})
@@ -6701,16 +6745,39 @@ def make_app(inbox=None, countdowns=None):
         clean_lrc = []
         for row in raw_lrc[:300]:
             if isinstance(row, dict) and type(row.get('time')) in (int, float) and isinstance(row.get('text'), str):
+                t_val = float(row['time'])
+                if not math.isfinite(t_val):
+                    continue
                 txt = row['text'].strip()[:160]
                 if txt:
-                    clean_lrc.append([round(float(row['time']), 2), txt])
+                    clean_lrc.append([round(t_val, 2), txt])
         payload = {'ok': True, 'seq': int(data.get('seq') or 0), 'mid': str(data.get('mid') or '')[:64], 'lyrics': clean_lrc}
         return _json_etag_resp(request, payload, sem=(payload['seq'], payload['mid'], len(clean_lrc)))
+
+    def _music_upstream_status(status: int) -> int:
+        if status == 200:
+            return 200
+        if status == 0 or status >= 500:
+            return 502
+        if status == 409:
+            return 409
+        return 400
 
     async def post_music(request):
         body = await body_of(request)
         action = body.get('action')
         session = request.app[SESSION]
+        if action == 'ambient':
+            preset = body.get('preset')
+            if not isinstance(preset, str) or not preset.strip() or len(preset) > 24:
+                raise web.HTTPBadRequest()
+            p_clean = preset.strip()
+            p_low = p_clean.lower()
+            is_off = p_low in ('off', 'none', 'stop', '0', '关闭', '停止', '静音')
+            if not is_off and _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('sleep'):
+                return web.json_response({'ok': False, 'disabled': True, 'error': '助眠睡眠插件未开启'}, status=409)
+        elif _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('qqmusic'):
+            return web.json_response({'ok': False, 'disabled': True, 'error': '音乐插件未开启'}, status=409)
         if action == 'seek':
             raw_sec = body.get('sec')
             if isinstance(raw_sec, bool) or not isinstance(raw_sec, (int, float)):
@@ -6723,7 +6790,7 @@ def make_app(inbox=None, countdowns=None):
             ok = status == 200 and bool(data and data.get('ok'))
             return web.json_response(
                 {'ok': ok, 'elapsed': data.get('elapsed') if isinstance(data, dict) else None},
-                status=200 if ok else 400,
+                status=200 if ok else _music_upstream_status(status),
             )
         if action == 'volume':
             raw_v = body.get('volume')
@@ -6736,14 +6803,11 @@ def make_app(inbox=None, countdowns=None):
             status, data = await _post_json(session, f'{MUSIC}/volume', {'volume': v}, 4.0)
             _forget_state()
             ok = status == 200 and bool(data and data.get('ok'))
-            return web.json_response({'ok': ok, 'volume': data.get('volume', v) if isinstance(data, dict) else v}, status=200 if ok else 400)
+            return web.json_response(
+                {'ok': ok, 'volume': data.get('volume', v) if isinstance(data, dict) else v},
+                status=200 if ok else _music_upstream_status(status),
+            )
         if action == 'ambient':
-            preset = body.get('preset')
-            if not isinstance(preset, str) or not preset.strip() or len(preset) > 24:
-                raise web.HTTPBadRequest()
-            p_clean = preset.strip()
-            p_low = p_clean.lower()
-            is_off = p_low in ('off', 'none', 'stop', '0', '关闭', '停止', '静音')
             rebind_owner = body.get('rebind_owner') is True
             if is_off:
                 manual_amb_guard[0] = False
@@ -6795,17 +6859,20 @@ def make_app(inbox=None, countdowns=None):
                     manual_amb_guard[0] = True
                     ambient_seen[0] = True
             _forget_state()
-            return web.json_response(data or {'ok': False}, status=200 if ok else 400)
+            return web.json_response(data or {'ok': False}, status=200 if ok else _music_upstream_status(status))
         if action == 'toggle':
             st = await _get_json(session, f'{MUSIC}/status?lite=1', 1.5)
-            if st and st.get('ambient'):
+            if st is None:
+                return web.json_response({'ok': False, 'error': '音乐服务暂不可用'}, status=502)
+            if st.get('ambient'):
                 manual_amb_guard[0] = False
                 _clear_all_amb_owners()
                 await _unduck_home_audio_if_idle()
                 status, data = await _post_json(session, f'{MUSIC}/ambient', {'preset': 'off'}, 4.0)
                 _forget_state()
-                return web.json_response({'ok': status == 200 and bool(data and data.get('ok'))})
-            action = 'pause' if st and st.get('playing') else 'resume'
+                ok = status == 200 and bool(data and data.get('ok'))
+                return web.json_response({'ok': ok}, status=200 if ok else _music_upstream_status(status))
+            action = 'pause' if st.get('playing') else 'resume'
         if action not in ('pause', 'resume', 'next', 'prev', 'mode', 'loop', 'shuffle', 'single'):
             raise web.HTTPBadRequest()
         if action in ('pause', 'resume', 'next', 'prev'):
@@ -6821,6 +6888,8 @@ def make_app(inbox=None, countdowns=None):
         err_msg = (data.get('message') or data.get('error')) if isinstance(data, dict) else None
         empty_q = (not ok and action == 'resume' and status == 200
                    and isinstance(data, dict) and data.get('error') == '当前没有暂停的音乐')
+        if status == 0 or status >= 500:
+            return web.json_response({'ok': False, 'error': err_msg or '音乐服务暂不可用'}, status=502)
         return web.json_response({
             'ok': ok,
             'open': empty_q,
@@ -6829,9 +6898,12 @@ def make_app(inbox=None, countdowns=None):
         })
 
     async def post_sleep(request):
+        if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('qqmusic'):
+            return web.json_response({'ok': False, 'disabled': True, 'error': '音乐插件未开启'}, status=409)
         body = await body_of(request)
         act_s = str(body.get('action') or '').strip().lower()
-        if act_s in ('stop', 'cancel', 'off') or ('minutes' in body and body.get('minutes') == 0):
+        raw_min = body.get('minutes')
+        if act_s in ('stop', 'cancel', 'off') or ('minutes' in body and not isinstance(raw_min, bool) and raw_min == 0):
             fwd = {'cancel': True}
         else:
             fwd = {k: body[k] for k in ('minutes', 'tracks', 'cancel') if k in body}
@@ -6839,39 +6911,48 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         status, data = await _post_json(request.app[SESSION], f'{MUSIC}/sleep', fwd)
         _forget_state()
-        return web.json_response(data or {'ok': False}, status=200 if status == 200 else 400)
+        return web.json_response(data or {'ok': False}, status=_music_upstream_status(status))
 
     async def sleepmode_api(request):
         # 2026-11-12 (Claude): sleep sessions live in the music service; this only forwards checked requests.
-        if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('sleep'):
-            if request.method == 'GET':
-                return web.json_response({'ok': False, 'disabled': True})
-            return web.json_response({'ok': False, 'error': '助眠睡眠插件已关闭'}, status=503)
+        sleep_on = (_ts_plugins is None) or _ts_plugins.is_plugin_enabled('sleep')
         session = request.app[SESSION]
         if request.method == 'GET':
+            if not sleep_on:
+                return web.json_response({'ok': False, 'disabled': True})
             data = await _get_json(session, f'{MUSIC}/sleep_session', 4.0)
             return web.json_response(data or {'ok': False}, status=200 if data else 502)
         body = await body_of(request)
         act = body.get('action')
         if act not in ('start', 'stop', 'extend', 'screen_off', 'preview', 'preview_stop', 'night_view', 'wake'):
             raise web.HTTPBadRequest()
+        if not sleep_on and act not in ('stop', 'preview_stop', 'night_view'):
+            return web.json_response({'ok': False, 'disabled': True, 'error': '助眠睡眠插件已关闭'}, status=503)
         if act == 'screen_off' and _sunrise_wake_active():
             return web.json_response({'ok': False, 'error': '晨间温柔叫醒进行中，暂不熄屏'}, status=400)
         if act in ('night_view', 'wake'):   # the night view is up / gone; the 温柔叫醒 switch and its time
             fwd = {'action': act}
-            if isinstance(body.get('on'), bool):
+            if 'on' in body and body['on'] is not None:
+                if not isinstance(body['on'], bool):
+                    raise web.HTTPBadRequest()
                 fwd['on'] = body['on']
-            if act == 'wake' and isinstance(body.get('time'), str) and len(body['time']) <= 5:
+            if act == 'wake' and 'time' in body and body['time'] is not None:
+                if not isinstance(body['time'], str) or len(body['time']) > 5:
+                    raise web.HTTPBadRequest()
                 fwd['time'] = body['time']
             if len(fwd) == 1 or (act == 'night_view' and 'on' not in fwd):
                 raise web.HTTPBadRequest()
             status, data = await _post_json(session, f'{MUSIC}/sleep_session', fwd, 5.0)
             if act == 'wake':
                 _forget_state()
-            return web.json_response(data or {'ok': False}, status=200 if status == 200 else 400)
+            return web.json_response(data or {'ok': False}, status=_music_upstream_status(status))
 
         def num(v):
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+            try:
+                vf = float(v)
+            except (TypeError, ValueError, OverflowError):
+                raise web.HTTPBadRequest()
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(vf):
                 raise web.HTTPBadRequest()
             return v
 
@@ -6914,7 +6995,7 @@ def make_app(inbox=None, countdowns=None):
             fwd['minutes'] = num(body.get('minutes', 30))
         status, data = await _post_json(session, f'{MUSIC}/sleep_session', fwd, 20.0)
         _forget_state()
-        return web.json_response(data or {'ok': False}, status=200 if status == 200 else 400)
+        return web.json_response(data or {'ok': False}, status=_music_upstream_status(status))
 
     async def post_study(request):
         body = await body_of(request)
@@ -6928,11 +7009,13 @@ def make_app(inbox=None, countdowns=None):
     def _clean_amb_layer_args(src: dict) -> dict:
         extra = {}
         rl = src.get('layer')
-        if isinstance(rl, str) and 0 < len(rl.strip()) <= 24:
-            extra['layer'] = rl.strip()
+        if isinstance(rl, str):
+            rls = rl.strip().lower()
+            if rls in VALID_AMBIENTS or rls in ('off', 'none', 'stop', 'cancel', '0', '关闭', '不叠加'):
+                extra['layer'] = rls
         rlg = src.get('layer_gain')
-        if not isinstance(rlg, bool) and isinstance(rlg, (int, float)) and math.isfinite(float(rlg)):
-            lg_val = float(rlg)
+        lg_val = _finite_float(rlg)
+        if lg_val is not None:
             if lg_val > 1.001:
                 lg_val = lg_val / 100.0
             extra['layer_gain'] = round(max(0.10, min(1.00, lg_val)), 2)
@@ -6990,8 +7073,15 @@ def make_app(inbox=None, countdowns=None):
     async def post_focus(request):
         body = await body_of(request)
         act = str(body.get('action') or '').strip().lower()
+        if act == 'start':
+            if not _plg_on('focus'):
+                return _plg_off_resp('专注计时插件已关闭')
+            if not _plg_on('study'):
+                return _plg_off_resp('学习陪伴插件已关闭')
         amb = str(body.get('ambient') or '').strip().lower()
-        fwd = {k: body[k] for k in ('action', 'minutes', 'break_minutes', 'with_study') if k in body}
+        fwd = {k: body[k] for k in ('minutes', 'break_minutes', 'with_study') if k in body}
+        if act:
+            fwd['action'] = act
         status, data = await _post_json(request.app[SESSION], f'{STUDY}/api/study/focus', fwd)
         study_good['data'] = None
         ok = status == 200 and bool(data and data.get('ok'))
@@ -7030,11 +7120,13 @@ def make_app(inbox=None, countdowns=None):
                     await _ensure_ambient_off(request.app[SESSION])
                 elif amb in ('off', 'none', 'stop', '0', '关闭', '停止', '静音'):
                     manual_amb_guard[0] = False
-        elif act == 'stop':
+        elif act == 'stop' and ok:
             focus_phase[0] = None
+            _forget_state()
             await _stop_owned_ambient('focus')
         _forget_state()
-        return web.json_response(data or {'ok': False}, status=200 if status == 200 else 400)
+        out_st = 200 if status == 200 else (status if status in (400, 409, 502, 503, 504) else 502)
+        return web.json_response(data or {'ok': False}, status=out_st)
 
     async def timer_api(request):
         if request.method == 'GET':
@@ -7052,18 +7144,24 @@ def make_app(inbox=None, countdowns=None):
             sec = 0
             if not is_sw:
                 raw_s = body.get('seconds')
-                if isinstance(raw_s, bool) or not isinstance(raw_s, (int, float)) or not math.isfinite(float(raw_s)):
+                sec_f = _finite_float(raw_s)
+                if sec_f is None or not isinstance(raw_s, (int, float)) or isinstance(raw_s, bool):
                     raise web.HTTPBadRequest()
-                sec = int(round(float(raw_s)))
+                sec = int(round(sec_f))
                 if not (5 <= sec <= 10800):
                     raise web.HTTPBadRequest()
             session = request.app[SESSION]
             cached_foc = ((state_cache.get('value') or {}).get('study') or {}).get('focus', {}).get('phase')
             study_on = (_ts_plugins is None) or _ts_plugins.is_plugin_enabled('study')
             foc_note = ''
+            probed_foc_phase = None
+            probed_foc = False
             if study_on and _client_timers_on() and ('focus' in (focus_phase[0], cached_foc) or state_cache.get('value') is None):
                 foc_now = await _get_json(session, f'{STUDY}/api/study', 1.2)   # 记着的可能是旧的：黑屏时没人刷新
-                if ((foc_now or {}).get('focus') or {}).get('phase') == 'focus':
+                if foc_now is not None:
+                    probed_foc = True
+                    probed_foc_phase = ((foc_now or {}).get('focus') or {}).get('phase')
+                if probed_foc_phase == 'focus':
                     if not is_sw and amb not in VALID_AMBIENTS:
                         item = await _client_timer_add(session, sec, lbl)
                         if item is not None:
@@ -7080,10 +7178,13 @@ def make_app(inbox=None, countdowns=None):
             await _io(desk_timer.flush_pending_io)
             _poke_home_display()
             await _cancel_timer_voice_say()
-            need_stop_foc = bool(focus_phase[0] or cached_foc)
-            if not need_stop_foc and study_on and state_cache.get('value') is None and (STUDY != 'http://127.0.0.1:8093' or inbox.path == Path('/var/lib/thinksmart-home/messages.json')):
-                cold_st = await _get_json(request.app[SESSION], f'{STUDY}/api/study', 1.2)
-                need_stop_foc = bool(((cold_st or {}).get('focus') or {}).get('phase'))
+            if probed_foc:
+                need_stop_foc = bool(probed_foc_phase)
+            else:
+                need_stop_foc = bool(focus_phase[0] or cached_foc)
+                if not need_stop_foc and study_on and state_cache.get('value') is None and (STUDY != 'http://127.0.0.1:8093' or inbox.path == Path('/var/lib/thinksmart-home/messages.json')):
+                    cold_st = await _get_json(request.app[SESSION], f'{STUDY}/api/study', 1.2)
+                    need_stop_foc = bool(((cold_st or {}).get('focus') or {}).get('phase'))
             if need_stop_foc and study_on:
                 focus_phase[0] = None
                 study_good['data'] = None
@@ -7139,7 +7240,8 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act == 'add':
             raw_d = body.get('seconds', 60)
-            if isinstance(raw_d, bool) or not isinstance(raw_d, (int, float)) or not math.isfinite(float(raw_d)):
+            d_f = _finite_float(raw_d)
+            if d_f is None or not isinstance(raw_d, (int, float)) or isinstance(raw_d, bool):
                 raise web.HTTPBadRequest()
             was_done = desk_timer.phase == 'done'
             if was_done:
@@ -7147,14 +7249,29 @@ def make_app(inbox=None, countdowns=None):
                 play_op_gen[0] += 1
                 clip_player.stop()
             with desk_timer.defer_io():
-                res = desk_timer.add_seconds(int(round(float(raw_d))))
+                res = desk_timer.add_seconds(int(round(d_f)))
             await _io(desk_timer.flush_pending_io)
             if was_done:
                 await _cancel_timer_voice_say()
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if act in ('stop', 'cancel', 'ack'):
+            had_desk = desk_timer.phase is not None
+            if had_desk:
+                # Stop active/ringing desk timer immediately before any client HTTP query
+                alarm_cancel_ev.set()
+                play_op_gen[0] += 1
+                clip_player.stop()
+                with desk_timer.defer_io():
+                    res = desk_timer.stop()
+                await _io(desk_timer.flush_pending_io)
+                await _cancel_timer_voice_say()
+                await _stop_owned_ambient('timer')
+                others = await _client_timers(request.app[SESSION]) if act != 'ack' else []
+                if others:
+                    res = {**res, 'message': f"{res['message']}，{_client_timer_txt(others[0])}，到点照样响"}
+                return web.json_response(res)
             others = await _client_timers(request.app[SESSION]) if act != 'ack' else []
-            if others and desk_timer.phase is None:
+            if others:
                 if len(others) > 1:
                     return web.json_response({'ok': False, 'items': [{'id': x.get('id'), 'label': x.get('label') or '倒计时'} for x in others[:6]],
                                               'error': f'有 {len(others)} 个倒计时在走：' + '，'.join(_client_timer_txt(x) for x in others[:4]) + '。要取消哪一个？'})
@@ -7165,20 +7282,8 @@ def make_app(inbox=None, countdowns=None):
                     lbl_o = str(others[0].get('label') or '').strip()
                     return web.json_response({'ok': True, 'timer': None, 'message': f'「{lbl_o}」已取消' if lbl_o and lbl_o != '倒计时' else '倒计时已取消'})
                 return web.json_response({'ok': False, 'error': '倒计时没有取消成功，请再试一次'})
-            idle = desk_timer.phase is None
-            alarm_cancel_ev.set()
-            play_op_gen[0] += 1
-            clip_player.stop()
-            with desk_timer.defer_io():
-                res = desk_timer.stop()
-            if idle:
-                res = {**res, 'message': '现在没有在走的计时'}
-            if others:
-                res = {**res, 'message': f"{res['message']}，{_client_timer_txt(others[0])}，到点照样响"}
-            await _io(desk_timer.flush_pending_io)
-            await _cancel_timer_voice_say()
             await _stop_owned_ambient('timer')
-            return web.json_response(res)
+            return web.json_response({'ok': True, 'timer': None, 'message': '现在没有在走的计时'})
         raise web.HTTPBadRequest()
 
     async def alarms_api(request):
@@ -7655,7 +7760,21 @@ def make_app(inbox=None, countdowns=None):
                                    'family': list(inbox.family), 'custom_family': inbox.family != FAMILY}, 6)
 
     def _who_of(v):
-        return v if isinstance(v, str) and v in inbox.family else ''
+        if not isinstance(v, str):
+            return ''
+        s = v.strip()
+        if not s:
+            return ''
+        with inbox.lock:
+            inbox._sync_disk_locked()
+            return s if s in inbox.family else ''
+
+    def _clean_strict_who(v):
+        if v is None:
+            return ''
+        if not isinstance(v, str):
+            raise web.HTTPBadRequest()
+        return v.strip()
 
     async def _sleep_on():
         sess = app.get(SESSION)
@@ -7681,8 +7800,9 @@ def make_app(inbox=None, countdowns=None):
         text = body.get('text')
         if not isinstance(text, str):
             raise web.HTTPBadRequest()
+        who_s = _clean_strict_who(body.get('who'))
         due = body.get('due')
-        if due is not None and (isinstance(due, bool) or not isinstance(due, (int, float))):
+        if due is not None and (isinstance(due, bool) or not isinstance(due, (int, float)) or not math.isfinite(due)):
             raise web.HTTPBadRequest()
         rp = body.get('repeat')
         if rp is not None and (not isinstance(rp, str) or len(rp) > 12):
@@ -7703,7 +7823,7 @@ def make_app(inbox=None, countdowns=None):
         else:   # an older page: its own number; whole minutes are a picked clock time, not 「N 分钟后」
             wall = due is not None and float(due).is_integer() and int(due) % 60 == 0
         try:
-            item = await _io(inbox.add, text, 'phone', body.get('who'), '', due, rp, days, wall, strict_who=True)
+            item = await _io(inbox.add, text, 'phone', who_s, '', due, rp, days, wall, strict_who=True)
         except FamilyChanged as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
@@ -7729,7 +7849,7 @@ def make_app(inbox=None, countdowns=None):
             b64 = body.get('wav_b64')
             if not isinstance(b64, str) or len(b64) > max_b64_len:
                 raise web.HTTPBadRequest()
-            json_who = body.get('who') if isinstance(body.get('who'), str) else ''
+            json_who = _clean_strict_who(body.get('who'))
             try:
                 raw_wav = base64.b64decode(b64, validate=True)
             except Exception:
@@ -7747,7 +7867,7 @@ def make_app(inbox=None, countdowns=None):
             async with voice_tx_sem:
                 inbox.check_rate()
                 mp3_bytes, dur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _transcode_to_voice_mp3, raw_wav, False)
-                item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', request.query.get('who') or json_who, strict_who=True)
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'phone', (request.query.get('who') or '').strip() or json_who, strict_who=True)
         except FamilyChanged as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
@@ -7857,8 +7977,9 @@ def make_app(inbox=None, countdowns=None):
         text = body.get('text')
         if not isinstance(text, str):
             raise web.HTTPBadRequest()
+        who_s = _clean_strict_who(body.get('who'))
         try:
-            item = await _io(inbox.add, text, 'screen', body.get('who'), 'home' if body.get('tag') == 'home' else '', strict_who=True)
+            item = await _io(inbox.add, text, 'screen', who_s, 'home' if body.get('tag') == 'home' else '', strict_who=True)
         except FamilyChanged as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except OverflowError as exc:
@@ -7907,9 +8028,10 @@ def make_app(inbox=None, countdowns=None):
                 res = await voice_recorder.cancel()
                 await _unduck_home_audio_if_idle()
                 return web.json_response(res)
+            who_s = _clean_strict_who(body.get('who'))
             try:
                 mp3_bytes, dur = await voice_recorder.finish_to_mp3()
-                item = await _io(inbox.add_voice, mp3_bytes, dur, 'screen', body.get('who'), strict_who=True)
+                item = await _io(inbox.add_voice, mp3_bytes, dur, 'screen', who_s, strict_who=True)
             except FamilyChanged as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=409)
             except OverflowError as exc:
@@ -8002,9 +8124,15 @@ def make_app(inbox=None, countdowns=None):
         t.add_done_callback(transcribe_tasks.discard)
 
     async def _fire_reminders():
-        for m in await _io(inbox.fire_due):
+        if not _plg_on('messages'):
+            return
+        due_items = await _io(inbox.fire_due)
+        if not due_items:
+            return
+        sleep_now = await _sleep_on()
+        for m in due_items:
             _forget_state()
-            if await _sleep_on():   # 11-12: sleep mode is on: it waits on the screen, dark and silent
+            if sleep_now:   # 11-12: sleep mode is on: it waits on the screen, dark and silent
                 LOG.info('reminder shown quietly (sleep mode, %d chars)', len(m['text']))
                 continue
             _poke_home_display()
@@ -8023,8 +8151,11 @@ def make_app(inbox=None, countdowns=None):
 
     async def post_message_family(request):
         body = await body_of(request)
+        prev = body.get('previous')
+        if prev is not None and not isinstance(prev, list):
+            raise web.HTTPBadRequest()
         try:
-            family = await _io(inbox.set_family, body.get('family'), body.get('previous'))
+            family = await _io(inbox.set_family, body.get('family'), prev)
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=409 if isinstance(exc, FamilyChanged) else 400)
         except OSError:
@@ -8138,7 +8269,10 @@ def make_app(inbox=None, countdowns=None):
         act = body.get('action')
         try:
             if act == 'send':
-                item = await _io(inbox.add, str(body.get('text') or ''), 'screen', _who_of(body.get('from')))
+                raw_t = body.get('text')
+                if raw_t is not None and not isinstance(raw_t, str):
+                    raise ValueError('留言内容需为文字')
+                item = await _io(inbox.add, raw_t or '', 'screen', _who_of(body.get('from')))
                 _forget_state()
                 return web.json_response({'ok': True, 'text': '好的，已经留言到手机上了'})
             if act == 'read':
@@ -8164,6 +8298,9 @@ def make_app(inbox=None, countdowns=None):
                 more = f'；还有 {len(unread) - 5} 条在屏幕上' if len(unread) > 5 else ''
                 return web.json_response({'ok': True, 'text': f'有 {len(unread)} 条新留言：' + '；'.join(parts) + more})
             if act == 'remind':
+                raw_t = body.get('text')
+                if raw_t is not None and not isinstance(raw_t, str):
+                    raise ValueError('提醒内容需为文字')
                 due = remind_due(
                     body.get('at'), body.get('day'), body.get('time'), body.get('in_minutes'),
                     repeat=bool(parse_repeat(body.get('repeat'), body.get('weekdays'))[0]),
@@ -8171,7 +8308,7 @@ def make_app(inbox=None, countdowns=None):
                 if due is None:
                     return web.json_response({'ok': False, 'text': '这个时间不行：要说清楚几点，要是将来的、一年以内的'})
                 rp = None if body.get('in_minutes') is not None else body.get('repeat')
-                item = await _io(inbox.add, str(body.get('text') or ''), 'screen', _who_of(body.get('who')), '', due,
+                item = await _io(inbox.add, raw_t or '', 'screen', _who_of(body.get('who')), '', due,
                                  rp if isinstance(rp, str) else None, body.get('weekdays'),
                                  body.get('in_minutes') is None)   # by clock time, not 「N 分钟后」
                 _forget_state()
@@ -8775,6 +8912,7 @@ def make_app(inbox=None, countdowns=None):
             with contextlib.suppress(asyncio.TimeoutError, Exception):
                 await asyncio.wait_for(_unduck_home_audio_if_idle(), timeout=1.5)
             _close_accel_fds()
+            await _stop_market(app_)
             await app_[SESSION].close()
 
     app.on_response_prepare.append(_keepalive_304)
@@ -8783,12 +8921,22 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
     # Market lives in a separate frame. Settings (including optional credentials) are admin-only.
     market_board = None
+    market_board_lock = asyncio.Lock()
 
-    def the_board():
+    def _init_market_board():
+        from thinksmart_market import Board
+        return Board(app[SESSION], eff_state, _write_private_json, _local_tz, _om_local_proxy, run_io=_io)
+
+    async def get_board():
         nonlocal market_board
-        if market_board is None:
-            from thinksmart_market import Board
-            market_board = Board(app[SESSION], STATE, _write_private_json, _local_tz, _om_local_proxy)
+        if market_board is not None:
+            return market_board
+        async with market_board_lock:
+            if market_board is None:
+                if 'thinksmart_market' in sys.modules and not (eff_state / 'market.json').exists():
+                    market_board = _init_market_board()
+                else:
+                    market_board = await _io(_init_market_board)
         return market_board
 
     async def market_evenings():
@@ -8796,9 +8944,13 @@ def make_app(inbox=None, countdowns=None):
         await asyncio.sleep(90)
         while True:
             clock = int(time.time()/60 + 480) % 1440      # minutes of the day in China
-            if not 540 <= clock < 906 and _ts_plugins is not None and _plg_on('market'):      # not from 9:00 to 15:06
+            enabled_now = _ts_plugins is not None and _plg_on('market')
+            if not enabled_now:
+                if market_board is not None and (market_board.quotes or market_board.series or market_board.parts):
+                    market_board.purge_caches()
+            elif not 540 <= clock < 906:      # not from 9:00 to 15:06
                 with contextlib.suppress(Exception):
-                    await the_board().evening()
+                    await (await get_board()).evening()
             wait = (906 - clock) % 1440 or 1440
             await asyncio.sleep(wait*60 + secrets.randbelow(150))
     market_task = []
@@ -8807,10 +8959,15 @@ def make_app(inbox=None, countdowns=None):
         market_task.append(asyncio.create_task(market_evenings()))
 
     async def _stop_market(_app):
-        for t in market_task:
+        tasks = list(market_task)
+        market_task.clear()
+        for t in tasks:
             t.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await t
+        if market_board is not None:
+            with contextlib.suppress(Exception):
+                await market_board.close()
     app.on_startup.append(_boot_market)
     app.on_cleanup.append(_stop_market)
 
@@ -8820,26 +8977,37 @@ def make_app(inbox=None, countdowns=None):
         if admin:
             internal(request)
         enabled = _ts_plugins is not None and _plg_on('market')
+        if not enabled and market_board is not None and (market_board.quotes or market_board.series or market_board.parts):
+            market_board.purge_caches()
         if not admin and not enabled:
             return _plg_off_resp('金融行情插件已关闭')
+        board = await get_board()
         from thinksmart_market import Conflict, SOURCES
-        board, query = the_board(), request.query
+        query = request.query
 
         def answer(**data):
-            return web.json_response(dict(ok=True, **data))
+            raw = json.dumps(dict(ok=True, **data), ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+            hdrs = {'Cache-Control': 'no-store'}
+            if len(raw) >= 4096 and accepts_gzip(request.headers.get('Accept-Encoding', '')):
+                raw = gzip.compress(raw, compresslevel=5)
+                hdrs['Content-Encoding'] = 'gzip'
+                hdrs['Vary'] = 'Accept-Encoding'
+            return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
         try:
             if what == 'search':
                 return answer(**await board.search(query.get('q')))
             if admin:
+                did_test = False
                 if request.method == 'POST':
-                    data = await body_of(request, 4096)
+                    data = await body_of(request, 8192)
                     if data.get('action') == 'test':
                         if not enabled:
                             raise ValueError('请先启用金融行情')
                         await board.check()
+                        did_test = True
                     else:
                         await board.save(data)
-                if enabled:
+                if enabled and not did_test:
                     await board.refresh(patience=1.2)   # the list in the settings shows prices, too
                 return answer(enabled=enabled, **board.admin(query.get('brief') == '1'))
             if what == 'watch':
@@ -9048,9 +9216,10 @@ def make_app(inbox=None, countdowns=None):
     toolbox_dirty = [False]
     tts_sem = asyncio.Semaphore(1)
     vocab_path = eff_state / 'vocab_book.json'
+    _PROD_VOCAB_PATH = Path('/var/lib/thinksmart-home/vocab_book.json')
     VOCAB_MAX = 300
     vocab_lock = asyncio.Lock()
-    vocab_memo = {'items': None, 'etag': None, 'body': None}
+    vocab_memo = {'items': None, 'sig': None, 'checked_mono': -1e9, 'etag': None, 'body': None}
     vocab_memo_lock = threading.Lock()
     _RE_HTML_TAG = re.compile(r'<[^>]+>')
     _RE_DICT_LATIN40 = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.-]{0,40}")
@@ -9064,25 +9233,44 @@ def make_app(inbox=None, countdowns=None):
             raw = html.unescape(raw)
         return ' '.join(raw.split())
 
-    def _load_vocab_items() -> list[dict]:
+    def _load_vocab_items(force: bool = False) -> list[dict]:
         with vocab_memo_lock:
-            if vocab_memo['items'] is not None:
+            now_m = time.monotonic()
+            if not force and vocab_path == _PROD_VOCAB_PATH and vocab_memo['items'] is not None and (now_m - vocab_memo['checked_mono']) < 1.5:
+                return vocab_memo['items']
+            cur_sig = _reg_file_sig(vocab_path)
+            vocab_memo['checked_mono'] = now_m
+            if vocab_memo['items'] is not None and vocab_memo['sig'] == cur_sig:
                 return vocab_memo['items']
             try:
                 raw = _stored_json(vocab_path, 262144, list)
-                items = [x for x in raw if isinstance(x, dict) and x.get('w')][:VOCAB_MAX] if isinstance(raw, list) else []
+                items = [x for x in raw if isinstance(x, dict) and isinstance(x.get('w'), str) and x['w'].strip()][:VOCAB_MAX] if isinstance(raw, list) else []
             except Exception:
                 items = []
             vocab_memo['items'] = items
+            vocab_memo['sig'] = cur_sig
             vocab_memo['etag'] = None
             vocab_memo['body'] = None
             return items
 
+    def _vocab_fast_cached() -> list[dict] | None:
+        if vocab_path != _PROD_VOCAB_PATH:
+            return None
+        with vocab_memo_lock:
+            if vocab_memo['items'] is not None and (time.monotonic() - vocab_memo['checked_mono']) < 1.5:
+                return vocab_memo['items']
+        return None
+
     async def _save_vocab_items(items: list[dict]):
         bounded = items[:VOCAB_MAX]
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, vocab_path, bounded)
+        def _write_and_sig():
+            _write_private_json(vocab_path, bounded)
+            return _reg_file_sig(vocab_path)
+        new_sig = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_and_sig)
         with vocab_memo_lock:
             vocab_memo['items'] = bounded
+            vocab_memo['sig'] = new_sig
+            vocab_memo['checked_mono'] = time.monotonic()
             vocab_memo['etag'] = None
             vocab_memo['body'] = None
 
@@ -9519,9 +9707,29 @@ def make_app(inbox=None, countdowns=None):
     async def _save_fx_cache(payload: dict):
         await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, fx_path, payload)
 
-    def _fx_sane(code: str, v: float) -> bool:
+    def _fx_sane(code: str, v) -> bool:
         seed = FX_SEED_RATES.get(code)
-        return bool(seed and v > 0 and 0.08 <= (v / seed) <= 12.0)
+        vf = _finite_float(v)
+        return bool(seed and vf is not None and vf > 0 and 0.08 <= (vf / seed) <= 12.0)
+
+    async def _fx_get_bytes(sess, url: str, headers: dict, max_bytes: int, try_proxy: bool = False) -> bytes | None:
+        tmo = aiohttp.ClientTimeout(total=2.3, sock_connect=1.5)
+        try:
+            async with sess.get(url, headers=headers, timeout=tmo, allow_redirects=False) as resp:
+                if resp.status == 200:
+                    return await _read_stream_bounded(resp, max_bytes)
+        except Exception:
+            pass
+        if try_proxy:
+            proxy_url = await _om_local_proxy_async(url)
+            if proxy_url:
+                try:
+                    async with sess.get(url, headers=headers, timeout=tmo, allow_redirects=False, proxy=proxy_url) as resp:
+                        if resp.status == 200:
+                            return await _read_stream_bounded(resp, max_bytes)
+                except Exception:
+                    pass
+        return None
 
     async def _fetch_live_fx(sess):
         rates = {}
@@ -9532,89 +9740,83 @@ def make_app(inbox=None, countdowns=None):
         try:
             syms = ','.join(f'fx_s{c.lower()}cny' for c in non_cny)
             url = f'https://hq.sinajs.cn/list={syms}'
-            async with sess.get(
-                url,
-                headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'},
-                timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
-                allow_redirects=False,
-            ) as resp:
-                if resp.status == 200:
-                    raw_b = await _read_stream_bounded(resp, 131072)
-                    txt = raw_b.decode('gbk', 'replace')
-                    for line in txt.splitlines():
-                        if 'hq_str_fx_s' not in line or '="' not in line:
-                            continue
-                        code = line.split('hq_str_fx_s', 1)[1].split('cny=', 1)[0].upper()
-                        if code not in FX_SEED_RATES or code == 'CNY':
-                            continue
-                        val = line.split('="', 1)[1].rstrip('";')
-                        if not val:
-                            continue
-                        parts = val.split(',')
-                        try:
-                            px = float(parts[1])
-                        except Exception:
-                            px = 0.0
-                        if px > 0 and _fx_sane(code, 1.0 / px):
-                            rates[code] = 1.0 / px
-                            if parts[0] and ':' in parts[0] and parts[0] > quote_time:
-                                quote_time = parts[0][:8]
-                    if rates:
-                        sources.append('新浪财经实时')
+            raw_b = await _fx_get_bytes(
+                sess, url,
+                {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.sina.com.cn'},
+                131072, try_proxy=False,
+            )
+            if raw_b:
+                txt = raw_b.decode('gbk', 'replace')
+                for line in txt.splitlines():
+                    if 'hq_str_fx_s' not in line or '="' not in line:
+                        continue
+                    code = line.split('hq_str_fx_s', 1)[1].split('cny=', 1)[0].upper()
+                    if code not in FX_SEED_RATES or code == 'CNY':
+                        continue
+                    val = line.split('="', 1)[1].rstrip('";')
+                    if not val:
+                        continue
+                    parts = val.split(',')
+                    px = _finite_float(parts[1]) if len(parts) > 1 else None
+                    if px is not None and px > 0 and _fx_sane(code, 1.0 / px):
+                        rates[code] = 1.0 / px
+                        if parts[0] and ':' in parts[0] and parts[0] > quote_time:
+                            quote_time = parts[0][:8]
+                if rates:
+                    sources.append('新浪财经实时')
         except Exception:
             pass
 
-        # 2) Secondary: open.er-api.com (fill any missing or full fallback)
+        # 2) Secondary: open.er-api.com (fill any missing or full fallback; retries via local proxy if direct fails)
         if len(rates) < len(non_cny):
             try:
-                async with sess.get(
-                    'https://open.er-api.com/v6/latest/CNY',
-                    headers={'User-Agent': 'Mozilla/5.0'},
-                    timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
-                    allow_redirects=False,
-                ) as resp:
-                    if resp.status == 200:
-                        jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
-                        rm = jd.get('rates') if isinstance(jd, dict) else None
-                        if isinstance(rm, dict) and rm:
-                            filled = 0
-                            for c in non_cny:
-                                if c not in rates and rm.get(c):
-                                    v = float(rm[c])
-                                    if _fx_sane(c, v):
-                                        rates[c] = v
-                                        filled += 1
-                            if filled:
-                                sources.append('ExchangeRate')
-                                if not quote_time:
-                                    quote_time = str(jd.get('time_last_update_utc') or '')[:22]
+                raw_b = await _fx_get_bytes(
+                    sess, 'https://open.er-api.com/v6/latest/CNY',
+                    {'User-Agent': 'Mozilla/5.0'},
+                    524288, try_proxy=True,
+                )
+                if raw_b:
+                    jd = json.loads(raw_b.decode('utf-8', 'replace'))
+                    rm = jd.get('rates') if isinstance(jd, dict) else None
+                    if isinstance(rm, dict) and rm:
+                        filled = 0
+                        for c in non_cny:
+                            if c not in rates and c in rm:
+                                v = _finite_float(rm.get(c))
+                                if v is not None and _fx_sane(c, v):
+                                    rates[c] = v
+                                    filled += 1
+                        if filled:
+                            sources.append('ExchangeRate')
+                            if not quote_time:
+                                quote_time = str(jd.get('time_last_update_utc') or '')[:22]
             except Exception:
                 pass
 
-        # 3) Tertiary: jsDelivr currency-api fallback
+        # 3) Tertiary: jsDelivr currency-api fallback (retries via local proxy if direct fails)
         if len(rates) < len(non_cny):
             try:
-                async with sess.get(
-                    'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json',
-                    headers={'User-Agent': 'Mozilla/5.0'},
-                    timeout=aiohttp.ClientTimeout(total=2.3, sock_connect=1.5),
-                    allow_redirects=False,
-                ) as resp:
-                    if resp.status == 200:
-                        jd = json.loads((await _read_stream_bounded(resp, 524288)).decode('utf-8', 'replace'))
-                        rm = jd.get('cny') if isinstance(jd, dict) else None
-                        if isinstance(rm, dict) and rm:
-                            filled = 0
-                            for c in non_cny:
-                                if c not in rates and rm.get(c.lower()):
-                                    v = float(rm[c.lower()])
-                                    if _fx_sane(c, v):
-                                        rates[c] = v
-                                        filled += 1
-                            if filled:
-                                sources.append('CurrencyAPI')
-                                if not quote_time:
-                                    quote_time = str(jd.get('date') or '')[:16]
+                raw_b = await _fx_get_bytes(
+                    sess, 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json',
+                    {'User-Agent': 'Mozilla/5.0'},
+                    524288, try_proxy=True,
+                )
+                if raw_b:
+                    jd = json.loads(raw_b.decode('utf-8', 'replace'))
+                    rm = jd.get('cny') if isinstance(jd, dict) else None
+                    if isinstance(rm, dict) and rm:
+                        filled = 0
+                        for c in non_cny:
+                            cl = c.lower()
+                            if c not in rates and cl in rm:
+                                v = _finite_float(rm.get(cl))
+                                if v is not None and _fx_sane(c, v):
+                                    rates[c] = v
+                                    filled += 1
+                        if filled:
+                            sources.append('CurrencyAPI')
+                            if not quote_time:
+                                quote_time = str(jd.get('date') or '')[:16]
             except Exception:
                 pass
 
@@ -9644,15 +9846,27 @@ def make_app(inbox=None, countdowns=None):
                 return _fx_http_resp(request, allow_304=True)
 
             disk = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_fx_cache)
+            disk_updated = 0
+            if disk:
+                _du = _finite_float(disk.get('updated_at'))
+                if _du is not None and _du > 0:
+                    disk_updated = int(_du)
             if not force and disk and not disk.get('offline'):
-                age = now_ts - int(disk.get('updated_at') or 0)
+                age = now_ts - disk_updated
                 if 0 <= age < max_age:
                     _set_fx_memo(disk, ts_val=now_m - age, fail_until=0.0)
                     return _fx_http_resp(request, allow_304=True)
 
             sess = request.app[SESSION]
             live_rates, src, qtime = await _fetch_live_fx(sess)
-            disk_rates = (disk.get('rates') if disk else None) or {}
+            raw_disk_rates = (disk.get('rates') if disk else None) or {}
+            disk_rates = {}
+            for c in FX_CODES:
+                if c == 'CNY':
+                    continue
+                _dv = _finite_float(raw_disk_rates.get(c))
+                if _dv is not None and _dv > 0:
+                    disk_rates[c] = _dv
 
             if len(live_rates) >= 20:
                 merged = {'CNY': 1.0}
@@ -9682,38 +9896,47 @@ def make_app(inbox=None, countdowns=None):
                     continue
                 fallback_rates[c] = round(float(live_rates.get(c) or disk_rates.get(c) or FX_SEED_RATES[c]), 8)
             # 2026-12-23 Claude r108：从来没联上过网时用的是程序里写死的参考价，不能写成「刚刚更新」
+            has_disk = bool(disk and disk_rates)
             payload = {
                 'ok': True,
                 'base': 'CNY',
                 'rates': fallback_rates,
-                'source': f"{disk.get('source') or '上次汇率'}（离线缓存）" if disk else '内置参考汇率（离线）',
-                'quote_time': (disk.get('quote_time') if disk else '') or '离线参考',
-                'updated_at': int(disk.get('updated_at') or 0) if disk else 0,
+                'source': f"{disk.get('source') or '上次汇率'}（离线缓存）" if has_disk else '内置参考汇率（离线）',
+                'quote_time': (disk.get('quote_time') if has_disk else '') or '离线参考',
+                'updated_at': disk_updated if has_disk else 0,
                 'offline': True,
-                'builtin': not disk,
+                'builtin': not has_disk,
             }
             _set_fx_memo(payload, ts_val=None, fail_until=now_m + 20.0)
             return _fx_http_resp(request, allow_304=not force)
 
     async def vocab_api(request):
         if request.method == 'GET':
-            items = _load_vocab_items() if vocab_memo['items'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items)
-            if vocab_memo['body'] is None:
-                raw_b = json.dumps({'ok': True, 'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                vocab_memo['body'] = raw_b
-                vocab_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            et = vocab_memo['etag']
+            items = _vocab_fast_cached()
+            if items is None:
+                items = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items)
+            with vocab_memo_lock:
+                if vocab_memo['body'] is None:
+                    raw_b = json.dumps({'ok': True, 'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    vocab_memo['body'] = raw_b
+                    vocab_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                et, body_b = vocab_memo['etag'], vocab_memo['body']
             hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
             if etag_matches(request.headers.get('If-None-Match'), et):
                 return web.Response(status=304, headers=hdrs)
-            return web.Response(body=vocab_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+            return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
         if not _plg_on('dict'):
             return _plg_off_resp('英语词典与生词本插件已关闭')
         body = await body_of(request)
         act = str(body.get('action') or 'toggle').strip()
-        w = str(body.get('w') or '').strip()[:48]
+        if act not in ('toggle', 'add', 'remove', 'clear'):
+            return web.json_response({'ok': False, 'error': '不支持的操作'}, status=400)
+        raw_w = body.get('w')
+        if act != 'clear' and not isinstance(raw_w, str):
+            return web.json_response({'ok': False, 'error': '缺少单词'}, status=400)
+        w = raw_w.strip()[:48] if isinstance(raw_w, str) else ''
         async with vocab_lock:
-            items = list(_load_vocab_items() if vocab_memo['items'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items))
+            items = list(await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_vocab_items, True))
             if act == 'clear':
                 await _save_vocab_items([])
                 return web.json_response({'ok': True, 'items': []})
@@ -9810,8 +10033,9 @@ def make_app(inbox=None, countdowns=None):
 
     # ---------- 学习工具箱：双孩全屏大字课程表持久化 ----------
     sched_path = eff_state / 'kid_schedules.json'
+    _PROD_SCHED_PATH = Path('/var/lib/thinksmart-home/kid_schedules.json')
     sched_lock = asyncio.Lock()
-    sched_memo = {'data': None, 'etag': None, 'body': None}
+    sched_memo = {'data': None, 'sig': None, 'checked_mono': -1e9, 'etag': None, 'body': None, 'day': None}
     sched_ver_box = {'ver': 1}
 
     def _default_schedules() -> dict:
@@ -9856,12 +10080,14 @@ def make_app(inbox=None, countdowns=None):
         if not isinstance(raw_k, dict):
             raw_k = def_k  # also pad a missing child's grid to all nine writable periods
         name = str(raw_k.get('name') or def_k['name']).strip()[:12] or def_k['name']
+        raw_p = raw_k.get('periods')
         try:
-            periods = max(5, min(9, int(raw_k.get('periods') or def_k['periods'])))
+            periods = def_k['periods'] if isinstance(raw_p, bool) or raw_p is None else max(5, min(9, int(raw_p)))
         except (TypeError, ValueError):
             periods = def_k['periods']
+        raw_am = raw_k.get('am_periods')
         try:
-            am_periods = max(3, min(5, int(raw_k.get('am_periods') or def_k.get('am_periods', 4))))
+            am_periods = def_k.get('am_periods', 4) if isinstance(raw_am, bool) or raw_am is None else max(3, min(5, int(raw_am)))
         except (TypeError, ValueError):
             am_periods = 4
         am_periods = min(am_periods, periods - 1)
@@ -9885,9 +10111,14 @@ def make_app(inbox=None, countdowns=None):
 
     sched_memo_lock = threading.Lock()
 
-    def _load_schedules() -> dict:
+    def _load_schedules(force: bool = False) -> dict:
         with sched_memo_lock:
-            if sched_memo['data'] is not None:
+            now_m = time.monotonic()
+            if not force and sched_path == _PROD_SCHED_PATH and sched_memo['data'] is not None and (now_m - sched_memo['checked_mono']) < 1.5:
+                return sched_memo['data']
+            cur_sig = _reg_file_sig(sched_path)
+            sched_memo['checked_mono'] = now_m
+            if sched_memo['data'] is not None and sched_memo['sig'] == cur_sig:
                 return sched_memo['data']
             try:
                 raw = _stored_json(sched_path, 131072, dict)
@@ -9906,14 +10137,28 @@ def make_app(inbox=None, countdowns=None):
                 for i in (0, 1):
                     data['kids'][i] = _norm_kid_obj(data['kids'][i], i)
             sched_memo['data'] = data
+            sched_memo['sig'] = cur_sig
             sched_memo['etag'] = None
             sched_memo['body'] = None
             return data
 
+    def _sched_fast_cached() -> dict | None:
+        if sched_path != _PROD_SCHED_PATH:
+            return None
+        with sched_memo_lock:
+            if sched_memo['data'] is not None and (time.monotonic() - sched_memo['checked_mono']) < 1.5:
+                return sched_memo['data']
+        return None
+
     async def _save_schedules(data: dict):
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, sched_path, data)
+        def _write_and_sig():
+            _write_private_json(sched_path, data)
+            return _reg_file_sig(sched_path)
+        new_sig = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_and_sig)
         with sched_memo_lock:
             sched_memo['data'] = data
+            sched_memo['sig'] = new_sig
+            sched_memo['checked_mono'] = time.monotonic()
             sched_memo['etag'] = None
             sched_memo['body'] = None
             sched_ver_box['ver'] += 1
@@ -9971,18 +10216,21 @@ def make_app(inbox=None, countdowns=None):
 
     async def schedules_api(request):
         if request.method == 'GET':
-            d = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
+            d = _sched_fast_cached()
+            if d is None:
+                d = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
             dkey = _sched_day_key()
-            if sched_memo['body'] is None or sched_memo.get('day') != dkey:
-                raw_b = json.dumps({'ok': True, **_sched_public(d)}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-                sched_memo['day'] = dkey
-                sched_memo['body'] = raw_b
-                sched_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            et = sched_memo['etag']
+            with sched_memo_lock:
+                if sched_memo['body'] is None or sched_memo.get('day') != dkey:
+                    raw_b = json.dumps({'ok': True, **_sched_public(d)}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    sched_memo['day'] = dkey
+                    sched_memo['body'] = raw_b
+                    sched_memo['etag'] = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+                et, body_b = sched_memo['etag'], sched_memo['body']
             hdrs = {'ETag': et, 'Cache-Control': 'no-store'}
             if etag_matches(request.headers.get('If-None-Match'), et):
                 return web.Response(status=304, headers=hdrs)
-            return web.Response(body=sched_memo['body'], content_type='application/json', charset='utf-8', headers=hdrs)
+            return web.Response(body=body_b, content_type='application/json', charset='utf-8', headers=hdrs)
         if not _plg_on('schedule'):
             return _plg_off_resp('孩子双周课表插件已关闭')
         body = await body_of(request)
@@ -9992,7 +10240,7 @@ def make_app(inbox=None, countdowns=None):
             raise web.HTTPBadRequest()
         k_idx = 1 if kid_id == 'kid2' else 0
         async with sched_lock:
-            cur = _load_schedules() if sched_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules)
+            cur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_schedules, True)
             data = _clone_schedules(cur)
             kid = data['kids'][k_idx]
             if act == 'set_cell':
@@ -10013,18 +10261,26 @@ def make_app(inbox=None, countdowns=None):
                         raise web.HTTPBadRequest()
                     kid['name'] = body['name'].strip()[:12]
                 if 'periods' in body:
+                    pv = body.get('periods')
+                    if isinstance(pv, bool):
+                        raise web.HTTPBadRequest()
                     try:
-                        kid['periods'] = max(5, min(9, int(body.get('periods'))))
+                        kid['periods'] = max(5, min(9, int(pv)))
                     except (TypeError, ValueError):
                         pass
                 if 'am_periods' in body:
+                    av = body.get('am_periods')
+                    if isinstance(av, bool):
+                        raise web.HTTPBadRequest()
                     try:
-                        kid['am_periods'] = max(3, min(5, int(body.get('am_periods'))))
+                        kid['am_periods'] = max(3, min(5, int(av)))
                     except (TypeError, ValueError):
                         pass
                 kid['am_periods'] = min(int(kid.get('am_periods') or 4), kid['periods'] - 1)
                 if 'has_sat' in body:
-                    kid['has_sat'] = bool(body.get('has_sat'))
+                    if not isinstance(body.get('has_sat'), bool):
+                        raise web.HTTPBadRequest()
+                    kid['has_sat'] = body['has_sat']
                 if isinstance(body.get('grid'), dict):
                     kid = _norm_kid_obj({**kid, 'grid': body['grid']}, k_idx)
                     data['kids'][k_idx] = kid
@@ -10233,19 +10489,23 @@ def make_app(inbox=None, countdowns=None):
 
     def _wc_latlon(tz):
         if not wc_ll:
-            with contextlib.suppress(OSError, UnicodeDecodeError):
-                for line in Path('/usr/share/zoneinfo/zone.tab').read_text('utf-8').splitlines():
-                    f = line.split('\t')
-                    m = _WC_LL_RE.fullmatch(f[1]) if len(f) > 2 and not line.startswith('#') else None
-                    if m:
-                        lat, lon = int(m[2]) + int(m[3]) / 60, int(m[5]) + int(m[6]) / 60
-                        wc_ll[f[2].strip()] = (-lat if m[1] == '-' else lat, -lon if m[4] == '-' else lon)
+            for tab_p in ('/usr/share/zoneinfo/zone1970.tab', '/usr/share/zoneinfo/zone.tab'):
+                with contextlib.suppress(OSError, UnicodeDecodeError):
+                    for line in Path(tab_p).read_text('utf-8').splitlines():
+                        f = line.split('\t')
+                        m = _WC_LL_RE.fullmatch(f[1]) if len(f) > 2 and not line.startswith('#') else None
+                        if m:
+                            lat, lon = int(m[2]) + int(m[3]) / 60, int(m[5]) + int(m[6]) / 60
+                            wc_ll[f[2].strip()] = (-lat if m[1] == '-' else lat, -lon if m[4] == '-' else lon)
             wc_ll.update(_WC_LL_FIX)
         return wc_ll.get(tz)
 
     def _wc_num(v):
+        if isinstance(v, bool):
+            return None
         try:
-            return int(round(float(v)))
+            f = float(v)
+            return int(round(f)) if math.isfinite(f) else None
         except (TypeError, ValueError, OverflowError):
             return None
 
@@ -10278,7 +10538,7 @@ def make_app(inbox=None, countdowns=None):
                 with contextlib.suppress(AttributeError, TypeError, ValueError):
                     t = _wc_num(h.get('temp'))
                     if t is not None:
-                        hours.append([int(dt.datetime.fromisoformat(str(h.get('fxTime'))).timestamp()), t,
+                        hours.append([int(dt.datetime.fromisoformat(str(h.get('fxTime')).replace('Z', '+00:00')).timestamp()), t,
                                       str(h.get('icon') or '')[:4], str(h.get('text') or '')[:12]])
             for d in (got.get('/v7/weather/3d', {}).get('daily') or [])[:3]:
                 with contextlib.suppress(AttributeError):
@@ -10375,7 +10635,7 @@ def make_app(inbox=None, countdowns=None):
         out = {'now': _wc_wx_now(det.get('now'), at)}
         now_cut = time.time() - 3600
         rows = [h for h in det.get('hourly') or [] if isinstance(h, dict)]
-        if rows and all(isinstance(h.get('ts'), (int, float)) for h in rows):
+        if rows and all(isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) for h in rows):
             hours = [[int(h['ts']), _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for h in rows]
             out['hours'] = [h for h in hours if h[1] is not None and h[0] > now_cut]
         else:
@@ -11338,8 +11598,9 @@ def make_app(inbox=None, countdowns=None):
 
     # ---------- 学习工具箱：潮汐预报（和风海洋潮汐 + 日月天象 + 实时气象 + 离线天文兜底） ----------
     tide_path = eff_state / 'tide.json'
+    _PROD_TIDE_PATH = Path('/var/lib/thinksmart-home/tide.json')
     tide_lock = asyncio.Lock()
-    tide_memo = {'data': None, 'etag': None, 'body': None}
+    tide_memo = {'data': None, 'sig': None, 'checked_mono': -1e9, 'etag': None, 'body': None}
     tide_memo_lock = threading.Lock()
     # (sid, date_iso, has_qw) -> (cached_mono, ttl_sec, payload_dict)
     tide_data_cache: dict[tuple[str, str, bool], tuple[float, float, dict]] = {}
@@ -11464,9 +11725,14 @@ def make_app(inbox=None, countdowns=None):
             act = stations[0]['id']
         return {'version': 1, 'active': act, 'stations': stations}
 
-    def _load_tide_cfg() -> dict:
+    def _load_tide_cfg(force: bool = False) -> dict:
         with tide_memo_lock:
-            if tide_memo['data'] is not None:
+            now_m = time.monotonic()
+            if not force and tide_path == _PROD_TIDE_PATH and tide_memo['data'] is not None and (now_m - tide_memo['checked_mono']) < 1.5:
+                return tide_memo['data']
+            cur_sig = _reg_file_sig(tide_path)
+            tide_memo['checked_mono'] = now_m
+            if tide_memo['data'] is not None and tide_memo['sig'] == cur_sig:
                 return tide_memo['data']
             try:
                 raw = _stored_json(tide_path, 32768, dict)
@@ -11474,15 +11740,29 @@ def make_app(inbox=None, countdowns=None):
             except Exception:
                 data = _norm_tide_cfg(None)
             tide_memo['data'] = data
+            tide_memo['sig'] = cur_sig
             tide_memo['etag'] = None
             tide_memo['body'] = None
             return data
 
+    def _tide_fast_cached() -> dict | None:
+        if tide_path != _PROD_TIDE_PATH:
+            return None
+        with tide_memo_lock:
+            if tide_memo['data'] is not None and (time.monotonic() - tide_memo['checked_mono']) < 1.5:
+                return tide_memo['data']
+        return None
+
     async def _save_tide_cfg(data: dict):
         norm = _norm_tide_cfg(data)
-        await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_private_json, tide_path, norm)
+        def _write_and_sig():
+            _write_private_json(tide_path, norm)
+            return _reg_file_sig(tide_path)
+        new_sig = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _write_and_sig)
         with tide_memo_lock:
             tide_memo['data'] = norm
+            tide_memo['sig'] = new_sig
+            tide_memo['checked_mono'] = time.monotonic()
             tide_memo['etag'] = None
             tide_memo['body'] = None
 
@@ -11646,7 +11926,9 @@ def make_app(inbox=None, countdowns=None):
 
     async def tide_config_api(request):
         if request.method == 'GET':
-            d = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+            d = _tide_fast_cached()
+            if d is None:
+                d = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
             with tide_memo_lock:
                 if tide_memo['body'] is None:
                     raw_b = json.dumps({'ok': True, **d}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -11662,7 +11944,7 @@ def make_app(inbox=None, countdowns=None):
         body = await body_of(request)
         act = str(body.get('action') or '').strip()
         async with tide_lock:
-            cur = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+            cur = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg, True)
             data = {'version': 1, 'active': cur['active'], 'stations': [dict(s) for s in cur['stations']]}
             if act == 'select':
                 sid = str(body.get('id') or '').strip()
@@ -11714,7 +11996,7 @@ def make_app(inbox=None, countdowns=None):
                 if sess is not None:
                     j = await weather._get(sess, host, key, '/geo/v2/poi/lookup', {'location': q, 'type': 'TSTA', 'lang': 'zh'})
                 else:
-                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx()), trust_env=False) as tmp_sess:
                         j = await weather._get(tmp_sess, host, key, '/geo/v2/poi/lookup', {'location': q, 'type': 'TSTA', 'lang': 'zh'})
                 qw_ok = True
                 for p in (j.get('poi') if isinstance(j, dict) else []) or []:
@@ -11742,8 +12024,8 @@ def make_app(inbox=None, countdowns=None):
                 out.append(dict(s))
         res_list = out[:24]
         if qw_ok:
-            if len(tide_station_cache) >= 48:
-                tide_station_cache.clear()
+            if len(tide_station_cache) >= 48 and sc_key not in tide_station_cache:
+                tide_station_cache.pop(next(iter(tide_station_cache)), None)
             tide_station_cache[sc_key] = (now_m, res_list)
         return web.json_response({'ok': True, 'stations': res_list}, headers={'Cache-Control': 'no-store'})
 
@@ -11759,7 +12041,7 @@ def make_app(inbox=None, countdowns=None):
                 if app_sess is not None:
                     res = await weather._get(app_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
                 else:
-                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx()), trust_env=False) as tmp_sess:
                         res = await weather._get(tmp_sess, host, key, '/v7/weather/now', {'location': loc_ll, 'lang': 'zh'})
                 if isinstance(res, dict) and isinstance(res.get('now'), dict):
                     n = res['now']
@@ -11809,7 +12091,9 @@ def make_app(inbox=None, countdowns=None):
     async def tide_data_api(request):
         if not _plg_on('tide'):
             return _plg_off_resp('潮汐预报插件已关闭')
-        cfg = _load_tide_cfg() if tide_memo['data'] is not None else await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
+        cfg = _tide_fast_cached()
+        if cfg is None:
+            cfg = await asyncio.get_running_loop().run_in_executor(_IO_POOL, _load_tide_cfg)
         sid = str(request.query.get('station') or cfg['active']).strip()
         if not _RE_TIDE_SID.match(sid):
             raise web.HTTPBadRequest()
@@ -11867,7 +12151,7 @@ def make_app(inbox=None, countdowns=None):
                     if app_sess is not None:
                         results = await _pull_qw(app_sess)
                     else:
-                        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx())) as tmp_sess:
+                        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx()), trust_env=False) as tmp_sess:
                             results = await _pull_qw(tmp_sess)
                     jt = results[0] if isinstance(results[0], dict) else {}
                     raw_h = jt.get('tideHourly') if isinstance(jt.get('tideHourly'), list) else []
@@ -11914,22 +12198,34 @@ def make_app(inbox=None, countdowns=None):
                                     'pressure': str(n.get('pressure') or ''),
                                     'humidity': str(n.get('humidity') or ''),
                                 }
-                                if len(tide_wx_cache) >= 32:
-                                    tide_wx_cache.clear()
+                                if len(tide_wx_cache) >= 32 and sid not in tide_wx_cache:
+                                    tide_wx_cache.pop(next(iter(tide_wx_cache)), None)
                                 tide_wx_cache[sid] = (now_m, wx_now)
                                 tide_wx_fail.pop(sid, None)
                             elif sid in tide_wx_cache:
                                 wx_now = tide_wx_cache[sid][1]
+                            elif loc_ll:
+                                wx_now = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=False)
+                        sr_hm = _hhmm_from_iso(jsun.get('sunrise'))
+                        ss_hm = _hhmm_from_iso(jsun.get('sunset'))
+                        if (not sr_hm or not ss_hm) and st.get('lat') and st.get('lon'):
+                            _lat_s, _lon_s = _finite_float(st.get('lat')), _finite_float(st.get('lon'))
+                            if _lat_s is not None and _lon_s is not None:
+                                fb_sr, fb_ss = _sun_hm(_lat_s, _lon_s, day_obj, off_min)
+                                sr_hm = sr_hm or fb_sr
+                                ss_hm = ss_hm or fb_ss
+                        raw_mi = _finite_float(mp0.get('illumination'))
+                        raw_mv = _finite_float(mp0.get('value'))
                         payload = {
                             'hourly': hourly,
                             'table': table,
-                            'sunrise': _hhmm_from_iso(jsun.get('sunrise')),
-                            'sunset': _hhmm_from_iso(jsun.get('sunset')),
+                            'sunrise': sr_hm,
+                            'sunset': ss_hm,
                             'moonrise': _hhmm_from_iso(jmoon.get('moonrise')),
                             'moonset': _hhmm_from_iso(jmoon.get('moonset')),
                             'moon_phase': str(mp0.get('name') or '') or fb_pname,
-                            'moon_illum': int(float(mp0.get('illumination') or 0)) if str(mp0.get('illumination') or '').replace('.', '', 1).isdigit() else fb_illum,
-                            'moon_value': round(float(mp0.get('value') or 0.0), 3) if str(mp0.get('value') or '').replace('.', '', 1).isdigit() else fb_pval,
+                            'moon_illum': max(0, min(100, int(round(raw_mi)))) if raw_mi is not None else fb_illum,
+                            'moon_value': max(0.0, min(1.0, round(raw_mv, 3))) if raw_mv is not None else fb_pval,
                             'weather': wx_now,
                             'offline': False,
                             'source': '和风海洋潮汐',
@@ -11961,8 +12257,8 @@ def make_app(inbox=None, countdowns=None):
                 **payload,
             }
             ttl = _TIDE_LIVE_TTL if not payload.get('offline') else (_TIDE_OFFLINE_ERR_TTL if has_qw else _TIDE_OFFLINE_NOCRED_TTL)
-            if len(tide_data_cache) >= 48:
-                tide_data_cache.clear()
+            if len(tide_data_cache) >= 48 and ckey not in tide_data_cache:
+                tide_data_cache.pop(next(iter(tide_data_cache)), None)
             tide_data_cache[ckey] = (time.monotonic(), ttl, body_out)
             return body_out
 

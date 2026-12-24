@@ -307,7 +307,7 @@ class Styles(unittest.TestCase):
         self.assertLess(left + 260, col)                         # 「Muse 通话中 · 1:02:05」约 220 宽，不碰右边一列
         self.assertLessEqual(top + 42, 66)                       # 在大时钟上面
         page = text(HOME / 'index.html')
-        self.assertIn('#tpLive[style*="inline-flex"] ~ #tpClock, #spLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }', page)
+        self.assertIn('#tpLive[style*="inline-flex"] ~ #tpClock { margin-left: auto; }', page)
 
 
 class Store(unittest.TestCase):

@@ -760,8 +760,8 @@ class KeyboardPinyinTests(unittest.TestCase):
             self.assertNotIn(s, q)
         for s in ('function initSearchKbd()', "k.pinyin.prefer('music')", "addEventListener('tskb-compose'", 'kbLearn(tracks);',
                   "if (kbComp && searchTyping() && kbd && typeof kbd.commit === 'function') kbd.commit();",
-                  'id="btnSearchGo"', "closest('#btnToggleKbd, #btnSearchGo, #searchClearBtn, .sug-row')",
-                  'html.tskb-open #searchSongs { padding-bottom: var(--tskb-height, 316px); }',
+                  'id="btnSearchGo"', "KEEP_SEL = '#btnToggleKbd, #btnSearchGo, #searchClearBtn, .sug-row, #searchSourceChips .chip'",
+                  'html.tskb-open #searchSongs, html.tskb-open #singerGrid { padding-bottom: var(--tskb-height, 316px); }',
                   "if (box && box.querySelector('.sug-row')) box.innerHTML = '';",
                   '#searchFieldWrap.has-val .search-input::placeholder { color: transparent; }'):
             self.assertIn(s, q)

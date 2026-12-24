@@ -135,7 +135,7 @@ html[data-home-theme="vista"] #musicCard .m-title { font-size: 25px; line-height
 html[data-home-theme="vista"] #musicCard .m-artist-in, html[data-home-theme="vista"] #musicCard .m-lyric2, html[data-home-theme="vista"] #musicCard .m-qgrid, html[data-home-theme="vista"] #musicCard .m-prog > .num { display: none; }
 html[data-home-theme="vista"] #musicCard .m-title-row { flex-direction: row; }
 html[data-home-theme="vista"] #musicCard .m-lyrics { min-height: 30px; margin-top: 0; }
-html[data-home-theme="vista"] #musicCard .m-lyric { font-size: 20px !important; line-height: 30px; font-weight: 400; color: var(--t2); }
+html[data-home-theme="vista"] #musicCard .m-lyric { font-size: 20px; line-height: 30px; font-weight: 400; color: var(--t2); }
 html[data-home-theme="vista"] #musicCard .m-prog { margin-top: 2px; }
 html[data-home-theme="vista"] #musicCard .m-bar { height: 30px; margin: -4px 0 -10px; }
 html[data-home-theme="vista"] #musicCard .m-rail { height: 6px; }
@@ -295,7 +295,8 @@ html[data-home-theme="vista"][data-home-theme] :is(.mp-tab, .cp-tab, .wp-ctab, .
 html[data-home-theme="vista"] :is(.mp-tab, .cp-tab).on em:not(.unr) { background: none; padding: 0; min-width: 0; }
 html[data-home-theme="vista"] .mp-tab em:not(.unr) { background: none; padding: 0; min-width: 0; }
 /* 没选中的按钮：淡淡一层，不描边 */
-html[data-home-theme="vista"] :is(.tp-tab, .tp-opt, .chip, .al-chip, .al-tone, .ck-qchip, .ck-cmode, .ck-cq, .ck-ttab, .ck-hm-q, .ck-cpm, .cde-q, .cde-cat, .cde-rel, .cde-clr, .who-b, .reply-q, .reply-home, .btn, .cp-act, .sp-try, .sp-layer, .sp-lay2, .ta-sleep, .ta-play.stop, .al-del, .al-ed, .ck-act-b, .ck-del, .ck-sw-b, .tr-btn, .tr-mini):not(.on) { border-color: transparent; background-color: var(--ctl); box-shadow: none; color: var(--t1); }
+html[data-home-theme="vista"] :is(.tp-tab, .tp-opt, .chip, .al-chip, .al-tone, .ck-qchip, .ck-cmode, .ck-cq, .ck-ttab, .ck-hm-q, .ck-cpm, .cde-q, .cde-cat, .cde-rel, .cde-clr, .who-b, .reply-q, .reply-home, .btn, .cp-act, .sp-try:not(.stop), .sp-layer, .sp-lay2, .ta-sleep, .ta-play.stop, .al-del, .al-ed, .ck-act-b, .ck-del, .ck-sw-b, .tr-btn, .tr-mini):not(.on) { border-color: transparent; background-color: var(--ctl); box-shadow: none; color: var(--t1); }
+html[data-home-theme="vista"][data-home-theme] .sp-try.stop { background: transparent; box-shadow: inset 0 0 0 2px var(--bad-line); color: var(--bad-ink); }
 html[data-home-theme="vista"] :is(.tp-tab, .tp-opt, .chip, .btn, .al-chip, .al-tone, .ck-qchip, .cde-cat, .cde-clr, .cde-q, .who-b, .reply-q, .reply-home, .reply-mic, .cp-act, .cp-add, .cp-clean, .tp-go, .ta-play, .ta-sleep, .al-add-btn, .al-del, .al-ed, .ck-act-b, .ck-del, .ck-sw-b, .ck-cancel-btn, .sp-try, .sp-layer, .sp-lay2, .tr-btn, .tr-mini, .s-btn, .al-banner button) { border-radius: 999px; }
 html[data-home-theme="vista"] :is(.tp-pm, .al-pm, .ck-pm, .ck-cpm, .sp-pm, .cde-step) { border-radius: 50%; background: var(--ctl); }
 html[data-home-theme="vista"] .modal h3 > button { border-radius: 50%; background: var(--ctl); }
@@ -303,7 +304,8 @@ html[data-home-theme="vista"] .modal h3 > button { border-radius: 50%; backgroun
 html[data-home-theme="vista"] :is(.tp-tabs, .tp-presets, .tp-row > div, .al-qmins, .al-chip-row, .al-tones, .ck-fchips, .ck-cmodes, .ck-cqs, .ck-ttabs, .ck-hm-qs, .who-bar, .sp-dur, #spFade) { gap: 0; border-radius: 30px; background: var(--ctl); }
 html[data-home-theme="vista"][data-home-theme] :is(.tp-tabs .tp-tab, .tp-presets .tp-opt, .tp-row .tp-opt, .al-qmins .al-chip, .al-chip-row .al-chip, .al-tones .al-tone, .ck-fchips .ck-qchip, .ck-cmodes .ck-cmode, .ck-cqs .ck-cq, .ck-ttabs .ck-ttab, .ck-hm-qs .ck-hm-q, .who-bar .who-b, .sp-dur .tp-opt, #spFade .tp-opt):not(.on) { background: none; }
 /* 每页一个主按钮 */
-html[data-home-theme="vista"][data-home-theme] :is(.tp-go, .cp-add, .al-add-btn, .reply-mic:not(.rec), .btn.primary, .btn.sky, .btn.green, .al-banner button.pri, .tp-run[data-kind="done"] #trStop, .v-play-btn.pri) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] :is(.tp-go:not(.quiet), .cp-add, .al-add-btn, .reply-mic:not(.rec), .btn.primary, .btn.sky, .btn.green, .al-banner button.pri, .tp-run[data-kind="done"] #trStop, .v-play-btn.pri) { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-home-theme="vista"][data-home-theme] .sp-go.quiet { background: var(--ctl); color: var(--t1); box-shadow: inset 0 0 0 2px var(--line2); }
 html[data-home-theme="vista"][data-home-theme] .ta-play:not(.stop) { background: var(--ctl2); color: var(--t1); box-shadow: none; }
 html[data-home-theme="vista"] :is(.cp-act.del, .tr-btn.stop, .s-btn.stop, .btn.danger):not(.sure) { background-color: var(--ctl); box-shadow: none; border-color: transparent; color: var(--bad-ink); }
 /* 小标签：同一种淡底，只有要紧的带颜色 */

@@ -123,7 +123,7 @@ def reply(kind: str, now: datetime) -> str | None:
         except (KeyError, ValueError, OSError):
             return None
         days = (there.date() - here.date()).days
-        when = f"{there.month}月{there.day}日，{_WEEKDAYS[there.weekday()]}，" if flag else {1: "明天", -1: "昨天"}.get(days, "")
+        when = f"{there.month}月{there.day}日，{_WEEKDAYS[there.weekday()]}，" if flag else {2: "后天", 1: "明天", -1: "昨天", -2: "前天"}.get(days, "")
         diff = int((there.utcoffset() - here.utcoffset()).total_seconds() // 60)
         how = "和这边时间一样" if not diff else f"{'' if parts else '比这边'}{'快' if diff > 0 else '慢'}{_gap(diff)}"
         parts.append(f"{name}{'' if parts else '现在'}是{when}{format_spoken_time(there)}，{how}")

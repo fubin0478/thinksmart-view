@@ -15178,10 +15178,9 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
     const OPS = '+−×÷^';
     const clean = v => {
       if (!Number.isFinite(v)) return v;
-      if (Math.abs(v) < 1e-13) return 0;
-      if (Number.isSafeInteger(v)) return v;
-      if (Math.abs(v) < 1e15 && Math.abs(v) >= 1e-11) return Number(v.toPrecision(12));
-      return v;
+      if (v === 0) return 0;
+      if (Number.isSafeInteger(v) || Math.abs(v) >= 1e15) return v;
+      return Number(v.toPrecision(12));
     };
     function fmt(v) {
       if (!Number.isFinite(v)) return '超出范围';
@@ -15227,7 +15226,7 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
     }
     // 分数 / 带分数 / π 的倍数 / 根式；没有简单形式就是空串
     function exactSym(val) {
-      if (!Number.isFinite(val) || val === 0 || Number.isInteger(clean(val))) return '';
+      if (!Number.isFinite(val) || Math.abs(val) < 1e-9 || Number.isInteger(clean(val))) return '';
       let out = '';
       const r0 = rat(val, 2400);
       if (r0 && r0.q > 1) {
@@ -15368,7 +15367,10 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
       }
       function pExpr() {
         let l = pTerm();
-        while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { const op = next().v, r = pTerm(); l = op === '+' ? l + r : l - r; }
+        while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+          const op = next().v, r = pTerm(), sum = op === '+' ? l + r : l - r;
+          l = Math.abs(sum) <= 1e-13 * Math.max(Math.abs(l), Math.abs(r)) ? 0 : sum;
+        }
         return l;
       }
       function pTerm() {
@@ -15560,9 +15562,10 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
         s = /(^|[+−×÷^(])0$/.test(s) ? s.slice(0, -1) + k : s + k;
       } else if (k === '.') {
         const tail = (s.match(/[\d.]+$/) || [''])[0];
-        if (!tail.includes('.') && !/E−?\d*$/.test(s)) s += tail ? '.' : '0.';
+        if (!tail.includes('.') && !/E−?\d*$/.test(s)) s += tail ? '.' : (/(?:[)πe²³!%]|Ans)$/.test(s) ? '×0.' : '0.');
       } else if (bin) {
         if (!s) s = k === '−' ? '−' : '0' + k;
+        else if (k === '−' && s.endsWith('^')) s += '−';                             // 5^ 后按 − 写负指数 5^−2
         else if (/[+−×÷^]$/.test(s)) {
           let base = s.slice(0, -1);
           if (s.endsWith('−') && /[+−×÷^]$/.test(base)) base = base.slice(0, -1);   // 5×− 再按 + 就是 5+
@@ -15714,7 +15717,12 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
       const k = b.dataset.tck;
       tcPress(k);
       if (k === 'bs') {
-        bsT1 = setTimeout(() => { bsT2 = setInterval(() => tcPress('bs'), 70); }, 400);
+        bsT1 = setTimeout(() => {
+          bsT2 = setInterval(() => {
+            if (!tcState.open) { endP(); return; }
+            tcPress('bs');
+          }, 70);
+        }, 400);
       }
     });
     const endP = () => {
@@ -15727,6 +15735,8 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
     grid.addEventListener('pointerup', endP);
     grid.addEventListener('pointercancel', endP);
     grid.addEventListener('pointerleave', endP);
+    window.addEventListener('blur', endP);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) endP(); });
     const pageEl = document.querySelector('.page');
     if (tcDom.lcd && pageEl) {
       let sx = 0, sy = 0, sw = false, hasStart = false;
@@ -15745,7 +15755,7 @@ html[data-vista]:root .tcalc-panel .tck[data-tck="="] { background: var(--vs-on)
       tcDom.lcd.addEventListener('pointercancel', () => { hasStart = false; });
     }
     tcFastBtn(tcDom.degTag, () => tcPress('deg'));
-    tcFastBtn(tcDom.sym, () => tcPress('sd'));
+    tcFastBtn(tcDom.sym, () => { if (tcState.justEval) tcPress('sd'); });
     tcFastBtn(tcDom.modeBtn, () => { tcState.portStd = !tcState.portStd; tcRender(); });
     tcFastBtn(tcDom.dockBtn, () => {
       const p = tcDom.panel;

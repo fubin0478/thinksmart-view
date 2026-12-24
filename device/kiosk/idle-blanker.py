@@ -1270,9 +1270,9 @@ def _run_loop(fds, preview=None):
                     now = time.monotonic()
                 elif now < saver_touch_ignore_until:
                     pass
-                else:
+                elif saver_touch_wake_at is None:
                     saver_touch_wake_at = now + SAVER_TOUCH_DEFER_SEC
-        elif saver_active and saver_touch_wake_at is not None and now >= saver_touch_wake_at:
+        if saver_active and saver_touch_wake_at is not None and now >= saver_touch_wake_at:
             exit_saver("Touch detected", restore_bl=True)
             now = time.monotonic()
         if sunrise is not None:
@@ -1358,6 +1358,13 @@ def _run_loop(fds, preview=None):
             set_blank_render_paused(False)
         prev_overlay_active = overlay_active
 
+        if not blanked and sunrise is None and (hold or overlay_active) and brightness is not None and brightness <= BLANK_BRIGHTNESS:
+            logger.info("Restoring backlight while held/overlay active")
+            awake_bl = awake_brightness()
+            set_brightness(awake_bl)
+            target_brightness = awake_bl
+            brightness = awake_bl
+
         if not blanked and not hold and sunrise is None and not overlay_active and brightness is not None and brightness <= BLANK_BRIGHTNESS:
             logger.info("Screen blanked externally -- pausing renderer")
             blanked = True
@@ -1390,7 +1397,7 @@ def _run_loop(fds, preview=None):
                     set_blank_render_paused(True, quiet=True)
             elif not recycle_on and cur_min != last_blank_clock_min:
                 last_blank_clock_min = cur_min
-                if not physical_blank:
+                if not physical_blank:      # else the clock is old for a moment when the screen comes back
                     clock_pulse_until = now + CLOCK_PULSE_SECONDS
                     set_blank_render_paused(False, quiet=True)
                     notify_screen_phase("blank", night=bool(night_hold or in_saver_night()), reason="clock_tick")

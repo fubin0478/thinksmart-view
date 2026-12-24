@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 
@@ -46,7 +47,7 @@ def number(s: str) -> float | None:
         return None
     m = re.fullmatch(r"(\d+(?:\.\d+)?)([十百千万亿]*)", s)
     if not m and "点" in s:
-        m = re.fullmatch(r"([零〇一二两三四五六七八九十]+)点([零〇一二三四五六七八九]+)([十百千万亿]*)", s)
+        m = re.fullmatch(r"([零〇一二两三四五六七八九十百千万]+)点([零〇一二三四五六七八九]+)([十百千万亿]*)", s)
         if not m:
             return None
         whole = number(m[1])
@@ -55,12 +56,12 @@ def number(s: str) -> float | None:
         v = whole + float("0." + "".join(str(_CN[c]) for c in m[2]))
         for u in m[3]:
             v *= _UNIT[u]
-        return v
+        return v if math.isfinite(v) else None
     if m:
         v = float(m[1])
         for u in m[2]:
             v *= _UNIT[u]
-        return v
+        return v if math.isfinite(v) else None
     total = part = digit = 0.0
     last = 0
     for ch in s:
@@ -90,7 +91,7 @@ def parse(text: str) -> dict | None:
         if c not in codes:
             codes.append(c)
         n = number(m["n"]) if m["n"] else None
-        if n and amount is None:
+        if n is not None and math.isfinite(n) and 0 < n <= 1e12 and amount is None:
             amount, amount_of = n, c
     rest = _PLAIN.sub("", _CUR_RE.sub("", t))
     if len(rest) > 1:
@@ -125,11 +126,15 @@ def render(ask: dict, data: dict, now: float | None = None) -> str:
     lines = []
     for a, b in ask["pairs"]:
         ra, rb = rates.get(a), rates.get(b)
-        if not (isinstance(ra, (int, float)) and isinstance(rb, (int, float)) and ra > 0 and rb > 0):
+        if (isinstance(ra, bool) or isinstance(rb, bool)
+                or not isinstance(ra, (int, float)) or not isinstance(rb, (int, float))
+                or not math.isfinite(ra) or not math.isfinite(rb) or ra <= 0 or rb <= 0):
             continue
         one, na, nb = rb / ra, NAMES[a], NAMES[b]
         if ask.get("amount"):
             amt = ask["amount"]
+            if isinstance(amt, bool) or not isinstance(amt, (int, float)) or not math.isfinite(amt) or amt <= 0:
+                continue
             lines.append(f"- {_n(amt)} {na} = {amt * one:,.2f} {nb}（1 {na} = {_n(one)} {nb}）")
         elif one < 0.1:
             lines.append(f"- 100 {na} = {_n(100 * one)} {nb}；1 {nb} = {_n(1 / one)} {na}")

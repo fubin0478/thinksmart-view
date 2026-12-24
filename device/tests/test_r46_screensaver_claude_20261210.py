@@ -314,7 +314,7 @@ SCENES = r"""
   const n = s.homeMsgs.filter(m => m.saverTick).length;
   s.phase('awake', 'ui'); s.homeMsgs.length = 0; s.run(5 * 60000);
   const b = make(); b.phase('blank'); b.run(5 * 60000);
-  out.tick = { n, after: s.homeMsgs.length, blank: b.homeMsgs.length };
+  out.tick = { n, after: s.homeMsgs.length, blank: b.homeMsgs.filter(m => m.saverTick || m.clockTick).length };   // that the screen went dark is told once
 }
 { // 16 断线重连：快照说已经亮了就收掉屏保；快照说还在屏保就盖上
   const s = make(); s.phase('saver'); s.phase('awake', 'snapshot'); const a = s.look().shown;

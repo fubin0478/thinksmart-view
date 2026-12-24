@@ -1200,12 +1200,23 @@ html[data-home-theme='spectrum']
 }
 html[data-home-theme='spectrum']
   body
-  :is(.cp-add, .tp-go, .sp-go, .ta-play:not(.stop), .amb-play:not(.stop), .mp-add, .dc-go-btn) {
+  :is(.cp-add, .tp-go:not(.quiet), .sp-go:not(.quiet), .ta-play:not(.stop), .amb-play:not(.stop), .mp-add, .dc-go-btn) {
   background: var(--t1);
   color: var(--bg);
   border-radius: 60px;
   border-color: transparent;
   box-shadow: none;
+}
+html[data-home-theme='spectrum'] body .sp-go.quiet {
+  background: var(--sv-soft);
+  color: var(--sv-ink);
+  border-radius: 60px;
+  box-shadow: inset 0 0 0 2px var(--sv);
+}
+html[data-home-theme='spectrum'] body .sp-try.stop {
+  background: transparent;
+  color: var(--bad-ink);
+  box-shadow: inset 0 0 0 2px var(--bad-line);
 }
 html[data-home-theme='spectrum'] body #modal:not(.msg-page) {
   border-radius: 32px;
