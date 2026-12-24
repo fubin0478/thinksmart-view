@@ -3356,22 +3356,32 @@ def _latency_lines(raw: object) -> list[dict[str, object]]:
     return out
 
 
-def _monitor_services(kuma: dict[str, object] | None) -> dict[str, object]:
-    """Uptime Kuma's services as plain rows."""
-    rows = [r for r in (kuma.get('rows') if isinstance(kuma, dict) else None) or [] if isinstance(r, dict)]
+def _monitor_services(
+    kuma: dict[str, object] | None,
+    *,
+    action: str = 'summary',
+    node_filter: str = '',
+) -> tuple[dict[str, object], list[str]]:
+    """Uptime Kuma's services as plain rows, plus warnings for down services."""
+    all_rows = [r for r in (kuma.get('rows') if isinstance(kuma, dict) else None) or [] if isinstance(r, dict)]
+    nf = str(node_filter or '').strip().lower()
+    rows = [r for r in all_rows if not nf or nf in str(r.get('name') or '').lower()]
+    if action == 'offline':
+        rows = [r for r in rows if r.get('status') != 1]
     rows.sort(key=lambda r: r.get('status') == 1)   # trouble first: a long list is cut at the end
     words = {0: 'down', 1: 'up', 2: 'pending', 3: 'maintenance'}
+    warnings = [f"{str(r.get('name') or '服务')} 当前异常" for r in rows if r.get('status') == 0][:10]
     out: dict[str, object] = {'services': [{
         'name': str(r.get('name') or ''),
         'status': words.get(r.get('status'), 'unknown'),
         **({'ping_ms': r['ping']} if r.get('ping') is not None else {}),
         **({f'{k}_uptime_pct': round(100.0 * r[k], 2) for k in ('day', 'week') if isinstance(r.get(k), (int, float))}),
     } for r in rows[:64]]}
-    if kuma.get('stale') or not rows:
+    if isinstance(kuma, dict) and (kuma.get('stale') or not all_rows):
         out['services_note'] = '服务监控暂时没有最新数据' + (f"（{kuma['error']}）" if kuma.get('error') else '')
     elif len(rows) > 64:
         out['services_note'] = f'共 {len(rows)} 项服务，有问题的排在前面，这里只列了 64 项'
-    return out
+    return out, warnings
 
 
 def _node_quota(state: dict[str, object], sid: object) -> dict[str, object] | None:
@@ -3410,9 +3420,13 @@ def format_monitor_nodes(
         return 503, {'ok': False, 'error': '哪吒监控服务未响应或未配置'}
     if not state_data.get('nezha_configured', True):
         if isinstance(kuma, dict):
-            return 200, {'ok': True, 'action': action, 'connected': not kuma.get('stale'), 'online_count': 0, 'total_count': 0,
-                         'matched_count': 0, 'voice_summary': str(voice_summary or '').strip(), 'warnings': [], 'nodes': [], **_monitor_services(kuma)}
-        return 409, {'ok': False, 'error': '哪吒监控尚未配置服务器面板'}
+            svc_payload, svc_warns = _monitor_services(kuma, action=action, node_filter=node_filter)
+            k_rows = [r for r in (kuma.get('rows') or []) if isinstance(r, dict)]
+            k_up = sum(1 for r in k_rows if r.get('status') == 1)
+            return 200, {'ok': True, 'action': action, 'connected': not kuma.get('stale'), 'online_count': k_up,
+                         'total_count': len(k_rows), 'matched_count': len(svc_payload['services']),
+                         'voice_summary': str(voice_summary or '').strip(), 'warnings': svc_warns, 'nodes': [], **svc_payload}
+        return 409, {'ok': False, 'error': '尚未配置服务器监控面板'}
     raw_servers = state_data.get('servers')
     servers = [s for s in raw_servers if isinstance(s, dict)] if isinstance(raw_servers, list) else []
 
@@ -3513,7 +3527,10 @@ def format_monitor_nodes(
     if notes:
         out['note'] = '；'.join(notes)
     if isinstance(kuma, dict):
-        out.update(_monitor_services(kuma))
+        svc_payload, svc_warns = _monitor_services(kuma, action=action, node_filter=node_filter)
+        out.update(svc_payload)
+        if svc_warns:
+            out['warnings'] = list(out['warnings']) + svc_warns
     if isinstance(latency_data, dict):
         names = {str(s.get('id')): str(s.get('name') or '') for s in servers}
         out['latency'] = {

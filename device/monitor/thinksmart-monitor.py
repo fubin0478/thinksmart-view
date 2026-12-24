@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import calendar
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import copy
 import datetime as dt
@@ -40,6 +41,11 @@ from thinksmart_display import DisplayControl
 LOG = logging.getLogger('thinksmart-monitor')
 _ORIG_CLIENT_SESSION = aiohttp.ClientSession
 _SHARED_SSL_CTX = None
+_IO_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix='mon-io')
+
+
+async def _run_io(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(_IO_POOL, fn, *args)
 
 
 def _get_ssl_ctx():
@@ -1232,8 +1238,18 @@ def _main_id(snap: dict) -> int:
     return snap.get('main_id') or (snap.get('traffic') or {}).get('server_id') or 3
 
 
+_KUMA_VOICE_WORDS = ('kuma', '服务监控', '网站监控', '站点监控', '服务状态', '服务异常', '在线服务', 'uptime')
+
+
+def _is_kuma_voice_query(q_low: str) -> bool:
+    return any(w in q_low for w in _KUMA_VOICE_WORDS)
+
+
 def resolve_voice_ui_cmd(snap: dict, query: str = '', focus: str = '') -> str:
     q = (str(query or '') + ' ' + str(focus or '')).strip().lower()
+    src = snap.get('monitor_source')
+    if src == 'kuma' or (src == 'both' and _is_kuma_voice_query(q)):
+        return 'kuma'
     servers = snap.get('servers') or []
     matched = _match_server_by_query(servers, q, _main_id(snap))
     if matched is not None and isinstance(matched.get('id'), int):
@@ -1818,6 +1834,7 @@ class Monitor:
         self._local_links_memo = (0.0, False, [])
         self._pending_catalog_bytes = None
         self._pending_ledger_flush = False
+        self._pending_events_flush = False
         self._io_flush_lock = None
         self.open_ui_seq = 0
         self._open_ui_mono = 0.0
@@ -1937,7 +1954,8 @@ class Monitor:
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
                 created = True
                 try:
-                    os.fchmod(fd, 0o600)
+                    if hasattr(os, 'fchmod'):
+                        os.fchmod(fd, 0o600)
                     _write_all(fd, payload)
                     os.fsync(fd)
                 finally:
@@ -2017,7 +2035,8 @@ class Monitor:
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
                 created = True
                 try:
-                    os.fchmod(fd, 0o600)
+                    if hasattr(os, 'fchmod'):
+                        os.fchmod(fd, 0o600)
                     _write_all(fd, payload)
                     os.fsync(fd)
                 finally:
@@ -2031,7 +2050,7 @@ class Monitor:
                     with contextlib.suppress(OSError):
                         tmp.unlink(missing_ok=True)
 
-    def _settle_alive(self, panel_now: float, now_wall: float, in_frame: set) -> None:
+    def _settle_alive(self, panel_now: float, now_wall: float, in_frame: set, *, _defer_io: bool = False) -> None:
         """Tell dead servers from a panel that stopped hearing from everyone.
 
         `last_active` is on the panel's clock; `_quiet` keeps the same moment on ours. When most of
@@ -2063,13 +2082,19 @@ class Monitor:
             if not gap['logged'] and now_wall - gap['since'] >= OUTAGE_CONFIRM:
                 gap['logged'] = True
                 self._events.append(_fleet_event('offline', gap['count'], gap['since']))
-                self._save_events()
+                if _defer_io and getattr(self._save_events, '__func__', None) is Monitor._save_events:
+                    self._pending_events_flush = True
+                else:
+                    self._save_events()
         elif gap is not None and known:
             self._gap = None
             self._gap_grace = {sid: now_wall + FLEET_GAP_SETTLE for sid in gap['ids'] if sid in quiet}
             if gap['logged']:
                 self._events.append(_fleet_event('recovered', gap['count'], now_wall, gap['since']))
-                self._save_events()
+                if _defer_io and getattr(self._save_events, '__func__', None) is Monitor._save_events:
+                    self._pending_events_flush = True
+                else:
+                    self._save_events()
         for sid in [k for k, until in self._gap_grace.items() if k not in quiet or now_wall >= until]:
             self._gap_grace.pop(sid)
         unsure = (set(self._gap['ids']) if self._gap else set()) | set(self._gap_grace)
@@ -2082,7 +2107,7 @@ class Monitor:
                 self._pending_off.add(sid)
         self._quiet = quiet
 
-    def _record_alive_transitions(self, now_wall: float):
+    def _record_alive_transitions(self, now_wall: float, *, _defer_io: bool = False):
         dirty = False
         # After a restart the ledger knows better: the events file is only written when something happens.
         seen = max(self._seen_wall, *(number(v.get('updated_at')) for v in self._traffic_ledger.values()), 0.0)
@@ -2124,7 +2149,10 @@ class Monitor:
             self._events = self._events[-MAX_EVENTS_HISTORY:]
             dirty = True
         if dirty:
-            self._save_events()
+            if _defer_io and getattr(self._save_events, '__func__', None) is Monitor._save_events:
+                self._pending_events_flush = True
+            else:
+                self._save_events()
 
     def _source(self):
         source = getattr(self, '_override_cfg', {}).get('monitor_source')
@@ -2207,6 +2235,10 @@ class Monitor:
                 self._srv_latency_cache.clear()
                 if hasattr(self, '_srv_latency_fail_at'):
                     self._srv_latency_fail_at.clear()
+                if hasattr(self, '_srv_latency_locks'):
+                    for lk_k, lk_v in list(self._srv_latency_locks.items()):
+                        if not lk_v.locked():
+                            self._srv_latency_locks.pop(lk_k, None)
                 self.speed_hist.clear()
                 self.traffic = None
                 self._last_valid_traffic = None
@@ -2232,9 +2264,12 @@ class Monitor:
     @staticmethod
     def _clean_nezha_origin(raw: str) -> str:
         s = str(raw or '').strip().rstrip('/')
-        if not s:
+        if not s or any(c in s for c in (' ', '\t', '\r', '\n', '\x00')):
             return ''
-        if not s.startswith(('https://', 'http://')):
+        if '://' in s:
+            if not s.lower().startswith(('https://', 'http://')):
+                return ''
+        else:
             s = 'https://' + s
         try:
             sp = urlsplit(s)
@@ -2250,9 +2285,44 @@ class Monitor:
             ip = ipaddress.ip_address(host.split('%', 1)[0])
         except ValueError:
             ip = None
-        if ip is not None and (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast):
-            return ''
+        if ip is not None:
+            ip = getattr(ip, 'ipv4_mapped', None) or ip
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+                return ''
         return f'{sp.scheme}://{sp.netloc}'
+
+    _PROTECTED_LOCAL_PORTS = frozenset({22, 8090, 8091, 8092, 8095, 8096, 8097, 8098, 8099, 8100, 16688, 18091})
+
+    @classmethod
+    def _clean_proxy_url(cls, raw) -> str | None:
+        if not isinstance(raw, str):
+            return None
+        s = raw.strip()
+        if not s or len(s) > 256 or any(c in s for c in (' ', '\t', '\r', '\n', '\x00')):
+            return None
+        try:
+            sp = urlsplit(s)
+            port = sp.port
+        except ValueError:
+            return None
+        if sp.scheme not in ('http', 'https') or not sp.hostname or not port or sp.path not in ('', '/') or sp.query or sp.fragment:
+            return None
+        host = sp.hostname.lower().rstrip('.')
+        if host == 'localhost' or host.endswith('.localhost'):
+            if port in cls._PROTECTED_LOCAL_PORTS:
+                return None
+        else:
+            try:
+                ip = ipaddress.ip_address(host.split('%', 1)[0])
+            except ValueError:
+                ip = None
+            if ip is not None:
+                ip = getattr(ip, 'ipv4_mapped', None) or ip
+                if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+                    return None
+                if ip.is_loopback and port in cls._PROTECTED_LOCAL_PORTS:
+                    return None
+        return s
 
     def _ws_upstream_and_origin(self) -> tuple[str, str]:
         if UPSTREAM == _DEFAULT_UPSTREAM:
@@ -2279,9 +2349,9 @@ class Monitor:
     def _proxy_order(self):
         ov = self._runtime_override()
         if 'nezha_proxy' in ov and isinstance(ov.get('nezha_proxy'), str):
-            prx = ov['nezha_proxy'].strip() or None
+            prx = self._clean_proxy_url(ov['nezha_proxy'])
         else:
-            prx = os.environ.get('NEZHA_PROXY', 'http://127.0.0.1:7890') or None
+            prx = self._clean_proxy_url(os.environ.get('NEZHA_PROXY', 'http://127.0.0.1:7890'))
         if not prx:
             return (None,)
         if time.monotonic() < self._prefer_direct_until:
@@ -2413,11 +2483,16 @@ class Monitor:
                         new_servers.append(dict(new_s, alive=None))
                 self.servers = new_servers
             valid_ids = set(self.ids)
-            for attr in ('_srv_latency_cache', '_srv_latency_fail_at', 'speed_hist', '_alive_state'):
+            for attr in ('_srv_latency_cache', '_srv_latency_fail_at', 'speed_hist', '_alive_state', '_quiet', '_zero_since', '_gap_grace'):
                 dmap = getattr(self, attr, None)
                 if isinstance(dmap, dict):
                     for k in [k for k in dmap if k not in valid_ids]:
                         dmap.pop(k, None)
+            locks = getattr(self, '_srv_latency_locks', None)
+            if isinstance(locks, dict):
+                for k, lk in list(locks.items()):
+                    if k not in valid_ids and not lk.locked():
+                        locks.pop(k, None)
             ext_tr = getattr(self, 'extra_traffic', None)
             if isinstance(ext_tr, dict):
                 valid_id_strs = {str(i) for i in valid_ids}
@@ -2715,7 +2790,13 @@ class Monitor:
             raw_b = getattr(self, '_pending_catalog_bytes', None)
             if raw_b is not None:
                 self._pending_catalog_bytes = None
-                await asyncio.to_thread(self._write_catalog_bytes, raw_b)
+                await _run_io(self._write_catalog_bytes, raw_b)
+            if getattr(self, '_pending_events_flush', False):
+                self._pending_events_flush = False
+                if getattr(self._save_events, '__func__', None) is Monitor._save_events:
+                    await _run_io(self._save_events)
+                else:
+                    self._save_events()
             want_ledger = (force_ledger and getattr(self, '_ledger_dirty', False)) or getattr(self, '_pending_ledger_flush', False)
             if want_ledger:
                 self._pending_ledger_flush = False
@@ -2724,7 +2805,7 @@ class Monitor:
                 elif self._ledger_path is not None:
                     snap = copy.deepcopy(self._traffic_ledger)
                     exp_stat = getattr(self, '_ledger_stat', None)
-                    ok, info = await asyncio.to_thread(self._save_traffic_ledger_snapshot, snap, exp_stat)
+                    ok, info = await _run_io(self._save_traffic_ledger_snapshot, snap, exp_stat)
                     if ok:
                         self._ledger_stat = info
                         self._ledger_dirty = False
@@ -2734,7 +2815,7 @@ class Monitor:
                         self._traffic_ledger.clear()
                         self._ledger_stat = None
                         if cur_sig is not None:
-                            await asyncio.to_thread(self._load_traffic_ledger)
+                            await _run_io(self._load_traffic_ledger)
                         self._ledger_dirty = False
                 else:
                     self._ledger_dirty = False
@@ -3089,11 +3170,16 @@ class Monitor:
                 for le in data
             ]
             live_ids = {s['id'] for s in self.servers}
-            for attr in ('_srv_latency_cache', '_srv_latency_fail_at', 'speed_hist', '_alive_state'):
+            for attr in ('_srv_latency_cache', '_srv_latency_fail_at', 'speed_hist', '_alive_state', '_quiet', '_zero_since', '_gap_grace'):
                 dmap = getattr(self, attr, None)
                 if isinstance(dmap, dict):
                     for k in [k for k in dmap if k not in live_ids]:
                         dmap.pop(k, None)
+            locks = getattr(self, '_srv_latency_locks', None)
+            if isinstance(locks, dict):
+                for k, lk in list(locks.items()):
+                    if k not in live_ids and not lk.locked():
+                        locks.pop(k, None)
             if isinstance(self.extra_traffic, dict):
                 live_id_strs = {str(i) for i in live_ids}
                 for k in [k for k in self.extra_traffic if str(k) not in live_id_strs]:
@@ -3108,7 +3194,7 @@ class Monitor:
             ]
         now_m = time.monotonic()
         now_wall = time.time()
-        self._settle_alive(number(payload.get('now')) / 1000, now_wall, {s['id'] for s in data})
+        self._settle_alive(number(payload.get('now')) / 1000, now_wall, {s['id'] for s in data}, _defer_io=_defer_io)
         if self._last_speed_mono and now_m - self._last_speed_mono > 12.0:
             self.speed_hist.clear()
         self._last_speed_mono = now_m
@@ -3129,7 +3215,7 @@ class Monitor:
                 self.speed_hist.pop(sid, None)
         self.received_at = now_m
         self.received_wall = now_wall
-        self._record_alive_transitions(self.received_wall)
+        self._record_alive_transitions(self.received_wall, _defer_io=_defer_io)
         self._update_traffic_ledger(self.received_wall, _defer_io=_defer_io)
         self._seq += 1
 
@@ -3156,7 +3242,7 @@ class Monitor:
             prev_at, prev_pref, _ = memo
             if prev_at > 0 and prev_pref == prefer_direct and (now_m - prev_at) < 3.0:
                 return
-        links = await asyncio.to_thread(probe_local_links, prefer_direct=prefer_direct)
+        links = await _run_io(probe_local_links, prefer_direct)
         self._local_links_memo = (time.monotonic(), prefer_direct, links)
 
     def snapshot(self):
@@ -3324,7 +3410,12 @@ class Monitor:
             if not feed or feed.view()['stale']:
                 return _out('待更新', True, False, alert_kind='kuma')
             if feed.down:
-                return _out(f'{feed.down}异常', False, True, alert_kind='kuma', probe_fresh=True)
+                down_names = [
+                    str(r.get('name') or '').strip()[:32]
+                    for r in feed.rows
+                    if isinstance(r, dict) and r.get('status') == 0 and str(r.get('name') or '').strip()
+                ][:5]
+                return _out(f'{feed.down}异常', False, True, names=down_names, alert_kind='kuma', probe_fresh=True)
             if feed.recovered and feed.view()['notice'] and not feed.uncertain:
                 return _out('已恢复', False, False, alert_kind='kuma', probe_fresh=True)
             return _out('', False, False, alert_kind='kuma', probe_fresh=bool(feed.updated and not feed.uncertain))
@@ -3405,8 +3496,13 @@ class Monitor:
         for test in (lambda x: x['bad'], lambda x: x['amber'], lambda x: True):
             pick = next(filter(test, found), None)
             if pick is not None:
+                if self._source() == 'both':
+                    pick['nezha_probe_fresh'] = bool(recent_probe)
                 return pick
-        return _out('', False, False, alert_kind='none', probe_fresh=recent_probe)
+        res_ok = _out('', False, False, alert_kind='none', probe_fresh=recent_probe)
+        if self._source() == 'both':
+            res_ok['nezha_probe_fresh'] = bool(recent_probe)
+        return res_ok
 
     def _has_offline_server(self) -> bool:
         if getattr(self, '_gap', None) or any(s.get('alive') is False for s in self.servers):
@@ -3565,7 +3661,9 @@ class Monitor:
                 ws = None
                 try:
                     if not self._has_configured_nezha():
-                        await asyncio.sleep(5.0)
+                        self.wake_retry.clear()
+                        with contextlib.suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(self.wake_retry.wait(), timeout=5.0)
                         continue
                     my_gen = getattr(self, '_upstream_gen', 0)
                     async with asyncio.timeout(12):
@@ -3577,7 +3675,11 @@ class Monitor:
                                 break
                             if msg.type == aiohttp.WSMsgType.TEXT:
                                 self.update(json.loads(msg.data), _defer_io=True)
-                                if getattr(self, '_pending_catalog_bytes', None) is not None or getattr(self, '_pending_ledger_flush', False):
+                                if (
+                                    getattr(self, '_pending_catalog_bytes', None) is not None
+                                    or getattr(self, '_pending_ledger_flush', False)
+                                    or getattr(self, '_pending_events_flush', False)
+                                ):
                                     await self._flush_deferred_io_async()
                                 if not self.connected:
                                     LOG.info('Nezha connected; %d configured servers', len(self.servers))
@@ -3876,7 +3978,7 @@ class Monitor:
             res = await self.fetch_server_latency(sid)
             if not res:
                 return web.json_response({'ok': False, 'server_id': sid}, headers={'Cache-Control': 'no-store'})
-            lkey = (res.get('updated_at'), len(res.get('carriers') or ()), str(res.get('unicom')), str(res.get('others')))
+            lkey = (getattr(self, '_host_gen', 0), res.get('updated_at'), res.get('at'))
             hit = srv_lat_memo.get(sid)
             if hit is not None and hit[0] == lkey:
                 raw_b, etag = hit[1], hit[2]
@@ -3961,13 +4063,15 @@ class Monitor:
                             await asyncio.wait_for(self.fetch_server_latency(matched['id']), timeout=1.5)
                             await self._warm_local_links_async()
                             snap = self.snapshot()
+            if self._source() != 'nezha':
+                snap = dict(snap, monitor_source=self._source())
             ui_cmd = ''
             if want_open:
                 ui_cmd = resolve_voice_ui_cmd(snap, query=q, focus=focus)
                 self._open_ui_cmd = ui_cmd
                 self._open_ui_mono = time.monotonic()
                 self.open_ui_seq += 1
-            if self._source() == 'kuma' or (self._source() == 'both' and 'kuma' in q_low):
+            if self._source() == 'kuma' or (self._source() == 'both' and _is_kuma_voice_query(q_low)):
                 view = self._kuma.view() if self._kuma else None
                 if not view or view['stale'] or not view['updated']:
                     txt = '服务监控暂时没有最新数据。'
@@ -3980,19 +4084,42 @@ class Monitor:
                         txt += f"{len(failed)} 项异常，包括" + '、'.join(failed[:3]) + '。'
             else:
                 txt = build_voice_summary(snap, query=q, focus=focus)
+                if self._source() == 'both' and self._kuma and not focus and _match_server_by_query(snap.get('servers') or [], q_low, _main_id(snap)) is None:
+                    kv = self._kuma.view()
+                    if kv and kv.get('updated') and not kv.get('stale'):
+                        k_failed = [r['name'] for r in kv.get('rows') or () if isinstance(r, dict) and r.get('status') == 0]
+                        if k_failed:
+                            txt += f"另外服务监控有 {len(k_failed)} 项异常（{'、'.join(k_failed[:3])}）。"
             return web.json_response(
                 {'ok': True, 'text': txt, 'connected': snap['connected'], 'open_ui': want_open, 'open_ui_cmd': ui_cmd},
                 headers={'Cache-Control': 'no-store'},
             )
 
         async def health(_):
+            self._runtime_override()
             age = time.monotonic() - self.received_at if self.received_at is not None else None
             fresh = bool(self.connected and age is not None and age < 20)
+            src = self._source()
+            out = {
+                'ok': True, 'connected': fresh, 'servers': len(self.servers),
+                'viewer': self.viewed_recently(), 'configured': self._has_configured_nezha(),
+                'age': None if age is None else round(age),
+                'error': self._last_upstream_err if not fresh else '',
+                'reason': upstream_reason(self._last_upstream_err) if not fresh else '',
+                'monitor_source': src,
+            }
+            if src != 'nezha':
+                feed = self._kuma
+                kv = feed.view() if feed else None
+                out.update({
+                    'kuma_configured': bool(feed is not None),
+                    'kuma_total': len(feed.rows) if feed else 0,
+                    'kuma_down': int(feed.down) if feed else 0,
+                    'kuma_stale': bool(kv['stale']) if kv else True,
+                    'kuma_error': str(kv.get('error') or '') if kv else '',
+                })
             # connected=false with viewer=false is the normal idle state, not a fault
-            return web.json_response({'ok': True, 'connected': fresh, 'servers': len(self.servers),
-                                      'viewer': self.viewed_recently(), 'configured': self._has_configured_nezha(),
-                                      'age': None if age is None else round(age), 'error': self._last_upstream_err if not fresh else '',
-                                      'reason': upstream_reason(self._last_upstream_err) if not fresh else ''})
+            return web.json_response(out)
 
         async def display_state(_):
             return web.json_response(self.display.snapshot(), headers={'Cache-Control': 'no-store'})
@@ -4020,6 +4147,7 @@ class Monitor:
                 return web.json_response({'ok': False, 'error': '亮度没有保存，请重试'}, status=503, headers={'Cache-Control': 'no-store'})
 
         async def lifecycle(_app):
+            loop = asyncio.get_running_loop()
             self.traffic_session = aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=6.5, sock_connect=3.5), trust_env=False, **_conn_kw(8))
             self._in_service = True
@@ -4034,12 +4162,14 @@ class Monitor:
                     import ctypes, gc
                     gc.collect()
                     ctypes.CDLL('libc.so.6').malloc_trim(0)
-            asyncio.get_running_loop().call_later(1.5, _trim_mon_heap)
+            loop.call_later(1.5, _trim_mon_heap)
             try:
                 yield
             finally:
                 self._in_service = False
-                for bg in (self._kuma.task if self._kuma else None, task, probe_task, self._warm_task, self._traffic_task):
+                kuma_task = self._kuma.task if self._kuma else None
+                self._kuma = None
+                for bg in (kuma_task, task, probe_task, self._warm_task, self._traffic_task):
                     if bg is not None and not bg.done():
                         bg.cancel()
                         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -4047,7 +4177,14 @@ class Monitor:
                 self._idle_probe_task = None
                 self._warm_task = None
                 self._traffic_task = None
-                if self._ledger_dirty:
+                if getattr(self, '_pending_catalog_bytes', None) is not None:
+                    self._write_catalog_bytes(self._pending_catalog_bytes)
+                    self._pending_catalog_bytes = None
+                if getattr(self, '_pending_events_flush', False):
+                    self._pending_events_flush = False
+                    self._save_events()
+                if self._ledger_dirty or getattr(self, '_pending_ledger_flush', False):
+                    self._pending_ledger_flush = False
                     self._save_traffic_ledger()
                 if self.traffic_session and not self.traffic_session.closed:
                     await self.traffic_session.close()
@@ -4100,6 +4237,8 @@ class Monitor:
 
 if __name__ == '__main__':
     os.umask(0o077)
+    with contextlib.suppress(ValueError, OSError):
+        threading.stack_size(1048576)
     p = argparse.ArgumentParser()
     p.add_argument('--assets', default='/usr/local/share/thinksmart-monitor')
     p.add_argument('--port', type=int, default=8092)

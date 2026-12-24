@@ -11,6 +11,8 @@ import json
 import math
 import os
 import re
+import ssl
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +23,27 @@ from yarl import URL
 LIMIT = 128
 WEEK = 7 * 24 * 60
 MAX_BYTES = 4 * 1024 * 1024
+_ORIG_CLIENT_SESSION = aiohttp.ClientSession
+_SHARED_SSL_CTX = None
+
+
+def _get_ssl_ctx():
+    global _SHARED_SSL_CTX
+    if _SHARED_SSL_CTX is None:
+        _SHARED_SSL_CTX = ssl.create_default_context()
+    return _SHARED_SSL_CTX
+
+
+def _connector():
+    if aiohttp.ClientSession is not _ORIG_CLIENT_SESSION:
+        return aiohttp.TCPConnector(resolver=_Resolver())
+    return aiohttp.TCPConnector(
+        resolver=_Resolver(),
+        ssl=_get_ssl_ctx(),
+        limit=4,
+        ttl_dns_cache=300,
+        keepalive_timeout=15.0,
+    )
 
 
 class KumaError(ValueError):
@@ -123,7 +146,7 @@ def _expired(points, now):
     times = []
     for point in points[-6:]:
         try:
-            stamp = dt.datetime.fromisoformat(point['time'])
+            stamp = dt.datetime.fromisoformat(str(point['time']).replace('Z', '+00:00'))
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=dt.timezone.utc)
             times.append(stamp.timestamp())
@@ -221,22 +244,35 @@ async def _read(session, url, key=None):
         return buf.decode('utf-8')
 
 
-async def fetch(cfg):
+async def fetch(cfg, session=None):
     cfg = configure(cfg)
     base = cfg['url']
+    own_session = session is None or getattr(session, 'closed', False)
     try:
-        async with asyncio.timeout(12), aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(resolver=_Resolver()), trust_env=False,
-                cookie_jar=aiohttp.DummyCookieJar(), timeout=aiohttp.ClientTimeout(total=8)) as session:
-            if cfg['kind'] == 'public':
-                root, slug = base.rsplit('/status/', 1)
-                api = root + '/api/status-page/'
-                meta = await _read(session, api + slug)
-                heart = await _read(session, api + 'heartbeat/' + slug)
-                rows = await asyncio.to_thread(lambda: parse_public(json.loads(meta), json.loads(heart)))
+        async with asyncio.timeout(12):
+            if own_session:
+                cm = aiohttp.ClientSession(
+                    connector=_connector(), trust_env=False,
+                    cookie_jar=aiohttp.DummyCookieJar(), timeout=aiohttp.ClientTimeout(total=8))
             else:
-                raw = await _read(session, base + '/metrics', cfg['key'])
-                rows = await asyncio.to_thread(parse_metrics, raw)
+                from contextlib import nullcontext
+                cm = nullcontext(session)
+            async with cm as sess:
+                if cfg['kind'] == 'public':
+                    root, slug = base.rsplit('/status/', 1)
+                    api = root + '/api/status-page/'
+                    meta_raw = await _read(sess, api + slug)
+                    meta_obj = await asyncio.to_thread(json.loads, meta_raw)
+                    del meta_raw
+                    heart_raw = await _read(sess, api + 'heartbeat/' + slug)
+                    heart_obj = await asyncio.to_thread(json.loads, heart_raw)
+                    del heart_raw
+                    rows = await asyncio.to_thread(parse_public, meta_obj, heart_obj)
+                    del meta_obj, heart_obj
+                else:
+                    raw = await _read(sess, base + '/metrics', cfg['key'])
+                    rows = await asyncio.to_thread(parse_metrics, raw)
+                    del raw
         if not rows:
             raise KumaError('未找到监控项，请检查接入方式及状态页分组')
         return rows
@@ -249,26 +285,55 @@ async def fetch(cfg):
 
 
 def _load(path, identity):
+    fd = None
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+        p = Path(path)
+        if p.parent.is_symlink() or p.is_symlink():
             return {}
-        with gzip.open(path, 'rb') as fh:
-            obj = json.loads(fh.read(MAX_BYTES))
-        if obj['source'] == identity and isinstance(obj['samples'], dict):
+        fd = os.open(p, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+            return {}
+        with os.fdopen(fd, 'rb') as raw_fh:
+            fd = None
+            with gzip.GzipFile(fileobj=raw_fh, mode='rb') as fh:
+                blob = fh.read(MAX_BYTES + 1)
+        if len(blob) > MAX_BYTES:
+            return {}
+        obj = json.loads(blob)
+        if isinstance(obj, dict) and obj.get('source') == identity and isinstance(obj.get('samples'), dict):
             return obj['samples']
     except (OSError, ValueError, KeyError, TypeError, EOFError, RecursionError):
         pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     return {}
 
 
 def _save(path, identity, samples):
+    p = Path(path)
+    if p.parent.is_symlink() or p.is_symlink():
+        raise OSError('Refusing symlink Kuma history path')
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        with tempfile.NamedTemporaryFile(dir=p.parent, delete=False) as out:
             tmp = out.name
-            data = json.dumps(dict(source=identity, samples=samples)).encode()
+            try:
+                os.fchmod(out.fileno(), 0o600)
+            except (AttributeError, OSError):
+                pass
+            data = json.dumps(dict(source=identity, samples=samples), separators=(',', ':')).encode()
             out.write(gzip.compress(data, compresslevel=1))
-        os.replace(tmp, path)
+            out.flush()
+            os.fsync(out.fileno())
+        if p.is_symlink():
+            raise OSError('Refusing symlink Kuma history path')
+        os.replace(tmp, p)
+        tmp = None
     finally:
         if tmp:
             Path(tmp).unlink(missing_ok=True)
@@ -367,27 +432,52 @@ class Feed:
             self.samples = await asyncio.to_thread(_load, self.path, self.identity)
         except Exception:
             self.samples = {}
-        saved = 0
+        saved = 0.0
+        dirty = False
         failures = 0
-        while True:
-            reload_config()
-            started = time.monotonic()
-            try:
-                # Attribute a reading to its scheduled minute, not the moment
-                # a variable network delay happens to end.
-                minute = int(time.time() // 60)
-                rows = await fetch(self.cfg)
-                self.record(rows, int(time.time()), sample_minute=minute)
-                failures = 0
-            except Exception as exc:
-                self.error = str(exc) if isinstance(exc, KumaError) else 'Kuma 同步失败'
-                failures += 1
-            self.rev += 1
-            if not failures and (not saved or started - saved >= 900):
+        use_shared = (
+            getattr(fetch, '__module__', '') == __name__
+            and getattr(fetch, '__name__', '') == 'fetch'
+            and aiohttp.ClientSession is _ORIG_CLIENT_SESSION
+        )
+        shared_session = None
+        if use_shared:
+            shared_session = aiohttp.ClientSession(
+                connector=_connector(), trust_env=False,
+                cookie_jar=aiohttp.DummyCookieJar(), timeout=aiohttp.ClientTimeout(total=8))
+        try:
+            while True:
+                reload_config()
+                started = time.monotonic()
                 try:
-                    await asyncio.to_thread(_save, self.path, self.identity, self.samples)
+                    # Attribute a reading to its scheduled minute, not the moment
+                    # a variable network delay happens to end.
+                    minute = int(time.time() // 60)
+                    rows = await (fetch(self.cfg, session=shared_session) if shared_session is not None else fetch(self.cfg))
+                    self.record(rows, int(time.time()), sample_minute=minute)
+                    failures = 0
+                    dirty = True
+                except Exception as exc:
+                    self.error = str(exc) if isinstance(exc, KumaError) else 'Kuma 同步失败'
+                    failures += 1
+                self.rev += 1
+                if not failures and dirty and (not saved or started - saved >= 900):
+                    try:
+                        await asyncio.to_thread(_save, self.path, self.identity, self.samples)
+                        dirty = False
+                    except OSError:
+                        pass
+                    saved = started
+                interval = 60 if failures == 0 else (30, 60, 120, 300)[min(failures - 1, 3)]
+                await asyncio.sleep(max(1, interval - (time.monotonic() - started)))
+        finally:
+            if dirty and self.path is not None and self.samples:
+                try:
+                    _save(self.path, self.identity, self.samples)
                 except OSError:
                     pass
-                saved = started
-            interval = 60 if failures == 0 else (30, 60, 120, 300)[min(failures - 1, 3)]
-            await asyncio.sleep(max(1, interval - (time.monotonic() - started)))
+            if shared_session is not None and not shared_session.closed:
+                try:
+                    await shared_session.close()
+                except Exception:
+                    pass

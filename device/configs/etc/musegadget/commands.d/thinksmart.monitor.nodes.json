@@ -1,5 +1,5 @@
 {
-  "description": "Read live server health, CPU, RAM, disk, network speed, monthly traffic, and carrier latency from the local Nezha monitor panel (read-only).",
+  "description": "Read live server and service health, CPU, RAM, disk, network speed, monthly traffic, carrier latency, and Uptime Kuma service status from the local monitor panel (read-only).",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "monitor_nodes"],
   "optional": {
     "action": {"type": "string", "description": "One of: summary (default), detail, offline."},

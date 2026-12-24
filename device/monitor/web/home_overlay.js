@@ -394,6 +394,7 @@
   #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="market"] .ts-sv-stage{display:none!important}
   #tsMarketSaver{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:#0a101c}
+  #tsSaverLayer.night[data-style="market"]::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:rgba(0,0,0,.45)}
   #tsSaverLayer[data-style="photo"].has-photos .ts-sv-stage{display:none!important}
   #tsSaverLayer:not(.on)[data-style="photo"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
@@ -883,7 +884,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     card.innerHTML = `<div class="tm-b"><div class="tm-h"><span class="tm-tag">${msgIco}新留言</span><span id="tsMsgMeta"></span></div><div class="tm-t" id="tsMsgText"></div></div><button id="tsMsgAck">收到</button><button id="tsMsgDismiss" style="display:none">收到</button>`;
     document.body.appendChild(card);
     const msgMetaEl = $('tsMsgMeta'), msgTextEl = $('tsMsgText'), msgAckEl = $('tsMsgAck'), msgDismissEl = $('tsMsgDismiss');
-    let shownMsg = null, msgBusy = false, msgStillTimer = 0, unreadCache = [], unreadTotal = 0, inboxTimer = 0, inboxNextDue = 0, playingVoiceItem = null, voiceDismissTimer = 0;
+    let shownMsg = null, msgBusy = false, msgStillTimer = 0, unreadCache = [], unreadTotal = 0, inboxTimer = 0, inboxNextDue = 0, playingVoiceItem = null, voiceDismissTimer = 0, voicePlaySeq = 0;
     function armInboxTimer(ms) {
       clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0;
       if (document.hidden || isBlankPhase()) return;
@@ -1108,7 +1109,15 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     addEventListener('ts-screen-phase', e => {
       if (e.detail?.phase === 'blank') hideMuseActCard();
     });
-    addEventListener('ts-plugins-changed', () => { if (!pluginOn('muse')) handleMusePendingCard([]); });
+    addEventListener('ts-plugins-changed', () => {
+      if (!pluginOn('muse')) handleMusePendingCard([]);
+      if (!pluginOn('messages')) {
+        stopOverlayClip();
+        unreadCache = [];
+        unreadTotal = 0;
+        renderUnreadCard();
+      }
+    });
     const museVisibility = new MutationObserver(() => { if (museCards.length) renderMusePending(); });
     const watchMuseBlocker = el => { if (el) museVisibility.observe(el, { attributes: true, attributeFilter: ['class', 'data-state'] }); };
     [card, document.body, document.documentElement].forEach(watchMuseBlocker);
@@ -1192,6 +1201,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       }
     };
     stopOverlayClip = () => {
+      ++voicePlaySeq;
       if (Date.now() < overlayClipUntil) {
         overlayClipUntil = 0;
         inboxRequest('/api/home/messages/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"stop":true}' }).catch(() => {});
@@ -1206,6 +1216,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       inboxAckEpoch++;
       if (retryMsgId === id) retryMsgId = null;
       if (!keepVoiceHold && playingVoiceItem && playingVoiceItem.id === id) {
+        ++voicePlaySeq;
         clearTimeout(voiceDismissTimer); voiceDismissTimer = 0;
         playingVoiceItem = null;
       }
@@ -1311,6 +1322,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     }
     triggerInboxPoll = () => { pollInbox(); };
     const finishVoiceHold = () => {
+      ++voicePlaySeq;
       clearTimeout(voiceDismissTimer); voiceDismissTimer = 0;
       if (!playingVoiceItem) return;
       playingVoiceItem = null;
@@ -1333,14 +1345,24 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     msgAckEl.onclick = async () => {
       if (!shownMsg || msgBusy) return;
       if (playingVoiceItem && playingVoiceItem.id === shownMsg) {
+        const targetVoiceId = shownMsg;
+        const mySeq = ++voicePlaySeq;
+        msgBusy = true;
+        msgAckEl.disabled = true;
         pauseTutorSubAudio();
         const durMs = Math.max(1, Math.min(60, Number(playingVoiceItem.duration) || 4)) * 1000 + 3500;
         overlayClipUntil = Date.now() + durMs;
         clearTimeout(voiceDismissTimer);
-        voiceDismissTimer = setTimeout(finishVoiceHold, durMs);
-        inboxRequest('/api/home/messages/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: shownMsg }) })
-          .then(j => { if (!j || !j.ok) finishVoiceHold(); })
-          .catch(() => finishVoiceHold());
+        voiceDismissTimer = setTimeout(() => { if (mySeq === voicePlaySeq) finishVoiceHold(); }, durMs);
+        try {
+          const j = await inboxRequest('/api/home/messages/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: targetVoiceId }) });
+          if (mySeq === voicePlaySeq && playingVoiceItem && playingVoiceItem.id === targetVoiceId && (!j || !j.ok)) finishVoiceHold();
+        } catch (e) {
+          if (mySeq === voicePlaySeq && playingVoiceItem && playingVoiceItem.id === targetVoiceId) finishVoiceHold();
+        } finally {
+          msgBusy = false;
+          msgAckEl.disabled = false;
+        }
         return;
       }
       const targetId = shownMsg;
@@ -1996,8 +2018,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           if (r.status === 304) {
             // Unchanged badge & open_ui_seq
           } else if (r.ok) {
+            if (!pluginOn('monitor')) return;
             srvBadgeEtag = r.headers.get('ETag') || '';
             const j = await r.json();
+            if (!pluginOn('monitor')) return;
             const sig = `${j?.text || ''}:${j?.amber ? 1 : 0}:${j?.bad ? 1 : 0}`;
             if (sig !== lastSrvBadgeSig) {
               lastSrvBadgeSig = sig;
@@ -2021,7 +2045,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     } finally {
       srvBadgeBusy = false;
       clearTimeout(srvBadgeTimer); srvBadgeTimer = 0;
-      if (!document.hidden && homeOk && !isBlankPhase()) {
+      if (!document.hidden && homeOk && pluginOn('monitor') && !isBlankPhase()) {
         if (srvBadgeForcePending) {
           srvBadgeForcePending = false;
           srvBadgeTimer = setTimeout(() => pollServerBadge(true), 80);
@@ -2118,6 +2142,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     if (!pluginOn('monitor')) {
       clearTimeout(srvBadgeTimer); srvBadgeTimer = 0;
       lastSrvBadgeSig = '';
+      srvBadgeEtag = '';
+      lastSrvOpenSeq = null;
+      srvBadgeForcePending = false;
+      try { frame.contentWindow?.postMessage({ ts: 'home', srvBadge: { text: '', amber: false, bad: false } }, HOME); } catch (e) {}
     } else if (!document.hidden && homeOk && !srvBadgeTimer) {
       srvBadgeTimer = setTimeout(() => pollServerBadge(true), 200);
     }
@@ -2141,7 +2169,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   if (themeMode === 'auto') { uiTheme = autoTheme(); try { localStorage.setItem(THEME_KEY, uiTheme); } catch (e) {} }
   root.classList.toggle('ts-light', uiTheme === 'light');
   let spectrum = false, vista = false;   // 光谱、窗景：主页告诉这一层，这一层再告诉其他页面
-  if (isXZ) try { vista = localStorage.getItem('ts.look') === 'vista'; root.toggleAttribute('data-vista', vista); } catch (e) {}   // 主页还没打开时先按上次的样子
+  if (isXZ) try { vista = localStorage.getItem('ts.look') === 'vista'; spectrum = !vista && localStorage.getItem('ts.spectrum') === '1'; root.toggleAttribute('data-vista', vista); root.toggleAttribute('data-spectrum', spectrum); } catch (e) {}   // 主页还没打开时先按上次的样子
   const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum, vista }, origin); } catch (e) {} };
   function broadcastTheme() {
     sendTheme(frame.contentWindow, HOME, 'home');
@@ -2258,6 +2286,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     else if (p === 'sleep') window.__tsOpenHomeSleep();
     else if (p === 'muse') window.__tsOpenHomeMuse();
     else if (p === 'photos') { if (pluginOn('photos')) window.__tsOpenHomePhotos(); }
+    else if (p === 'market') { if (window.__tsPlugins?.market === true) window.__tsOpenHomeMarket(); }
   };
   window.__tsOpenHomePanel = payload => {
     window.__tsGoHome();
@@ -2279,6 +2308,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   window.__tsOpenHomeCheckins = () => window.__tsOpenHomePanel({ openCheckins: true });
   window.__tsOpenHomeMuse = () => window.__tsOpenHomePanel({ openMuse: true });
   window.__tsOpenHomePhotos = () => { if (pluginOn('photos')) window.__tsOpenHomePanel({ openPhotos: true }); };
+  window.__tsOpenHomeMarket = () => { if (window.__tsPlugins?.market === true) window.__tsOpenHomePanel({ openMarket: true }); };
 
   let bootRetryTimer = 0, bootDeadline = 0, bootCycles = 0;
   frame.addEventListener('load', () => {
@@ -2347,6 +2377,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
           subLayer.classList.add('ready');
           syncSubOpaque(true);
           syncSubVis(matchedSub, !saverShown, true);
+          if (isBlankPhase() || sheetOpen()) syncSubVis(matchedSub, false, true);
           if (matchedSub.pendingCmd) {
             const cmdToSend = matchedSub.pendingCmd; matchedSub.pendingCmd = '';
             try { matchedSub.frame.contentWindow?.postMessage({ ts: 'sub', cmd: cmdToSend }, matchedSub.origin); } catch (e) {}
@@ -2374,7 +2405,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     if (d.cmd === 'homeTheme' && typeof d.spectrum === 'boolean') {
       if (spectrum !== d.spectrum || vista !== !!d.vista) {
         spectrum = d.spectrum; vista = !!d.vista;
-        try { localStorage.setItem('ts.look', vista ? 'vista' : ''); } catch (e) {}
+        try { localStorage.setItem('ts.look', vista ? 'vista' : ''); localStorage.setItem('ts.spectrum', spectrum ? '1' : ''); } catch (e) {}
         root.toggleAttribute('data-spectrum', spectrum);
         root.toggleAttribute('data-vista', vista);
         broadcastTheme();
@@ -2423,6 +2454,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       window.__tsQqSyncStatus(d.st);
     } else if (d.cmd === 'timerDone') {
       if (!document.body.classList.contains('ringing') && !isBusy()) {
+        if (typeof window.__tsWakeSaver === 'function') window.__tsWakeSaver();
         closeBrightness(false);
         forceCloseSheets();
         if (subOpen) closeSub(true);
@@ -2804,7 +2836,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     if (k === 'weather') {
       const w = ctx && ctx.weather;
       if (!w || !w.now || w.now.temp == null) return '';
-      const n = w.now, sub = [n.feels != null && n.feels !== '' ? `体感 ${n.feels}°` : '', n.wind_dir ? `${n.wind_dir}${n.wind_scale ? ' ' + n.wind_scale + ' 级' : ''}` : '', n.humidity ? `湿度 ${n.humidity}%` : ''].filter(Boolean).join(' · ');
+      const n = w.now;
+      const wsRaw = n.wind_scale != null && n.wind_scale !== '' ? String(n.wind_scale) : '';
+      const windStr = (wsRaw === '0' || n.wind_dir === '无风') ? '无风' : (n.wind_dir ? `${n.wind_dir}${wsRaw ? ' ' + wsRaw + ' 级' : ''}` : (wsRaw ? `${wsRaw} 级风` : ''));
+      const sub = [n.feels != null && n.feels !== '' ? `体感 ${n.feels}°` : '', windStr, n.humidity != null && n.humidity !== '' ? `湿度 ${n.humidity}%` : ''].filter(Boolean).join(' · ');
       const aqt = w.air && w.air.aqi ? `空气${escHtml(w.air.category || '')} ${escHtml(w.air.aqi)}` : '';
       const aq = aqt ? `<span class="tag ${w.air.category === '优' ? 'ok' : w.air.category === '良' ? 'mid' : 'bad'}">${aqt}</span>` : '';
       const hot = askedDay(q, w.daily);
@@ -2896,13 +2931,21 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       return `<div class="rc nw"><div class="lst">${n.items.map((t, i) => `<button type="button" data-rc-act="say" data-rc-say="详细说说第${i + 1}条"><i>${i + 1}</i><span>${escHtml(t)}</span><u class="nw-arr" aria-hidden="true">›</u></button>`).join('')}</div></div>`;
     }
     if (k === 'server') {
-      const s = ctx && ctx.servers, b = (ctx && ctx.server) || {}, nodes = (s && s.nodes) || [], up = nodes.filter(x => x.alive).length, off = nodes.filter(x => x.alive === false).length;
-      if (!nodes.length) return `<div class="rc">${head(RC_ICONS.server, 'sv', '服务器', b.text || '', rBtn('open-server', '打开'))}</div>`;
+      const s = ctx && ctx.servers, km = ctx && ctx.kuma, b = (ctx && ctx.server) || {}, nodes = (s && s.nodes) || [], up = nodes.filter(x => x.alive).length, off = nodes.filter(x => x.alive === false).length;
+      if (!nodes.length) {
+        if (km && Array.isArray(km.rows) && km.rows.length) {
+          const kTitle = km.down ? `${km.down} 项服务异常` : km.up === km.total ? `${km.up} 项服务全部正常` : `${km.up} / ${km.total} 项正常`;
+          const kNote = km.stale ? (km.error || '服务监控数据暂未刷新') : '';
+          return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${kTitle}</b><span>${escHtml(kNote)}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${km.rows.slice(0, 8).map(x => `<div class="${x.status === 1 ? '' : x.status === 0 ? 'off' : 'na'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
+        }
+        return `<div class="rc">${head(RC_ICONS.server, 'sv', '服务器', b.text || (km && km.error) || '', rBtn('open-server', '打开'))}</div>`;
+      }
       const tr = s.traffic && s.traffic.limit ? `本月流量 ${tb(s.traffic.used)} / ${tb(s.traffic.limit)}` : '';
       const car = (s.carriers || []).filter(c => c.ms != null).map(c => `${c.name} ${Math.round(c.ms)}`).join(' · ');
+      const kTail = km && km.down ? `服务 ${km.down} 项异常` : '';
       const title = s.silent ? `${s.silent} 台没有上报` : up === nodes.length ? `${up} 台全部在线` : up || off ? `${up} / ${nodes.length} 台在线` : '暂时没有数据';
       const old = s.minutes_old, note = old != null ? `监控面板连不上，这是 ${old < 90 ? `${old} 分钟` : `${Math.round(old / 60)} 小时`}前的情况` : s.silent ? '多半是监控面板那边的问题' : '';
-      return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${title}</b><span>${escHtml(note || [tr, car ? car + ' ms' : ''].filter(Boolean).join('，'))}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${nodes.slice(0, 8).map(x => `<div class="${x.alive ? '' : x.alive === false ? 'off' : 'na'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
+      return `<div class="rc"><div class="rh"><span class="ri sv">${RC_ICONS.server}</span><div class="rt"><b>${title}</b><span>${escHtml(note || [tr, car ? car + ' ms' : '', kTail].filter(Boolean).join('，'))}</span></div><div class="ra">${rBtn('open-server', '打开')}</div></div><div class="nodes">${nodes.slice(0, 8).map(x => `<div class="${x.alive ? '' : x.alive === false ? 'off' : 'na'}"><i></i><span>${escHtml(x.name)}</span></div>`).join('')}</div></div>`;
     }
     if (k === 'tutor') return `<div class="rc">${head(RC_ICONS.tutor, 'vi', 'AI 讲题', '在黑板上一步一步讲', rBtn('open-tutor', '打开黑板'))}</div>`;
     if (k === 'volume') return `<div class="rc one">${slider(spec.alarm ? 'alarmvol' : 'vol', spec.alarm ? RC_ICONS.alarm : RC_ICONS.vol, Number((spec.alarm ? dev.alarm_volume : dev.volume) ?? 50), spec.alarm ? '闹钟音量' : '音量')}${rBtn(spec.alarm ? 'open-alarms' : 'open-set-sound', spec.alarm ? '闹钟' : '更多')}</div>`;
@@ -4314,7 +4357,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   let svMarketFrame = null;
   function svMarket(on) {
     if (!on) {
-      if (svMarketFrame) svMarketFrame.remove();
+      if (svMarketFrame) {
+        try { svMarketFrame.src = 'about:blank'; } catch (_) {}
+        svMarketFrame.remove();
+      }
       svMarketFrame = null;
       return;
     }
@@ -4398,7 +4444,8 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   }
   function svScheduleTick() {
     clearTimeout(svTickT); svTickT = 0;
-    if (!saverShown || svStyleNow() === 'black') return;
+    const sty = svStyleNow();
+    if (!saverShown || sty === 'black' || sty === 'market') return;
     const now = Date.now(), toMin = 60000 - now % 60000 + 45;
     svTickT = setTimeout(() => {
       svTickT = 0;
@@ -4508,6 +4555,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     svPrevPhase = svPhase;
     if (wasShown !== want || phaseChangedBlank) apply();
     if (svPhase === 'blank') {
+      if (homeOk && prevPhase !== 'blank') {
+        try { frame.contentWindow?.postMessage({ ts: 'home', screenBlank: true }, HOME); } catch (e) {}
+      }
       if (typeof triggerOrientPoll === 'function') triggerOrientPoll(null);
       if (typeof pollServerBadge === 'function') pollServerBadge();
     } else if (prevPhase === 'blank') {
@@ -4562,7 +4612,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   // 照片库一变（后台传了、删了、藏了照片）就换清单，不用等五分钟一次的检查
   window.__tsSaverPhotoRev = rev => { if (rev && svpActive && !svpFetching && rev !== svpRev) svpCheckRevRefresh(); };
   window.__tsSaverPhotoRevWake = rev => { if (rev && !svpActive && !svpFetching && rev !== svpRev && saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) svpStart(true); };
-  window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { const nowD = new Date(); svRenderFoot(nowD); if (svStyleNow()==='muse') mdPaint(nowD); if (svStyleNow() === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
+  window.__tsSaverFoot = () => { const sty = svStyleNow(); if (saverShown && sty !== 'black' && sty !== 'market') { const nowD = new Date(); svRenderFoot(nowD); if (sty==='muse') mdPaint(nowD); if (sty === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;
     svMeta = { lunar: String(m.lunar || ''), day: String(m.day || ''), wxText: String(m.wxText || ''), wxTemp: String(m.wxTemp || ''), wxKind: String(m.wxKind || ''), wxAt: Number(m.wxAt) || 0, timerAt: Number(m.timerAt) || 0 };
@@ -4576,6 +4626,10 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   };
   addEventListener('ts-plugins-changed', () => {
     if(!pluginOn('muse')) { mdClear(); if(svStyleOverride==='muse')svStyleOverride=''; }
+    if (window.__tsPlugins?.market === false) {
+      svMarket(false);
+      if (svStyleOverride === 'market') svStyleOverride = '';
+    }
     if (!pluginOn('photos')) {
       svpStop(true);
       svEl.classList.remove('has-photos');
