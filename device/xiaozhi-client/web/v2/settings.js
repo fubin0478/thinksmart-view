@@ -249,7 +249,7 @@
     if (d.ok) {
       wkTestKind = 'ok';
       wkTestMsg = `检测成功！已命中「${d.label || '唤醒词'}」${d.text ? '（复核识别：' + d.text + '）' : ''}`;
-      toast(`唤醒测试通过：「${d.label || '唤醒词'}」`);
+      toast(`唤醒测试通过：「${d.label || '唤醒词'}」`, 'ok');
     } else if (d.cancelled) {
       wkTestKind = 'bad';
       wkTestMsg = d.reason === 'mic_off' ? '机身麦克风已关，试喊检测已取消' : '试喊检测已中断，请重新点击检测';

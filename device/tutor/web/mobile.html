@@ -1872,7 +1872,7 @@ const tsBubble = (() => {
         ({ r, j } = await postMobileJson(payload, reqTimeout));
       }
       if (r.ok && j && j.ok) {
-        toast(j.message || (action === 'stage_only' ? '整页已存入大屏「手机拍题」作业夹！' : '已在大屏电子黑板开始启发讲题！'));
+        toast(j.message || (action === 'stage_only' ? '整页已存入大屏「手机拍题」作业夹！' : '已在大屏电子黑板开始启发讲题！'), 'ok');
         if (action === 'cowrite_check') {
           pageDirtyForServer = false;
           pendingRotSteps = 0;

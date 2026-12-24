@@ -11864,7 +11864,7 @@ $('museList').onclick = async e => {
         if (museData) museData.mic_on = false;
         renderMuseStatus(false);
         syncSaverHold();
-        toast(j.error || '麦克风已关');
+        toast(j.error || '麦克风已关', 'error');
       }
     } catch (err) {
       museApi('/api/home/muse/ptt/stop', { seq, press_id }, 3000).catch(() => {});

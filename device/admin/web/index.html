@@ -7247,7 +7247,7 @@ function scheduleDevLive(ch, payload, delayMs) {
           liveDevState.lastSent.bri = '';
         }
         setLiveDevHint(ch, '⚠ ' + j.warn, 'warn', false);
-        toast(j.warn);
+        toast(j.warn, 'error');
       } else {
         setLiveDevHint(ch, '✓ 已生效', 'ok', true);
       }
@@ -7439,7 +7439,7 @@ $('acctForm').addEventListener('submit', async e => {
   if (!user) { toast('账号不能空着'); return; }
   if (n1 ? n1.length < 4 : !passwordOn) { toast('新密码至少 4 位'); return; }
   if (n1 !== $('acctNew2').value) { toast('两次输的新密码不一样'); return; }
-  if (!n1 && user === curUsername) { toast('账号和密码都没有改'); return; }
+  if (!n1 && user === curUsername) { toast('账号和密码都没有改', 'info'); return; }
   $('acctSave').disabled = true;
   try {
     const first = !passwordOn;
@@ -8593,7 +8593,7 @@ function discardCfg() {
   syncCfgDirty();
 }
 $('btnCfgSave').addEventListener('click', saveCfg);
-$('btnCfgDiscard').addEventListener('click', () => { discardCfg(); toast('没有保存，都改回来了'); });
+$('btnCfgDiscard').addEventListener('click', () => { discardCfg(); toast('没有保存，都改回来了', 'info'); });
 
 $('btnToggleStudy').addEventListener('click', e => {
   const on = !(cfgState && cfgState.study && cfgState.study.enabled);
@@ -9830,7 +9830,7 @@ $('backupFileInp').addEventListener('change', () => {
           timeout: 60000,
         });
         closeSheet();
-        toast(res.note || `恢复了 ${res.restored_count || 0} 项`);
+        toast(res.note || `恢复了 ${res.restored_count || 0} 项`, 'ok');
         discardCfg();
         loadSettings();
         loadBackupInfo();
@@ -11145,7 +11145,7 @@ const marketUI = (() => {
           // 设备不接受：放弃这几步，回到设备上的内容
           queue.splice(0, part.length);
           const msg = e.message || '没保存上';
-          note(msg, true); toast(msg);
+          note(msg, true); toast(msg, 'error');
         }
       }
     } finally {
@@ -11536,7 +11536,7 @@ const marketUI = (() => {
     } catch (e) {
       if (auth === _authGen && loggedIn && no === gen) {
         const msg = e.message || '请求失败';
-        note(msg, true); toast(msg);
+        note(msg, true); toast(msg, 'error');
       }
     } finally {
       busy = false;
@@ -13527,9 +13527,9 @@ function _copyViaTextarea(txt, okMsg, failMsg) {
     ta.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    toast(ok ? okMsg : errText);
+    toast(ok ? okMsg : errText, ok ? 'ok' : 'error');
   } catch (_) {
-    toast(errText);
+    toast(errText, 'error');
   }
 }
 
@@ -14085,7 +14085,7 @@ $('museLanList')?.addEventListener('click', async e => {
         box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="color:${j.test_ok ? 'var(--ok-ink)' : 'var(--bad-ink)'}">${j.test_ok ? '✓ 局域网连通' : '✕ 局域网测试异常'}：${esc(rid)} (${esc(mth)} ${esc(pth)} · ${esc(st)})</b><button class="btn sm" type="button" data-close-box="1">收起</button></div>`
           + (preview ? `<div style="margin-top:4px;word-break:break-all">${esc(preview)}</div>` : '');
       }
-      toast(j.test_ok ? `连上了（${st}）` : `局域网测试返回：${st}`);
+      toast(j.test_ok ? `连上了（${st}）` : `局域网测试返回：${st}`, j.test_ok ? 'ok' : 'error');
     } catch (err) {
       _museLanTestingIds.delete(rid);
       toast('测试异常：' + err.message);
@@ -14934,7 +14934,7 @@ $('btnPfBatchFav')?.addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
     const j = await api('api/photos/update', { method: 'POST', json: { ids, favorite: nextFav } });
-    _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(nextFav ? `${ids.length} 张放进了精选` : `已将 ${ids.length} 张移出精选`);
+    _pfSelIds.clear(); _pfData = j; pfRenderAll(); toast(nextFav ? `${ids.length} 张放进了精选` : `已将 ${ids.length} 张移出精选`, 'ok');
   } catch (err) { toast('操作失败：' + err.message); }
   finally { b.disabled = false; }
 });
@@ -15037,9 +15037,9 @@ $('btnPfEditLocalize')?.addEventListener('click', async e => {
     const updated = (j.photos || []).find(p => p.id === pid);
     if ((j.localized || 0) > 0 || (updated && !updated.remote)) {
       if (_pfEditId === pid && $('btnPfEditLocalize')) $('btnPfEditLocalize').hidden = true;
-      toast('存到大屏了');
+      toast('存到大屏了', 'ok');
     } else {
-      toast(j.last_error || '没存成，照片可能已经删了');
+      toast(j.last_error || '没存成，照片可能已经删了', 'error');
     }
   } catch (err) { toast('没存成：' + err.message); }
   finally { b.disabled = false; }

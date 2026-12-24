@@ -259,7 +259,7 @@ class TestHubClientKioskSystemFixes(unittest.TestCase):
         app_js = (cli_root / 'web/v2/app.js').read_text('utf-8')
         self.assertIn('setPointerCapture', app_js)
         self.assertIn('lostpointercapture', app_js)
-        self.assertIn("post('/api/ptt/start', { seq: pttCurSeq })", app_js)
+        self.assertIn("post('/api/ptt/start', { seq: pttCurSeq, press_id: pttCurPid })", app_js)
 
         set_js = (cli_root / 'web/v2/settings.js').read_text('utf-8')
         self.assertIn("if (p === 'assistant' && !D.voice) continue;", set_js)
