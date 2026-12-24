@@ -33,6 +33,7 @@
     --shade: rgba(24, 25, 27, .38); --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2346484d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 6l4.5 4.5L12.5 6'/%3E%3C/svg%3E");
     color-scheme: light;
   }
+  :root:not([data-theme="dark"]):not([data-spectrum]):not([data-vista]) .tsb { --tsb-bg: #18191b; --tsb-fg: #f8f6f2; }
 }
 :root[data-theme="light"] {
   --bg: #e3dbce; --surface: #f6f2ea; --surface-2: #e8e1d5; --line: #d6cdbf;
@@ -49,7 +50,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-  -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; overflow-x: hidden;
+  -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; overflow-x: hidden; overflow-x: clip;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
@@ -547,7 +548,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 }
 
 /* ---------- toast & sheet ---------- */
-.tsb { --tsb-bottom: max(var(--save-bar, 0px), calc(24px + env(safe-area-inset-bottom))); --tsb-z: 90; --tsb-fs: 15px; --tsb-max: 560px; }
+.tsb { --tsb-bottom: max(var(--save-bar, 0px), calc(24px + env(safe-area-inset-bottom))); --tsb-z: 110; --tsb-fs: 15px; --tsb-max: 560px; }
 .shade { position: fixed; inset: 0; background: var(--shade); z-index: 80; display: flex; align-items: flex-end; justify-content: center; }
 .sheet {
   width: 100%; max-width: 520px; max-height: 88vh; overflow-y: auto; background: var(--surface); border-radius: 24px 24px 0 0;
@@ -576,7 +577,14 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .cfg-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .cfg-side { min-width: 0; }
 .cfg-side .search { display: block; margin-bottom: 14px; }
-.cfg-side .search .inp { min-height: 46px; }
+.cfg-side .search .inp { min-height: 46px; padding-right: 40px; }
+#cfgFind::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.cfg-find-clr {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px; border: none; border-radius: 10px; background: none;
+  color: var(--dim); font-size: 20px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.cfg-find-clr:hover { color: var(--text); background: var(--surface-2); }
 .cfg-hits .cfg-rows { margin-top: 2px; }
 .cfg-hit { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px 8px 14px; border: none; background: none; color: var(--text); font-size: 16px; line-height: 1.35; text-align: left; }
 .cfg-hit + .cfg-hit { border-top: 1px solid var(--line); }
@@ -588,7 +596,7 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .cfg-hit.else { cursor: default; }
 .cfg-hit-tip { margin: 10px 6px 0; font-size: 14px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
 /* 从搜索结果过来的那一项，圈一下 */
-.find-hit { outline: 3px solid var(--accent); outline-offset: 5px; border-radius: 12px !important; scroll-margin: calc(var(--tb) + 18px) 0 24px; }
+.find-hit { outline: 3px solid var(--accent); outline-offset: 5px; border-radius: 12px !important; scroll-margin: calc(var(--tb) + 18px) 0 max(24px, var(--save-bar, 0px)); }
 .find-hit.card { outline-offset: 0; border-radius: 20px !important; }
 .find-hit.bye { outline-color: transparent; transition: outline-color .45s ease-out; }
 .cfg-list h2 { margin: 18px 4px 8px; font-size: 14px; color: var(--muted); }
@@ -2489,7 +2497,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
       <section class="view" data-view="cfg" hidden>
         <div class="cfg-wrap" id="cfgWrap">
           <div class="cfg-side" id="cfgSide">
-            <label class="search"><svg class="i s"><use href="#i-search"/></svg><input class="inp" type="search" id="cfgFind" placeholder="搜设置，比如 音量" role="combobox" aria-label="搜设置" aria-expanded="false" aria-controls="cfgHits" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="40"></label>
+            <label class="search"><svg class="i s"><use href="#i-search"/></svg><input class="inp" type="search" id="cfgFind" placeholder="搜设置，比如 音量" role="combobox" aria-label="搜设置" aria-expanded="false" aria-controls="cfgHits" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="40"><button type="button" class="cfg-find-clr" id="cfgFindClr" aria-label="清空搜索" hidden>×</button></label>
             <nav class="cfg-list" id="cfgList" aria-label="设置"></nav>
             <div class="cfg-hits" id="cfgHits" hidden></div>
           </div>
@@ -3931,7 +3939,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
 .tsb-i { box-sizing: border-box; display: flex; align-items: center; gap: 12px; max-width: 100%; min-height: 54px; padding: 13px 22px 13px 17px; border-radius: var(--tsb-r, 20px);
   background: var(--tsb-bg); color: var(--tsb-fg); box-shadow: 0 0 0 1px var(--tsb-line), 0 10px 28px rgba(0, 0, 0, .28); font-size: var(--tsb-fs, 18px); line-height: 1.5; font-weight: 700; text-align: left;
-  opacity: 0; transform: translateY(12px); transition: opacity .16s ease-out, transform .2s ease-out;
+  opacity: 0; transform: translateY(12px); transition: opacity .16s ease-out, transform .17s ease-out;
   pointer-events: auto; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .tsb-i.on { opacity: 1; transform: none; }
 .tsb-i > svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; color: var(--tsb-info); }
@@ -3946,6 +3954,11 @@ html.tskb-open .tsb { bottom: calc(var(--tskb-height, 0px) + 14px); }
 .tsb-i > button { flex: none; min-height: 44px; margin: -7px -12px -7px 4px; padding: 0 16px; border: 0; border-radius: 15px; background: var(--tsb-btn); color: inherit; font: inherit; cursor: pointer; }
 @keyframes tsbTurn { to { transform: rotate(360deg); } }
 @keyframes tsbPop { from { transform: scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+body.motion-paused .tsb-i > svg, body.motion-paused .tsb-i.swap > :is(svg, i) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .tsb-i { transition: opacity .12s linear; transform: none; }
+  .tsb-i.swap > :is(svg, i) { animation: none; }
+}
 </style>
 <script>
 /* tsBubble('已保存')，或 tsBubble(文字, { kind, ms, act: '撤销', fn, id })。kind 不写就按文字认：ok 成了、bad 没成、info 说明、busy 正在做、love / unlove 收藏；
@@ -3956,8 +3969,8 @@ const tsBubble = (() => {
   const WAIT = /正在.*…$|(?:稍等|稍候|马上就好)…$/;
   const HINT = /插件(?:已关闭|未开启)|均已关闭$|还没保存|连不上时|已经有|已更新，请|哦[，！～~!]|哦$|^(?:请(?!求)|先|再点|正在|录音中|至少|最多|不能|外网能)/;
   const FAIL = /失败|出错(?![题因词字])|错误|[没未](?:能|成|完成|保存|存|发|打开|放|记|改|撤|删|加上|装|移|建|导|卸|传|补|读到|查到|找到|连|听清|录到|识别)|没有(?:成功|保存|存|发|放|记|改|撤|删|开始|声音|响应|回应|反应|权限|找到)|无法|连不上|超时|重试|稍后再试|再试一次/;
-  const DONE = /^已(?!有|经|满|过|达|到|被|在|是|离线|断)|^(?:好了|好的|完成|收到|开始|答对|算对|密码设好)|成功|完成|(?!不)[\u4e00-\u9fff](?:好|成|齐|上|空|新)了|(?![不断])[\u4e00-\u9fff]开了|(?![不断挂])[\u4e00-\u9fff]掉了|^已在.{0,3}大屏|^能用|连接正常|已(?:保存|删除|发送|发出|添加|加入|移除|收藏|取消|更新|切换|打开|关闭|开启|恢复|清空|清除|复制|设好|记下|停止|启动|生效|同步|投送|生成|启用)/;
-  const WEAK = /不可用|不支持|不能|放不了|播不了|不存在|不正确|不对|不完整|不够|异常|离线(?!看图|导出|安装|包|模型)|断开|断了|拒绝|无效|过期|失效|中断|太大|太长|过大|过长|过高/;
+  const DONE = /^已(?!有|经|满|过|达|到|被|在|是|离线|断|失效|中断|拒绝|超出|存在|下架|超时)|^(?:好了|好的|完成|收到|开始|答对|算对|密码设好)|成功|完成|(?!不)[\u4e00-\u9fff](?:好|成|齐|上|空|新)了|(?![不断])[\u4e00-\u9fff]开了|(?![不断挂])[\u4e00-\u9fff]掉了|^已在.{0,3}大屏|^能用|连接正常|已(?:保存|删除|发送|发出|添加|加入|移除|收藏|取消|更新|切换|打开|关闭|开启|恢复|清空|清除|复制|设好|记下|停止|启动|生效|同步|投送|生成|启用)/;
+  const WEAK = /不可用|不支持|不能|放不了|播不了|不存在|不正确|不对|不完整|不够|异常|离线(?!看图|导出|安装|包|模型)|断开|断了|拒绝|无效|过期|失效|中断|超出|下架|太大|太长|过大|过长|过高/;
   const kindOf = t => {
     const s = t.replace(EMO, '');
     return WAIT.test(s) ? 'busy' : CHEER.test(t) || TICK.test(t) ? 'ok' : WARN.test(t) ? 'bad' : HINT.test(s) ? 'info' : FAIL.test(s) ? 'bad' : DONE.test(s.replace(/[，。；,;]\s*请.*$/, '')) ? 'ok' : WEAK.test(s) ? 'bad' : 'info';      // 「网络异常，请确认已打开……」的后半句不算成了
@@ -3986,48 +3999,73 @@ const tsBubble = (() => {
     b.el.style.transition = ''; b.el.style.pointerEvents = 'none'; b.el.style.transform = to; b.el.classList.remove('on');
     setTimeout(() => flow(() => b.el.remove()), 170);
   };
-  const run = (b, ms) => { clearTimeout(b.timer); b.end = now() + ms; b.timer = setTimeout(close, ms, b); };
-  const turned = (x, y) => {        // 屏幕上的方向换成弹窗自己的方向（竖屏时外面一层转了 90 度）
-    let m = new DOMMatrix();
-    for (let n = host; n; n = n.parentElement) { const t = getComputedStyle(n).transform; if (t && t !== 'none') m = new DOMMatrix(t).multiply(m); }
-    m = m.inverse();
-    return [Math.round(m.a * x + m.c * y), Math.round(m.b * x + m.d * y)];
+  const run = (b, ms) => { clearTimeout(b.timer); b.left = ms; if (b.held) return; b.end = now() + ms; b.timer = setTimeout(close, ms, b); };
+  const inv = () => {               // 屏幕上的方向换成弹窗自己的方向（竖屏时外面一层转了 90 度）；按下时算一次
+    if (typeof DOMMatrix !== 'function' || typeof getComputedStyle !== 'function') return [1, 0, 0, 1];
+    try {
+      let m = new DOMMatrix();
+      for (let n = host; n; n = n.parentElement) { const t = getComputedStyle(n).transform; if (t && t !== 'none') m = new DOMMatrix(t).multiply(m); }
+      m = m.inverse();
+      return Number.isFinite(m.a) && Number.isFinite(m.d) ? [m.a, m.c, m.b, m.d] : [1, 0, 0, 1];
+    } catch (_) { return [1, 0, 0, 1]; }
   };
   const touch = b => {
     const el = b.el;
-    let p = null;
+    let p = null, btn = false;
+    const endBtn = () => {
+      if (typeof window !== 'undefined' && window.removeEventListener) {
+        window.removeEventListener('pointerup', endBtn);
+        window.removeEventListener('pointercancel', endBtn);
+      }
+      if (!btn) return;
+      btn = false; b.held = false;
+      if (live.indexOf(b) >= 0) run(b, Math.max(1200, b.left));
+    };
     el.addEventListener('mousedown', e => e.preventDefault());        // 输入框的光标和键盘不动
     el.addEventListener('pointerdown', e => {
-      if (p || e.target.closest('button')) return;
-      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), left: b.end - now(), v: [0, 0], far: 0 };
-      clearTimeout(b.timer);
+      if (p || btn) return;
+      b.held = true; b.left = Math.max(0, b.end - now()); clearTimeout(b.timer);
+      if (e.target && e.target.closest && e.target.closest('button')) {
+        btn = true;
+        if (typeof window !== 'undefined' && window.addEventListener) {
+          window.addEventListener('pointerup', endBtn);
+          window.addEventListener('pointercancel', endBtn);
+        }
+        return;
+      }
+      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), v: [0, 0], far: 0, m: inv() };
       try { el.setPointerCapture(e.pointerId); } catch (_) {}
     });
     el.addEventListener('pointermove', e => {
       if (!p || e.pointerId !== p.id) return;
-      p.v = turned(e.clientX - p.x, e.clientY - p.y); p.far = Math.hypot(...p.v);
+      const dx = e.clientX - p.x, dy = e.clientY - p.y, [a, c, d, f] = p.m;
+      p.v = [Math.round(a * dx + c * dy), Math.round(d * dx + f * dy)]; p.far = Math.hypot(...p.v);
       if (p.far > 8) b.drag = true;
       if (b.drag) { el.style.transition = 'none'; el.style.transform = `translate(${p.v[0]}px, ${p.v[1]}px)`; }
     });
     const up = e => {
+      if (btn) return endBtn();
       if (!p || e.pointerId !== p.id) return;
       const q = p, away = e.type === 'pointerup' && (!b.drag || q.far > 48 || q.far / Math.max(1, now() - q.t) > .45), moved = b.drag;
-      p = null; b.drag = false;
+      p = null; b.drag = false; b.held = false;
+      if (live.indexOf(b) < 0) return;
       if (away) return close(b, moved ? `translate(${q.v[0] * 3}px, ${q.v[1] * 3}px)` : '');
       el.style.transition = el.style.transform = '';
-      run(b, Math.max(1200, q.left));
+      run(b, Math.max(1200, b.left));
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
   };
   const fill = (b, say, kind, key, o, cheer) => {
-    Object.assign(b, { say, kind, key });
+    Object.assign(b, { say, kind, key, act: o.act || '', fn: o.fn || null });
     b.el.dataset.kind = kind;
     b.el.innerHTML = (cheer ? `<i>${cheer}</i>` : `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind] || ICON.info}</svg>`) + '<span></span>';
     b.el.lastChild.textContent = say;
     if (!o.act) return;
     const x = b.el.appendChild(document.createElement('button'));
-    x.type = 'button'; x.textContent = o.act; x.onclick = () => { close(b); if (o.fn) o.fn(); };
+    let ran = false;
+    x.type = 'button'; x.textContent = o.act; x.onclick = () => { if (ran) return; ran = true; close(b); if (o.fn) o.fn(); };
   };
   const show = (text, o = {}) => {
     const raw = String(text == null ? '' : text).trim(), say = raw.replace(EMO, '') || raw;
@@ -4038,18 +4076,19 @@ const tsBubble = (() => {
       for (const n of ['click', 'pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown']) host.addEventListener(n, e => e.stopPropagation(), { passive: true });   // 碰弹窗不算碰下面的页面
     }
     const kind = o.kind === 'error' ? (HINT.test(say) ? 'info' : 'bad') : o.kind || kindOf(raw), key = o.id || topic(say), cheer = kind === 'ok' && (CHEER.exec(raw) || [])[1];
-    let b = live.find(x => x.key === key) || live.find(x => x.kind === 'busy');
+    const act = o.act || '', fn = o.fn || null;
+    let b = live.find(x => x.key === key) || (!o.id && kind !== 'busy' ? live.find(x => x.kind === 'busy') : null);
     if (!b) {
-      b = { el: document.createElement('div') };
+      b = { el: document.createElement('div'), left: 0, end: 0 };
       b.el.className = 'tsb-i';
       fill(b, say, kind, key, o, cheer); touch(b);
       flow(() => host.append(b.el));
       live.push(b); void b.el.offsetHeight; b.el.classList.add('on');
-      if (live.length > 3) close(live[0]);
-    } else if (b.say !== say || b.kind !== kind || o.act) {
+      if (live.length > 3) close(live.find(x => !x.held) || live[0]);
+    } else if (b.say !== say || b.kind !== kind || b.act !== act || b.fn !== fn) {
       b.el.classList.remove('swap'); flow(() => fill(b, say, kind, key, o, cheer)); void b.el.offsetHeight; b.el.classList.add('swap');
     }
-    run(b, Math.max(o.ms || 0, o.act ? 8000 : 0, stay(say, kind)));
+    run(b, Math.max(o.ms || 0, act ? 8000 : 0, stay(say, kind)));
   };
   return Object.assign(show, { kindOf, stay, hide: () => live.slice().forEach(b => close(b)) });
 })();
@@ -4189,6 +4228,10 @@ function toast(msg, act, fn, ms) {      // 有动作时第二个是按钮上的�
   tsBubble(msg, fn ? { act, fn, ms } : { kind: act, ms });
 }
 function hideToast() { tsBubble.hide(); }
+function syncSaveBarOffset() {
+  const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight), up = bar ? innerHeight - bar.getBoundingClientRect().top + 12 : 0;
+  document.documentElement.style.setProperty('--save-bar', `${up > 0 && up < innerHeight / 2 ? Math.round(up) : 0}px`);
+}
 function fmtSize(n) {
   n = Math.max(0, Number(n) || 0);
   if (n < 1024) return n + ' B';
@@ -4312,6 +4355,7 @@ function applyAdminPluginViews(flags) {
     syncCfgDirty();
   }
   renderCfgList();
+  invalidateFindCache();
   if (cur === 'cfg' && cfgUi.page && !cfgPageAllowed(cfgUi.page)) go('cfg-features');
   if (cur && !adminViewAllowed(cur)) {
     const fb = defaultView();
@@ -4359,6 +4403,7 @@ function show(id) {
   cur = id;
   const v = VIEWS.find(x => x.id === id);
   document.querySelectorAll('[data-view]').forEach(s => { s.hidden = s.dataset.view !== id; });
+  syncSaveBarOffset();
   document.querySelectorAll('[data-go]').forEach(b => { b.classList.toggle('on', b.dataset.go === id); b.setAttribute('aria-current', b.dataset.go === id ? 'page' : 'false'); });
   $('viewTitle').textContent = v.t;
   $('viewSub').textContent = SUBS[id];
@@ -5273,6 +5318,7 @@ function buildNas() {
   </div>`).join('');
 }
 function renderNas() {
+  invalidateFindCache();
   const all = Object.keys(NAS_SRC), saved = all.map(nasSaved), forms = {};
   for (const k of all) { forms[k] = nasForm(k); if (nasUi.map && forms[k].dirty) nasUi.dirty.add(k); else nasUi.dirty.delete(k); }
   const lost = k => !!(nasSaved(k).active && nasUi.live[k] && nasUi.live[k].ok === false);
@@ -5678,7 +5724,7 @@ function renderClashSetup(d, fromPoll) {
   stopClashSetupPoll();
   if (prevBusy && fromPoll) {
     if (failed) {
-      toast('Clash 没装成：' + (inst.error || '看看卡片里的提示'));
+      toast('Clash 没装成：' + (inst.error || '看看卡片里的提示'), 'error');
     } else if (ready) {
       if (_icUpdates) _icUpdates.clash = null;
       toast('Clash 装好了');
@@ -5821,7 +5867,7 @@ async function loadClashSubStatus(silent) {
     return j;
   } catch (e) {
     if (gen !== _authGen || !loggedIn || e?.status === 401) return null;
-    if (!silent) toast('没读到节点状态：' + e.message);
+    if (!silent) toast('没读到节点状态：' + e.message, 'error');
     return null;
   }
 }
@@ -5871,7 +5917,7 @@ async function submitClashSubImport(payload) {
     if (_clashSubData) renderClashSub(_clashSubData);
     else syncClashSubBusyBtns();
     setClashSubError(err.message || '导入失败');
-    toast('没导入成：' + (err.message || '检查一下链接'));
+    toast('没导入成：' + (err.message || '检查一下链接'), 'error');
   }
 }
 async function rollbackClashSub() {
@@ -5896,7 +5942,7 @@ async function rollbackClashSub() {
     if (_clashSubData) renderClashSub(_clashSubData);
     else syncClashSubBusyBtns();
     setClashSubError(err.message || '恢复失败');
-    toast('恢复失败：' + (err.message || '请重试'));
+    toast('恢复失败：' + (err.message || '请重试'), 'error');
   }
 }
 $('btnClashSubToggle')?.addEventListener('click', () => toggleClashSubDrawer());
@@ -5996,7 +6042,7 @@ async function startClashInstall(force) {
     if (gen !== _authGen || !loggedIn || err?.status === 401) return;
     _clashSetupBusy = false;
     if (_clashSetupData) renderClashSetup(_clashSetupData, false);
-    toast('没能开始安装：' + err.message);
+    toast('没能开始安装：' + err.message, 'error');
     loadClashSetup(false);
   }
 }
@@ -6030,7 +6076,7 @@ $('btnClashUninstall')?.addEventListener('click', async () => {
     _clashSetupBusy = false;
     _clashUninstalling = false;
     if (_clashSetupData) renderClashSetup(_clashSetupData, false);
-    toast('没卸载成：' + err.message);
+    toast('没卸载成：' + err.message, 'error');
     loadClashSetup(false);
   }
 });
@@ -6269,6 +6315,7 @@ function openCfgPage(page, force) {
   syncCfgHead();
   syncCfgReady();
   syncTopbar();
+  syncSaveBarOffset();
   if (prev !== page) window.scrollTo(0, page ? 0 : (cfgUi.listY || 0));
   if (page === 'clash') clashEnter();
   if (page === 'features') loadPlugins();
@@ -6312,10 +6359,10 @@ cfgWideMq.addEventListener && cfgWideMq.addEventListener('change', () => {
    找的就是各页上写着的字，每次现读，不另记一份清单；FIND_WORDS 只补页面上没写、但人会这么叫的词。
    点了结果只是带过去、圈出来，不会替你改任何东西。 */
 const FIND_WORDS = {
-  'cfg-model': 'AI LLM GPT ChatGPT DeepSeek API 密钥 key token 网关 中转 角色 性格 提示词 智能体',
+  'cfg-model': 'AI LLM GPT ChatGPT DeepSeek 豆包 千问 Qwen Claude Gemini Ollama API 密钥 key token 网关 中转 角色 性格 提示词 智能体',
   'cfg-tts': '音色 嗓音 播报 朗读 换声音 语音合成 TTS',
   'cfg-asr': '听不懂 听错 听写 语音转文字 STT ASR Whisper 方言 英文',
-  'cfg-wake': '叫醒 叫不醒 没反应 误唤醒 灵敏度 名字 连续对话 打断',
+  'cfg-wake': '叫醒 叫不醒 没反应 误唤醒 灵敏度 名字 你好小智 你好缪斯 二次确认 连续对话 打断',
   'cfg-memory': '聊天记录 历史 隐私 记住 忘记',
   'cfg-backup-line': '断网 断线 故障 连不上 网关 豆包 火山 DeepSeek',
   'cfg-weather': '城市 位置 地区 气温 下雨 预警 QWeather',
@@ -6324,16 +6371,16 @@ const FIND_WORDS = {
   'cfg-study': '坐姿 专注 摄像头 看图 孩子',
   'cfg-tutor': '作业 题目 拍题 摄像头 难题',
   'cfg-monitor': '哪吒 Nezha Uptime Kuma 探针 掉线',
-  'cfg-screen': '亮度 音量 声音 熄屏 闹钟 铃声 AirPlay 蓝牙 时间',
+  'cfg-screen': '亮度 自动亮度 音量 静音 声音 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
   'cfg-features': '插件 模块 关闭功能 打开功能 隐藏',
-  'cfg-clash': 'VPN Clash Mihomo 节点 订阅 科学上网',
+  'cfg-clash': 'VPN Clash Mihomo 梯子 节点 订阅 规则 分流 测速 科学上网',
   'cfg-update': '升级 新版本 OTA GitHub 组件 安装 卸载 退回',
-  'cfg-maintain': '关机 导出 导入 磁盘 清理 温度 内存 卡 慢 死机',
-  'cfg-account': '密码 登录 用户名 远程 网址 域名 VPS 下线',
+  'cfg-maintain': '关机 导出 导入 备份 还原 恢复 磁盘 空间 缓存 清理 温度 内存 卡 慢 死机',
+  'cfg-account': '密码 登录 用户名 远程 外网 公网 隧道 网址 域名 VPS 下线',
   study: '坐姿 专注 摄像头', call: '看家 监听 视频 通话 摄像头', tutor: '作业 错题 拍题',
   songs: '上传 音乐 导入 MP3 FLAC', msg: '提醒 定时 录音', cd: '生日 考试 纪念日',
-  photos: '照片 相册 图片 上传 屏保', market: '股票 基金 黄金 指数 K线', 'remote-mic': '遥控器 蓝牙 语音键',
-  themes: '桌面 壁纸 背景 底栏 图标 隐藏按钮 换肤 界面', muse: 'Meta 你好缪斯 token 配对 权限 通知 简报',
+  photos: '照片 相册 图片 上传 屏保 Immich WebDAV 幻灯片 轮播', market: '股票 基金 黄金 指数 K线', 'remote-mic': '遥控器 蓝牙 语音键',
+  themes: '桌面 壁纸 背景 底栏 图标 排序 隐藏按钮 换肤 界面 经典 极简 光谱 窗景', muse: 'Meta 你好缪斯 token 配对 权限 通知 勿扰 夜间 场景 汇报 简报',
 };
 const FIND_SCREEN = [   // 只在大屏上能改的：说清楚去哪里
   ['Wi-Fi', '网络', '无线 网络 联网 路由器'], ['屏保样式', '显示', '屏保 时钟 待机'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏'],
@@ -6342,6 +6389,8 @@ const FIND_SCREEN = [   // 只在大屏上能改的：说清楚去哪里
 const FIND_NAS = { subsonic: 'Subsonic 群晖', fnmusic: 'fnOS', smb: 'NAS Samba 群晖 威联通' };
 const findNorm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 const findUi = { hits: [], at: -1, asked: false, run: 0, box: null };
+var _findCache = null, _findCacheAt = 0;
+function invalidateFindCache() { _findCache = null; _findCacheAt = 0; }
 /* 一个控件前面写的字，不算里面的输入框、按钮和现状 */
 function findName(el) {
   let t = '';
@@ -6353,6 +6402,8 @@ function findName(el) {
 }
 const findSkip = el => { for (let n = el; n && !n.matches('.cfg-page, .view'); n = n.parentElement) if (n.hidden && !/^(pfPane|museSec)-/.test(n.id)) return true; return false; };
 function findIndex() {
+  const nowTs = performance.now();
+  if (_findCache && nowTs - _findCacheAt < 1500) return _findCache;
   const out = [], seen = new Set();
   const add = (o, words, more) => {
     const key = o.go + '|' + o.t + '|' + o.sub;
@@ -6361,12 +6412,13 @@ function findIndex() {
     out.push(Object.assign(o, { nt: findNorm(o.t), ns: findNorm(o.s), np: findNorm(o.sub), nw: findNorm(words), nf: findNorm(more) }));
   };
   const scan = (root, go, icon, title, pane) => {
+    if (!root) return;
     let sec = '';
     for (const el of root.querySelectorAll('h2, h3, summary, label, .field, .lbl-row, .sw-row, .v-card, .plg-row, button.btn')) {
       if (findSkip(el) || el.matches('[data-plg-grp]') || el.tagName === 'SUMMARY' && el.querySelector('h2')) continue;
       const head = el.matches('h2, h3, summary'), plg = el.matches('.plg-row'), card = el.matches('.v-card'), btn = el.matches('.btn');
       if (plg !== !!el.closest('.plg-row')) continue;
-      let t = plg ? el.querySelector('.plg-title > span').textContent : card ? (el.querySelector('b') || el).textContent : btn ? el.textContent : findName(el);
+      let t = plg ? (el.querySelector('.plg-title > span') || el).textContent : card ? (el.querySelector('b') || el).textContent : btn ? el.textContent : findName(el);
       t = t.replace(/\s+/g, ' ').trim().replace(/^\d+[.、]\s*/, '').replace(/（[^）]*）$/, '');
       if (el.matches('h2')) sec = t;
       if (t.length < 2 || t.length > 24 || btn && (t.length < 4 || /…$|^(?:换成这个|全部允许|再[试读]一次)$/.test(t))) continue;
@@ -6388,15 +6440,20 @@ function findIndex() {
     add({ t: v.t, s: SUBS[v.id], sub: ok ? SUBS[v.id] : '现在关着，点这里去打开', go: ok ? v.id : 'cfg-features', icon: v.i, plug: ok ? '' : ADMIN_VIEW_TO_PLUGIN[v.id], page: 1, base: 40 }, FIND_WORDS[v.id]);
     if (!ok) continue;
     const panes = { songs: ['libTabs', 'tab', ''], photos: ['pfSubTabs', 'pftab', 'pfPane-'], muse: ['museSubTabs', 'msub', 'museSec-'] }[v.id];
-    if (panes) for (const b of $(panes[0]).querySelectorAll('[role="tab"]')) {   // 页面里的分页：名字只取前面的字，不带后面的数目
-      const name = b.firstChild.data.trim(), pane = b.dataset[panes[1]];
+    const tabBox = panes && $(panes[0]);
+    if (tabBox) for (const b of tabBox.querySelectorAll('[role="tab"]')) {   // 页面里的分页：名字只取前面的字，不带后面的数目
+      if (b.hidden) continue;
+      const name = (b.firstChild && b.firstChild.nodeType === 3 ? b.firstChild.data : b.textContent).trim(), pane = b.dataset[panes[1]];
+      if (!name) continue;
       add({ t: name, s: '', sub: v.t, go: v.id, icon: v.i, pane, base: 35 });
-      if (panes[2]) scan($(panes[2] + pane), v.id, v.i, (v.id === 'muse' ? 'Muse · ' : '相框 · ') + name, pane);
+      const pe = panes[2] && $(panes[2] + pane);
+      if (pe) scan(pe, v.id, v.i, (v.id === 'muse' ? 'Muse · ' : '相框 · ') + name, pane);
     }
     if (v.id === 'songs') for (const k in NAS_SRC) add({ t: NAS_SRC[k].name, s: NAS_SRC[k].what, sub: '本地歌曲 · NAS、飞牛', go: 'songs', icon: v.i, nas: k, base: 30 }, FIND_NAS[k] + ' 服务器地址 用户名 密码');
     if (v.id === 'market' || v.id === 'remote-mic') scan(root, v.id, v.i, v.t);
   }
   for (const [t, sec, w] of FIND_SCREEN) add({ t, s: '', sub: `在大屏上改：设置 → ${sec}`, go: '', icon: 'screen', base: 45 }, w);
+  _findCache = out; _findCacheAt = performance.now();
   return out;
 }
 /* 连着写的几个词（「屏幕亮度」）在一条里分开出现也算：每个字都要落在某个对得上的两字词里 */
@@ -6429,22 +6486,39 @@ function findRun(q) {
   let hits = pass(plain);
   if (!hits.length) hits = pass(plain, true);
   if (!hits.length) {   // 「怎么换音色」：去掉问法再找一遍
-    const bare = toks(q.replace(/怎么|如何|哪里|在哪儿?|我要|我想|设置|修改|更改|调整|调节|调一?下|打开|关闭|关掉|开启|一下|[吗呢的把改换调开关]/g, ' '));
+    const bare = toks(q.replace(/查询|查看|查找|查一下|怎么查|怎么找|怎么|如何|哪里|在哪儿?|我要看?|我想看?|设置|修改|更改|调整|调节|调一?下|打开|关闭|关掉|开启|一下|[吗呢的把改换调开关]/g, ' '));
     if (bare.length && bare.join() !== plain.join()) { hits = pass(bare); if (!hits.length) hits = pass(bare, true); }
     if (!hits.length && plain.length > 1) hits = pass(plain, true, true).slice(0, 8);
   }
   return hits;
 }
 function findMark(t, q) {
-  for (const k of q.trim().split(/\s+/)) {
-    const i = k ? t.toLowerCase().indexOf(k.toLowerCase()) : -1;
+  const low = t.toLowerCase(), raw = q.trim().split(/\s+/).filter(Boolean);
+  const bare = q.replace(/查询|查看|查找|查一下|怎么查|怎么找|怎么|如何|哪里|在哪儿?|我要看?|我想看?|设置|修改|更改|调整|调节|调一?下|打开|关闭|关掉|开启|一下|[吗呢的把改换调开关]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const cands = [...raw, ...bare];
+  for (const k of cands) {
+    const i = low.indexOf(k.toLowerCase());
     if (i >= 0) return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + k.length)) + '</mark>' + esc(t.slice(i + k.length));
+  }
+  const nt = findNorm(t);
+  for (const k of cands) {
+    const nk = findNorm(k);
+    if (nk.length >= 2 && nt && (nt === nk || nk.includes(nt))) return '<mark>' + esc(t) + '</mark>';
+  }
+  for (const k of cands) {
+    for (let len = Math.min(k.length, t.length); len >= 2; len--) {
+      for (let s = 0; s + len <= k.length; s++) {
+        const sub = k.slice(s, s + len), i = low.indexOf(sub.toLowerCase());
+        if (i >= 0) return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + len)) + '</mark>' + esc(t.slice(i + len));
+      }
+    }
   }
   return esc(t);
 }
 const FIND_MAX = 24;
 function renderFind() {
   const inp = $('cfgFind'), q = inp.value.trim(), box = $('cfgHits');
+  if ($('cfgFindClr')) $('cfgFindClr').hidden = !inp.value;
   $('cfgList').hidden = !!q;
   box.hidden = !q;
   inp.setAttribute('aria-expanded', q ? 'true' : 'false');
@@ -6493,18 +6567,24 @@ function openFind(i) {
   goThen(h.go, arrive);
 }
 /* 换页要等 hashchange，换好了再做后面的 */
+let _goThenFn = null;
 function goThen(id, fn) {
-  if (location.hash !== '#' + id) window.addEventListener('hashchange', fn, { once: true });
+  if (_goThenFn) { window.removeEventListener('hashchange', _goThenFn); _goThenFn = null; }
   const now = location.hash === '#' + id;
+  if (!now) {
+    _goThenFn = () => { _goThenFn = null; fn(); };
+    window.addEventListener('hashchange', _goThenFn, { once: true });
+  }
   go(id);
   if (now) fn();
 }
 function findTarget(h) {
   if (h.plug) { const b = $('cfgPage-features').querySelector(`[data-plg-id="${h.plug}"], [data-plg-install="${h.plug}"]`); return b && b.closest('.plg-row'); }
   if (h.nas) return $('nasList').querySelector(`[data-src="${h.nas}"]`);
-  if (h.el.isConnected) return h.el;
+  if (h.el && h.el.isConnected) return h.el;
   const root = document.querySelector(h.go.startsWith('cfg-') ? '#cfgPage-' + h.go.slice(4) : `[data-view="${h.go}"]`);   // 重新画过了：按名字再找
-  return Array.from(root.querySelectorAll('.plg-row, .v-card, h2, h3, label, .field, button.btn')).find(e => findNorm(e.textContent).startsWith(h.nt) && !findSkip(e));
+  if (!root) return null;
+  return Array.from(root.querySelectorAll('.plg-row, .sw-row, .v-card, .chk-card, h2, h3, summary, label, .field, .lbl-row, button.btn')).find(e => findNorm(e.textContent).startsWith(h.nt) && !findSkip(e)) || null;
 }
 /* 圈只有一个：换一处就从原来那处拿掉 */
 function findRing(box) {
@@ -6520,8 +6600,9 @@ function findReveal(run, h) {
   evs.forEach(n => window.addEventListener(n, mine, { passive: true }));
   const end = () => evs.forEach(n => window.removeEventListener(n, mine));
   const place = () => {
-    for (let d = box.closest('details'); d; d = d.parentElement.closest('details')) if (!d.open) d.open = true;   // 有的折叠会在数据到了以后自己收起来
-    const r = box.getBoundingClientRect(), top = $('topbar').getBoundingClientRect().bottom + 8, low = window.innerHeight - ($('cfgSaveBar').hidden ? 0 : $('cfgSaveBar').offsetHeight + 24) - 8;
+    for (let d = box.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) if (!d.open) d.open = true;   // 有的折叠会在数据到了以后自己收起来
+    const bar = [...document.querySelectorAll('.save-bar')].find(b => b.offsetHeight);
+    const r = box.getBoundingClientRect(), top = $('topbar').getBoundingClientRect().bottom + 8, low = window.innerHeight - (bar ? bar.offsetHeight + 24 : 0) - 8;
     if (r.top < top || r.bottom > low) box.scrollIntoView({ block: r.height > (low - top) * .7 ? 'start' : 'center' });
   };
   const step = () => {
@@ -6535,7 +6616,7 @@ function findReveal(run, h) {
       }
     }
     if (box && !busy) place();
-    if (late < 1600) return setTimeout(step, 160);
+    if (late < (box ? 1600 : 2600)) return setTimeout(step, 160);
     end();
     if (!box) return;
     setTimeout(() => { if (run === findUi.run) box.classList.add('bye'); }, 700);
@@ -6544,10 +6625,13 @@ function findReveal(run, h) {
   step();
 }
 $('cfgFind').addEventListener('focus', () => {   // 功能开关那一页没开过：先读一遍，才搜得到每个功能的名字
+  invalidateFindCache();
   if (plgData || findUi.asked || !loggedIn) return;
   findUi.asked = true;
   api('api/plugins').then(j => { renderPlugins(j); if ($('cfgFind').value.trim()) renderFind(); }).catch(() => { findUi.asked = false; });
 });
+$('cfgFindClr').addEventListener('mousedown', e => e.preventDefault());
+$('cfgFindClr').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); clearFind(); $('cfgFind').focus(); });
 $('cfgFind').addEventListener('input', e => { if (!e.isComposing) renderFind(); });
 $('cfgFind').addEventListener('compositionend', renderFind);
 $('cfgFind').addEventListener('keydown', e => {
@@ -6568,7 +6652,7 @@ document.addEventListener('keydown', e => {   // 电脑上按 ⌘K、Ctrl+K 或 
   if (!((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') && !(e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) return;
   if (!loggedIn || e.isComposing || !$('shade').hidden || $('app').hidden) return;
   e.preventDefault();
-  const ready = () => { $('cfgFind').focus(); $('cfgFind').select(); };
+  const ready = () => { if (cur === 'cfg') { $('cfgFind').focus(); $('cfgFind').select(); } };
   if (cur === 'cfg' && (cfgWideMq.matches || !cfgUi.page)) ready(); else goThen('cfg', ready);
 });
 
@@ -6613,6 +6697,7 @@ function mfaSync(){
   if ($('mfaCloud').disabled) $('mfaCloud').checked=false;
   $('mfaSave').disabled = !mfaData || mfaBusy || (enabled && unavailable);
   $('mfaSaveBar').hidden = !mfaDirty();
+  syncSaveBarOffset();
   $('mfaRefresh').disabled = $('mfaMake').disabled = !current?.library || !enabled || mfaBusy || changed;
   $('mfaMake').hidden = !current?.library || changed || !mfaData.index?.missing || !!mfaData.index.queued;
   $('mfaStatus').hidden=$('mfaSkipped').hidden=changed;
@@ -6659,7 +6744,7 @@ async function mfaRequest(action='status', keep=false) {   // keep：只更新�
     setTestMsg('mfaResult','','ok');
     if (action==='save') toast('简报和资料已保存');
     if (action!=='status' || r.index?.queued) mfaPoll();
-  } catch(e) { if (auth===_authGen) { setTestMsg('mfaResult',e.message||'操作失败','bad'); if (action==='save') toast('没存上：'+(e.message||'操作失败')); } }
+  } catch(e) { if (auth===_authGen) { setTestMsg('mfaResult',e.message||'操作失败','bad'); if (action==='save') toast('没存上：'+(e.message||'操作失败'), 'error'); } }
   finally {
     mfaBusy=false;
     mfaSync();
@@ -6705,6 +6790,7 @@ function switchMuseSub(sub) {
     const sec = $('museSec-' + k);
     if (sec) sec.hidden = k !== sub;
   }
+  syncSaveBarOffset();
   if (sub !== 'family') msClear();
   else if (cur === 'muse') loadMuseFamily();
   if (sub !== 'overview' && $('museSdkToken')) {
@@ -6791,6 +6877,7 @@ function syncCfgDirty() {
   document.querySelectorAll('#cfgList [data-cpage]').forEach(b => b.classList.toggle('dirty', pages.some(p => p.id === b.dataset.cpage)));
   document.querySelectorAll('[data-go="cfg"] .dot').forEach(d => { d.classList.add('warn'); d.hidden = !cfgDirty.size; });
   $('cfgSaveBar').hidden = !cfgDirty.size;
+  syncSaveBarOffset();
   if (!cfgDirty.has('failover')) $('foSkipNote').hidden = true;
   if (!cfgDirty.size) return;
   const llm = (cfgState && cfgState.llm) || {};
@@ -7530,6 +7617,7 @@ function renderAsrRecent(recent) {
 
 
 function renderSettings(j, keep) {
+  invalidateFindCache();
   keep = keep || new Set();
   // 1) LLM + Memory + Tutor
   if (!keep.has('llm')) {
@@ -9975,6 +10063,8 @@ function teardownBg() {
   _pfLoadSeq++;
   _pfImmichSeq++;
   if ($('pfSaveBar')) $('pfSaveBar').hidden = true;
+  invalidateFindCache();
+  syncSaveBarOffset();
   $('pfSubTabs')?.querySelector('[data-pftab="display"]')?.classList.remove('dirty');
   if ($('pfNasPass')) $('pfNasPass').value = '';
   if ($('pfImmichKey')) $('pfImmichKey').value = '';
@@ -10242,6 +10332,7 @@ let plgData = null;
 let plgBusy = false;
 function renderPlugins(data) {
   plgData = data;
+  invalidateFindCache();
   if (!data) return;
   if (data.flags) applyAdminPluginViews(data.flags);
   const savedMb = Number(data.saved_est_mb || 0), pill = $('plgMemPill');
@@ -12808,6 +12899,7 @@ function syncMuseSubDim() {
 function syncMuseDirty() {
   $('museSaveBar').hidden = !_musePolicyDirty;
   $('museSubTabs').querySelector('[data-msub="policy"]').classList.toggle('dirty', !!_musePolicyDirty);
+  syncSaveBarOffset();
 }
 
 function refreshMuseWithGuard() {
@@ -14565,6 +14657,7 @@ function pfRenderAll(silent = false) {
 function pfRenderCfg() {
   $('pfSaveBar').hidden = !_pfDisplayDirty;
   $('pfSubTabs').querySelector('[data-pftab="display"]').classList.toggle('dirty', _pfDisplayDirty);
+  syncSaveBarOffset();
   if (_pfDisplayDirty || !_pfData) return;
   const cfg = _pfData.settings || {}, albums = Array.isArray(_pfData.albums) ? _pfData.albums : [];
   $('pfCfgAlbum').innerHTML = '<option value="">全部照片</option><option value="__fav__">只放精选</option>'

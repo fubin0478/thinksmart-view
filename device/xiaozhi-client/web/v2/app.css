@@ -473,7 +473,7 @@ html.ts-light .ring-snooze, html.ts-light .ring-btns .ring-stop.sub { background
 .power-off.on { display: flex; }
 .power-off b { font-size: 40px; font-weight: 700; color: #f2f5fb; }
 .power-off span { font-size: 22px; }
-.tsb { --tsb-bottom: 150px; --tsb-z: 30; }
+.tsb { --tsb-bottom: 150px; --tsb-z: 38; }
 .hud { position: fixed; z-index: 36; left: 50%; top: 50%; width: 400px; display: flex; align-items: center; gap: 18px; padding: 22px 26px; border-radius: 26px; color: var(--t2); background: var(--card); box-shadow: 0 0 0 1px var(--hair), var(--shadow); transform: translate(-50%, -50%) scale(.94); opacity: 0; pointer-events: none; transition: transform .16s, opacity .16s; }
 .hud.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .hud-bar { flex: 1; height: 12px; border-radius: 6px; background: var(--ctl); overflow: hidden; }

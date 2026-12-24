@@ -1189,7 +1189,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         }
       } catch (err) {
         museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
-        if (typeof window.toast === 'function') window.toast('执行失败，请重试');
+        if (typeof window.toast === 'function') window.toast('执行失败，请重试', 'error');
       } finally {
         if (to) clearTimeout(to);
         museActBusy = false;
