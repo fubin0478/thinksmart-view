@@ -193,6 +193,7 @@ class MuseDepsAndInstallParityTests(unittest.TestCase):
             with mock.patch.object(ctl, '_find_uv_bin', return_value='/usr/bin/uv'), \
                     mock.patch.object(ctl, '_sdk_spec', return_value='musegadget'), \
                     mock.patch.object(ctl, '_ctl_run_dir', return_value=Path(td) / 'run'), \
+                    mock.patch.object(ctl.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=1 << 30)), \
                     mock.patch.object(ctl, '_run_cmd', side_effect=fake_run):      # its own lock, not the one in /run
                 ok, msg = ctl._install_venv_atomic(venv_dir, '')
             self.assertTrue(ok, msg)

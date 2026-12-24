@@ -60,6 +60,8 @@ CLIENT_ROOT = (
           else Path('/opt/thinksmart/client/current'))
 )
 
+os.environ.setdefault('THINKSMART_PHOTOS_MIN_FREE_BYTES', str(32 << 20))      # /tmp is 128 MB on the 10-inch screen
+
 for _p in (str(SYS_BIN), str(CLIENT_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)

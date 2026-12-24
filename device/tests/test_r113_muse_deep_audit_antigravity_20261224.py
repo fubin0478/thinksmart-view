@@ -16,11 +16,13 @@ import types
 import unittest
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SYS_BIN = REPO_ROOT / 'device' / 'system' / 'bin'
-SYS_SBIN = REPO_ROOT / 'device' / 'system' / 'sbin'
-CLIENT_DIR = REPO_ROOT / 'device' / 'xiaozhi-client'
-HUB_DIR = REPO_ROOT / 'device' / 'xiaozhi-hub' / 'main' / 'xiaozhi-server'
+DEV_DIR = Path(__file__).resolve().parents[1]
+IS_REPO = (DEV_DIR / 'system' / 'bin').is_dir()      # on a screen the tests lie flat in /opt/thinksmart-addons
+SYS_BIN = DEV_DIR / 'system' / 'bin' if IS_REPO else Path('/usr/local/bin')
+SYS_SBIN = DEV_DIR / 'system' / 'sbin' if IS_REPO else Path('/usr/local/sbin')
+CLIENT_DIR = DEV_DIR / 'xiaozhi-client' if IS_REPO else Path('/opt/thinksmart/client/current')
+HUB_DIR = DEV_DIR / 'xiaozhi-hub' / 'main' / 'xiaozhi-server' if IS_REPO else Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server')
+SERVICE = DEV_DIR / 'configs' / 'systemd-system' / 'musegadget.service' if IS_REPO else Path('/etc/systemd/system/musegadget.service')
 
 for _p in (str(SYS_BIN), str(CLIENT_DIR), str(HUB_DIR)):
     if _p not in sys.path:
@@ -242,7 +244,7 @@ class TestR112MuseDeepAudit(unittest.TestCase):
         run_src = (SYS_SBIN / 'thinksmart-muse-run').read_text(encoding='utf-8')
         self.assertIn('import contextlib', run_src)
 
-        svc_src = (REPO_ROOT / 'device' / 'configs' / 'systemd-system' / 'musegadget.service').read_text(encoding='utf-8')
+        svc_src = SERVICE.read_text(encoding='utf-8')
         self.assertIn('ExecStopPost=-/bin/rm -f /run/musegadget/musegadget.sock', svc_src)
         self.assertIn('RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6', svc_src)
 

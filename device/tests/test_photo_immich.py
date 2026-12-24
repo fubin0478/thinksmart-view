@@ -25,6 +25,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 IN_REPO = (ROOT / 'system' / 'bin' / 'thinksmart_photos.py').is_file()
 sys.path.insert(0, str(ROOT / 'system' / 'bin') if IN_REPO else '/usr/local/bin')
+os.environ.setdefault('THINKSMART_PHOTOS_MIN_FREE_BYTES', str(32 << 20))      # /tmp is 128 MB on the 10-inch screen
 import thinksmart_photos as photos
 
 ALBUM = str(UUID(int=1))

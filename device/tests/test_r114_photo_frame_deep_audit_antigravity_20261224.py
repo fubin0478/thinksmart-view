@@ -42,6 +42,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
+os.environ.setdefault('THINKSMART_PHOTOS_MIN_FREE_BYTES', str(32 << 20))      # /tmp is 128 MB on the 10-inch screen
 
 TESTS_DIR = Path(__file__).resolve().parent
 DEV_DIR = TESTS_DIR.parent

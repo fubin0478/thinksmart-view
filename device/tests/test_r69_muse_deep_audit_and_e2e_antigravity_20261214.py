@@ -1280,6 +1280,7 @@ class MuseSdkAutoInstallTests(unittest.TestCase):
                     mock.patch.object(ctl, '_find_uv_bin', return_value='/usr/local/bin/uv'), \
                     mock.patch.object(ctl, '_configure_bluez_for_muse', return_value=True), \
                     mock.patch.object(ctl.shutil, 'which', return_value=None), \
+                    mock.patch.object(ctl.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=1 << 30)), \
                     mock.patch.object(ctl, '_run_cmd', side_effect=fake_run_uv), \
                     mock.patch.object(ctl.os, 'geteuid', return_value=1000):
                 rc = ctl.cmd_install_worker(proxy_url='http://127.0.0.1:7890')

@@ -211,7 +211,8 @@ class Settings(base.Base):
 
 class Alerts(unittest.IsolatedAsyncioTestCase):
     async def test_muse_waits_for_failed_service_to_recover(self):
-        sys.path.insert(0, str(DEV/'xiaozhi-client'))
+        client = DEV/'xiaozhi-client'
+        sys.path.insert(0, str(client) if client.is_dir() else '/opt/thinksmart/client/current')
         try:
             from thinksmart_client import muse_proactive as mp
         finally:

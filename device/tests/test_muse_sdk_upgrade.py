@@ -160,7 +160,8 @@ class UpgradeTests(unittest.TestCase):
 
         self.run.side_effect = install
         with patch.object(ctl.shutil, 'which', return_value=None), patch.object(ctl, '_find_uv_bin', return_value='uv'), \
-                patch.object(ctl, '_tcp_reachable', return_value=False):
+                patch.object(ctl, '_tcp_reachable', return_value=False), \
+                patch.object(ctl.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 30)):      # /tmp is 128 MB on the 10-inch screen
             self.assertTrue(ctl._install_venv_atomic(self.live, '', revision=REV)[0])
         self.assertEqual(ctl._read_installed_sdk_meta()[1], REV)
 

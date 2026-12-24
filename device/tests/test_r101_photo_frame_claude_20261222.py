@@ -32,14 +32,15 @@ from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
+os.environ.setdefault('THINKSMART_PHOTOS_MIN_FREE_BYTES', str(32 << 20))      # /tmp is 128 MB on the 10-inch screen
 
 DEV = Path(__file__).resolve().parent.parent
 IN_REPO = (DEV / 'home' / 'thinksmart-home.py').is_file()
 PATHS = {
     'home': ('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html'),
     'overlay': ('/usr/local/share/thinksmart-monitor/home_overlay.js', 'monitor/web/home_overlay.js'),
-    'service': ('/usr/local/bin/thinksmart-home', 'home/thinksmart-home.py'),
-    'photos': ('/usr/local/sbin/thinksmart_photos.py', 'system/bin/thinksmart_photos.py'),
+    'service': ('/usr/local/bin/thinksmart-home.py', 'home/thinksmart-home.py'),
+    'photos': ('/usr/local/bin/thinksmart_photos.py', 'system/bin/thinksmart_photos.py'),
 }
 
 
