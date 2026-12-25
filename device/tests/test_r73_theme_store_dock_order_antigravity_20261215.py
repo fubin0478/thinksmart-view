@@ -65,7 +65,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
         new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'server', 'market', 'tutor']
         updated, err, msg = self.themes.apply_theme_update(orig, {'theme_id': 'classic', 'dock_order': new_ord})
         self.assertIsNone(err)
-        self.assertIn('经典桌面', msg)
+        self.assertIn('所有主题共用', msg)
         self.assertEqual(updated['city'], '杭州')
         self.assertEqual(updated['extra_cities'], ['北京', '三亚'])
         self.assertEqual(updated['city_ids'], {'北京': '101010100'})

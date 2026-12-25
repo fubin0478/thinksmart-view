@@ -116,7 +116,8 @@ class GalleryCatalogTests(unittest.TestCase):
         _, _, msg3 = t.apply_theme_update(up2, {'theme_id': 'gallery', 'backdrop': 'photos'})
         self.assertIn('大屏马上跟着变', msg3)
         _, _, msg4 = t.apply_theme_update(up2, {'theme_id': 'classic', 'dock_order': t.default_dock_order('classic')})
-        self.assertIn('换上这个主题后生效', msg4)
+        self.assertIn('所有主题共用', msg4)
+        self.assertIn('大屏即将自动刷新', msg4)
         for bad in ({'theme_id': 'classic', 'backdrop': 'photos'}, {'theme_id': 'gallery', 'backdrop': 'sky'},
                     {'theme_id': 'gallery', 'backdrop': 3}, {'theme_id': 'gallery', 'backdrop_x': 'photos'}):
             res, e, _ = t.apply_theme_update(cfg, bad)
