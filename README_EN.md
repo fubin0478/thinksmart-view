@@ -399,6 +399,7 @@ The AirPlay switch is under Settings → Sound on the screen, and under **设置
 - The device is not in the list: turn the switch on, and put the phone and the device on the same Wi-Fi (not a guest network).
 - Mirroring stays black: since iOS 27, some iPhones want a receiver that supports H.265. The device notices this and switches by itself; tap Screen Mirroring on the phone once more.
 - Landscape mirroring looks stretched: this is fixed in v2.0, so update to the latest version.
+- Mirroring a Mac moves its sound to the device too: on the Mac, choose the Mac's speakers again under Control Center → Sound. The picture keeps mirroring.
 
 </details>
 

@@ -1122,6 +1122,10 @@ def make_app(client: Client, display_ctl=None):
         body, err = await _json_dict(request)
         if err is not None:
             return err
+        if body.get('reconnect') is True:   # [Claude r141] from the mirroring service: it had to cut a Mac off once
+            client.screen.poke('airplay')
+            client.events.publish('toast', {'kind': 'info', 'text': '已换成适合 Mac 的画面，请在 Mac 上再选一次这块屏幕'})
+            return web.json_response({'ok': True}, headers={'Cache-Control': 'no-store'})
         if 'enabled' not in body or not isinstance(body.get('enabled'), bool):
             return web.json_response({'ok': False, 'error': '参数需要布尔值 enabled'}, status=400)
         st = await client.set_airplay(body['enabled'])

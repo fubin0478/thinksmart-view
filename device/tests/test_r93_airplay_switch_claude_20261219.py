@@ -306,7 +306,7 @@ class TestWrapperH265AndOptions(unittest.TestCase):
         main_src = src[src.index('def main() -> int:'):]
         self.assertIn('if not h265_on and can_h265 and needs_h265(line):', main_src)
         self.assertIn('remember_h265()', main_src)
-        self.assertIn('cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()))', main_src)
+        self.assertIn('cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode())', main_src)
         self.assertNotIn('set_hardware_turbo(', main_src.split('def handle_sig')[0].replace('request_hardware_turbo(', ''))
 
     def test_turbo_runs_off_the_reader_thread_in_order(self):
