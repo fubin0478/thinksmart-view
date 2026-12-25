@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import signal
 import socket
 import stat
@@ -723,6 +724,15 @@ def get_airplay_name() -> str:
 # config.json 的 airplay_h265（true/false）可手动强制；没设时按自动记录。
 AIRPLAY_STATE_PATH = Path(os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")) / "thinksmart-airplay.json"
 H265_HINTS = ("SupportsScreenMultiCodec", "received type 0x01 packet with no payload")
+# 2026-12-25 Claude：-s 会作为 /info 里 displays[0] 的宽高报给发送端，macOS 据此建 AirPlay 虚拟屏。
+# 写死 1280x1280 时 Mac 的「显示器」只有 1:1 方形桌面（扩展屏居中 800x800、左右各 240px 黑边）；
+# 而 UxPlay 文档说明 height 才是控制 iOS 码流尺寸的参数（iPhone 竖屏实测 592x1280）。
+# 所以按客户端机型切换：Mac 用 1280x800（与 1280x800 面板 1:1 像素铺满），iPhone/iPad 保持 1280x1280。
+MAC_RESOLUTION = "1280x800@60"
+IOS_RESOLUTION = "1280x1280@60"
+MAC_CLIENT_RE = re.compile(r"connection request from .*?\((Mac[^)]*)\)")
+IOS_CLIENT_RE = re.compile(r"connection request from .*?\((?:iPhone|iPad|iPod)[^)]*\)")
+_client_runtime: bool | None = None
 
 
 def _read_client_cfg() -> dict:
@@ -737,29 +747,64 @@ def _read_client_cfg() -> dict:
     return {}
 
 
+def _read_state() -> dict:
+    try:
+        with open(AIRPLAY_STATE_PATH, "r", encoding="utf-8") as fh:
+            st = json.load(fh)
+        return st if isinstance(st, dict) else {}
+    except Exception:
+        return {}
+
+
+def _update_state(**kv) -> bool:
+    try:
+        AIRPLAY_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        st = _read_state()
+        st.update(kv)
+        tmp = AIRPLAY_STATE_PATH.with_name(AIRPLAY_STATE_PATH.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(st, fh)
+        os.replace(tmp, AIRPLAY_STATE_PATH)
+        return True
+    except Exception as exc:
+        log(f"could not save the AirPlay state: {exc}")
+        return False
+
+
 def h265_mode() -> bool:
     forced = _read_client_cfg().get("airplay_h265")
     if isinstance(forced, bool):
         return forced
-    try:
-        with open(AIRPLAY_STATE_PATH, "r", encoding="utf-8") as fh:
-            st = json.load(fh)
-        return isinstance(st, dict) and st.get("h265") is True
-    except Exception:
-        return False
+    return _read_state().get("h265") is True
 
 
 def remember_h265() -> bool:
-    try:
-        AIRPLAY_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = AIRPLAY_STATE_PATH.with_name(AIRPLAY_STATE_PATH.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"h265": True, "since": int(time.time())}, fh)
-        os.replace(tmp, AIRPLAY_STATE_PATH)
-        return True
-    except Exception as exc:
-        log(f"could not save the H.265 switch: {exc}")
-        return False
+    return _update_state(h265=True, since=int(time.time()))
+
+
+def mac_mode() -> bool:
+    """Mac 客户端（扩展显示器）报告 1280x800；其余保持 1280x1280。"""
+    forced = _read_client_cfg().get("airplay_client")
+    if forced in ("mac", "ios"):
+        return forced == "mac"
+    if _client_runtime is not None:
+        return _client_runtime
+    return _read_state().get("client") == "mac"
+
+
+def remember_client(kind: str) -> bool:
+    global _client_runtime
+    _client_runtime = kind == "mac"
+    return _update_state(client=kind, client_since=int(time.time()))
+
+
+def client_kind(line: str) -> str | None:
+    """uxplay 连接日志：connection request from <name> (<model>) with deviceID = ..."""
+    if MAC_CLIENT_RE.search(line):
+        return "mac"
+    if IOS_CLIENT_RE.search(line):
+        return "ios"
+    return None
 
 
 def needs_h265(line: str) -> bool:
@@ -819,7 +864,9 @@ def drop_unsupported_options(cmd: list[str], supported: frozenset[str] | None) -
     return out
 
 
-def build_cmd(h265: bool = False) -> list[str]:
+def build_cmd(h265: bool = False, mac_client: bool | None = None) -> list[str]:
+    if mac_client is None:
+        mac_client = mac_mode()
     mac = get_deterministic_mac()
     name = get_airplay_name()
     # H.265 只能软解：单 slice 的流按 slice 分线程等于单线程，竖屏 592x1280 实测约 18 帧/秒；
@@ -832,7 +879,7 @@ def build_cmd(h265: bool = False) -> list[str]:
         "-nh",
         "-m", mac,
         "-srgb", "no",
-        "-s", "1280x1280@60",
+        "-s", MAC_RESOLUTION if mac_client else IOS_RESOLUTION,
         "-fps", "30",
         "-vsync", "40",
         "-vp", "h264parse config-interval=-1",
@@ -1002,9 +1049,11 @@ def main() -> int:
             h265_forced = isinstance(cfg_h265, bool)
             cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()))
             h265_on = "-h265" in cmd
+            mac_on = MAC_RESOLUTION in cmd
             supported = uxplay_supported_options(UXPLAY_BIN)
             can_h265 = not h265_forced and (supported is None or "-h265" in supported)
-            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps{', H.265 on' if h265_on else ''})")
+            log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps{', H.265 on' if h265_on else ''}"
+                f", display {MAC_RESOLUTION if mac_on else IOS_RESOLUTION})")
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -1024,6 +1073,7 @@ def main() -> int:
             mirror_active = False
             audio_active = False
             last_meta = {}
+            pending_kind: str | None = None
 
             assert proc.stdout is not None
             try:
@@ -1033,6 +1083,10 @@ def main() -> int:
                         print(line, flush=True)
                     if discovery_failed(line):
                         check_discovery = True
+
+                    kind = client_kind(line)
+                    if kind is not None:
+                        pending_kind = kind
 
                     if not h265_on and can_h265 and needs_h265(line):
                         expected_restart = True
@@ -1102,6 +1156,25 @@ def main() -> int:
                         "raop_rtp_mirror starting mirroring" in line
                         or "Begin streaming to GStreamer video pipeline" in line
                     ):
+                        # 只有投屏（镜像/扩展）才切分辨率；纯 AirPlay 音频不打断当前会话。
+                        if (
+                            pending_kind is not None
+                            and (pending_kind == "mac") != mac_on
+                            and _read_client_cfg().get("airplay_client") not in ("mac", "ios")
+                        ):
+                            expected_restart = True
+                            saved = remember_client(pending_kind)
+                            log(f"client is a {'Mac' if pending_kind == 'mac' else 'iPhone/iPad'} -> restarting uxplay with "
+                                f"{MAC_RESOLUTION if pending_kind == 'mac' else IOS_RESOLUTION}"
+                                + ("; saved for next time" if saved else "; could not save, this run only"))
+                            if audio_active:
+                                audio_active = False
+                                set_audio_active(False)
+                            if mirror_active:
+                                mirror_active = False
+                                exit_mirror_turbo()
+                            stop_proc(proc)
+                            break
                         if INTERCOM_FLAG_PATH.exists():
                             expected_restart = True
                             stop_proc(proc)

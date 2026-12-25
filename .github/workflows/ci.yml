@@ -62,6 +62,7 @@ jobs:
             device.tests.test_r93_airplay_switch_claude_20261219 \
             device.tests.test_r94_weston_frametime_claude_20261219 \
             device.tests.test_r102_model_list_claude_20261222 \
+            device.tests.test_r103_airplay_mac_display_claude_20261225 \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \
             device.tests.test_muse_link_state \
