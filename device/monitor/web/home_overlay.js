@@ -3515,6 +3515,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false, muse: false, photo: false, gallery: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
   let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
+  let svHoldWhy = '';        // r141：是哪一页让屏幕亮着，后台的「亮屏记录」里会写
 
   const svCfg = () => {
     const raw = window.__tsUi?.status?.screensaver;
@@ -4471,7 +4472,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       const r = await fetch('/api/screensaver/hold', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hold }),
+        body: JSON.stringify(hold ? { hold, why: svHoldWhy } : { hold }),
         signal: controller.signal,
       });
       if (!r.ok) throw new Error('screensaver hold request failed');
@@ -4500,6 +4501,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
+    svHoldWhy = !homeHold ? 'page' : svHold.photo ? 'photo' : svHold.focus ? 'focus' : 'muse';
     svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {

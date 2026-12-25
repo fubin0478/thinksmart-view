@@ -65,7 +65,8 @@ def normalize_screensaver(setting, changes=None):
 class Screen:
     """Hints for the blanker: hold() while a conversation goes on, release() when it ends, dim()
     for the sleep hours, brightness() for the user's level, blank_after() for the user's
-    screen-off. A new seq is activity (wakes the screen); a setting change alone is not."""
+    screen-off. A new seq is activity (wakes the screen); a setting change alone is not. `why` is a
+    short word for the blanker's record of who lit the screen."""
 
     def __init__(self):
         self.held = None
@@ -78,6 +79,8 @@ class Screen:
         self.saver_style = 'flip'
         self.saver_preview_style = ''
         self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
+        self.ui_why = ''
+        self.why = ''
         self._seq = 0                # passive until first real activity (prevents cold-boot spurious wake)
         self._blank_seq = 0          # monotonic counter for explicit voice screen-off
         self.saver_preview_seq = 0   # monotonic counter for explicit UI screensaver preview
@@ -86,6 +89,7 @@ class Screen:
     def hold(self):
         if self.held is not True:
             self.held = True
+            self.why = 'talk'
             self.saver_preview_style = ''
             self._write(activity=True)
 
@@ -100,10 +104,12 @@ class Screen:
         the user's screen-off."""
         if self.ringing != on:
             self.ringing = on
+            self.why = 'alarm'
             self._write(activity=True)
 
-    def poke(self):
+    def poke(self, why='talk'):
         """Wake the screen now (a wake word, a report); it blanks after the user's screen-off."""
+        self.why = why
         self.saver_preview_style = ''
         self._write(activity=True)
 
@@ -158,9 +164,10 @@ class Screen:
     def keep_screensaver(self):
         self._write(activity=False, saver_keep=True)
 
-    def set_ui_hold(self, on):
+    def set_ui_hold(self, on, why=''):
         """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
         on_b = bool(on)
+        self.ui_why = why if on_b else ''
         if self.ui_hold == on_b:
             return True
         self.ui_hold = on_b
@@ -228,6 +235,10 @@ class Screen:
                 'seq': self._seq, 'brightness': self.level, 'idle': self.idle,
                 'saver_after': self.saver_after, 'saver_night_skip': self.saver_night_skip,
                 'saver_style': self.saver_style}
+        if self.why:
+            hint['why'] = self.why
+        if self.ui_why:
+            hint['ui_why'] = self.ui_why
         if self.saver_preview_style:
             hint['saver_preview_style'] = self.saver_preview_style
         if self._blank_seq > 0:

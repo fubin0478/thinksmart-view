@@ -3895,6 +3895,7 @@ class IntercomServer:
             eff_hold = bool(hold or (preserve_hold and data.get("hold") is True))
             data["seq"] = time.time_ns()
             data["hold"] = eff_hold
+            data["why"] = "call"
             idle_val = data.get("idle")
             if not eff_hold and type(idle_val) is int and idle_val > 0:
                 data["after"] = idle_val

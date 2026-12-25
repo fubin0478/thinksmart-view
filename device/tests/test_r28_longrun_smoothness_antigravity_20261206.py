@@ -267,7 +267,7 @@ class TestLongRunSmoothness(unittest.TestCase):
 
                 self.assertEqual(order[-1], ('resume', '2400'))
                 self.assertEqual(len(sock_msgs), 1)
-                self.assertEqual(json.loads(sock_msgs[0][0].decode()), {'wake': True})
+                self.assertEqual(json.loads(sock_msgs[0][0].decode()), {'wake': True, 'by': 'near' if tag == 'px' else 'motion'})
 
     def test_08_tutor_hidden_motion_pause_and_frozen_cam_release(self):
         tut_ui = _resolve('/usr/local/share/thinksmart-tutor/index.html', 'tutor/web/index.html').read_text('utf-8')

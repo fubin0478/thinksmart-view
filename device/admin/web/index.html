@@ -876,6 +876,11 @@ input.sw:disabled { opacity: .45; cursor: default; }
 
 .muse-ops-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .muse-ops-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lit-list { margin-top: 10px; max-height: 420px; overflow: auto; }
+.lit { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 2px 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.lit:first-child { border-top: 0; }
+.lit time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.lit small { grid-column: 2; font-size: 13px; color: var(--muted); }
 #museOpsAudit { margin-top: 12px; max-height: 320px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; color: var(--muted); }
 #museOpsAudit .ok { color: var(--ok-ink); }
 #museOpsAudit .bad { color: var(--bad-ink); }
@@ -1744,7 +1749,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <span class="pill acc" id="museDndPill" hidden><i></i>现在正在生效</span>
               </div>
               <div class="sw-list">
-                <label class="sw-row"><span>夜里不打扰<small>只收进消息，不出声、不亮屏</small></span><input class="sw" type="checkbox" id="museDndEn" checked></label>
+                <label class="sw-row"><span>夜里不打扰<small>只管 Muse 发来的：收进消息，不出声、不亮屏</small></span><input class="sw" type="checkbox" id="museDndEn" checked></label>
               </div>
               <div class="sw-list muse-sub-dim" id="museDndSubWrap">
                 <div class="sw-row"><span>时间</span><select class="sel" id="museDndStart" aria-label="开始时间"></select><b>到</b><select class="sel" id="museDndEnd" aria-label="结束时间"></select></div>
@@ -2328,6 +2333,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <label class="sw-row"><span>显示天气</span><input class="sw" type="checkbox" id="pfCfgWx"></label>
               <label class="sw-row"><span>显示照片说明和拍摄日期<small>往年今天拍的，会标「那年今日」</small></span><input class="sw" type="checkbox" id="pfCfgCap"></label>
               <label class="sw-row"><span>照片慢慢推近、拉远</span><input class="sw" type="checkbox" id="pfCfgKb"></label>
+              <label class="sw-row" data-find="相框夜里 相框一直亮"><span>夜里让屏幕休息<small>相框开着时屏幕会一直亮。打开这个，23:00 到 6:30 没人碰就熄屏，碰一下接着放</small></span><input class="sw" type="checkbox" id="pfCfgNight"></label>
             </div>
           </div>
           <div class="save-bar dirty" id="pfSaveBar" role="status" hidden>
@@ -3536,6 +3542,11 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <button class="btn sm tint" type="button" id="btnWakeScreen" hidden><svg class="i s"><use href="#i-bolt"/></svg>点亮屏幕</button>
                 </div>
               </div>
+
+              <details class="card trash" id="devLitFold" data-find="半夜亮屏 自己亮 谁点亮的 为什么亮 一直不熄屏">
+                <summary><h2>亮屏记录</h2><span class="sub muted small">什么时候亮的，是谁点亮的</span><svg class="i s chev"><use href="#i-chev"/></svg></summary>
+                <div class="lit-list" id="devLitList"></div>
+              </details>
 
               <div class="card">
                 <div class="card-hd">
@@ -9359,6 +9370,48 @@ $('btnClearQwJwt').addEventListener('click', e => {
 
 $('btnStorageCleanup').addEventListener('click', e => devAct(e.currentTarget, { action: 'storage_cleanup' }, '清理好了'));
 
+/* ---------------- 亮屏记录：每次亮屏一行，写明是谁点亮的、亮了多久 ---------------- */
+const LIT_BY = {
+  start: '大屏刚启动', touch: '有人碰了屏幕', key: '按了机身上的键', near: '有人走近', motion: '屏幕晃了一下', slider: '调了亮度',
+  talk: '和小智说话', alarm: '闹钟响了', timer: '计时器', message: '来了留言或提醒', sunrise: '温柔叫醒', study: '陪学、讲题或专注',
+  call: '对讲', airplay: '投屏', muse: 'Muse', remote: '遥控器', admin: '后台网页', order: '说「打开屏幕」或在后台点亮',
+  page: '大屏上的页面', outside: '别的程序',
+};
+const LIT_KEPT = {
+  photo: '电子相框开着', focus: '专注或计时的页面开着', muse: 'Muse 页面在用', talk: '小智的对话还没结束', alarm: '闹钟一直在响',
+  study: '讲题或陪学在说话', call: '在对讲', airplay: '在投屏',
+};
+const litName = by => LIT_BY[by] || '没有说明';
+const litSpan = s => {
+  const m = Math.round(s / 60);
+  return s < 60 ? `${Math.max(1, Math.round(s))} 秒` : m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ''}`;
+};
+function litRows(items) {
+  const rows = [];
+  let cur = null;
+  for (const e of items.slice().reverse()) {      // 从早到晚：亮 →（一直亮着的原因）→ 屏保或熄屏
+    if (e.s === 'on') rows.push(cur = { at: e.t, by: e.by, kept: [], end: null });
+    else if (!cur) continue;
+    else if (e.s === 'kept') cur.kept.push(LIT_KEPT[e.by] || '有页面要一直亮着');
+    else if (!cur.end) cur.end = e;
+  }
+  return rows.reverse();
+}
+function renderLit(items) {
+  const rows = litRows(items);
+  $('devLitList').innerHTML = rows.map((r, i) => {
+    const how = r.end ? `亮了 ${litSpan(r.end.t - r.at)}，然后${r.end.s === 'saver' ? '进了屏保' : '熄屏'}` : i ? '' : '现在还亮着';
+    const kept = r.kept.length ? `中间没按时熄屏，因为${[...new Set(r.kept)].join('、')}` : '';
+    return `<div class="lit"><time>${esc(fmtChatTime(r.at))}</time><span>${esc(litName(r.by))}</span>${how || kept ? `<small>${esc([how, kept].filter(Boolean).join('。'))}</small>` : ''}</div>`;
+  }).join('') || '<div class="empty">还没有记录，屏幕下一次亮起来就有了</div>';
+}
+$('devLitFold').addEventListener('toggle', async () => {
+  if (!$('devLitFold').open) return;
+  if (!$('devLitList').children.length) $('devLitList').innerHTML = '<div class="empty">正在读取…</div>';
+  try { renderLit((await api('api/screen-log')).items || []); }
+  catch (e) { $('devLitList').innerHTML = `<div class="empty">读不到记录：${esc(e.message)}</div>`; }
+});
+
 /* ---------------- 小智近期对话记录 ---------------- */
 function fmtChatTime(ts) {
   const n = Number(ts) || 0;
@@ -14730,6 +14783,7 @@ function pfRenderCfg() {
   $('pfCfgWx').checked = cfg.show_weather !== false;
   $('pfCfgCap').checked = cfg.show_caption !== false;
   $('pfCfgKb').checked = cfg.ken_burns !== false;
+  $('pfCfgNight').checked = cfg.night_off === true;
 }
 function pfPickFit(mode) {
   document.querySelectorAll('#pfFitGrid [data-pffit]').forEach(b => {
@@ -15241,6 +15295,7 @@ $('btnPfSaveCfg')?.addEventListener('click', async e => {
         show_weather: !!$('pfCfgWx')?.checked,
         show_caption: !!$('pfCfgCap')?.checked,
         ken_burns: !!$('pfCfgKb')?.checked,
+        night_off: !!$('pfCfgNight')?.checked,
       },
     });
     _pfDisplayDirty = false;

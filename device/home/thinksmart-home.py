@@ -6109,13 +6109,13 @@ def make_app(inbox=None, countdowns=None):
     def _alarm_stale(alarm_seq) -> bool:
         return desk_timer.phase != 'done' or (alarm_seq is not None and desk_timer.seq != alarm_seq)
 
-    def _poke_home_display():
+    def _poke_home_display(by='timer'):
         if send_preview is None or inbox.path != Path('/var/lib/thinksmart-home/messages.json'):
             return
         if CALL_FLAG.exists() or MIRROR_FLAG.exists():
             return
         with contextlib.suppress(OSError):
-            send_preview({'wake': True})
+            send_preview({'wake': True, 'by': by})
 
     async def _on_timer_alarm(label, total_sec, alarm_seq=None):
         if _alarm_stale(alarm_seq):
@@ -7790,7 +7790,7 @@ def make_app(inbox=None, countdowns=None):
         if await _sleep_on():
             LOG.info('new message during sleep mode: the screen stays dark')
             return
-        _poke_home_display()
+        _poke_home_display('message')
         with contextlib.suppress(OSError):
             send_preview({'clear': True})   # wake the screen (same channel as the brightness panel)
 
@@ -8135,7 +8135,7 @@ def make_app(inbox=None, countdowns=None):
             if sleep_now:   # 11-12: sleep mode is on: it waits on the screen, dark and silent
                 LOG.info('reminder shown quietly (sleep mode, %d chars)', len(m['text']))
                 continue
-            _poke_home_display()
+            _poke_home_display('message')
             if send_preview is not None:
                 with contextlib.suppress(OSError):
                     send_preview({'clear': True})

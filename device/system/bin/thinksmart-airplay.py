@@ -240,6 +240,7 @@ def set_screen_hold(hold: bool, require_mirror: bool = False) -> None:
                     pass
             data["seq"] = time.time_ns()
             data["hold"] = bool(hold)
+            data["why"] = "airplay"
             idle_val = data.get("idle")
             if not hold and type(idle_val) is int and idle_val > 0:
                 data["after"] = idle_val

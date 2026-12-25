@@ -1396,7 +1396,7 @@ class Client:
                         and getattr(getattr(self, 'keys', None), 'mic_on', True)):
                     scr = getattr(self, 'screen', None)
                     if scr is not None:
-                        scr.poke()
+                        scr.poke('admin')
                     if hasattr(self, 'play'):
                         self.play('wake_plain' if v_ok else 'miss')
                     if hasattr(self, 'events') and self.events is not None:
@@ -2669,7 +2669,7 @@ class Client:
         self._wake_test_until = time.monotonic() + dur
         scr = getattr(self, 'screen', None)
         if scr is not None:
-            scr.poke()
+            scr.poke('admin')
         return dur
 
     def _cancel_wake_test(self, reason: str = '') -> None:
@@ -2886,7 +2886,7 @@ class Client:
                     if callable(getattr(self.display, 'clear_preview', None)):
                         self.display.clear_preview()
             if hasattr(self.screen, 'poke') and power != 'off':
-                self.screen.poke()
+                self.screen.poke('order')
             out['auto_brightness'] = auto_brightness
             notes.append('已开启自动感光调节亮度' if auto_brightness else '已切换为手动固定亮度')
 
@@ -2924,7 +2924,7 @@ class Client:
                 self._blank_after_reply = False
                 self.screen.dim(False)
                 if hasattr(self.screen, 'poke'):
-                    self.screen.poke()
+                    self.screen.poke('order')
                 self._invalidate_display_cache()
                 if self.screen_phase != 'awake':
                     self.screen_phase = 'awake'
@@ -3072,7 +3072,7 @@ class Client:
         try:
             self.screen.dim(False)
             if hasattr(self.screen, 'poke'):
-                self.screen.poke()
+                self.screen.poke('order')
             self._invalidate_display_cache()
         except Exception:
             pass
@@ -3225,7 +3225,7 @@ class Client:
         self.screen_night = False
         self._preview_style = None
         self._screen_preview = False
-        self.screen.poke()
+        self.screen.poke('page')
         self._invalidate_display_cache()
         self.events.publish('screen', {'phase': 'awake', 'reason': 'ui'})
         return {'phase': 'awake'}
@@ -3234,10 +3234,10 @@ class Client:
         self.screen.keep_screensaver()
         return {'phase': self.screen_phase}
 
-    async def set_screensaver_hold(self, hold):
+    async def set_screensaver_hold(self, hold, why=''):
         if not isinstance(hold, bool):
             raise ValueError('hold must be a bool')
-        if not self.screen.set_ui_hold(hold):
+        if not self.screen.set_ui_hold(hold, why):
             raise OSError('暂时无法与屏保服务同步')
         if hold and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'

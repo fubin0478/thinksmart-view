@@ -1723,7 +1723,7 @@ def register_hook_routes(
             scr = getattr(client, 'screen', None)
             if scr is not None and callable(getattr(scr, 'poke', None)):
                 with contextlib.suppress(Exception):
-                    scr.poke()
+                    scr.poke('muse')
         spoken = False
         if speak and not is_silent:
             tts_parts = [str(card.get('title') or '').strip()]
@@ -3335,7 +3335,7 @@ def register_hook_routes(
         scr = getattr(client, 'screen', None)
         if scr is not None and callable(getattr(scr, 'poke', None)):
             with contextlib.suppress(Exception):
-                scr.poke()
+                scr.poke('muse')
         await _log_inbox(f'大喇叭广播：{spoken_src}', 'notify', silent=False, urgent=urgent)
         listening_queued = False
         if want_listen:
@@ -3503,7 +3503,7 @@ def register_hook_routes(
                     scr = getattr(client, 'screen', None)
                     if scr is not None and callable(getattr(scr, 'poke', None)):
                         with contextlib.suppress(Exception):
-                            scr.poke()
+                            scr.poke('muse')
             return web.json_response({'ok': True, 'action': act, 'message': str(tj.get('text') or '操作已完成')})
         return web.json_response({'ok': False, 'error': f'不支持的相框操作: {act}'}, status=400)
 
@@ -3929,7 +3929,7 @@ def register_hook_routes(
             scr = getattr(client, 'screen', None)
             if (not dnd.get('silent') or dnd.get('urgent_override')) and scr is not None and callable(getattr(scr, 'poke', None)):
                 with contextlib.suppress(Exception):
-                    scr.poke()
+                    scr.poke('muse')
 
             if shutter_closed:
                 say_txt = custom_msg or f'{caller}想跟家里视频聊天，请先把屏幕顶部的隐私镜头盖拨开'
@@ -4144,7 +4144,7 @@ def register_hook_routes(
         scr = getattr(client, 'screen', None)
         if scr is not None and callable(getattr(scr, 'poke', None)):
             with contextlib.suppress(Exception):
-                scr.poke()
+                scr.poke('muse')
         nav_fn = getattr(client, 'navigate_screen', None)
         if auto_listen and callable(nav_fn) and _perm_allowed('device_display'):
             with contextlib.suppress(Exception):

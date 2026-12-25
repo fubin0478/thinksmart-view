@@ -113,6 +113,8 @@ Up to six screensaver styles are available, depending on which plugins are enabl
 
 For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
 
+If the screen lights up at night, open **设置 → 屏幕与声音 → 亮屏记录** (Settings → Screen and sound → Screen record) in the web admin. It names what turned the screen on: someone walking up, an alarm, a message or Muse. The full-screen photo frame keeps the screen on. To let it go dark at night, turn on **夜里让屏幕休息** (let the screen rest at night) in the photo frame's display settings.
+
 ## Financial markets
 
 <p align="center">

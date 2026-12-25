@@ -576,7 +576,7 @@ class Round7RealUsageTests(unittest.TestCase):
 
             hm_src = home_p.read_text(encoding="utf-8")
             self.assertIn("and (now_m - _ACCEL_CACHE.get('sample_at', 0.0)) < 0.10):", hm_src)
-            self.assertIn("_poke_home_display()\n            if send_preview is not None:", hm_src)
+            self.assertIn("_poke_home_display('message')\n            if send_preview is not None:", hm_src)
             self.assertIn("if alarm_cancel_ev.is_set() or _alarm_stale(alarm_seq) or _media_busy():", hm_src)
             self.assertIn("alarm_cancel_ev.set()\n            clip_player.stop()\n            await _cancel_timer_voice_say()", hm_src)
         finally:

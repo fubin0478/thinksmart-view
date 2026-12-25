@@ -1088,7 +1088,7 @@ class Companion:
         if cls._night_view_active() or (RUN / 'intercom-call-active').exists() or (RUN / 'uxplay-mirroring-active').exists():
             return
         with contextlib.suppress(Exception):
-            _send_display_preview({'wake': True})
+            _send_display_preview({'wake': True, 'by': 'study'})
 
     # -- camera
     @staticmethod

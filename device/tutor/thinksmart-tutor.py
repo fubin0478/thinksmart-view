@@ -7638,7 +7638,7 @@ class CoWriteMonitor:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
                 ch.setblocking(False)
-                ch.sendto(b'{"wake":true}', sock_p)
+                ch.sendto(b'{"wake":true,"by":"study"}', sock_p)
             self._last_disp_wake_mono = now_m
             return True
         except OSError:

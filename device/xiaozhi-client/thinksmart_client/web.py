@@ -865,7 +865,7 @@ def make_app(client: Client, display_ctl=None):
         if not isinstance(raw_hold, bool):
             return web.json_response({'ok': False, 'error': 'hold must be a bool'}, status=400)
         try:
-            res = await client.set_screensaver_hold(raw_hold)
+            res = await client.set_screensaver_hold(raw_hold, str(body.get('why') or '')[:24])
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         except OSError as e:

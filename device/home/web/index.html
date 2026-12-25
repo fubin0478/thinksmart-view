@@ -3385,14 +3385,24 @@ function saverTimerAt() {
   const rem = fx ? fx.rem : (tx && !tx.isSw && tx.t.phase === 'running' ? tx.rem : 0);
   return rem > 1 ? Math.round(Date.now() / 1000 + rem) : 0;
 }
+// 2026-12-26 Claude r141：计时停在那儿、字打了一半、配对码没关，人走开十分钟就不再替他亮着屏幕；真在计时、在通话的照旧
+let lastTouchAt = performance.now();
+const attended = () => performance.now() - lastTouchAt < 600000;
+for (const t of ['pointerdown', 'input']) document.addEventListener(t, () => {
+  const back = !attended();
+  lastTouchAt = performance.now();
+  if (back) syncSaverHold();
+}, { capture: true, passive: true });
+const pfNightNow = () => { const d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m >= 1380 || m < 390; };      // 23:00–6:30，和夜里不进屏保的时段一样
 function syncSaverHold() {
-  const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run';
+  const tx = typeof timerNow === 'function' && timerNow();
+  const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run' && (!!focusNow() || !!(tx && tx.t.phase === 'running') || attended());
   const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
   const museOpen = typeof mpMuseOpen === 'function' && mpMuseOpen();
-  const muse = museOpen && (museQrOpen || musePttActive || museSendBusy || museDictating || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || !!($('museTextInp') && document.activeElement === $('museTextInp')));
+  const muse = museOpen && (musePttActive || museSendBusy || museDictating || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || (attended() && (museQrOpen || !!($('museTextInp') && document.activeElement === $('museTextInp')))));
   // 单独打开电子相框期间全天候暂停屏保，关闭相框或切离主页后自动恢复
   const photo = typeof pfOpen === 'function' && pfOpen();
-  const photoHeld = visible && !document.hidden && photo;
+  const photoHeld = visible && !document.hidden && photo && !(pfSettings.night_off && pfNightNow());      // r141：后台可以选「夜里让屏幕休息」，默认不选
   // 2026-12-17 Claude r84: 画报主题停在桌面上（不在夜里 0:00–6:30）时不盖屏保画面（画报自己就是），
   // 但和相框不同：只是「软暂停」，屏保时间到了照常调暗、到熄屏时间照常熄屏，不让屏幕整天亮着
   // 2026-12-17 Claude r85: 小伙伴主题停在桌面上也一样（球球自己就是），用同一个软暂停
@@ -3467,6 +3477,7 @@ function tickClock() {
     if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
     renderSunBand();
     if (st) renderUpNext();
+    if (lastSaverHoldSig) syncSaverHold();      // 每分钟看一次：没人碰了、到夜里了
     refreshHomeThemes();
     const day = d.toDateString();
     if (day !== lastDay) {
@@ -12232,7 +12243,7 @@ post({ ready: true });
 })();
 /* ---------- Digital Photo Frame Gallery ---------- */
 let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0, pfShownItems = [];
-let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
+let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true, night_off: false };
 let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0, pfLoadGen = 0;
 let pfLoading = false, pfFetching = false, pfLoadStartedAt = 0, pfLastAdvanceAt = 0, pfMetaPollT = 0, pfLoadRetryT = 0;
 let pfNeedRelayout = false, pfFailedCurrent = false, pfMutating = 0, pfResetStagePtr = null;

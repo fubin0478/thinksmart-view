@@ -247,7 +247,7 @@ class RemoteMic:
         """Say why a key did nothing. The screen may be dark, and only the admin page shows ``error``."""
         self.error = text
         self.client.screen.dim(False)
-        self.client.screen.poke()
+        self.client.screen.poke('remote')
         self.toast(text)
 
     def clear_selection(self):
@@ -264,7 +264,7 @@ class RemoteMic:
         self.selection = action
         self.select_until = time.monotonic() + SELECT_SECONDS
         c.screen.dim(False)
-        c.screen.poke()
+        c.screen.poke('remote')
         self.toast(f'下一句用 {ASSISTANTS[action]}，请在 {SELECT_SECONDS} 秒内使用语音键')
 
     async def send(self, action, **values):
@@ -566,7 +566,7 @@ class RemoteMic:
             mode = 'blocked'
         answer.set_result(mode)
         if mode == 'draft':
-            self.client.screen.poke()
+            self.client.screen.poke('remote')
         if mode == 'draft' and press:
             # Only the claiming kiosk request receives the transcript, never SSE/admin.
             return await asyncio.shield(press.result)

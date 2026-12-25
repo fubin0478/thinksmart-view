@@ -36,6 +36,7 @@ class BrightnessPreview:
         self.channel = None
         self.level = None
         self.received = None
+        self.by = ''        # who sent the last one that lit the screen (Claude r141)
 
     def open(self):
         if os.path.lexists(self.path):
@@ -71,11 +72,11 @@ class BrightnessPreview:
                 data = json.loads(raw)
                 if isinstance(data, dict) and set(data) == {'level'} and valid_level(data['level']):
                     self.level, self.received = data['level'], time.monotonic()
-                    woke = True
+                    woke, self.by = True, 'slider'
                 elif isinstance(data, dict) and data == {'clear': True}:
                     self.level, self.received = None, None
-                elif isinstance(data, dict) and data == {'wake': True}:
-                    woke = True
+                elif isinstance(data, dict) and data.get('wake') is True and set(data) <= {'wake', 'by'}:
+                    woke, self.by = True, str(data.get('by') or '')[:24]
             except (ValueError, TypeError, UnicodeError):
                 pass
         return woke

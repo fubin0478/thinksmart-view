@@ -8929,6 +8929,18 @@ class Admin:
         items = _ts_tz.search_timezones(q, limit=30) if q else _ts_tz.list_major_timezones()
         return jok(current=_ts_tz.format_tz_info(), items=items)
 
+    async def get_screen_log(self, _request):
+        """亮屏记录，新的在前：屏幕什么时候亮、什么时候灭、是谁弄的（管屏幕的 idle-blanker 记的）。"""
+        def _read():
+            rows = []
+            with contextlib.suppress(OSError):
+                for line in (MONITOR_STATE / 'screen-log.jsonl').read_text('utf-8', 'replace').splitlines():
+                    with contextlib.suppress(ValueError, TypeError, KeyError):
+                        d = json.loads(line)
+                        rows.append({'t': int(d['t']), 's': str(d['s'])[:8], 'by': str(d.get('by') or '')[:24]})
+            return rows[-600:][::-1]
+        return jok(items=await asyncio.get_running_loop().run_in_executor(None, _read))
+
     async def _push_display(self, auto_b: bool, b_lvl: int | None):
         """推送亮度或环境光自动感光开关到大屏显示控制接口（失败时回落至客户端直接设亮度）。"""
         disp_body = {'auto': True} if auto_b else {'level': b_lvl}
@@ -13192,6 +13204,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)
     r.add_post('/admin/api/settings/failover', admin.save_settings_failover)
     r.add_get('/admin/api/timezones', admin.get_timezones)
+    r.add_get('/admin/api/screen-log', admin.get_screen_log)
     r.add_post('/admin/api/settings/device', admin.save_settings_device)
     r.add_post('/admin/api/settings/test', admin.test_settings)
     r.add_get('/admin/api/backup/info', admin.backup_info_ep)
