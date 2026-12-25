@@ -314,7 +314,7 @@ class AdminHandler:
             return self._error("仅限本机", 403)
         merged = await self._blocking(self._merged_ro)
         device = request.query.get("device")
-        sess_rec = (llm_router.store().get(device) or {}).get("model") if device else None
+        sess_rec = self._device_choice(device, merged)
         env_gem = os.environ.get("THINKSMART_ALLOW_GEMINI", "")
         memo = getattr(self, "_kiosk_llm_memo", None)
         subkey = (device or "", sess_rec or "", env_gem)
@@ -329,6 +329,13 @@ class AdminHandler:
         if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
+
+    def _running_default(self, merged: dict):
+        return (self.config.get("selected_module") or merged.get("selected_module") or {}).get("LLM")
+
+    def _device_choice(self, device, merged: dict):
+        """这台设备自己选的、现在还算数的模型（默认模型后来换过的不算），没有就是 None。"""
+        return llm_router.choice_in(llm_router.store().get(device), self._running_default(merged)) if device else None
 
     async def _kiosk_models(self, merged: dict, device: str = None) -> dict:
         data = pages.describe_llm(merged)
@@ -346,10 +353,9 @@ class AdminHandler:
             if g_url and g_mod and g_key and not config_store.is_placeholder(g_key) and not any(o["entry"] == "GrokLLM" for o in options):
                 options.append({"kind": "api", "vendor": "grok", "label": "xAI Grok", "entry": "GrokLLM", "model": g_mod})
         selected = data["selected"]
-        if device:
-            name = (llm_router.store().get(device) or {}).get("model")
-            if name and llm_router.model_ready(merged, name) and any(o["entry"] == name for o in options):
-                selected = name
+        name = self._device_choice(device, merged)
+        if name and llm_router.model_ready(merged, name) and any(o["entry"] == name for o in options):
+            selected = name
         sel_kind = pages.llm_kind(merged, selected) if selected else data["kind"]
         sel_vobj = catalog.VENDOR_BY_ENTRY.get(selected) if sel_kind == "api" else None
         return {
@@ -407,7 +413,7 @@ class AdminHandler:
         if running.get(name) != merged["LLM"][name]:
             running[name] = copy.deepcopy(merged["LLM"][name])
         before = llm_router.store().get(device)
-        await self._blocking(llm_router.store().put, device, {"model": name})
+        await self._blocking(llm_router.save_choice, device, name, self._running_default(merged))
         for item in connections.snapshot():
             conn = connections.get(item["session_id"])
             if conn is None or item["device_id"] != device:

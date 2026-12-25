@@ -6257,7 +6257,7 @@ function cfgRowValue(id) {
   const sm = s.summary || {}, vc = s.voice || {}, dv = s.device || {}, ex = s.extra || {}, ap = s.apis || {}, fo = s.failover || {};
   const on = v => [v ? '开' : '关'];
   switch (id) {
-    case 'model': return [sm.llm_label || ''];
+    case 'model': { const o = (s.llm || {}).device_override; return [o ? `大屏在用 ${o.label}` : sm.llm_label || '']; }
     case 'tts': return [sm.tts_label || ''];
     case 'asr': return [sm.asr_label || ''];
     case 'wake': return [((vc.wakeup || {}).wake_words || []).map(w => w.split('@')[1] || w).join('、')];

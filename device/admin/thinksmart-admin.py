@@ -5408,6 +5408,19 @@ class Admin:
             hp_i = 16688
         return f'http://127.0.0.1:{hp_i}/kiosk/internal/reload'
 
+    @staticmethod
+    def _screen_model_choice(lm_map: dict, dev_id: str, default: str) -> str:
+        """大屏上自己选的、现在还算数的模型（条目名），没有就是空。
+
+        [r141] 记录里带着当时的默认模型：默认后来换过的不算数，跟小智服务端的 llm_router.choice_in 同一条规则。
+        不知道大屏的编号时，看最近用过的那一台。"""
+        ok = {k: v for k, v in lm_map.items()
+              if isinstance(v, dict) and v.get('model') and v.get('default') in (None, '', default)}
+        rec = ok.get(dev_id)
+        if rec is None and not dev_id and ok:
+            rec = max(ok.values(), key=lambda r: float(r.get('last_active') or 0))
+        return str((rec or {}).get('model') or '').strip()
+
     async def _notify_hub_reload(self, sections: list[str], reset_device_llm: bool = False) -> str:
         merged, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
         url = self._hub_reload_url(merged)
@@ -5598,12 +5611,7 @@ class Admin:
             ag_sess = read_json(HUB_DIR / 'data' / 'agent_sessions.json', {})
             lm_map = ag_sess.get('last_model') if isinstance(ag_sess, dict) and isinstance(ag_sess.get('last_model'), dict) else {}
             if lm_map:
-                lm_rec = lm_map.get(pref_dev_id) if pref_dev_id and pref_dev_id in lm_map else None
-                if not isinstance(lm_rec, dict):
-                    best_recs = [v for v in lm_map.values() if isinstance(v, dict) and v.get('model')]
-                    if best_recs:
-                        lm_rec = max(best_recs, key=lambda r: float(r.get('last_active') or 0))
-                ov_ent = str((lm_rec or {}).get('model') or '').strip() if isinstance(lm_rec, dict) else ''
+                ov_ent = self._screen_model_choice(lm_map, pref_dev_id, sel_llm)
                 if ov_ent and ov_ent != sel_llm:
                     ov_v = next((vx for vx in vendor_list if vx['entry'] == ov_ent), None)
                     if ov_v:
