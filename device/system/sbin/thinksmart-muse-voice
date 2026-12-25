@@ -1042,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sock", required=True, help="Unix socket path exposed by thinksmart-client")
     ap.add_argument("--auth-file", required=True, help="Root-only JSON file carrying one-time socket token")
     ap.add_argument("--idle-timeout", type=float, default=75.0)
-    ap.add_argument("--overall-timeout", type=float, default=600.0)
+    ap.add_argument("--overall-timeout", type=float, default=3600.0)
     ap.add_argument("--mic-threshold", type=int, default=_default_mic_threshold(), help="Mic RMS noise gate (0..4000)")
     args = ap.parse_args(argv)
 

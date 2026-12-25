@@ -50,6 +50,15 @@ FRAME_CTRL = 0x04
 MAX_FRAME_BYTES = 262144
 MAX_LIVE_TEXT_CHARS = 2000
 WORKER_CONNECT_TIMEOUT_S = 15.0
+# [Claude r141] a call that ended by itself used to just go quiet: say why
+ENDED_TEXT = {
+    'overall_timeout': '通话满 {minutes} 分钟，已自动挂断。想接着聊，再打一次',
+    'idle_timeout': '一直没人说话，Muse 通话已挂断',
+    'no_speech': '一直没人说话，Muse 通话已挂断',
+    'remote_end': 'Muse 那边结束了通话',
+    'remote_stop': 'Muse 那边结束了通话',
+    'transport_closed': '通话断开了。想接着聊，再打一次',
+}
 AUTH_TIMEOUT_S = 5.0
 
 
@@ -1051,10 +1060,23 @@ class MuseVoiceManager:
                 }
                 self._enqueue_inbox_write(entry_tr, upsert_msg=False)
 
+    def _say_why_it_ended(self, reason: str, connected_at: float) -> None:
+        """The call ended by itself, nobody hung up: a line on the screen and the same tone as after hanging up."""
+        text = ENDED_TEXT.get(reason)
+        if not text or not connected_at:
+            return
+        c = self.client
+        if getattr(c, 'events', None) is not None:
+            minutes = max(1, round((time.time() - connected_at) / 60))
+            c.events.publish('toast', {'kind': 'info', 'text': text.format(minutes=minutes)})
+        if callable(getattr(c, 'play', None)):
+            c.play('bye')
+
     async def _abort_from_worker(self, gen: int, *, error: str = '', reason: str = 'ended') -> None:
         async with self._get_op_lock():
             if gen != self._call_gen or not self.active:
                 return
+            connected_at = self._connected_at
             self._call_gen += 1
             self._stopping = True
             stask = self._session_task
@@ -1106,6 +1128,8 @@ class MuseVoiceManager:
             self._started_at = 0
             self._set_client_state('idle', error=error, reason=reason)
             self._stopping = False
+            if not error:
+                self._say_why_it_ended(reason, connected_at)
 
     async def stop(self, reason: str = 'user') -> tuple[int, dict]:
         if self.active and not self._stopping:

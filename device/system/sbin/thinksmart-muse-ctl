@@ -2602,6 +2602,11 @@ def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
     return p, None
 
 
+# [Claude r141] 一通语音通话最长多久（秒）。以前 10 分钟就断，也不说为什么；Muse 的实时语音一次最多接通 60 分钟。
+# 忘了挂也不要紧：一分多钟没人说话，通话程序自己会挂断（它的 --idle-timeout）。
+VOICE_MAX_S = 3600
+
+
 def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
     if body is None:
         try:
@@ -2643,6 +2648,8 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
             str(sock_p),
             "--auth-file",
             str(auth_p),
+            "--overall-timeout",
+            str(VOICE_MAX_S),
         ]
         if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
             unit_base = VOICE_UNIT_NAME[:-len(".service")] if VOICE_UNIT_NAME.endswith(".service") else VOICE_UNIT_NAME
@@ -2654,7 +2661,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
                 "--no-block",
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=8",
-                "--property=RuntimeMaxSec=660",
+                f"--property=RuntimeMaxSec={VOICE_MAX_S + 120}",
                 "--property=PrivateDevices=yes",
                 "--property=PrivateTmp=yes",
                 "--property=ProtectSystem=full",
