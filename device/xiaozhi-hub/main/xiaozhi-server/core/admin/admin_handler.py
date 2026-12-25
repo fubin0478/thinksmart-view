@@ -567,16 +567,28 @@ class AdminHandler:
         import socket
         import urllib.request as _ureq
         from core.providers.tts.dto.dto import InterfaceType
+        from core.utils import mac_failover
         from core.utils.modules_initialize import initialize_tts
 
         sel_tts = str((self.config.get("selected_module") or {}).get("TTS") or "")
         tts_map = self.config.get("TTS") or {}
+
+        def spare():
+            # [r141] 平时用的声音没念出来：备用的（豆包，再是内置声音）
+            bak = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+            return bak[:len(bak) & ~1] if bak and len(bak) >= 400 else b""
+
+        if sel_tts != "IndexStreamTTS":
+            mac_failover.primary_is_cloud("tts")
+            if mac_failover.use_backup("tts"):   # 刚连不上过：先用备用的，提醒、闹钟不用再等一遍
+                bak_pcm = spare()
+                if bak_pcm:
+                    return bak_pcm
         if sel_tts == "IndexStreamTTS":
             idx_cfg = tts_map.get("IndexStreamTTS") or {}
             a_url = str(idx_cfg.get("api_url") or "http://127.0.0.1:11996/tts").strip()
             voice = str(idx_cfg.get("private_voice") or idx_cfg.get("voice") or "xiaohe").strip()
             if a_url.startswith(("http://", "https://")):
-                from core.utils import mac_failover
                 import requests as _reqs
                 mac_failover.register_primary("tts", a_url)
                 ckey = ("IndexStreamTTS", a_url, voice, text)
@@ -691,6 +703,7 @@ class AdminHandler:
                         raw = resp.read(4 * 1024 * 1024)
                     out = self._decode_tts_http_bytes(raw, ctype)
                     if out:
+                        mac_failover.note_ok("tts")
                         return out
                 except Exception:
                     pass
@@ -699,7 +712,18 @@ class AdminHandler:
         try:
             if tts.interface_type != InterfaceType.NON_STREAM:
                 raise NotImplementedError
-            return tts.synthesize_pcm(text, KIOSK_TTS_RATE)
+            try:
+                pcm = tts.synthesize_pcm(text, KIOSK_TTS_RATE)
+            except Exception as e:
+                mac_failover.mark_failed("tts", type(e).__name__)
+                pcm = spare()
+                if not pcm:
+                    raise
+                return pcm
+            if pcm:
+                mac_failover.note_ok("tts")
+                return pcm
+            return spare() or pcm
         finally:
             enc = getattr(tts, "opus_encoder", None)
             if enc is not None and callable(getattr(enc, "close", None)):

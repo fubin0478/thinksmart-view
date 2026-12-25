@@ -361,6 +361,19 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     )
 
 
+def _voice_outcome(conn, sentence_id):
+    """[r141] 这一轮有句子没念出来（见 TTSProviderBase._show_text_only）：一句都没念出来是 failed，念了一部分是 partial。
+    屏幕据此说明原因，并把文字多留一会儿。都念出来了返回 None。"""
+    if sentence_id is None or getattr(conn, "voice_failed_sid", None) != sentence_id:
+        return None
+    conn.voice_failed_sid = None
+    flow = getattr(conn, "audio_flow_control", None) or {}
+    controller = getattr(conn, "audio_rate_controller", None)
+    spoke = flow.get("sentence_id") == sentence_id and (
+        flow.get("packet_count", 0) > 0 or bool(getattr(controller, "queue", None)))
+    return "partial" if spoke else "failed"
+
+
 async def send_tts_message(conn: "ConnectionHandler", state, text=None, reason=None):
     """发送 TTS 状态消息。reason：这一轮本来就不出声的原因（exit 说了退出、quiet 只喊了名字），
     屏幕据此不提示“没收到回答”"""
@@ -376,6 +389,9 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None, reason=N
     if state == "stop":
         # 保存当前的 sentence_id，用于后续判断是否是当前轮次
         current_sentence_id = conn.sentence_id
+        voice = _voice_outcome(conn, current_sentence_id)
+        if voice:
+            message["voice"] = voice
         # 播放提示音
         tts_notify = conn.config.get("enable_stop_tts_notify", False)
         if tts_notify:

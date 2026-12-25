@@ -2037,6 +2037,12 @@ def _read_failover_settings_sync(merged_cfg: dict) -> dict:
     auth_mode = 'apikey' if (ak_set and not tok_set) else 'token'
     db_configured = bool(ak_set or (db_appid and tok_set))
     db_speaker = clean_text_val(tts_cfg.get('speaker')) or 'zh_female_xiaohe_uranus_bigtts'
+    # [r141] 平时用的不是内置声音时，内置声音就是最后的备用（小智服务端 mac_failover.builtin_voice_cfg 同一条规则）
+    sel_mod = merged_cfg.get('selected_module') if isinstance(merged_cfg, dict) else None
+    sel_tts = clean_text_val(sel_mod.get('TTS')) if isinstance(sel_mod, dict) else ''
+    tts_map = merged_cfg.get('TTS') if isinstance(merged_cfg, dict) and isinstance(merged_cfg.get('TTS'), dict) else {}
+    sel_entry = tts_map.get(sel_tts) if isinstance(tts_map.get(sel_tts), dict) else {}
+    builtin_voice = bool(enabled and sel_tts and sel_tts != 'EdgeTTS' and str(sel_entry.get('type') or '').strip().lower() != 'edge')
 
     ds_url = clean_text_val(llm_cfg.get('base_url')) or 'https://api.deepseek.com'
     ds_mod = clean_text_val(llm_cfg.get('model_name')) or 'deepseek-chat'
@@ -2098,6 +2104,7 @@ def _read_failover_settings_sync(merged_cfg: dict) -> dict:
     )
     return {
         'enabled': enabled,
+        'builtin_voice': builtin_voice,
         'doubao': {
             'configured': db_configured,
             'auth_mode': auth_mode,

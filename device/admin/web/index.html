@@ -2619,6 +2619,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <h2>用哪种声音</h2>
                   <span class="pill ok" id="ttsCurPill"><i></i>正在使用</span>
                 </div>
+                <div class="note warn" id="ttsBackupNote" hidden></div>
                 <div class="v-grid" id="ttsModeGrid">
                   <button type="button" class="v-card" data-tts="IndexStreamTTS"><b>克隆的声音<i></i></b><small>自己电脑上合成</small></button>
                   <button type="button" class="v-card" data-tts="EdgeTTS"><b>内置声音<i class="ok"></i></b><small>不用密钥，14 种音色</small></button>
@@ -2951,6 +2952,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                     <h3>备用的声音和识别 · 火山豆包</h3>
                     <button class="chip" type="button" id="btnClearFoDoubao" hidden>清除密钥</button>
                   </div>
+                  <p class="muted small" id="foBuiltinNote" hidden>没填豆包，或者豆包也连不上时，换成内置声音来念（微软的在线声音，不用密钥）。</p>
                   <div class="cfg-grid">
                     <label class="field">密钥类型
                       <select class="sel" id="foDbAuthMode">
@@ -7892,7 +7894,11 @@ function renderSettings(j, keep) {
   $('foStatusPill').className = 'pill ' + foCls;
   $('foStatusPill').innerHTML = `<i></i>${foTxt}`;
   const routeNames = { asr: '听懂说话', tts: '说话的声音', llm: '大模型' };
-  const routeHasCfg = { asr: !!foDb.configured, tts: !!foDb.configured, llm: !!foDs.configured };
+  const routeHasCfg = { asr: !!foDb.configured, tts: !!(foDb.configured || fo.builtin_voice), llm: !!foDs.configured };
+  $('foBuiltinNote').hidden = !fo.builtin_voice;
+  const ttsLv = foLv.tts || {};
+  $('ttsBackupNote').hidden = ttsLv.using !== 'backup';
+  $('ttsBackupNote').textContent = ttsLv.using === 'backup' ? `平时用的声音连不上，现在换成${foDb.configured ? '豆包' : '内置声音'}来念${ttsLv.since ? `（${ago(ttsLv.since)}开始）` : ''}。` : '';
   $('foLiveBar').innerHTML = ['asr', 'tts', 'llm'].map(k => {
     const lv = foLv[k] || {};
     const onBk = lv.using === 'backup';

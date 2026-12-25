@@ -471,13 +471,19 @@ class TTSProvider(TTSProviderBase):
             if is_last:
                 self._process_before_stop_play_files()
             return True
-        # [ThinkSmart 2026-11-30 Claude] Mac 的合成连不上时，这一句改用备用合成（豆包），见 core/utils/mac_failover.py
+        t0 = time.monotonic()
+        if self._voice_lost(sid, slowly=True):   # [r141] 前面那句等了很久也没念出来：后面的不再等，直接出文字
+            self._show_text_only(display_text, sid)
+            if is_last:
+                self._process_before_stop_play_files()
+            return False
+        # [ThinkSmart 2026-11-30 Claude] Mac 的合成连不上时，这一句改用备用合成（豆包，再是内置声音），见 core/utils/mac_failover.py
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
         if mac_failover.use_backup("tts"):
             tried_backup = True
-            done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=False)
+            done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
             if done or stopped():
                 return bool(done)
             # 备用这一句也没出声：再试一次 Mac（可能只是探测误判）
@@ -630,7 +636,8 @@ class TTSProvider(TTSProviderBase):
                     f"收到PCM={received}字节, 已开始音频={audio_started}, 尝试={attempt+1}")
                 has_tts_bak = (not tried_backup) and mac_failover.has_backup("tts")
                 is_conn_down = isinstance(exc, aiohttp.ClientConnectionError) or (phase == "headers" and isinstance(exc, asyncio.TimeoutError))
-                if attempt == 0 and transient and not audio_started and not stopped() and not (has_tts_bak and is_conn_down):
+                once = is_conn_down and (tried_backup or self._voice_lost(sid))   # [r141] 这一轮已经知道连不上，后面每句只试一次
+                if attempt == 0 and transient and not audio_started and not stopped() and not (has_tts_bak and is_conn_down) and not once:
                     logger.bind(tag=TAG).warning("TTS瞬时故障且尚未发送音频，重试一次")
                     await asyncio.sleep(0.25)
                     continue
@@ -638,22 +645,61 @@ class TTSProvider(TTSProviderBase):
                 if not stopped():
                     mac_failover.mark_failed("tts", type(exc).__name__)
                     if not audio_started and not tried_backup:
-                        done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=True)
-                        if done is not None:
-                            return done
+                        if await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+                            return True
+                    # [r141] 哪边都没念出来（或者念到一半断了）：文字照样上屏，收尾时告诉屏幕
+                    self._show_text_only("" if audio_started else display_text, sid, time.monotonic() - t0)
                 # A failed non-final segment must not close the whole conversation.
                 if is_last and not stopped():
                     self._process_before_stop_play_files()
                 return False
         return False
 
-    async def _speak_backup(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=True):
-        """[ThinkSmart 2026-11-30 Claude] 用备用合成（豆包）说这一句，帧照常经 emit 送出。
-        没配备用返回 None（照旧走 Mac）；出声了返回 True；被打断或者也失败了返回 False。"""
+    async def _speak_builtin(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """[r141] 用内置声音（EdgeTTS，不用 Key）说这一句：没填豆包，或者豆包也没念出来时。
+        没有可用的返回 None；出声了返回 True；被打断或者也失败了返回 False。"""
+        from core.utils import mac_failover
+        if mac_failover.builtin_voice_cfg() is None:
+            return None
+        t0 = time.monotonic()
+        pcm = await mac_failover.builtin_tts_pcm(text, target_sr)
+        src_sr = mac_failover.tts_rate(target_sr)
+        if pcm and src_sr != target_sr:
+            pcm = self._resample_s16le_mono(pcm, src_sr, target_sr)
+        if not pcm or stopped():
+            return False
+        if is_opus and hasattr(self.opus_encoder, "reset_state"):
+            self.opus_encoder.reset_state()
+        whole = len(pcm) - len(pcm) % frame_bytes
+        for off in range(0, whole, frame_bytes):
+            if stopped():
+                return False
+            emit(pcm[off:off + frame_bytes])
+        if len(pcm) > whole:
+            emit(pcm[whole:], end_of_stream=True)
+        elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
+            emit(b"", end_of_stream=True)
+        logger.bind(tag=TAG).info(f"内置声音完成: {text} ({time.monotonic() - t0:.2f}s)")
+        if is_last:
+            self._process_before_stop_play_files()
+        return True
+
+    async def _speak_backup(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """[ThinkSmart 2026-11-30 Claude] 用备用合成说这一句，帧照常经 emit 送出：先豆包，再内置声音（r141）。
+        没有备用返回 None（照旧走 Mac）；出声了返回 True；被打断或者也失败了返回 False（收尾由调用的地方做）。"""
         from core.utils import mac_failover
         cfg = mac_failover.backup_cfg("tts")
-        if cfg is None:
-            return None
+        done = None
+        if cfg is not None:
+            done = await self._speak_doubao(cfg, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
+        if not done and not stopped():
+            builtin = await self._speak_builtin(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
+            done = done if builtin is None else builtin
+        return done
+
+    async def _speak_doubao(self, cfg, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """豆包说这一句：出声了返回 True，被打断或者没出声返回 False。"""
+        from core.utils import mac_failover
         src_sr = mac_failover.tts_rate(target_sr)
         buf, odd_rem, emitted = bytearray(), b"", False
         if is_opus and hasattr(self.opus_encoder, "reset_state"):
@@ -697,13 +743,7 @@ class TTSProvider(TTSProviderBase):
                     emit(bytes(buf[:even]), end_of_stream=True)
                 elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
                     emit(b"", end_of_stream=True)
-            if not emitted:
-                if finalize_on_fail and is_last and not stopped():
-                    self._process_before_stop_play_files()
-                return False
         if not emitted:
-            if finalize_on_fail and is_last and not stopped():
-                self._process_before_stop_play_files()
             return False
         logger.bind(tag=TAG).info(f"备用合成（豆包）完成: {text} ({time.monotonic() - t0:.2f}s)")
         if is_last:
@@ -743,7 +783,7 @@ class TTSProvider(TTSProviderBase):
         cached = tts_phrase_cache.get(k)
         if cached is not None:
             return cached
-        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包）；备用的声音不进缓存
+        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包，再是内置声音）；备用的声音不进缓存
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
@@ -848,7 +888,7 @@ class TTSProvider(TTSProviderBase):
 
         payload = {"text": text, "character": self.voice}
 
-        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包）
+        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包，再是内置声音）
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
@@ -937,7 +977,7 @@ class TTSProvider(TTSProviderBase):
             return []
 
     def _backup_opus_frames(self, text: str) -> list:
-        """[ThinkSmart 2026-11-30 Claude] to_tts 的备用：豆包合成后用独立编码器编成 Opus 帧。"""
+        """[ThinkSmart 2026-11-30 Claude] to_tts 的备用：合成后用独立编码器编成 Opus 帧。"""
         _local.last_to_tts_backup = True
         target_sr = int(getattr(getattr(self, "conn", None), "sample_rate", 24000) or 24000)
         pcm_data = self._backup_pcm(text, target_sr)

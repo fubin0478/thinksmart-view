@@ -3182,7 +3182,11 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     vcEl.classList.add('leaving');
     vcHideT = setTimeout(() => { vcHideT = 0; vcShow(false); }, ms);
   }
-  function vcTouch() { if (vcHideT) vcLeaveIn(12000); }   // 手指在卡片上：重新计时
+  function vcTouch() { if (vcHideT) vcLeaveIn(Math.max(12000, vcReadMs(vcA()))); }   // 手指在卡片上：重新计时
+  // 2026-12-26 Claude r141：声音没念出来的回答（unspoken），卡片按字数多留一会儿：一秒约 5 个字，最多一分半
+  let vcBotId = '', vcUnspokenId = '';
+  const vcReadMs = a => (vcUnspokenId && vcBotId === vcUnspokenId ? Math.min(90000, a.length * 200) : 0);
+  addEventListener('ts-voice-msg', e => { const m = e.detail; if (m && m.role === 'bot' && m.unspoken) vcUnspokenId = String(m.id); });
   const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.tutor.dictation': '正在控制听写', 'self.study.summary': '正在汇总学情', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕', 'self.home.photos': '正在控制电子相框', 'self.home.schedule': '正在看课程表', 'self.home.checkin': '正在看吃药提醒' };
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
@@ -3219,6 +3223,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const bAfterU = lastB && (!lastU || (lastU.compareDocumentPosition(lastB) & Node.DOCUMENT_POSITION_FOLLOWING));
     const q = msgText(lastU), a = bAfterU ? msgText(lastB.querySelector('.body-txt') || lastB.querySelector('.body') || lastB) : '';
     const qid = lastU ? lastU.dataset.id : '';
+    vcBotId = bAfterU ? String(lastB.dataset.id || '') : '';
     if (qid !== vcLastQ) {   // 新的一句话：上一句的工具和卡片不带过来；id 从 123 变成 h456（load_history 重载同句话）时保留工具
       const sameTurn = !!(vcLastQ && qid && !String(vcLastQ).startsWith('h') && String(qid).startsWith('h') && q === vcLastQText);
       vcLastQ = qid;
@@ -3260,7 +3265,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const has = !!(q || a || (spec && vcREl.innerHTML)) && !vcClosed;
     if (!has) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     if (busy) { clearTimeout(vcHideT); vcHideT = 0; vcEl.classList.remove('leaving'); vcShow(true); }
-    else if (vcShown && !vcHideT && st !== 'connecting') vcLeaveIn(spec && vcREl.innerHTML ? 16000 : 11000);
+    else if (vcShown && !vcHideT && st !== 'connecting') vcLeaveIn(Math.max(spec && vcREl.innerHTML ? 16000 : 11000, vcReadMs(a)));
     syncVoicePill();
     syncNotice();
   }

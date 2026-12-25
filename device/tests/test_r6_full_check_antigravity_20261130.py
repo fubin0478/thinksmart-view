@@ -433,7 +433,8 @@ class Round6FullCheckTests(unittest.TestCase):
         self.assertIn("tried_backup", asr_src)
         self.assertIn("mac_failover.backup_asr_sync(even_pcm)", asr_src)
         tts_src = PATHS["hub_tts_index"].read_text(encoding="utf-8")
-        self.assertIn("finalize_on_fail=False", tts_src)
+        # 备用没念出来时不收尾，还要再试 Mac（r141 起 _speak_backup 自己从不收尾，由调用的地方做）
+        self.assertNotIn("_process_before_stop_play_files", tts_src.split("async def _speak_backup(")[1].split("async def ")[0])
         self.assertIn("odd_rem", tts_src)
         self.assertIn('mac_failover.mark_failed("tts", f"HTTP_{response.status_code}")', tts_src)
         adm_h_src = PATHS["hub_admin_handler"].read_text(encoding="utf-8")

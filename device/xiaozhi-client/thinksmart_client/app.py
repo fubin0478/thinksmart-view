@@ -2340,6 +2340,8 @@ class Client:
                     log.warning('the turn ended without a reply')
                     self.events.publish('toast', {'kind': 'error', 'text': '网络还没连上，稍后再试' if not has_default_route()
                                                   else '没收到回答，可能是网络或模型服务连不上，稍后再试'})
+                elif msg.get('voice') in ('failed', 'partial') and not self.mute_audio:
+                    self._answer_not_read_out(msg['voice'] == 'partial', was_muse_turn)
                 self.bot_msg = self.question = None
                 if msg.get('reason') == 'exit':
                     # 「退出」: the hub closes the connection next (_on_closed plays the goodbye); not listening again
@@ -2567,6 +2569,21 @@ class Client:
 
     def publish_message(self, m):
         self.events.publish('message', dict(m))
+
+    def _answer_not_read_out(self, partly, muse):
+        """[Claude r141] The hub had the answer but no voice for it (or lost the voice on the way): the words are on
+        the screen. Say why it is quiet, and mark the message so the card stays until it can be read."""
+        log.warning('the answer was %s read out: no speech service answered', 'only partly' if partly else 'not')
+        if self.bot_msg is not None:
+            self.bot_msg['unspoken'] = True
+            self.publish_message(self.bot_msg)
+        if not has_default_route():
+            text = '网络断了，先看文字'
+        elif partly:
+            text = '声音断了，后面的先看文字'
+        else:
+            text = '声音合成连不上，' + ('回答在 Muse 页面里' if muse else '先看文字。在后台「说话的声音」里检查')
+        self.events.publish('toast', {'kind': 'error', 'text': text})
 
     async def load_history(self):
         """Show the recent part of the conversations the hub saved. Not while connected: this
