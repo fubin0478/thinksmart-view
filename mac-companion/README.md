@@ -24,6 +24,16 @@ bash mac-companion/voice-server/manage.sh status  # 查看各项服务是否正�
 | 伴学视觉模型（可选） | `com.thinksmart.study-vision-llm` | `127.0.0.1:8083` | `llama-server` 运行 `Qwen3.5-9B-Q8_0.gguf` + `mmproj-F16.gguf`（32GB 内存推荐；16GB 机型可用 `Q4_K_M`），开启 `-fa on` 与前缀 KV 缓存 |
 | 伴学加密桥接 (`study-vision/vision_bridge.py`) | `com.thinksmart.study-vision-bridge` | `127.0.0.1:8084` | 与设备端 `thinksmart-study.py` 共享 `HMAC-SHA256 + SHAKE256` 端到端密封协议（防重放、内存即焚、重力感应 `sips` 批量扶正） |
 
+## AirPlay 扩展屏音频守护（可选）
+
+Mac 连接 ThinkSmart 作为 AirPlay 扩展屏时，macOS 会自动把默认音频输出切到 ThinkSmart 的 AirPlay 音频设备。如果不希望声音跑到 ThinkSmart 上，可以安装这个可选守护：
+
+```bash
+bash mac-companion/airplay-audio-guard/install-mac.sh
+```
+
+它只在默认输出/输入落到 ThinkSmart 音频设备时切回 Mac 内置扬声器/麦克风，其他显示器（HDMI/USB/蓝牙等）保持系统默认行为。详细说明见 [`airplay-audio-guard/`](airplay-audio-guard/README.md)。
+
 ## 单机部署 vs 双 Mac 分离部署
 
 1. **单台 Apple Silicon Mac 一体化运行**：
