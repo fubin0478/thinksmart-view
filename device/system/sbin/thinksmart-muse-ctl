@@ -2408,6 +2408,36 @@ def _validate_voice_sock(raw_sock: object) -> tuple[Path | None, str | None]:
     return p, None
 
 
+VOICE_TIMEOUT_CONF = Path("/etc/thinksmart-muse-voice.conf")
+
+
+def _voice_timeouts() -> tuple[float, float]:
+    """(overall_timeout_sec, idle_timeout_sec) from /etc/thinksmart-muse-voice.conf.
+    Defaults: overall 3600 (Muse Realtime Voice API session limit), idle 300."""
+    overall, idle = 3600.0, 300.0
+    try:
+        p = VOICE_TIMEOUT_CONF
+        if p.is_file() and not p.is_symlink():
+            for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                ln = ln.split("#", 1)[0].strip()
+                if "=" not in ln:
+                    continue
+                k, v = [x.strip() for x in ln.split("=", 1)]
+                try:
+                    f = float(v)
+                except ValueError:
+                    continue
+                if k == "OVERALL_TIMEOUT_SEC":
+                    overall = f
+                elif k == "IDLE_TIMEOUT_SEC":
+                    idle = f
+    except OSError:
+        pass
+    overall = max(60.0, min(3600.0, overall))
+    idle = max(10.0, min(3600.0, idle))
+    return overall, idle
+
+
 def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
     if body is None:
         try:
@@ -2448,6 +2478,8 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
             "--auth-file",
             str(auth_p),
         ]
+        _overall_s, _idle_s = _voice_timeouts()
+        worker_argv.extend(["--overall-timeout", str(_overall_s), "--idle-timeout", str(_idle_s)])
         if os.geteuid() == 0 and not _in_test_sandbox() and shutil.which("systemd-run"):
             unit_base = VOICE_UNIT_NAME[:-len(".service")] if VOICE_UNIT_NAME.endswith(".service") else VOICE_UNIT_NAME
             cmd = [
@@ -2458,7 +2490,7 @@ def cmd_voice_start(body: dict | None = None) -> tuple[int, dict]:
                 "--no-block",
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=8",
-                "--property=RuntimeMaxSec=660",
+                f"--property=RuntimeMaxSec={int(_voice_timeouts()[0]) + 120}",
                 "--property=PrivateDevices=yes",
                 "--property=PrivateTmp=yes",
                 "--property=ProtectSystem=full",
