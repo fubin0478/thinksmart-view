@@ -41,6 +41,10 @@ class Market(unittest.IsolatedAsyncioTestCase):
     def quote(self, a, price=42):
         return self.m.snapshot(a, 'qq', (price, 40, 44, 39), self.now)
 
+    def open_market(self):
+        """Gold rests at the weekend, and then an older price is good enough."""
+        return patch.object(self.m, 'trading', lambda a, now: True)
+
     def test_inputs(self):
         self.assertEqual(self.board.public()['watch'], list(self.m.DEFAULTS))
         for bad in ([], ['usAAPL']*2, ['usABC&fields=1'], ['../etc'], [True], [''], ['hkHSI\n'], ['nf_missing']):
@@ -638,7 +642,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
             asked.append(src)
             return answers.get(src)
         b.ask = ask
-        with patch.object(self.m, 'session_day', lambda a, ts: ts):       # the clock has just struck, no price of today is known
+        with patch.object(self.m, 'session_day', lambda a, ts: ts), self.open_market():       # the clock has just struck, no price of today is known
             q = await b.quote(gold)
             self.assertEqual((q['source'], q['prev'], asked), ('sina', 40, ['east', 'sina', 'qq', 'goldapi']))
             b.quotes['XAU'] = dict(row, source='east', ts=int(now-20), fallback=False)
@@ -657,7 +661,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
                        goldapi=dict(row, source='goldapi', kind='仅现价', ts=int(now-30), price=44.5, prev=None, high=None, low=None))
         b.ask = AsyncMock(side_effect=lambda src, a: answers.get(src))
         keys = 'source', 'kind', 'price', 'prev', 'high', 'low', 'more'
-        with patch.object(self.m, 'session_day', lambda a, ts: 0):
+        with patch.object(self.m, 'session_day', lambda a, ts: 0), self.open_market():
             q = await b.quote(gold)
             self.assertEqual([q[k] for k in keys], ['goldapi', '快照', 44.5, 40, 44.5, 39, dict(open=41)])
             b.quotes['XAU'], answers['sina'] = q, None                    # it is remembered as long as the day lasts

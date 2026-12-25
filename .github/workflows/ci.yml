@@ -97,6 +97,7 @@ jobs:
             device.tests.test_r134_unified_dock_antigravity_20261225 \
             device.tests.test_r138_slim_device_claude_20261225 \
             device.tests.test_r140_wifi_box_claude_20261226 \
+            device.tests.test_r141_reader_reports_claude_20261226 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \
