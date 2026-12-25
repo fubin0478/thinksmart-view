@@ -50,7 +50,7 @@ Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/web-admin-dark.webp">
-    <img src="images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a list of settings with the LLM page beside it; on a phone, the full list first" width="100%">
+    <img src="images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a search for 「叫不醒」 (it doesn't wake up) leads straight to the three wake sensitivity levels; on a phone, a search for 「音乐」 (music) lists every related option" width="100%">
   </picture>
 </p>
 
@@ -114,6 +114,13 @@ Up to six screensaver styles are available, depending on which plugins are enabl
 For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
 
 ## Financial markets
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/market-dark.webp">
+    <img src="images/market-light.webp" alt="Financial markets: in landscape, today's chart of the Shanghai Composite with the watchlist beside it; in portrait, the overview page with major indexes, rising and falling stocks, turnover and industries" width="100%">
+  </picture>
+</p>
 
 1. In the web admin, switch on **金融行情** under **设置 → 功能开关** (Settings → Features). Its own page then appears in the menu on the left. Tap **行情** on the home screen to see the board.
 2. The watchlist holds 1 to 64 instruments. Edit it in the web admin or on the screen. Landscape uses one column and portrait uses two. Swipe vertically through the list to see more than eight. Tap **默认排序** in the corner of the list to sort by the biggest gain or the biggest loss.

@@ -50,7 +50,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/web-admin-dark.webp">
-    <img src="images/web-admin-light.webp" alt="网页后台的设置：电脑上左边是一列设置、右边是大模型，手机上先看到整张设置列表" width="100%">
+    <img src="images/web-admin-light.webp" alt="网页后台的设置：电脑上搜「叫不醒」，直接跳到唤醒灵敏度的三档；手机上搜「音乐」，列出所有相关的设置" width="100%">
   </picture>
 </p>
 
@@ -114,6 +114,13 @@
 想让屏保更暗，可以打开「自动熄屏」，到点后会再压暗。关掉「屏保总开关」就不进入屏保，选好的样式会保留。
 
 ## 金融行情
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/market-dark.webp">
+    <img src="images/market-light.webp" alt="金融行情：横屏左边是上证指数的分时走势，右边是自选列表；竖屏是大盘页，有常看的指数、涨跌家数、成交额和行业板块" width="100%">
+  </picture>
+</p>
 
 1. 在网页后台「设置 → 功能开关」里打开「金融行情」，左边会多出一页「金融行情」。在屏幕主页点「行情」即可查看。
 2. 自选可放 1 到 64 个品种，后台和屏幕上都能加减。横屏一列，竖屏两列，最多同时显示 8 个，上下滑动看其余品种，主图保持不动。点列表右上角的「默认排序」，可以换成涨幅在前或跌幅在前。

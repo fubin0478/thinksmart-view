@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Turn a spare Lenovo ThinkSmart View into an AI voice display for your home</b><br>
-  Wireless mic · Meta Muse integration · Theme store · Voice assistant · Lossless music · AI tutor
+  Wireless mic · Meta Muse integration · Theme store · Voice assistant · Lossless music · AI tutor · Financial markets
 </p>
 
 <p align="center">
@@ -143,12 +143,12 @@ When 状态 (Status) shows 已连上 (connected), you are done. To use "你好�
 
 ## Theme store
 
-Five desktop themes. Switch with one click in the 「主题商店」 (theme store) of the web admin; it takes a few seconds and needs no restart.
+Five desktop themes. Switch with one click in the 「主题商店」 (theme store) of the web admin; it takes a few seconds and needs no restart. This one is Vista:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/theme-store-dark.webp">
-    <img src="docs/images/theme-store-light.webp" alt="The theme store in the web admin: Classic, Vista and Gallery in landscape and portrait on a computer, and the Vista page with its 换上这个主题 (use this theme) button on a phone" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/vista-dark.webp">
+    <img src="docs/images/vista-light.webp" alt="The Vista theme: a lake and distant mountains at dawn in landscape, snowy peaks on a sunny day in portrait, with a large clock, weather, countdowns, a message, music and the dock on top of the scenery" width="100%">
   </picture>
 </p>
 
@@ -158,7 +158,16 @@ Five desktop themes. Switch with one click in the 「主题商店」 (theme stor
 - **Buddy**: a little animated ball called 「球球」 (Qiuqiu) opens its eyes wide to listen when you call Xiaozhi and moves its mouth as it answers
 - **Spectrum**: a ring of light that moves with the song. Tap the ring for full-screen listening, swipe left or right to change songs, and up or down for volume
 
-Before you switch, you can look at landscape, portrait, dark and light versions. You can reorder the dock icons and turn off the ones you don't use. All five themes share one dock, so switching themes keeps your layout. [More details](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
+Before you switch, you can look at landscape, portrait, dark and light versions:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/theme-store-dark.webp">
+    <img src="docs/images/theme-store-light.webp" alt="The theme store in the web admin: Classic, Vista and Gallery in landscape and portrait on a computer, and the Vista page with its 换上这个主题 (use this theme) button on a phone" width="100%">
+  </picture>
+</p>
+
+You can reorder the dock icons and turn off the ones you don't use. All five themes share one dock, so switching themes keeps your layout. [More details](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
 
 ## More features
 
@@ -181,6 +190,7 @@ Say "你好小智" to chat, check the weather, play music, set alarms or control
 </p>
 
 - Choose your own wake word and test it on the screen right away
+- Three sensitivity levels: 「默认」 (default) for everyday use, 「防误醒」 (fewer false wake-ups) if the TV is often on, and 「高灵敏」 (high) for calling from far away or in a soft voice
 - Questions about the time, weather and alarms are answered by the device, with no LLM and no cost
 
 ### Home screen
@@ -224,6 +234,21 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - Send homework photos by scanning a QR code, or connect a document camera that checks the page a few seconds after the pen stops
 - Missed problems go into a mistake book and come back for review at the right time
 
+### Financial markets
+
+Mainland China, Hong Kong and US stocks, futures, gold and exchange rates on one screen, refreshed as often as about every 3 seconds during trading hours.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/market-dark.webp">
+    <img src="docs/images/market-light.webp" alt="Financial markets: in landscape, today's chart of the Shanghai Composite with the watchlist beside it; in portrait, the overview page with major indexes, rising and falling stocks, turnover and industries" width="100%">
+  </picture>
+</p>
+
+- Keep up to 64 items in your watchlist and add them by name, pinyin initials or code; the overview page also shows rising and falling stocks, turnover and industries
+- If one data source fails, the next one takes over by itself; it can also be a screensaver that shows charts while the screen is idle
+- Off by default; turn it on under **设置 → 功能开关** (Settings → Features) in the web admin. Quotes can be delayed and are for reference only, not investment advice. [More details](docs/USER_GUIDE_EN.md#financial-markets)
+
 ### And more
 
 - **Toolbox**: scientific calculator, English dictionary, timetable and currency converter
@@ -232,10 +257,8 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **World clock and screensaver**: time and weather around the world on one screen; large clock, flip clock and pure black screensavers
 - **Photo frame**: upload photos in the web admin or follow an Immich album; pick it as the screensaver to show them while the screen is idle
 - **Server dashboard**: track load and traffic with Nezha or service uptime, latency and certificate expiry with Uptime Kuma. Enable either source or swipe between both
-- **[Financial markets](docs/USER_GUIDE_EN.md#financial-markets)**: mainland China, Hong Kong and US stocks, futures, gold and exchange rates, moving to the next source by itself when one fails. Off by default; quotes can be delayed and are for reference only
 - **Video calls**: open a web page on your phone to call the screen at home
 - **Feature switches**: switch off any feature you don't use to free up memory
-- **Search the settings**: type everyday words such as 「叫不醒」 (it doesn't wake up) or 「太亮」 (too bright) in the web admin to find the right option
 
 Curious how it works? See [Architecture and development](docs/ARCHITECTURE_EN.md).
 
@@ -269,10 +292,12 @@ After the restart, open `http://<device-ip>:18091/admin/` on a phone or computer
 5. To talk through a Xiaomi remote, follow the [three steps](#connect-in-three-steps) above
 6. If a component is missing, open **设置 → 系统更新** (Settings → Updates) and look at **组件** (Components): tap **补齐** (Fix) for missing system packages, or **安装** (Install) for Clash, Muse or the offline camera model
 
+Not sure where an option is? Search at the top of **设置** (Settings) in the web admin with everyday Chinese words, such as 「叫不醒」 (it doesn't wake up) or 「太亮」 (too bright):
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-admin-dark.webp">
-    <img src="docs/images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a list of settings with the LLM page beside it; on a phone, the full list first" width="100%">
+    <img src="docs/images/web-admin-light.webp" alt="Settings in the web admin: on a computer, a search for 「叫不醒」 (it doesn't wake up) leads straight to the three wake sensitivity levels; on a phone, a search for 「音乐」 (music) lists every related option" width="100%">
   </picture>
 </p>
 
@@ -340,6 +365,19 @@ These limits keep it responsive without false wake-ups on a device with 2 GB of 
 </details>
 
 <details>
+<summary><b>It doesn't hear the wake word, or it wakes up by itself. What can I do?</b></summary>
+
+First check that the microphone switch on the device is not off. Then change the **灵敏度** (sensitivity) under **设置 → 小智** (Settings → Voice assistant) on the screen, or under **设置 → 唤醒与对话** (Settings → Wake word and conversation) in the web admin:
+
+- It doesn't hear you from far away or in a soft voice: choose **高灵敏** (high)
+- The TV is often on and it wakes up by itself: choose **防误醒** (fewer false wake-ups)
+- Otherwise, keep **默认** (default)
+
+Then tap **试喊检测** (trial test) on the screen and call it within 18 seconds to see how well it works.
+
+</details>
+
+<details>
 <summary><b>Can a wrong DNS or proxy setting lock me out?</b></summary>
 
 No. You can test before saving, and if the network stops working after a change, the old settings come back automatically. Addresses on your home network never go through the proxy.
@@ -375,9 +413,10 @@ The AirPlay switch is under Settings → Sound on the screen, and under **设置
 ## Credits and license
 
 - **Upstream projects**: [`justhalfbit/thinksmart-ubuntu-image`](https://github.com/justhalfbit/thinksmart-ubuntu-image), [`rickx/ubuntu-thinksmart`](https://github.com/rickx/ubuntu-thinksmart), [`xiaozhi-esp32-server`](https://github.com/xinnan-tech/xiaozhi-esp32-server), [`Sherpa-ONNX`](https://github.com/k2-fsa/sherpa-onnx), [`UxPlay`](https://github.com/FDH2/UxPlay)
-- **Contributors**: [swizardlv](https://github.com/swizardlv) wrote the first versions of the world clock, fnOS Music and SMB support; [linysky](https://github.com/linysky) found and fixed problems in the plugin center and online updates; [khao1110](https://github.com/khao1110) sent many useful suggestions and tracked down why the screen sometimes went black for a moment; [fly2fire](https://github.com/fly2fire) wrote the first version of Immich album support
+- **Contributors**: [swizardlv](https://github.com/swizardlv) wrote the first versions of the world clock, fnOS Music and SMB support; [linysky](https://github.com/linysky) found and fixed problems in the plugin center and online updates; [khao1110](https://github.com/khao1110) sent many useful suggestions and tracked down why the screen sometimes went black for a moment; [fly2fire](https://github.com/fly2fire) wrote the first version of Immich album support; [morecrazyang](https://github.com/morecrazyang) found two problems with connecting to Wi-Fi on the screen and showed how to fix them
+- **Ideas and bug reports**: [thejimkeen](https://github.com/thejimkeen) suggested Uptime Kuma support and the market dashboard; [wenxin1221-design](https://github.com/wenxin1221-design) suggested collapsing long model lists; [irol765](https://github.com/irol765) noticed the dark edges in the photo frame screensaver
 - **License**: [GPL-3.0](LICENSE). Drivers and low-level components in [`device/prebuilt/arm64/`](device/prebuilt/arm64/) keep their upstream licenses, see the [notes](device/prebuilt/arm64/README.md)
 
 If you find this useful, a star is welcome. For problems, please open an [issue](https://github.com/fubin0478/thinksmart-view/issues).
 
-<sub>Screenshots show the real interface with made-up conversations, names, songs and servers.</sub>
+<sub>Screenshots show the real interface with made-up conversations, names, songs and servers; the market data is from after the close on December 25, 2026. The photos in the Vista pictures are by Michal Klajban, Isiwal and Roy Egloff (CC BY-SA 4.0) and Kenny Muir (CC BY 2.0), cropped and adjusted in brightness, and stay under their original licenses ([sources](device/home/web/vista/CREDITS.md)).</sub>
