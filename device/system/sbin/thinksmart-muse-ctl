@@ -1384,6 +1384,17 @@ def _extract_pkg_error(raw: str, fallback: str = "") -> str:
     return text[-220:]
 
 
+def _drop_pip(venv: Path) -> None:
+    """The finished environment never installs anything again: every update builds a new one. 15 MB on a 4 GB chip."""
+    for pat in ("bin/pip*", "lib/python3*/site-packages/pip", "lib/python3*/site-packages/pip-*.dist-info"):
+        for p in venv.glob(pat):
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+
+
 def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, revision: str = "") -> tuple[bool, str]:
     """Create and populate /opt/musegadget/venv atomically with proxy/archive fallbacks."""
     if venv_dir.is_symlink() or venv_dir.parent.is_symlink():
@@ -1568,6 +1579,7 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
             print(f"thinksmart-muse-ctl sdk verify failed: {_redact_secrets(raw_chk)[-2000:]}", file=sys.stderr)
             err = _extract_pkg_error(raw_chk, f"exit {r_chk.returncode}")
             return False, f"SDK 自检失败: {err}"
+        _drop_pip(staging)
 
         bin_dir = staging / "bin"
         if bin_dir.is_dir() and not bin_dir.is_symlink():

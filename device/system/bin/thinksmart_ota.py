@@ -627,11 +627,11 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
             elif rel.startswith('user-pipewire/'):
                 add_file('configs', p, f"/home/ubuntu/.config/pipewire/{rel[len('user-pipewire/'):]}", 'ubuntu', 0o644)
 
-    if (dev_dir / 'tests').is_dir():
+    hw_model = detect_hardware_model(root_prefix=root_prefix, explicit_model=hardware_model)
+    if (dev_dir / 'tests').is_dir() and hw_model != 'sd-x501f':  # 4 GB chip: no test files there
         for p in sorted((dev_dir / 'tests').glob('test_*.py')):
             add_file('tests', p, f'/opt/thinksmart-addons/{p.name}', 'root', 0o755)
 
-    hw_model = detect_hardware_model(root_prefix=root_prefix, explicit_model=hardware_model)
     hw_dir = dev_dir / 'hardware' / hw_model
     if hw_dir.is_dir():
         for p in sorted(hw_dir.rglob('*')):

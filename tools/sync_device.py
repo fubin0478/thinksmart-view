@@ -237,12 +237,13 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         elif rel.startswith("user-pipewire/"):
             add_file("configs", p, f"/home/ubuntu/.config/pipewire/{rel[len('user-pipewire/'):]}", "ubuntu", 0o644)
 
-    # 13. tests
-    for p in sorted((DEV_DIR / "tests").glob("test_*.py")):
-        add_file("tests", p, f"/opt/thinksmart-addons/{p.name}", "root", 0o755)
+    # 13. tests (a 10-inch screen has a 4 GB chip: it gets them only with --modules tests)
+    hw_norm = str(hardware_model or "cd-18781y").strip().lower()
+    if hw_norm != "sd-x501f" or "tests" in (selected_modules or ()):
+        for p in sorted((DEV_DIR / "tests").glob("test_*.py")):
+            add_file("tests", p, f"/opt/thinksmart-addons/{p.name}", "root", 0o755)
 
     # 14. hardware model overlay (e.g. device/hardware/sd-x501f/)
-    hw_norm = str(hardware_model or "cd-18781y").strip().lower()
     if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", hw_norm):
         hw_dir = DEV_DIR / "hardware" / hw_norm
         if hw_dir.is_dir():

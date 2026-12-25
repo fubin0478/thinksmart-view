@@ -552,6 +552,8 @@ if [ -z "$HW_MODEL" ]; then
     HW_MODEL="cd-18781y"
   fi
 fi
+# 10 寸屏的存储芯片只有 4 GB，测试文件不留在设备上
+[ "$HW_MODEL" = "sd-x501f" ] && rm -f /opt/thinksmart-addons/test_*.py
 HW_DIR="$SCRIPT_DIR/hardware/$HW_MODEL"
 if [ -d "$HW_DIR" ]; then
   echo "[INFO] 应用机型硬件覆盖层: $HW_MODEL ($HW_DIR)"

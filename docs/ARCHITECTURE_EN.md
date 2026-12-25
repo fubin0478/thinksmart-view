@@ -149,6 +149,13 @@ python tools/sync_device.py --host root@<device-ip> --diff
 python tools/sync_device.py --host root@<device-ip> --apply --verify
 ```
 
+The storage chip of a 10-inch screen holds only 4 GB. When it gets full, remove system parts that nothing uses (the steps, and how to undo them, are described at the top of the file):
+
+```bash
+# Only list what each step would free, change nothing
+python tools/slim_device.py --host root@<device-ip>
+```
+
 Export a backup on the device:
 
 ```bash

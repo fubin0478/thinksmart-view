@@ -149,6 +149,13 @@ python tools/sync_device.py --host root@<设备IP> --diff
 python tools/sync_device.py --host root@<设备IP> --apply --verify
 ```
 
+10 寸屏的存储芯片只有 4 GB，空间不够时清掉用不到的系统部件（怎么分步做、怎么还原，写在这个文件的开头）：
+
+```bash
+# 只列出每一步能腾出多少，不改动
+python tools/slim_device.py --host root@<设备IP>
+```
+
 在设备上导出备份：
 
 ```bash
