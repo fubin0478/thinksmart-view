@@ -264,7 +264,7 @@ html.tskb-open #paneJoin { padding-bottom: 300px; }
   flex: 1;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-content: start;
   padding-right: 4px;
@@ -282,6 +282,7 @@ html.tskb-open #paneJoin { padding-bottom: 300px; }
 }
 .net.cur { border-color: var(--ok); background: var(--ok-soft); }
 .net .name { flex: 1; font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net .band { flex: none; font-size: 15px; color: var(--t3); }
 .net .meta { font-size: 15px; font-weight: 700; color: var(--ok-ink); }
 .net .meta.saved { color: var(--t3); }
 .bars { display: flex; align-items: flex-end; gap: 3px; height: 22px; flex: none; }
@@ -381,7 +382,7 @@ html.ts-portrait main {
   gap: 16px;
 }
 html.ts-portrait .clock-t { font-size: 120px; line-height: 120px; }
-html.ts-portrait .nets { grid-template-columns: 1fr; }
+html.ts-portrait .nets { grid-template-columns: minmax(0, 1fr); }
 html.ts-portrait .tskb-dock {
   left: 0;
   top: 0;
@@ -485,8 +486,9 @@ html[data-vista] .bar h3 { font-size: 32px; }
 html[data-vista] .icon-btn { width: 60px; height: 60px; border: 0; border-radius: 50%; background: var(--vs-ctl); }
 html[data-vista] .net { height: 84px; padding: 0 26px; gap: 18px; border: 0; border-radius: 28px; box-shadow: var(--vs-edge); }
 html[data-vista] .net .name { font-size: 23px; }
-html[data-vista] .net .meta { font-size: 18px; }
+html[data-vista] .net .band, html[data-vista] .net .meta { font-size: 18px; }
 html[data-vista] .net.cur { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-vista] .net.cur .band { color: inherit; }
 html[data-vista] .net.cur .meta { color: #0b5b41; }
 html[data-vista] .bars i { background: rgba(255, 255, 255, .28); }
 html[data-vista] .bars i.lit { background: var(--vs-1); }
@@ -757,6 +759,7 @@ function renderNets(error) {
     b.type = 'button';
     b.className = 'net' + (n.active ? ' cur' : '');
     b.innerHTML = `${bars(n.signal)}<span class="name">${esc(n.ssid)}</span>` +
+      (n.band ? `<span class="band">${esc(n.band)}</span>` : '') +
       (n.active ? '<span class="meta">已连接</span>' : n.saved ? '<span class="meta saved">已保存</span>' : '') +
       (n.secure ? LOCK : '');
     b.addEventListener('click', () => join(n, false));

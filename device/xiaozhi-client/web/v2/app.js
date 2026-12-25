@@ -1179,10 +1179,7 @@ async function wifiPrimeCached() {
   try {
     const r = await fetch('/api/wifi?cmd=scan&rescan=0', { cache: 'no-store' });
     const j = await r.json().catch(() => null);
-    if (j && j.ok && Array.isArray(j.networks) && j.networks.length && !wifi.nets.length) {
-      wifi.nets = j.networks;
-      renderNets();
-    }
+    if (j && j.ok && Array.isArray(j.networks) && j.networks.length && !wifi.nets.length) wifi.nets = j.networks;
   } catch (e) {}
 }
 async function wifiScan() {
@@ -1191,12 +1188,10 @@ async function wifiScan() {
   $('wScan').classList.add('spin');
   $('netWifiScanBtn').disabled = true;
   $('netWifiScanBtn').textContent = '搜索中…';
-  if (!wifi.nets.length) {
-    $('wNets').innerHTML = '<div class="w-empty">正在搜索附近的 Wi-Fi…</div>';
-    $('netWifiList').innerHTML = '<div class="w-empty">正在搜索附近的 Wi-Fi…</div>';
-  }
+  renderNets();
   try {
     const r = await shellCall('scan');
+    wifiScanBusy = false;
     if (r.ok) wifiLastScanAt = Date.now();
     wifi.nets = r.ok ? r.networks : [];
     renderNets(r.ok ? '' : '搜索失败，点刷新再试');
@@ -1214,11 +1209,14 @@ function bars(signal) {
 }
 const LOCK = '<svg class="w-lock" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 function renderNets(error) {
-  $('netWifiCount').textContent = error ? '搜索失败' : !wifi.nets.length ? '暂未发现可用网络' : `附近共 ${wifi.nets.length} 个可用网络`;
+  // 搜完之前手上只有正连着的那一个，别当成搜到的总数
+  $('netWifiCount').textContent = error ? '搜索失败' : wifiScanBusy ? '正在搜索附近的网络…'
+    : !wifi.nets.length ? '暂未发现可用网络' : `附近共 ${wifi.nets.length} 个可用网络`;
   const html = (error || !wifi.nets.length)
-    ? `<div class="w-empty">${esc(error || '附近没有搜到 Wi-Fi，可点「手动添加」输入名称和密码')}</div>`
+    ? `<div class="w-empty">${esc(error || (wifiScanBusy ? '正在搜索附近的 Wi-Fi…' : '附近没有搜到 Wi-Fi，可点「手动添加」输入名称和密码'))}</div>`
     : wifi.nets.map((n, i) =>
         `<button type="button" class="w-net${n.active ? ' cur' : ''}" data-i="${i}">${bars(n.signal)}<span class="name">${esc(n.ssid)}</span>` +
+        (n.band ? `<span class="band">${esc(n.band)}</span>` : '') +
         (n.active ? '<span class="meta">已连接</span>' : n.saved ? '<span class="meta saved">已保存</span>' : '<span class="meta saved">选我连接</span>') +
         (n.secure ? LOCK : '') + '</button>').join('');
   $('wNets').innerHTML = html;
