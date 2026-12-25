@@ -1126,6 +1126,7 @@ function closeWifi() {
   syncSheetOpenClass();
   renderWifiCard();
   renderIp();
+  renderNets();
   if (!wifi.nets.length || Date.now() - wifiLastScanAt > 25000) wifiScan();
 }
 function wifiPane(id) {
@@ -1307,6 +1308,7 @@ async function wifiConnect() {
       return Object.assign({}, n, { active: n.ssid === targetSsid, saved: n.ssid === targetSsid ? true : n.saved });
     });
     if (!found) wifi.nets.unshift({ ssid: targetSsid, signal: 80, secure: t.secure, active: true, saved: true });
+    renderNets();
     renderWifiCard();
     renderIp();
     clearWifiPaneTimer();
@@ -1363,6 +1365,7 @@ async function wifiForget() {
   wifiMsg(`已忘记 ${ssid}，下次连接需要重新输入密码`, 'ok');
   renderJoin();
   wifi.nets = wifi.nets.map(n => n.ssid === ssid ? Object.assign({}, n, { saved: false, active: false }) : n);
+  renderNets();
   renderWifiCard();
   renderIp();
   clearWifiPaneTimer();
