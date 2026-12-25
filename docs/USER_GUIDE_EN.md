@@ -54,6 +54,8 @@ Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is 
   </picture>
 </p>
 
+Can't find an option? Type everyday words into the search box at the top of 设置 (Settings), such as 「叫不醒」 (it doesn't wake up) or 「太亮」 (too bright), and tap a result to go straight there. The search understands Chinese.
+
 By default the web admin opens only from your home network, and access from outside is refused. You can turn on remote access in the web admin if you really need it.
 
 > [!TIP]
@@ -113,7 +115,7 @@ For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim
 
 ## Financial markets
 
-1. In the web admin, enable **金融行情** in the plugin center and open its settings page. Tap **行情** on the home screen to see the board.
+1. In the web admin, switch on **金融行情** under **设置 → 功能开关** (Settings → Features). Its own page then appears in the menu on the left. Tap **行情** on the home screen to see the board.
 2. The watchlist holds 1 to 64 instruments. Edit it in the web admin or on the screen. Landscape uses one column and portrait uses two. Swipe vertically through the list to see more than eight. Tap **默认排序** in the corner of the list to sort by the biggest gain or the biggest loss.
 3. The board has three tabs in both orientations. Set the default period, colors, polling interval and optional rotation in the web admin. Tap **设为屏保** separately to make it the screensaver.
 
@@ -172,7 +174,7 @@ Open **主题商店** (Theme store) in the web admin and tap a theme to see it i
 - **小伙伴** (Buddy): a little ball that lives on a black screen. Its eyes open wide when you call XiaoZhi, and its mouth moves as it answers
 - **光谱** (Spectrum): a ring of light moves with the song that is playing. Tap the ring to listen full screen, or swipe on it: left and right to change songs, up and down for the volume. Tap the song title for lyrics, the time for a desk clock, or the top right corner for all apps
 
-Each theme keeps its own order of dock buttons, and you can turn off the ones you don't use.
+You can reorder the dock buttons and turn off the ones you don't use. All themes share one dock, so switching themes keeps the order. When you update from an older version, the dock of the theme you are using is kept.
 
 ## Your own wake word
 

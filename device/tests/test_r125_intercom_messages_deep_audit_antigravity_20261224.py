@@ -507,6 +507,8 @@ class AdminBackupMessagesAuditTests(unittest.TestCase):
             return
 
         import importlib.util
+        if str(DEV / 'system' / 'bin') not in sys.path:   # thinksmart_chat and the other shared modules, when this file runs alone
+            sys.path.insert(0, str(DEV / 'system' / 'bin'))
         spec = importlib.util.spec_from_file_location('ts_admin_r125', str(ADMIN_PY))
         adm = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(adm)

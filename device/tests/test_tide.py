@@ -244,7 +244,8 @@ class TideApiTests(AioHTTPTestCase):
     async def test_03_jwt_only_qweather_negative_tide_and_table_fallback(self):
         h = {'Host': '127.0.0.1:8095'}
         self._set_tide_plugin(True)
-        today_iso = dt.datetime.now(self.home_mod._local_tz()).date().isoformat()
+        # 2026-12-26 Claude: 潮汐按潮汐站当地的日期算「今天」。GitHub 的机器用世界标准时间，北京时间 0～8 点时差一天
+        today_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date().isoformat()
 
         # Simulate pure Ed25519 JWT user (host set, legacy api_key=None)
         self.home_mod.weather_credentials = lambda *a, **k: ('mock.re.qweatherapi.com', None)
@@ -331,7 +332,7 @@ class TideApiTests(AioHTTPTestCase):
             self.assertLess(min(x['height'] for x in jt['hourly']), 0.0)
 
             # 4. Diurnal port gets 24:50 interval & future date omits today's live weather
-            tomorrow_iso = (dt.datetime.now(self.home_mod._local_tz()).date() + dt.timedelta(days=1)).isoformat()
+            tomorrow_iso = (dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date() + dt.timedelta(days=1)).isoformat()
             r_di = await self.client.get(f'/api/home/tide/data?station=P2462&date={tomorrow_iso}', headers=h)
             self.assertEqual(r_di.status, 200)
             j_di = await r_di.json()

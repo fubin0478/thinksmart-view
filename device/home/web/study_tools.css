@@ -1084,7 +1084,7 @@ html.tskb-open #tdPickWrap { padding-bottom: calc(var(--tskb-height, 316px) + 16
   .td-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* ===== 2026-12-04 Claude：课程表格子按课名字数换字号（付总「继续完善优化课程表……包括页面的优化」）=====
+/* ===== 2026-12-04 Claude：课程表格子按课名字数换字号（用户「继续完善优化课程表……包括页面的优化」）=====
    排课时一列只有 110～130px，「机器人社团」这样 5 个字的课会折成两行挤出格子、压到下一节。
    4 个字 20px；5～8 个字 18px 排两行（行高 20px，两行 40px，格子最矮 44px 也放得下）。放在文件最后，横竖屏都盖得住。 */
 .sc-cell.sc-l4 { font-size: 20px; }

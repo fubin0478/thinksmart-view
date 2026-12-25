@@ -158,7 +158,7 @@ Five desktop themes. Switch with one click in the 「主题商店」 (theme stor
 - **Buddy**: a little animated ball called 「球球」 (Qiuqiu) opens its eyes wide to listen when you call Xiaozhi and moves its mouth as it answers
 - **Spectrum**: a ring of light that moves with the song. Tap the ring for full-screen listening, swipe left or right to change songs, and up or down for volume
 
-Before you switch, you can look at landscape, portrait, dark and light versions. Each theme lets you reorder the dock icons and turn off the ones you don't use. [More details](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
+Before you switch, you can look at landscape, portrait, dark and light versions. You can reorder the dock icons and turn off the ones you don't use. All five themes share one dock, so switching themes keeps your layout. [More details](docs/USER_GUIDE_EN.md#switch-the-desktop-theme)
 
 ## More features
 
@@ -232,8 +232,10 @@ Take a photo of a problem. Like a teacher, it draws, asks step by step and helps
 - **World clock and screensaver**: time and weather around the world on one screen; large clock, flip clock and pure black screensavers
 - **Photo frame**: upload photos in the web admin or follow an Immich album; pick it as the screensaver to show them while the screen is idle
 - **Server dashboard**: track load and traffic with Nezha or service uptime, latency and certificate expiry with Uptime Kuma. Enable either source or swipe between both
+- **[Financial markets](docs/USER_GUIDE_EN.md#financial-markets)**: mainland China, Hong Kong and US stocks, futures, gold and exchange rates, moving to the next source by itself when one fails. Off by default; quotes can be delayed and are for reference only
 - **Video calls**: open a web page on your phone to call the screen at home
 - **Feature switches**: switch off any feature you don't use to free up memory
+- **Search the settings**: type everyday words such as 「叫不醒」 (it doesn't wake up) or 「太亮」 (too bright) in the web admin to find the right option
 
 Curious how it works? See [Architecture and development](docs/ARCHITECTURE_EN.md).
 

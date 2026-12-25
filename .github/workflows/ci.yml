@@ -80,6 +80,23 @@ jobs:
             device.tests.test_r117_vista_theme_claude_20261224 \
             device.tests.test_r120_market_themes_claude_20261224 \
             device.tests.test_r121_photo_batch_claude_20261224 \
+            device.tests.test_r122_market_deep_audit_antigravity_20261224 \
+            device.tests.test_r123_music_deep_audit_antigravity_20261224 \
+            device.tests.test_r123_server_monitor_deep_audit_antigravity_20261224 \
+            device.tests.test_r124_weather_deep_audit_antigravity_20261224 \
+            device.tests.test_r125_intercom_messages_deep_audit_antigravity_20261224 \
+            device.tests.test_r126_remote_mic_deep_audit_antigravity_20261224 \
+            device.tests.test_r127_fx_worldclock_tide_deep_audit_antigravity_20261224 \
+            device.tests.test_r128_sched_dict_calc_deep_audit_antigravity_20261224 \
+            device.tests.test_r129_focus_sleep_deep_audit_antigravity_20261224 \
+            device.tests.test_r130_batch_repairs_claude_20261224 \
+            device.tests.test_r131_bubbles_search_claude_20261224 \
+            device.tests.test_r132_bubbles_search_deep_audit_antigravity_20261225 \
+            device.tests.test_r133_bubble_touch_and_search_words_claude_20261225 \
+            device.tests.test_r134_bubble_above_the_phone_keyboard_claude_20261225 \
+            device.tests.test_r134_unified_dock_antigravity_20261225 \
+            device.tests.test_r138_slim_device_claude_20261225 \
+            device.tests.test_r140_wifi_box_claude_20261226 \
             device.tests.test_monitor_kuma \
             device.tests.test_muse_family \
             device.tests.test_muse_inbox \

@@ -67,7 +67,9 @@ def _run_node_stdin(code: str) -> str:
     node = _find_node()
     if not node:
         raise unittest.SkipTest('node not available')
-    r = subprocess.run([node, '-'], input=code, capture_output=True, text=True, encoding='utf-8', timeout=20)
+    # the scripts compare with China time, so they must not depend on the time zone of the machine that runs them
+    r = subprocess.run([node, '-'], input=code, capture_output=True, text=True, encoding='utf-8', timeout=20,
+                       env={**os.environ, 'TZ': 'Asia/Shanghai'})
     if r.returncode != 0:
         raise AssertionError(f'node failed ({r.returncode}):\n{r.stderr}\n{r.stdout}')
     return r.stdout
@@ -504,7 +506,7 @@ class R127HomeServerIntegrationTests(AioHTTPTestCase):
         self.assertEqual([s['id'] for s in j2['stations']], ['P2429'])
 
     async def test_02_tide_live_sun_and_wx_partial_failure_fallbacks(self):
-        today_iso = dt.datetime.now(self.home_mod._local_tz()).date().isoformat()
+        today_iso = dt.datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()  # the station's own date, also on a machine in UTC
         orig_wc = self.home_mod.weather_credentials
         orig_qh = self.home_mod.qweather_headers
         orig_qf = self.home_mod.qweather_jwt_fast
