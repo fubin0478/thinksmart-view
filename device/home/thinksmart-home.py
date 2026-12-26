@@ -239,6 +239,7 @@ _QW_COMPONENTS = {
     'forecast:daily7': (10800, 'daily'),
     'forecast:hourly': (3600, 'hourly'),
     '/v7/indices/1d': (21600, 'daily'),
+    '/geo/v2/city/lookup': (0, 'location'),  # successes already live in locs / locs_by_id
 }
 WEATHER_RETRY = 30             # a failed refresh (e.g. network still settling after boot) retries soon
 WEATHER_H24_RETRY = 300        # 2026-12-03 Claude: a detail saved without the 24h list is refreshed after 5 min, not 15
@@ -1177,19 +1178,26 @@ def _live_alerts(det, now_ts) -> list[dict]:
     return [a for a in det.get('alerts') or [] if isinstance(a, dict) and not a.get('lifted') and not (a.get('ends') and a['ends'] <= now_ts)]
 
 
+def _weather_zone(loc):
+    if loc.get('tz'):
+        with contextlib.suppress(ValueError, ZoneInfoNotFoundError):
+            return ZoneInfo(str(loc['tz']))
+    return _local_tz()
+
+
 def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
     """发出去的那一份：昨天的那一格去掉（按城市自己的时区认今天），过期的预警去掉。页面、语音、小智卡片、Muse 都从这里拿。
     一天都不剩（断网一周）时原样给出。返回 (变化标记, 要换掉的字段)。"""
-    zone = None
-    with contextlib.suppress(Exception):
-        zone = ZoneInfo(str(w['tz'])) if w.get('tz') else None
     try:
-        today = dt.datetime.fromtimestamp(now_ts, zone or _local_tz()).date().isoformat()
+        today = dt.datetime.fromtimestamp(now_ts, _weather_zone(w)).date().isoformat()
     except (OverflowError, OSError, ValueError):
         return ('',), {}
     daily = w.get('daily') if isinstance(w.get('daily'), list) else []
     rest = [d for d in daily if not isinstance(d, dict) or not d.get('date') or str(d['date']) >= today]
     out = {'daily': rest} if rest and len(rest) != len(daily) else {}
+    # An offline snapshot can still cover tomorrow, but the indices apply to one date only.
+    if w.get('indices') and daily and isinstance(daily[0], dict) and daily[0].get('date') != today:
+        out['indices'] = []
     al = w.get('alerts') if isinstance(w.get('alerts'), list) else []
     good = [a for a in al if not (isinstance(a, dict) and a.get('ends') and a['ends'] <= now_ts)]
     if good and 'alerts_at' in w:
@@ -1198,7 +1206,7 @@ def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
             good = []
     if len(good) != len(al):
         out['alerts'] = good
-    return (len(out.get('daily', daily)), len(good)), out
+    return (len(out.get('daily', daily)), len(good), 'indices' in out), out
 
 
 def _alert_brief(det, now_ts):
@@ -1839,6 +1847,12 @@ def _qw_v1_data(path, data):
         hours = [dict(point(h), fxTime=h['forecastTime'],
                       pop=scaled((h.get('precipitation') or {}).get('probability'), 100))
                  for h in (data.get('hours') or [])[:24] if isinstance(h, dict) and h.get('forecastTime')]
+        if len(hours) != period['hours']:
+            raise ValueError('incomplete hourly forecast')
+        stamps = [dt.datetime.fromisoformat(h['fxTime'].replace('Z', '+00:00')) for h in hours]
+        if any(t.tzinfo is None for t in stamps) or any(
+                b.timestamp() - a.timestamp() != 3600 for a, b in zip(stamps, stamps[1:])):
+            raise ValueError('invalid hourly forecast times')
         return {'hourly': hours}
     phases = {'new-moon': '新月', 'waxing-crescent': '蛾眉月', 'first-quarter': '上弦月',
               'waxing-gibbous': '盈凸月', 'full-moon': '满月', 'waning-gibbous': '亏凸月',
@@ -1864,6 +1878,9 @@ def _qw_v1_data(path, data):
                              precip=scaled(sum(rain), 1, 1) if None not in rain else '', **times))
     if not days:
         raise ValueError('missing daily forecast')
+    dates = [dt.datetime.fromisoformat(d['fxDate']).date() for d in days]
+    if any((b - a).days != 1 for a, b in zip(dates, dates[1:])):
+        raise ValueError('invalid daily forecast dates')
     return {'daily': days}
 
 
@@ -1920,7 +1937,8 @@ def _qw_retry_delay(path, failures, exc):
         if failures == 1:
             return 0
         failures -= 1
-    maximum = 900 if path.startswith('/weatheralert/') or path == 'forecast:current' else 3600
+    home_lookup = path == '/geo/v2/city/lookup' and _QW_HOME.get()
+    maximum = 900 if home_lookup or path.startswith('/weatheralert/') or path == 'forecast:current' else 3600
     return min(maximum, WEATHER_H24_RETRY * 2 ** min(failures - 1, 4))
 
 
@@ -2172,11 +2190,7 @@ class Weather:
         bucket = None
         if field == 'daily':
             loc = self.locs_by_id.get((params or {}).get('location'), {})
-            zone = _local_tz()
-            if loc.get('tz'):
-                with contextlib.suppress(ValueError, ZoneInfoNotFoundError):
-                    zone = ZoneInfo(loc['tz'])
-            bucket = dt.datetime.now(zone).date()
+            bucket = dt.datetime.now(_weather_zone(loc)).date()
         cache, failures = self.components, self.component_failures
         now = time.monotonic()
         paths = ('forecast:daily7', path) if path == 'forecast:daily3' else (path,)
@@ -2191,17 +2205,51 @@ class Weather:
                 if not _QW_MANUAL.get() or now - (hit[0] - ttl) < 20:
                     return recent
         ck = (host, path, args)
-        retry_at, count = failures.get(ck, (0, 0))
-        if now < retry_at:
+        retry_at, count, status = failures.get(ck, (0, 0, ''))
+        if path in ('forecast:daily3', 'forecast:daily7'):
+            # Both lengths hit the same endpoint. A 3-day fallback must not
+            # bypass a Retry-After received on the 7-day request (or vice versa).
+            other = 'forecast:daily3' if path == 'forecast:daily7' else 'forecast:daily7'
+            until, _, code = failures.get((host, other, args), (0, 0, ''))
+            if code == '429' and now < until:
+                raise _QWDeferred('daily forecast rate limited')
+        # A manual retry can recover a lookup after credentials are repaired,
+        # but must never defeat a provider's rate limit.
+        retry_auth = field == 'location' and status in ('401', '403') and _QW_MANUAL.get()
+        if now < retry_at and not retry_auth:
             if recent:
                 return recent
+            if field == 'location' and status in ('204', '404'):
+                raise RuntimeError('city not found')
             raise _QWDeferred('weather component cooling down')
         try:
             # A manual refresh of valid data may use spare calls only.
             data = await self._request_qw(session, host, key, path, params, optional=bool(recent))
-            if field in ('alerts', 'indexes') or path == '/v7/indices/1d':
-                if not isinstance(data.get(field), list):
+            if field == 'location':
+                places = data.get(field)
+                if not places:
+                    raise _QWError(204)
+                if not isinstance(places, list) or not isinstance(places[0], dict) or not places[0].get('id'):
+                    raise ValueError('invalid weather location')
+            elif field in ('alerts', 'indexes') or path == '/v7/indices/1d':
+                rows = data.get(field)
+                if not isinstance(rows, list):
                     raise ValueError('missing weather list')
+                if field == 'alerts' and rows and not _clean_alerts(rows):
+                    raise ValueError('unreadable weather alerts')
+                if path == '/v7/indices/1d' and any(
+                        not isinstance(row, dict) or (row.get('date') and row['date'] != bucket.isoformat())
+                        for row in rows):
+                    raise ValueError('invalid weather indices date')
+            elif field == 'daily':
+                # Around midnight the provider may still return yesterday as
+                # row one. Use the remaining days, then refill the missing tail.
+                days = [d for d in data['daily'] if d['fxDate'] >= bucket.isoformat()]
+                if not days or days[0]['fxDate'] != bucket.isoformat():
+                    raise ValueError('daily forecast missing today')
+                if len(days) < _QW_V1_FORECASTS[path][1]['days']:
+                    ttl = WEATHER_TTL
+                data = {'daily': days}
             elif not data.get(field):
                 raise ValueError('empty weather component')
         except _QWBudget:
@@ -2213,7 +2261,11 @@ class Weather:
             delay = _qw_retry_delay(path, count + 1, exc)
             if len(failures) >= 96 and ck not in failures:
                 failures.pop(next(iter(failures)))
-            failures[ck] = (time.monotonic() + delay, count + 1)
+            status = getattr(exc, 'status', '')
+            failures[ck] = (time.monotonic() + delay, count + 1, status)
+            if field == 'location' and status in ('204', '404'):
+                # Missing stored IDs can still fall through to a lookup by name.
+                raise RuntimeError('city not found') from exc
             if recent and recent['_until'] > time.monotonic():
                 return recent
             if delay:
@@ -2266,8 +2318,6 @@ class Weather:
                     if key:
                         hdrs, used_jwt = {'X-QW-Api-Key': key}, False
                         continue
-                if path == '/geo/v2/city/lookup' and code_s in ('404', '204'):
-                    raise RuntimeError('city not found')
                 if not isinstance(data, dict) or (code_s and code_s != '200'):
                     raise _QWError(code_s or '?')
                 return _qw_v1_data(path, data) if forecast else data
@@ -2643,6 +2693,12 @@ class Weather:
         # Reusing a 14-minute observation must not buy it another 15 minutes.
         ttl = WEATHER_FALLBACK_TTL if base.get('source') == 'open_meteo_fallback' else WEATHER_TTL
         deadline = base.pop('_until', None)
+        if base.get('source') == 'qweather':
+            # Rebuild the day-dependent fields at the city's midnight. Keep the
+            # original deadlines of observations and alerts, including on DST days.
+            local = dt.datetime.now(_weather_zone(base))
+            midnight = (local + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            ttl = min(ttl, max(0, midnight.timestamp() - local.timestamp()))
         return ttl if deadline is None else min(ttl, max(0, deadline - now))
 
     async def get_with_seq(self, session, force=False):
@@ -2811,7 +2867,8 @@ class Weather:
                     self.detail_failed = None
                 elif target in weather_cities()[1:] and det.get('source') == 'qweather' and det.get('now'):
                     self.previews[target] = {'temp': det['now']['temp'], 'updated': det['updated']}
-                    self.preview_due[target] = t_mono + QW_PREVIEW_TTL - (WEATHER_TTL - base_ttl)
+                    age = max(0, time.time() - det['updated'])
+                    self.preview_due[target] = t_mono + max(0, QW_PREVIEW_TTL - age)
             except Exception as exc:
                 self._sync_creds()
                 if (self._request_key(target) != key or self.detail_map.get(target) is not slot
@@ -6848,7 +6905,8 @@ def make_app(inbox=None, countdowns=None):
         else:
             sem_bytes = json.dumps({'music': value['music'], 'study': value['study'], 'timer': tmr, 'messages': msgs,
                                     'ambient_owned': amb_owned, 'countdowns': dict(cds_sum, open_seq=cd_oseq, open_fresh=cd_ofresh, close_seq=cd_cseq, close_fresh=cd_cfresh),
-                                    'tutor_wake': tw, 'alarms': al_items, 'alarms_total': alarms_memo['total'] if want_client_alarms else 0, 'weather_city': w_city, 'weather_sig': w_sig, 'checkins': chk_sum,
+                                    'tutor_wake': tw, 'alarms': al_items, 'alarms_total': alarms_memo['total'] if want_client_alarms else 0, 'weather_city': w_city,
+                                    'weather_cities': [w_city, *w_extras], 'weather_sig': w_sig, 'checkins': chk_sum,
                                     'schedules_ver': sched_ver, 'plugins': pflags, 'home_theme': h_theme, 'photos': ph_out},
                                    ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             etag = _etag_of(sem_bytes)

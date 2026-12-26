@@ -108,6 +108,44 @@ class WeatherTests(Page):
         """)
         self.assertEqual(got, ['今天 明天 后天 周六 周日', '今天 明天 后天 周日', '昨天', '今天 明天 后天 周六 周日', 5])
 
+    def test_city_midnight_refreshes_once_and_preserves_the_other_timezone(self):
+        h = read('home')
+        got = self.js(self.code() + fn(h, 'wxNewDay') + fn(h, 'wpNeedsDetail') + """
+          const lastWeatherBase={tz:'Asia/Shanghai'}, page={tz:'America/Toronto'}, wpCurCity='多伦多';
+          const wpOpen=()=>true, curWpDetail=()=>page, setSunTimes=()=>{}, elapsedSince=()=>60;
+          const paintWxDays=w=>wxHomeDay=wxToday(w.tz), renderWeatherPage=()=>wpLocalDay=wxToday(page.tz);
+          const req=[], refreshWeather=f=>req.push(['主城', f]), loadWeatherDetail=(f,c)=>req.push([c,f]);
+          const updated=at('2026-12-23 23:59');
+          let wxHomeDay=wxToday(lastWeatherBase.tz), wpLocalDay=wxToday(page.tz);
+          at('2026-12-24 00:00'); wxNewDay(); wxNewDay();
+          const needs=tz=>wpNeedsDetail({data:{updated,tz}, at:1, day:'2026-12-23'},300);
+          globalThis.out=[needs(lastWeatherBase.tz),needs(page.tz),req.slice()];
+          at('2026-12-24 13:00'); wxNewDay(); wxNewDay();
+          globalThis.out.push(req);
+        """)
+        self.assertEqual(got, [True, False, [['主城', False]], [['主城', False], ['多伦多', False]]])
+
+    def test_summary_cannot_steal_a_voice_city_and_removed_tabs_return_home(self):
+        h = read('home')
+        code = between(h, 'const WP_EXTRA_CITIES = ', 'function renderWpCityTabs()')
+        got = self.js(self.code() + code + fn(h, 'loadWeather') + """
+          const $=()=>({classList:{toggle(){}}}), noop=()=>{}, wpOpen=()=>true;
+          const paintWxAlert=noop, setSunTimes=noop, refreshHomeThemes=noop, setDisp=noop, setText=noop,
+                renderWpCityTabs=noop, renderWeatherPage=noop, renderRain=noop, paintWxDays=noop,
+                syncWeatherTimer=noop, closeModal=noop, selectWpCity=c=>wpCurCity=c;
+          const w={ok:true,city:'北京',cities:['北京','上海'],updated:at('2026-12-24 10:00')};
+          const apiCached=async()=>({data:w,unchanged:true}), weatherFailed=()=>{throw Error('failed')};
+          wpCurCity='赤峰'; loadWeather._warmed=true; weatherDomSig='cached';
+          loadWeather().then(()=>{
+            globalThis.out=[wpCurCity];
+            wpCurCity='上海'; resetWeatherView('北京',['北京','上海','天津']);
+            globalThis.out.push(wpCurCity);
+            resetWeatherView('北京',['北京','天津']);
+            globalThis.out.push(wpCurCity, wpCities.slice());
+          });
+        """)
+        self.assertEqual(got, ['赤峰', '上海', '北京', ['北京', '天津']])
+
     def test_an_old_reading_shows_its_day(self):
         got = self.js(self.code() + "at('2026-12-24 08:00'); globalThis.out = [wxAtTxt(at('2026-12-24 00:41')), 0, 0]; const t = at('2026-12-23 23:10');"
                       " at('2026-12-24 08:00'); globalThis.out[1] = wxAtTxt(t); globalThis.out[2] = [wxOld(t), wxOld(NOW / 1000 - 60)];")

@@ -3485,7 +3485,11 @@ function tickClock() {
     if (wpOpen()) {
       const weather = curWpDetail();
       renderRain(weather);
-      if (weather && weather.ok) renderWpAlerts(weather);
+      if (weather && weather.ok) {
+        renderWpAlerts(weather);
+        if (!weatherDetailBusy) updateWpRefLabel();
+        if (wpNextHour && Date.now() >= wpNextHour) renderWpHourly(weather.hourly || [], true);
+      }
       renderWpCityTabs();
     }
     if (lastWeatherBase && lastWeatherBase.alert && !wxAlert()) paintWxAlert(null);
@@ -3498,11 +3502,11 @@ function tickClock() {
     if (st) renderUpNext();
     if (lastSaverHoldSig) syncSaverHold();      // 每分钟看一次：没人碰了、到夜里了
     refreshHomeThemes();
+    wxNewDay();
     const day = d.toDateString();
     if (day !== lastDay) {
       lastDay = day;
       loadCalendar();
-      wxNewDay();
       if (typeof window.__refreshOpenSchedPane === 'function') window.__refreshOpenSchedPane();   // 开着的课程表换到新的一天
       invalidateStateEtag();
       if (typeof cpOpen === 'function' && cpOpen()) loadCountdowns(true);
@@ -3847,17 +3851,29 @@ let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDeta
 let lastWeatherCity = '', lastWeatherSig = '';
 const weatherCityMap = new Map(), weatherCityInflight = new Map();
 let weatherGeneration = 0, weatherAgain = false;
-function resetWeatherView(city) {
+let wxHomeDay = '', wpLocalDay = '', wpNextHour = 0;
+function resetWeatherView(city, cities) {
   weatherGeneration++;
   weatherCityInflight.clear();
   weatherCityMap.clear();
   wpRefSeq++;
   weatherDetailBusy = false;
   $('wpRef').disabled = false;
+  // Only a configuration edit can remove a selected tab. A voice query can
+  // legitimately be outside the saved list while its first response is pending.
+  const wasSaved = wpCities.includes(wpCurCity);
   lastWeatherBase = null;
-  if (city) wpCities = [city];
+  weatherLoaded = false;
+  weatherDomSig = wxHomeDay = wpLocalDay = '';
+  syncWpCities(Array.isArray(cities) && cities.length ? cities : [city]);
+  if (wasSaved && !wpCities.includes(wpCurCity)) wpCurCity = homeCityName();
+  setText($('wCity'), city || '天气');
+  setText($('wEmpty'), '天气加载中…');
+  setDisp($('wBody'), 'none'); setDisp($('wEmpty'), '');
+  paintWxAlert(null);
+  setSunTimes(null);
   if ($('wpRainBody') || $('wpAlertList')) closeModal();
-  if (wpOpen()) renderWeatherPage();
+  if (wpOpen()) { renderWpCityTabs(); renderWeatherPage(); }
 }
 const homeCityName = () => (Array.isArray(lastWeatherBase && lastWeatherBase.cities) && lastWeatherBase.cities[0]) || wpCities[0] || (lastWeatherBase && lastWeatherBase.city) || '北京';
 function syncWpCities(list) {
@@ -3944,9 +3960,8 @@ async function loadWeather(force = false) {
     if (stale) weatherAt = (monoNow() - 555000) || -1;
     syncWpCities((Array.isArray(w.cities) && w.cities.length) ? w.cities : [w.city || '北京', ...WP_EXTRA_CITIES]);
     if (wpOpen()) {
-      if (!wpCities.includes(wpCurCity) && !weatherCityMap.has(wpCurCity)) selectWpCity(hc);
       renderWpCityTabs();
-      if (!weatherCityMap.has(wpCurCity)) renderWeatherPage();
+      if (wpCurCity === hc && !weatherCityMap.has(hc)) renderWeatherPage();
       else renderRain(curWpDetail());
     }
     paintWxDays(w);
@@ -3989,7 +4004,8 @@ function paintWxDays(w) {
   const det = days.length < 3 ? weatherCityMap.get(homeCityName()) : null;      // 刚过零点只剩两天：第三天先从天气页的 7 天里补
   if (det && det.data && wxDays(det.data).length > days.length) days = wxDays(det.data);
   days = days.slice(0, 3);
-  const sig = JSON.stringify([wxToday(w.tz), days]);
+  wxHomeDay = wxToday(w.tz);
+  const sig = JSON.stringify([wxHomeDay, days]);
   if (sig === wxDaysSig) return;
   wxDaysSig = sig;
   $('wDays').innerHTML = days.map((d, i) => `<div class="w-day" data-day="${i}">${wIcon(d.icon)}<div class="w-dtx"><div class="w-dl1"><span class="wd">${esc(fmtDayLabel(d.date, i, w.tz))}</span>${esc(d.text)}</div><div class="w-dl2 num">${esc(d.max)}° <i>/ ${esc(d.min)}°</i></div></div></div>`).join('');
@@ -4010,10 +4026,23 @@ function openWxAlert() {      // 点预警：打开天气页，直接展开预�
   if (weatherCityMap.has(hc)) show();
   else fetchCityDetail(hc).then(() => { if (wpOpen() && wpCurCity === hc) { renderWeatherPage(); show(); } }).catch(() => {});
 }
-function wxNewDay() {      // 过了零点：今天、明天重新认一遍，不等下次刷新
-  if (!lastWeatherBase) return;
-  paintWxDays(lastWeatherBase); setSunTimes(lastWeatherBase);
-  if (wpOpen()) renderWeatherPage();
+function wxNewDay() {
+  // Each city has its own midnight. Advance labels even offline, then ask
+  // the local service for today's rows without forcing new observations.
+  if (lastWeatherBase && wxHomeDay !== wxToday(lastWeatherBase.tz)) {
+    paintWxDays(lastWeatherBase);
+    setSunTimes(lastWeatherBase);
+    refreshWeather(false);
+  }
+  const page = wpOpen() && curWpDetail();
+  if (page && wpLocalDay !== wxToday(page.tz)) {
+    renderWeatherPage();
+    loadWeatherDetail(false, wpCurCity);
+  }
+}
+function wpNeedsDetail(hit, seconds) {
+  return !hit || !hit.data || elapsedSince(hit.at) > seconds ||
+    hit.day !== wxToday(hit.data.tz) || Date.now() / 1000 - hit.data.updated >= 900;
 }
 function wpOpen() { return $('wpage').classList.contains('show'); }
 function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sentence once
@@ -4047,7 +4076,7 @@ function openWeatherPage(dayIdx = 0, city = '') {
   renderWpCityTabs();
   renderWeatherPage();
   const hit = weatherCityMap.get(wpCurCity);
-  if (!hit || elapsedSince(hit.at) > 300 || Date.now() / 1000 - hit.data.updated >= 900) loadWeatherDetail(false, wpCurCity);
+  if (wpNeedsDetail(hit, 300)) loadWeatherDetail(false, wpCurCity);
   setTimeout(prefetchOtherWpCities, 1800);
   if (!$('modal').classList.contains('show') && !wp.contains(document.activeElement)) wp.focus({ preventScroll: true });
 }
@@ -4077,7 +4106,7 @@ function fetchCityDetail(city, force = false) {
     const d = res && res.data;
     if (d && d.ok) {
       if (Array.isArray(d.cities) && d.cities.length) syncWpCities(d.cities);
-      const rec = { data: d, at: monoNow() };
+      const rec = { data: d, at: monoNow(), day: wxToday(d.tz) };
       weatherCityMap.set(city, rec);
       if (d.city && d.city !== city && !wpCities.includes(d.city)) weatherCityMap.set(d.city, rec);
       return d;
@@ -4116,16 +4145,8 @@ function selectWpCity(city) {
   $('wpHourly').scrollLeft = 0;
   renderWpCityTabs();
   const hit = weatherCityMap.get(city);
-  if (hit && hit.data) {
-    renderWeatherPage();
-    if (elapsedSince(hit.at) > 600 || Date.now() / 1000 - hit.data.updated >= 900) loadWeatherDetail(false, city);
-  } else if (city === homeCityName() && lastWeatherBase) {
-    renderWeatherPage();
-    loadWeatherDetail(false, city);
-  } else {
-    renderWeatherPage();
-    loadWeatherDetail(false, city);
-  }
+  renderWeatherPage();
+  if (wpNeedsDetail(hit, 600)) loadWeatherDetail(false, city);
 }
 async function loadWeatherDetail(force = false, city = wpCurCity) {
   if (force && weatherDetailBusy) return;
@@ -4275,6 +4296,7 @@ function renderWeatherPage() {
     return;
   }
   const n = d.now || {};
+  wpLocalDay = wxToday(d.tz);
   const daily = wxDays(d);
   const d0 = daily[0] || {};
   setText($('wpReg'), d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' : (d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' : ''));
@@ -4298,7 +4320,7 @@ function renderWeatherPage() {
   if (n.feels != null && n.feels !== '' && ((orientPortraitMql.matches && !compact) || !hiLo.length)) hiLo.push(`体感 ${n.feels}°`);   // 横屏放不下，下面第一格就是体感
   setText($('wpHiLo'), hiLo.join(' · ') || '实时天气');
 
-  const idxs = Array.isArray(d.indices) ? d.indices : [];
+  const idxs = Array.isArray(d.indices) && d.daily && d.daily[0] && d.daily[0].date === wpLocalDay ? d.indices : [];
   const wsStr = n.wind_scale != null && n.wind_scale !== '' ? String(n.wind_scale) : '';
   const isCalmW = wsStr === '0' || n.wind_dir === '无风';
   const windLbl = isCalmW ? '风向风力' : (n.wind_dir || '风向风力');
@@ -4365,6 +4387,7 @@ function renderWeatherPage() {
 
 function renderWpHourly(hourly, loaded) {
   hourly = hourly.filter(x => x && (!x.ts || x.ts > Date.now() / 1000 - 3600));   // 2026-12-23 Claude r108：旧数据里已经过去的钟点不再当「接下来」
+  wpNextHour = hourly.length && hourly[0].ts ? (hourly[0].ts + 3600) * 1000 : 0;
   const tr = $('wpHTrack');
   if (!hourly.length) {
     // 2026-12-03 Claude：详情到了但这次没带逐小时预报（服务端 5 分钟内会重取），不再一直显示「正在加载」
@@ -4955,7 +4978,7 @@ function render() {
         for (const k of Array.from(etagCache.keys())) {
           if (k.startsWith('/api/home/weather/detail')) etagCache.delete(k);
         }
-        resetWeatherView(curWCity);
+        resetWeatherView(curWCity, st.weather_cities);
       }
       refreshWeather(false);
       if (wpOpen()) loadWeatherDetail(false, wpCurCity);

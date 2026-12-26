@@ -73,7 +73,7 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
             '/weather/v1/current/39.00/116.00': {'temperature': {'value': 3}, 'condition': {'text': '晴'}},
             '/weather/v1/current/39.00/121.00': {'temperature': {'value': 8}},
             '/weather/v1/daily/39.00/116.00': {'days': [{'temperatureMax': {'value': 5}, 'temperatureMin': {'value': -1},
-                                                        'forecastStartTime': stamp(0)}] * 7},
+                                                        'forecastStartTime': stamp(i * 288)} for i in range(7)]},
             '/weather/v1/hourly/39.00/116.00': {'hours': [
                 {'forecastTime': stamp(i * 12), 'temperature': {'value': 2}} for i in range(24)]},
             '/v7/minutely/5m': {'updateTime': stamp(0), 'minutely': [
@@ -136,14 +136,168 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
         for path, length in (('forecast:daily3', 3), ('forecast:daily7', 7)):
             url, args = m._qw_v1_target(path, {'location': '116,39'}, {})
             self.assertEqual((url, args['days']), ('/weather/v1/daily/39.00/116.00', length))
-            days = m._qw_v1_data(path, {'days': [d] * 7})['daily']
+            rows = [dict(d, forecastStartTime=(dt.datetime.fromisoformat(d['forecastStartTime']) +
+                                              dt.timedelta(days=i)).isoformat()) for i in range(7)]
+            days = m._qw_v1_data(path, {'days': rows})['daily']
             self.assertEqual(len(days), length)
             self.assertEqual([days[0][k] for k in ('fxDate', 'tempMax', 'textNight', 'sunrise', 'precip')],
                              ['2026-12-26', '0', '雨', '07:15', '5.0'])
-        hours = m._qw_v1_data('forecast:hourly', {'hours': [h] * 24})['hourly']
+        rows = [dict(h, forecastTime=(dt.datetime.fromisoformat(h['forecastTime']) +
+                                      dt.timedelta(hours=i)).isoformat(timespec='minutes')) for i in range(24)]
+        hours = m._qw_v1_data('forecast:hourly', {'hours': rows})['hourly']
         self.assertEqual((len(hours), hours[0]['pop'], hours[0]['fxTime']), (24, '51', h['forecastTime']))
         with self.assertRaises(ValueError):
             m._qw_v1_data('forecast:current', {})
+
+    async def test_daily_rate_limit_applies_to_both_lengths(self):
+        w = self.weather
+        path = '/weather/v1/daily/39.00/116.00'
+        w._fetch_detail_open_meteo = AsyncMock(side_effect=ConnectionError)
+        with self.assertLogs(level='WARNING'):
+            await w.get_detail_with_seq(self.session_with(path, 429, retry_after=1800))
+        self.assertEqual(self.calls[path], 1)
+        self.elapsed = 900
+        with self.assertRaises(ConnectionError):
+            await w._get(self, 'test.invalid', 'fake', 'forecast:daily3', {'location': '北京'})
+        self.assertEqual(self.calls[path], 1)
+        self.elapsed = 1800
+        det, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(len(det['daily']), 7)
+        self.assertEqual(self.calls[path], 2)
+
+    async def test_daily_rollover_lag_keeps_today_and_rechecks_the_seventh_day(self):
+        w = self.weather
+        path = '/weather/v1/daily/'
+        self.elapsed = 86400
+        rows = [{'forecastStartTime': (dt.datetime.fromtimestamp(self.epoch(), dt.timezone.utc) +
+                                       dt.timedelta(days=i)).isoformat(),
+                 'temperatureMax': {'value': 1}, 'temperatureMin': {'value': -5}} for i in range(-1, 6)]
+        with self.assertRaises(ValueError):
+            self.m._qw_v1_data('forecast:daily7', {'days': [rows[0]] * 7})
+        first, _ = await w.get_detail_with_seq(self.session_with(path, 200, body={'days': rows}))
+        self.assertEqual(len(first['daily']), 6)
+        self.assertEqual(first['daily'][0]['date'], '2026-12-27')
+        self.assertEqual(first['indices'][0]['name'], '穿衣')
+        self.elapsed += 900
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(len(fresh['daily']), 7)
+        self.assertEqual(fresh['daily'][0]['date'], '2026-12-27')
+        self.assertEqual(self.calls[path + '39.00/116.00'], 2)
+        self.assertEqual(self.calls['/v7/indices/1d'], 1)
+
+    async def test_malformed_warning_is_not_an_all_clear(self):
+        path = '/weatheralert/v1/current/'
+        w = self.weather
+        original = {'alerts': [{'headline': '大风预警', 'eventType': {'name': '大风'}}]}
+        first, _ = await w.get_detail_with_seq(self.session_with(path, 200, body=original))
+        self.elapsed = 900
+        det, _ = await w.get_detail_with_seq(self.session_with(path, 200, body={'alerts': [None, {}]}))
+        self.assertEqual(len(det['alerts']), 1)
+        self.assertEqual(det['alerts_at'], first['alerts_at'])
+        self.elapsed += 300
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(fresh['alerts'], [])
+
+    async def test_old_indices_returned_after_midnight_are_not_cached_for_six_hours(self):
+        self.elapsed = 86400
+        path = '/v7/indices/1d'
+        rows = [{'date': '2026-12-26', 'type': '3', 'name': '穿衣指数'}]
+        stale, _ = await self.weather.get_detail_with_seq(self.session_with(path, 200, body={'daily': rows}))
+        self.assertEqual(stale['indices'], [])
+        self.elapsed += 300
+        fresh, _ = await self.weather.get_detail_with_seq(self)
+        self.assertEqual(fresh['indices'][0]['name'], '穿衣')
+        self.assertEqual(self.calls[path], 2)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 1)
+
+    async def test_incomplete_hourly_data_keeps_the_previous_forecast(self):
+        w = self.weather
+        first, _ = await w.get_detail_with_seq(self)
+        self.elapsed = 3600
+        path = '/weather/v1/hourly/39.00/116.00'
+        row = {'forecastTime': '2026-12-26T02:00+00:00', 'temperature': {'value': 1}}
+        for rows in ([row], [row] * 24):
+            with self.assertRaises(ValueError):
+                self.m._qw_v1_data('forecast:hourly', {'hours': rows})
+        det, _ = await w.get_detail_with_seq(self.session_with(path, 200, body={'hours': [row]}))
+        self.assertEqual(det['hourly_at'], first['hourly_at'])
+        self.assertEqual(det['hourly'], first['hourly'][1:])
+        self.elapsed += 300
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(len(fresh['hourly']), 24)
+        self.assertEqual(fresh['hourly_at'], self.epoch())
+
+    async def test_cold_start_outage_shares_lookup_backoff_and_recovers(self):
+        w = self.weather
+        self.m.weather_cities = lambda: ['北京', '上海', '杭州', '天津']
+        w._fetch_open_meteo = AsyncMock(side_effect=ConnectionError)
+        w._fetch_detail_open_meteo = AsyncMock(side_effect=ConnectionError)
+        get = unittest.mock.Mock(side_effect=ConnectionError)
+        offline = SimpleNamespace(get=get)
+        with self.assertLogs(level='WARNING'):
+            for self.elapsed in range(0, 10800, 60):
+                if self.elapsed % 300 == 0:
+                    await w.get_detail_with_seq(offline)
+                    await w.refresh_outlook(offline)
+                await w.get_with_seq(offline)
+        self.assertLessEqual(get.call_count, 40)
+        self.assertEqual(json.loads(self.path.read_text())['total'], get.call_count)
+        for self.elapsed in range(10800, 11701, 300):
+            det, _ = await w.get_detail_with_seq(self)
+            if det.get('ok'):
+                break
+        self.assertEqual(det.get('source'), 'qweather')
+        self.assertEqual(len(det['hourly']), 24)
+
+    async def test_lookup_retry_after_is_per_city_and_survives_manual_refresh(self):
+        w = self.weather
+        geo = '/geo/v2/city/lookup'
+        limited = self.session_with(geo, 429, retry_after=1800)
+        with self.assertRaises(ConnectionError):
+            await w._ensure_loc(limited, 'test.invalid', 'fake', '北京')
+        self.elapsed = 900
+        manual = self.m._QW_MANUAL.set(True)
+        try:
+            with self.assertRaises(ConnectionError):
+                await w._ensure_loc(self, 'test.invalid', 'fake', '北京')
+            self.assertEqual(self.calls[geo], 1)
+            self.assertEqual((await w._ensure_loc(self, 'test.invalid', 'fake', '上海'))['name'], '上海')
+        finally:
+            self.m._QW_MANUAL.reset(manual)
+        self.elapsed = 1800
+        self.assertEqual((await w._ensure_loc(self, 'test.invalid', 'fake', '北京'))['name'], '北京')
+
+    async def test_midnight_changes_daily_data_without_refreshing_live_components(self):
+        w = self.weather
+        self.elapsed = 86100
+        old, _ = await w.get_detail_with_seq(self)
+        self.assertTrue(old['indices'])
+        self.calls.clear()
+        self.elapsed += 300
+        base, _ = await w.get_with_seq(self)
+        new, _ = await w.get_detail_with_seq(self)
+        self.assertEqual([d['daily'][0]['date'] for d in (base, new)], ['2026-12-27'] * 2)
+        self.assertEqual(new['updated'], old['updated'])
+        self.assertEqual(self.calls, {'/weather/v1/daily/39.00/116.00': 1, '/v7/indices/1d': 1})
+        self.assertEqual(self.m._weather_now_view(old, self.epoch())[1]['indices'], [])
+        self.assertNotIn('indices', self.m._weather_now_view(dict(old, tz='America/Toronto'), self.epoch())[1])
+        self.elapsed += 600
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(fresh['updated'], self.epoch())
+
+    async def test_quarter_hour_cache_ends_at_the_city_midnight_only(self):
+        w = self.weather
+        self.elapsed = 16 * 3600 - 120  # 23:58 in Beijing, still afternoon on this UTC device
+        base = dict(source='qweather', tz='Asia/Shanghai')
+        self.assertEqual(w._summary_ttl(base, self.m.time.monotonic()), 120)
+        self.assertEqual(w._summary_ttl(dict(base, tz='UTC'), self.m.time.monotonic()), 900)
+        self.elapsed = 86100
+        first, _ = await w.get_detail_with_seq(self, city='上海')
+        self.elapsed += 300
+        second, _ = await w.get_detail_with_seq(self, city='上海')
+        self.assertNotEqual(first['daily'][0]['date'], second['daily'][0]['date'])
+        self.assertEqual(first['updated'], second['updated'])
+        self.assertEqual(w.preview_due['上海'] - self.m.time.monotonic(), 3300)
 
     async def test_full_day_of_minute_wakes(self):
         w = self.weather

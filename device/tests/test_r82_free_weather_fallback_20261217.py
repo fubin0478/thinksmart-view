@@ -14,6 +14,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -25,6 +26,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
@@ -96,16 +98,18 @@ class _FakeOpenMeteoSession:
                 })
             point = {'temperature': {'value': 6}, 'feelsLike': {'value': 4}, 'humidity': 0.35,
                      'condition': {'text': '晴', 'code': '100'}, 'wind': {'direction': {'degree': 0}, 'scale': 2}}
+            start = dt.datetime.now(ZoneInfo('Asia/Shanghai')).replace(hour=0, minute=0, second=0, microsecond=0)
             if '/weather/v1/current/' in url:
-                return _FakeResp(dict(point, validTime='2026-12-17T13:00+08:00'))
+                return _FakeResp(dict(point, validTime=(start + dt.timedelta(hours=13)).isoformat()))
             if '/weather/v1/daily/' in url:
                 return _FakeResp({'days': [
-                    {'forecastStartTime': f'2026-12-{17 + i:02d}T00:00+08:00', 'temperatureMax': {'value': 8},
+                    {'forecastStartTime': (start + dt.timedelta(days=i)).isoformat(), 'temperatureMax': {'value': 8},
                      'temperatureMin': {'value': -2}, 'daytime': point, 'nighttime': point,
-                     'astro': {'sunrise': '2026-12-17T07:31+08:00', 'sunset': '2026-12-17T16:52+08:00'}}
+                     'astro': {'sunrise': (start + dt.timedelta(days=i, hours=7, minutes=31)).isoformat(),
+                               'sunset': (start + dt.timedelta(days=i, hours=16, minutes=52)).isoformat()}}
                     for i in range(7)]})
             if '/weather/v1/hourly/' in url:
-                return _FakeResp({'hours': [dict(point, forecastTime=f'2026-12-17T{(13+i)%24:02d}:00+08:00')
+                return _FakeResp({'hours': [dict(point, forecastTime=(start + dt.timedelta(hours=13 + i)).isoformat())
                                             for i in range(24)]})
             return _FakeResp({'code': '200', 'daily': [], 'alerts': []})
 
