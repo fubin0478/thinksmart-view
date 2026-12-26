@@ -607,3 +607,53 @@ class WeatherBudgetTests(_WeatherFixture):
         if(calls!==20 || !weatherCityMap.has('b')) throw Error('missed update or purged other cities');
         """
         subprocess.run(['node', '-e', js], check=True, timeout=5)
+
+    async def test_fresh_favorite_promoted_to_home_publishes_summary_and_rain(self):
+        m, w = self.m, self.weather
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        await w.get_detail_with_seq(self, city='上海')
+        self.elapsed = 120
+        self.calls.clear()
+        m.load_config = lambda: {'city': '上海', 'extra_cities': ['北京']}
+        m.get_config_city = lambda: '上海'
+        m.weather_cities = lambda: ['上海', '北京']
+        d, _ = await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.assertEqual((d['city'], (w.data or {}).get('city')), ('上海', '上海'))
+        self.assertIsNone(w.outlook('北京')[1]['rain'])
+        self.assertEqual(w.outlook('上海')[1]['rain']['city'], '上海')
+        self.assertEqual(self.calls, {'/v7/minutely/5m': 1})
+        self.elapsed = 900
+        await w.get_detail_with_seq(self)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/121.00'], 1)
+
+    async def test_waiting_for_home_lock_does_not_charge_the_old_city(self):
+        m, w = self.m, self.weather
+        async with w.lock:
+            task = asyncio.create_task(w.get_detail_with_seq(self, force=True))
+            await asyncio.sleep(0)
+            m.load_config = lambda: {'city': '上海', 'extra_cities': []}
+            m.get_config_city = lambda: '上海'
+            m.weather_cities = lambda: ['上海']
+        dropped, _ = await task
+        self.assertFalse(dropped['ok'])
+        self.assertFalse(self.calls)
+        self.assertEqual((await w.get_detail_with_seq(self))[0]['city'], '上海')
+
+    async def test_overlapping_current_lookups_share_one_paid_request(self):
+        w = self.weather
+        async def current(location):
+            return await w._get(self, 'test.invalid', 'fake', 'forecast:current', {'location': location})
+        batch = await asyncio.gather(*(current(q) for q in ['116,39', '116.00,39.0', '121,39', '116,39']))
+        self.assertEqual([r['now']['temp'] for r in batch], ['3', '3', '8', '3'])
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 1)
+        self.assertEqual(json.loads(self.path.read_text())['total'], 2)
+
+    async def test_background_summary_and_voice_share_home_data(self):
+        w = self.weather
+        hits = await asyncio.gather(*(fn(self) for _ in range(5)
+                                      for fn in (w.get_with_seq, w.get_detail_with_seq)))
+        self.assertTrue(all(d['source'] == 'qweather' for d, _ in hits))
+        self.assertEqual(sum(self.calls.values()), 7)
+        self.assertTrue(all(count == 1 for count in self.calls.values()))

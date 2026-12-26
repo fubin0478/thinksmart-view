@@ -296,7 +296,9 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual([d['date'] for d in view['daily']], ['2026-12-23'])
         self.assertEqual([a['title'] for a in view['alerts']], ['b'])
         self.assertEqual(H._weather_now_view({**w, 'tz': 'America/Toronto', 'alerts': []}, now)[1], {})     # still the 22nd there
-        self.assertEqual(H._weather_now_view({**w, 'daily': [{'date': '2026-12-20'}], 'alerts': []}, now)[1], {})   # a week offline: keep what there is
+        expired = {**w, 'daily': [{'date': '2026-12-20'}], 'alerts': []}
+        self.assertEqual(H._weather_now_view(expired, now)[1], {'daily': []})
+        self.assertEqual(expired['daily'][0]['date'], '2026-12-20')  # keep the original cache intact
 
     def test_air_index_rounds_up_as_the_standard_says(self):
         bps = [(0, 35, 0, 50), (35, 75, 50, 100)]

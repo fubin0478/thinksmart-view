@@ -298,11 +298,22 @@ def _wind(speed_kmh, degrees) -> str:
     return f"{direction} {level} 级"
 
 
+def _measurement(value, maximum=math.inf):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return n if math.isfinite(n) and 0 <= n <= maximum else None
+
+
 def _day_weather(code, rain_mm) -> str:
     """一天的天气：Open-Meteo 的日代码取一天里最严重的天气，零点几毫米的毛毛雨也会报成雨（和和风对比过），
     雨量不到 1 毫米说成「多云，可能有零星小雨」。"""
     text = WMO.get(code, "未知")
-    if code in RAIN_CODES and (rain_mm or 0) < 1.0:
+    rain_mm = _measurement(rain_mm)
+    if code in RAIN_CODES and rain_mm is not None and rain_mm < 1.0:
         return "多云，可能有零星小雨"
     if code in (51, 53, 55):
         return "小雨"
@@ -321,15 +332,18 @@ def _day_label(day: date, today: date) -> str:
 
 def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
     """接下来 12 小时哪几个钟头可能下雨或下雪（概率 ≥ 50% 或降水 ≥ 0.3 毫米）。"""
-    wet, known = [], False
-    times = hourly.get("time") or []
-    probs = hourly.get("precipitation_probability") or []
-    mms = hourly.get("precipitation") or []
-    codes = hourly.get("weather_code") or []
+    wet = []
+    covered_until, end = now, now + timedelta(hours=hours)
+    times = hourly.get("time") if isinstance(hourly.get("time"), list) else []
+
+    def value_at(key, i):
+        column = hourly.get(key)
+        return column[i] if isinstance(column, list) and i < len(column) else None
+
     for i, t in enumerate(times):
-        prob = probs[i] if i < len(probs) else 0
-        mm = mms[i] if i < len(mms) else 0
-        code = codes[i] if i < len(codes) else None
+        prob = _measurement(value_at("precipitation_probability", i), 100)
+        mm = _measurement(value_at("precipitation", i))
+        code = _measurement(value_at("weather_code", i))
         try:
             start = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
         except (ValueError, TypeError):
@@ -338,22 +352,25 @@ def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
             start = start.replace(tzinfo=None)
         elif start.tzinfo is None and now.tzinfo is not None:
             start = start.replace(tzinfo=now.tzinfo)
-        if start + timedelta(hours=1) <= now or start > now + timedelta(hours=hours):
+        stop = start + timedelta(hours=1)
+        if stop <= now or start >= end:
             continue
-        known = known or prob is not None or mm is not None
-        if (prob or 0) >= 50 or (mm or 0) >= 0.3:
-            wet.append((start, prob or 0, code))
-    if not wet:      # 2026-12-23 Claude r108：没有逐小时数据时不说「基本不会下雨」
-        return f"接下来 {hours} 小时：基本不会下雨" if known else ""
+        if (prob is not None or mm is not None) and start <= covered_until:
+            covered_until = max(covered_until, stop)
+        if ((prob is not None and prob >= 50) or (mm is not None and mm >= 0.3)
+                or code in RAIN_CODES or code in SNOW_CODES or code in (95, 96, 99)):
+            wet.append((start, prob, code))
+    if not wet:
+        return f"接下来 {hours} 小时：基本不会下雨" if covered_until >= end else ""
     what = "下雪" if any(code in SNOW_CODES for _, _, code in wet) else "下雨"
 
     def clock(t):
         return ("" if t.date() == now.date() else "明天") + f"{t.hour} 点"
 
     first, last = wet[0][0], wet[-1][0] + timedelta(hours=1)
-    top = max(p for _, p, _ in wet)
+    top = max((p for _, p, _ in wet if p is not None), default=0)
     span = clock(first) if len(wet) == 1 else f"{clock(first)}到{clock(last)}"
-    return f"接下来 {hours} 小时：{span}可能{what}，降水概率最高 {top}%"
+    return f"接下来 {hours} 小时：{span}可能{what}" + (f"，降水概率最高 {top:g}%" if top > 0 else "")
 
 
 def format_report(place: Place, forecast: dict, air: dict = None) -> str:
@@ -498,8 +515,17 @@ def _format_home_weather_report(data: dict) -> str:
         alerts_fresh = 0 <= age <= 6 * 3600
     except (ValueError, TypeError, OverflowError):
         alerts_fresh = False
+    rows = data.get("alerts")
+    if not isinstance(rows, list):
+        # The compact home response only has a single warning. Its deadline
+        # already includes the six-hour maximum independently of observation age.
+        brief = data.get("alert")
+        expiry = _measurement(brief.get("ends")) if isinstance(brief, dict) else None
+        rows = [brief] if expiry and now_wall < expiry <= now_wall + 6 * 3600 else []
+    elif not alerts_fresh:
+        rows = []
     alerts = [
-        a for a in (data.get("alerts") if alerts_fresh and isinstance(data.get("alerts"), list) else [])
+        a for a in rows
         if isinstance(a, dict)
         and not a.get("lifted")
         and "解除" not in str(a.get("title") or "")
@@ -618,52 +644,41 @@ def _format_home_weather_report(data: dict) -> str:
 
 def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
     clean = str(target_city or "").strip()
-    if not clean:
-        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=6.5)
-        if isinstance(det0, dict) and det0.get("ok") and (det0.get("daily") or det0.get("days") or det0.get("now")):
-            return _format_home_weather_report(det0)
+    def detail(city):
+        path = "/api/home/weather/detail"
+        if city:
+            path += "?" + urllib.parse.urlencode({"city": city})
+        result = _fetch_home_json_sync(base_url, path, timeout_s=8.0 if city else 6.5)
+        if (isinstance(result, dict) and result.get("ok")
+                and (result.get("daily") or result.get("days") or result.get("now"))):
+            return _format_home_weather_report(result)
+        return None
+
+    # The local service resolves saved cities and aliases itself. A failure in
+    # the home city must not prevent querying an independent favorite.
+    report = detail(clean)
+    if report:
+        return report
     base_w = _fetch_home_json_sync(base_url, "/api/home/weather", timeout_s=2.2)
     if not (isinstance(base_w, dict) and base_w.get("ok")):
         return None
     home_city = str(base_w.get("city") or "").strip()
     allowed = [str(c).strip() for c in (base_w.get("cities") or []) if str(c).strip()]
 
-    def _norm(c: str) -> str:
+    def norm(c):
         return c[:-1] if len(c) > 2 and c.endswith(("市", "区", "县")) else c
 
-    matched = ""
-    if not clean:
-        matched = (allowed[0] if allowed else "") or home_city
-    else:
-        cn = _norm(clean)
-        for cand in allowed:
-            if clean == cand or cn == _norm(cand):
-                matched = cand
-                break
-        if not matched and home_city and (clean == home_city or cn == _norm(home_city)):
-            matched = allowed[0] if allowed else home_city
-        if not matched:
-            clean = cn or clean
-            det_direct = _fetch_home_json_sync(
-                base_url,
-                "/api/home/weather/detail?" + urllib.parse.urlencode({"city": clean}),
-                timeout_s=8.0,
-            )
-            if isinstance(det_direct, dict) and det_direct.get("ok"):
-                return _format_home_weather_report(det_direct)
-            return None
-
-    if matched:
-        det = _fetch_home_json_sync(
-            base_url,
-            "/api/home/weather/detail?" + urllib.parse.urlencode({"city": matched}),
-            timeout_s=8.0,
-        )
-        if isinstance(det, dict) and det.get("ok"):
-            return _format_home_weather_report(det)
-    if not clean or (home_city and _norm(clean) == _norm(home_city)):
-        return _format_home_weather_report(base_w)
-    return None
+    # Older home services only accept exact saved names. Do not repeat the
+    # same request or read the home weather in place of a different city.
+    main = allowed[0] if allowed else home_city
+    local = not clean or norm(clean) in (norm(home_city), norm(main))
+    if clean:
+        name = next((c for c in allowed if norm(c) == norm(clean)), main if local else norm(clean))
+        if name and name != clean:
+            report = detail(name)
+            if report:
+                return report
+    return _format_home_weather_report(base_w) if local else None
 
 
 async def home_weather_report(conn, location: str = None) -> str | None:

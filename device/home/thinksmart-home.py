@@ -1215,14 +1215,20 @@ def _weather_zone(loc):
 
 def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
     """发出去的那一份：昨天的那一格去掉（按城市自己的时区认今天），过期的预警去掉。页面、语音、小智卡片、Muse 都从这里拿。
-    一天都不剩（断网一周）时原样给出。返回 (变化标记, 要换掉的字段)。"""
+    预报全部过期时保留上次实况和时间，清空已过期的时段，不改动原始缓存。"""
     try:
         today = dt.datetime.fromtimestamp(now_ts, _weather_zone(w)).date().isoformat()
     except (OverflowError, OSError, ValueError):
         return ('',), {}
     daily = w.get('daily') if isinstance(w.get('daily'), list) else []
     rest = [d for d in daily if not isinstance(d, dict) or not d.get('date') or str(d['date']) >= today]
-    out = {'daily': rest} if rest and len(rest) != len(daily) else {}
+    out = {'daily': rest} if len(rest) != len(daily) else {}
+    hourly = w.get('hourly')
+    if isinstance(hourly, list) and hourly and isinstance(hourly[-1], dict):
+        last = hourly[-1]
+        ts = _finite_float(last.get('ts'))
+        if ts is not None and ts + (10800 if last.get('interval') == 10800 else 3600) <= now_ts:
+            out.update(hourly=[], hourly_at=0)
     # An offline snapshot can still cover tomorrow, but the indices apply to one date only.
     if w.get('indices') and daily and isinstance(daily[0], dict) and daily[0].get('date') != today:
         out['indices'] = []
@@ -1234,7 +1240,7 @@ def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
             good = []
     if len(good) != len(al):
         out['alerts'] = good
-    return (len(out.get('daily', daily)), len(good), 'indices' in out), out
+    return (len(out.get('daily', daily)), len(good), 'indices' in out, 'hourly' in out), out
 
 
 def _alert_brief(det, now_ts):
@@ -1606,18 +1612,23 @@ def _om_wmo_info(code, *, is_day: bool = True, precip_mm=None, is_daily: bool = 
     return txt, (d_ic if is_day else n_ic)
 
 
+def _wx_metric(value, maximum=math.inf):
+    # A missing or out-of-range measurement is distinct from an observed zero.
+    v = _finite_float(value)
+    return v if v is not None and 0 <= v <= maximum else None
+
+
 def _om_wind_dir(deg) -> str:
-    d = _finite_float(deg)
+    d = _wx_metric(deg, 360)
     if d is None:
         return ''
     return _OM_WIND_DIRS[round(d / 45.0) % 8]
 
 
 def _om_wind_scale(kmh) -> str:
-    v = _finite_float(kmh)
+    v = _wx_metric(kmh)
     if v is None:
         return ''
-    v = max(0.0, v)
     lvl = next((i for i, top in enumerate(_OM_BEAUFORT) if v < top), 12)
     return str(lvl)
 
@@ -1711,18 +1722,11 @@ def _om_air_from_current(cur: dict | None) -> tuple[dict | None, dict | None]:
 
 def _om_build_indices(temp_c, tmax_c, tmin_c, hum, wind_sc, uv_v, precip_mm, aqi_v) -> list[dict]:
     """Derive concise daily life indices from Open-Meteo metrics so the detail page stays complete."""
-    def _f(v, d):
-        fv = _finite_float(v)
-        return d if fv is None else fv
-
-    t = _f(temp_c, 18.0)
-    hi = _f(tmax_c, t + 4.0)
-    lo = _f(tmin_c, t - 4.0)
-    h = _f(hum, 50.0)
-    ws = _f(wind_sc, 2.0)
-    uv = _f(uv_v, 3.0)
-    pr = _f(precip_mm, 0.0)
-    aq = _f(aqi_v, 40.0)
+    t, hi, lo = map(_finite_float, (temp_c, tmax_c, tmin_c))
+    h, ws = _wx_metric(hum, 100), _wx_metric(wind_sc)
+    uv, pr, aq = map(_wx_metric, (uv_v, precip_mm, aqi_v))
+    if t is None:
+        return []
 
     if t <= 0:
         dress = ('寒冷', '气温低于冰点，建议穿羽绒服、厚棉衣等防寒冬装并注意保暖。')
@@ -1735,22 +1739,27 @@ def _om_build_indices(temp_c, tmax_c, tmin_c, hum, wind_sc, uv_v, precip_mm, aqi
     else:
         dress = ('炎热', '天气较热，建议穿短袖、短裙等轻薄透气衣物并注意防暑。')
 
-    swing = hi - lo
-    if swing >= 12 or t <= 5 or (pr >= 2.0 and t <= 15):
+    if None in (hi, lo, pr):
+        cold = None
+    elif hi - lo >= 12 or t <= 5 or (pr >= 2.0 and t <= 15):
         cold = ('较易发', '昼夜温差较大或气温偏低，请注意及时添衣防止着凉感冒。')
-    elif swing >= 8:
+    elif hi - lo >= 8:
         cold = ('少发', '有一定温差，早晚外出可备一件薄外套。')
     else:
         cold = ('少发', '气温较平稳，各项气象条件不易诱发感冒。')
 
-    if pr >= 3.0 or aq > 150 or ws >= 6 or t <= -5 or t >= 35:
+    if None in (pr, ws, aq):
+        sport = None
+    elif pr >= 3.0 or aq > 150 or ws >= 6 or t <= -5 or t >= 35:
         sport = ('较不宜', '受降水、风力、极端气温或空气质量影响，建议改在室内锻炼。')
     elif pr >= 0.5 or aq > 100 or ws >= 4 or t <= 5 or t >= 30:
         sport = ('较适宜', '可以适度进行户外锻炼，注意补充水分与防护。')
     else:
         sport = ('适宜', '天气和风力条件良好，非常适合户外散步、慢跑等运动。')
 
-    if uv < 3:
+    if uv is None:
+        uv_i = None
+    elif uv < 3:
         uv_i = ('最弱', '紫外线辐射很弱，无需特别防晒措施。')
     elif uv < 5:
         uv_i = ('弱', '紫外线较弱，长时间在户外可涂抹基础防晒霜。')
@@ -1761,28 +1770,28 @@ def _om_build_indices(temp_c, tmax_c, tmin_c, hum, wind_sc, uv_v, precip_mm, aqi
     else:
         uv_i = ('很强', '紫外线极强，请避免烈日曝晒并做好全方位防晒防护。')
 
-    if 16 <= t <= 26 and 30 <= h <= 70 and pr < 1.0:
+    if h is None or pr is None:
+        comf = None
+    elif 16 <= t <= 26 and 30 <= h <= 70 and pr < 1.0:
         comf = ('舒适', '温度与湿度搭配宜人，体感清爽舒适。')
     elif 10 <= t <= 30 and pr < 3.0:
         comf = ('较舒适', '整体体感较为温和，适合日常起居出行。')
     else:
         comf = ('较不舒适', '体感偏冷、偏热或湿度偏高，外出注意调整着装。')
 
-    if pr >= 1.0:
+    if ws is None or pr is None:
+        wash = None
+    elif pr >= 1.0:
         wash = ('不宜', '预计有明显降水，洗车后容易再次弄脏，建议雨停后再洗。')
     elif pr >= 0.3 or ws >= 5:
         wash = ('较不宜', '可能有零星降水或较大风沙，洗车保持时间较短。')
     else:
         wash = ('适宜', '无明显降水且风力温和，适合洗车打蜡。')
 
-    return [
-        {'type': '3', 'name': '穿衣', 'category': dress[0], 'text': dress[1]},
-        {'type': '9', 'name': '感冒', 'category': cold[0], 'text': cold[1]},
-        {'type': '1', 'name': '运动', 'category': sport[0], 'text': sport[1]},
-        {'type': '5', 'name': '紫外线', 'category': uv_i[0], 'text': uv_i[1]},
-        {'type': '8', 'name': '舒适度', 'category': comf[0], 'text': comf[1]},
-        {'type': '2', 'name': '洗车', 'category': wash[0], 'text': wash[1]},
-    ]
+    choices = (('3', '穿衣', dress), ('9', '感冒', cold), ('1', '运动', sport),
+               ('5', '紫外线', uv_i), ('8', '舒适度', comf), ('2', '洗车', wash))
+    return [{'type': code, 'name': name, 'category': pair[0], 'text': pair[1]}
+            for code, name, pair in choices if pair is not None]
 
 
 def _builtin_city_search(query: str, limit: int = 10) -> list[dict]:
@@ -1843,15 +1852,25 @@ def _qw_v1_data(path, data, *, now=None):
         x = _finite_float(value)
         return '' if x is None else _om_num_str(x * scale, digits)
 
+    def field(row, key):
+        obj = row.get(key)
+        return obj if isinstance(obj, dict) else {}
+
     def unit(row, name, scale=1, digits=0):
-        return scaled((row.get(name) or {}).get('value'), scale, digits)
+        value = field(row, name).get('value')
+        if name in ('speed', 'visibility', 'amount', 'pressure'):
+            value = _wx_metric(value)
+        return scaled(value, scale, digits)
+
+    def percent(value):
+        return scaled(_wx_metric(value, 1), 100)
 
     def wind(row):
-        w = row.get('wind') or {}
-        return _om_wind_dir((w.get('direction') or {}).get('degree')), scaled(w.get('scale'))
+        w = field(row, 'wind')
+        return _om_wind_dir(field(w, 'direction').get('degree')), scaled(_wx_metric(w.get('scale')))
 
     def condition(row):
-        c = row.get('condition') or {}
+        c = field(row, 'condition')
         return str(c.get('text') or ''), str(c.get('code') or '')
 
     def point(row):
@@ -1869,17 +1888,17 @@ def _qw_v1_data(path, data, *, now=None):
             observed = dt.datetime.fromisoformat(data['validTime'].replace('Z', '+00:00'))
             if observed.tzinfo is None or not -900 <= now - observed.timestamp() <= 7200:
                 raise ValueError('stale or invalid current observation')
-        rain = data.get('precipitation') or {}
+        rain = field(data, 'precipitation')
         return {'now': dict(point(data), obsTime=data.get('validTime'),
-                            humidity=scaled(data.get('humidity'), 100),
+                            humidity=percent(data.get('humidity')),
                             feelsLike=unit(data, 'feelsLike'), pressure=unit(data, 'pressure'),
                             vis=unit(data, 'visibility', 0.001, 1),
-                            cloud=scaled(data.get('cloudCover'), 100), uvIndex=scaled(data.get('uvIndex')),
-                            windSpeed=unit(data.get('wind') or {}, 'speed', 3.6),
+                            cloud=percent(data.get('cloudCover')), uvIndex=scaled(_wx_metric(data.get('uvIndex'))),
+                            windSpeed=unit(field(data, 'wind'), 'speed', 3.6),
                             precip=unit(rain, 'amount', 1, 1), dew=unit(data, 'dewPoint'))}
     if kind == 'hourly':
         hours = [dict(point(h), fxTime=h['forecastTime'],
-                      pop=scaled((h.get('precipitation') or {}).get('probability'), 100))
+                      pop=percent(field(h, 'precipitation').get('probability')))
                  for h in (data.get('hours') or [])[:24] if isinstance(h, dict) and h.get('forecastTime')]
         if len(hours) != period['hours']:
             raise ValueError('incomplete hourly forecast')
@@ -1895,14 +1914,14 @@ def _qw_v1_data(path, data, *, now=None):
               'last-quarter': '下弦月', 'third-quarter': '下弦月', 'waning-crescent': '残月'}
     days = []
     for row in (data.get('days') or [])[:period['days']]:
-        day, night = row.get('daytime') or {}, row.get('nighttime') or {}
-        astro = row.get('astro') or {}
+        day, night = field(row, 'daytime'), field(row, 'nighttime')
+        astro = field(row, 'astro')
         times = {k: str(astro.get(k) or '')[11:16] for k in ('sunrise', 'sunset', 'moonrise', 'moonset')}
         wd, ws = wind(day)
         nd, ns = wind(night)
         txt, icon = condition(day)
         ntxt, nicon = condition(night)
-        rain = [_finite_float(((half.get('precipitation') or {}).get('amount') or {}).get('value'))
+        rain = [_wx_metric(field(field(half, 'precipitation'), 'amount').get('value'))
                 for half in (day, night)]
         low, high = unit(row, 'temperatureMin'), unit(row, 'temperatureMax')
         if low and high and not -100 <= int(low) <= int(high) <= 70:
@@ -1911,7 +1930,7 @@ def _qw_v1_data(path, data, *, now=None):
             days.append(dict(fxDate=row['forecastStartTime'][:10], tempMin=low, tempMax=high,
                              textDay=txt, iconDay=icon, textNight=ntxt, iconNight=nicon,
                              windDirDay=wd, windScaleDay=ws, windDirNight=nd, windScaleNight=ns,
-                             humidity=scaled(day.get('humidity'), 100), uvIndex=scaled(row.get('uvIndexMax')),
+                             humidity=percent(day.get('humidity')), uvIndex=scaled(_wx_metric(row.get('uvIndexMax'))),
                              moonPhase=phases.get(astro.get('moonPhase'), ''),
                              precip=scaled(sum(rain), 1, 1) if None not in rain else '', **times))
     if not days:
@@ -2005,22 +2024,31 @@ def _free_datetime(value, data, zone):
     return t.astimezone(zone)
 
 
+def _om_code_ok(code):
+    return isinstance(code, (int, float)) and not isinstance(code, bool) and code in _OM_WMO_MAP
+
+
 def _check_free_periods(data, now, *, days=7, daily_codes=True):
     """Do not let a successful status with stale/partial data replace a usable forecast."""
     zone = _weather_zone({'tz': data.get('timezone')})
     today = dt.datetime.fromtimestamp(now, zone).date()
     cur = _free_datetime(data['current']['time'], data, zone)
-    if not -1800 <= now - cur.timestamp() <= 7200 or data['current']['weather_code'] not in _OM_WMO_MAP:
+    if not -1800 <= now - cur.timestamp() <= 7200 or not _om_code_ok(data['current']['weather_code']):
         raise ValueError('invalid weather observation')
     daily = data['daily']
+    if not all(isinstance(daily.get(k), list) for k in ('time', 'temperature_2m_min', 'temperature_2m_max')) or (
+            daily_codes and not isinstance(daily.get('weather_code'), list)):
+        raise ValueError('invalid daily columns')
     for i in range(days):
         low = _finite_float(daily['temperature_2m_min'][i])
         high = _finite_float(daily['temperature_2m_max'][i])
         if (daily['time'][i] != (today + dt.timedelta(days=i)).isoformat()
                 or low is None or high is None or not -100 <= low <= high <= 70
-                or (daily_codes and daily['weather_code'][i] not in _OM_WMO_MAP)):
+                or (daily_codes and not _om_code_ok(daily['weather_code'][i]))):
             raise ValueError('invalid daily periods')
     hourly = data['hourly']
+    if not all(isinstance(hourly.get(k), list) for k in ('time', 'temperature_2m', 'weather_code')):
+        raise ValueError('invalid hourly columns')
     start = _free_datetime(hourly['time'][0], data, zone).timestamp()
     if not -3600 < start - now <= 3600:
         raise ValueError('stale hourly forecast')
@@ -2028,7 +2056,7 @@ def _check_free_periods(data, now, *, days=7, daily_codes=True):
         t = _free_datetime(hourly['time'][i], data, zone)
         temp = _finite_float(hourly['temperature_2m'][i])
         if (temp is None or not -100 <= temp <= 70 or t.timestamp() != start + i * 3600
-                or hourly['weather_code'][i] not in _OM_WMO_MAP):
+                or not _om_code_ok(hourly['weather_code'][i])):
             raise ValueError('invalid hourly periods')
 
 
@@ -2236,6 +2264,25 @@ async def _qw_reserve(path, *, optional=False):
     await asyncio.to_thread(_reserve_qw_request, kind, _QW_HOME.get() and not optional)
 
 
+async def _shared_weather_request(pending, key, fetch):
+    """Share one HTTP operation. One closed page must not cancel the other readers."""
+    entry = pending.get(key)
+    if entry is None:
+        entry = pending[key] = [asyncio.create_task(fetch()), 0]
+    task = entry[0]
+    entry[1] += 1
+    try:
+        return await asyncio.shield(task)
+    finally:
+        entry[1] -= 1
+        if not entry[1]:
+            pending.pop(key, None)
+            if not task.done():
+                task.cancel()
+            elif not task.cancelled():
+                task.exception()  # also consume a failure racing the last cancellation
+
+
 class Weather:
     def __init__(self):
         self.data = None
@@ -2253,6 +2300,8 @@ class Weather:
         self.components = {}
         self.component_failures = {}
         self.free_cache = {}
+        self.free_inflight = {}
+        self.qw_inflight = {}
         self.free_failed = {}
         self.saved_points_sig = None
         self.free_cooldown = {}
@@ -2358,6 +2407,21 @@ class Weather:
                             self.data = self.detail = None
                             self.fetched = self.failed = self.failed_city = None
                             self.detail_fetched = self.detail_failed = None
+            # A favorite can already have fresh detail when it becomes home.
+            # Promote the matching snapshot immediately, preserving its deadlines.
+            if cities_now and cities_now[:1] != prev_cities[:1]:
+                city = cities_now[0]
+                slot = self.detail_map.get(city)
+                if slot and slot.get('fetched') is not None:
+                    if slot.get('base') and self.locs.get(city):
+                        self.loc = self.locs[city]
+                        self.data = dict(slot['base'], cities=list(cities_now))
+                        self.detail = slot['data']
+                        self.fetched = self.detail_fetched = slot['fetched']
+                        self.ttl = slot['ttl']
+                        self.detail_failed = slot['failed']
+                    else:
+                        slot['fetched'] = None
         self.cfg_sig = cfg_cur
 
     def _reset_outlook(self):
@@ -2507,8 +2571,8 @@ class Weather:
         if path in _QW_V1_FORECASTS and ',' in str((params or {}).get('location', '')):
             # World clock and tide manage their own success TTL. Still share
             # per-point retry deadlines across equivalent coordinate strings.
-            endpoint, _ = _qw_v1_target(path, params, self.locs_by_id)
-            args = (('point', endpoint),)
+            endpoint, point_args = _qw_v1_target(path, params, self.locs_by_id)
+            args = (('point', endpoint), ('lang', point_args['lang']))
             ttl, field = 0, 'point'
         bucket = None
         if field == 'daily':
@@ -2547,7 +2611,11 @@ class Weather:
             raise _QWDeferred('weather component cooling down')
         try:
             # A manual refresh of valid data may use spare calls only.
-            pending = self._request_qw(session, host, key, path, params, optional=bool(recent))
+            # The cache object changes on credential edits. A later request must
+            # never join a request authenticated before that edit.
+            pending = _shared_weather_request(
+                self.qw_inflight, (id(cache), ck, bool(recent)),
+                lambda: self._request_qw(session, host, key, path, params, optional=bool(recent)))
             if field in ('hourly', 'indexes', 'alerts') or path == '/v7/indices/1d':
                 # Leave room for the valid main observation even when an
                 # optional service stops responding.
@@ -2746,8 +2814,16 @@ class Weather:
         """Requests to public weather services never carry QWeather credentials."""
         if session is None:
             raise ConnectionError('weather session unavailable')
-        now = time.monotonic()
         key = (url, tuple(sorted(params.items())))
+        def fetch():
+            return self._om_download(session, url, params, key, max_bytes, timeout_s, cache_s)
+
+        if cache_s:
+            return await _shared_weather_request(self.free_inflight, key, fetch)
+        return await fetch()
+
+    async def _om_download(self, session, url, params, key, max_bytes, timeout_s, cache_s):
+        now = time.monotonic()
         hit = self.free_cache.get(key) if cache_s else None
         if hit and now < hit[0]:
             return {**hit[1], '_until': hit[0], '_at': hit[2]}
@@ -2858,7 +2934,7 @@ class Weather:
                 temp = _finite_float(current.get('temperature_2m'))
                 if temp is None or not -100 <= temp <= 70:
                     raise ValueError('missing current temperature')
-                if 'weather_code' in params['current'] and current.get('weather_code') not in _OM_WMO_MAP:
+                if 'weather_code' in params['current'] and not _om_code_ok(current.get('weather_code')):
                     raise ValueError('missing weather condition')
                 if 'daily' in params and 'hourly' in params:
                     _check_free_periods(raw, raw.get('_at', time.time()), days=params['forecast_days'],
@@ -3330,8 +3406,11 @@ class Weather:
             if slot['failed'] is not None and now - slot['failed'] < WEATHER_RETRY:
                 return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
         lk = self.lock if is_home else self.detail_locks.setdefault(target, asyncio.Lock())
+        requested = self._request_key(target)
         async with lk:
             self._sync_creds()
+            if requested != self._request_key(target) or is_home != (target == get_config_city()):
+                return _WEATHER_UNAVAILABLE, 0
             now = time.monotonic()
             slot = self._slot(target)
             lf = self.last_force if is_home else slot['last_force']
@@ -3373,6 +3452,7 @@ class Weather:
                         det['indices'] = old_det.get('indices') or []
                 t_mono = time.monotonic()
                 base_ttl = self._summary_ttl(base, t_mono)
+                slot['base'] = base
                 slot['data'] = det
                 slot['fetched'] = t_mono if self.cred_sig == sig_before else None
                 slot['ttl'] = min(
@@ -3457,13 +3537,18 @@ class Weather:
         is_day = True if cur.get('is_day') is None else bool(cur.get('is_day'))
         now_txt, now_ic = _om_wmo_info(cur.get('weather_code'), is_day=is_day)
         now_w_dir, now_w_sc = _om_wind_pair(cur.get('wind_direction_10m'), cur.get('wind_speed_10m'), cur.get('wind_class'))
-        vis_f = _finite_float(cur.get('visibility'))
+        vis_f = _wx_metric(cur.get('visibility'))
         vis_s = ''
         if vis_f is not None:
             v_km = max(0.0, vis_f / 1000.0)
             vis_s = f'{v_km:.1f}' if v_km < 10.0 else str(int(round(v_km)))
 
-        d_obj = fc_r.get('daily') or {}
+        # Ignore malformed optional columns without throwing away validated
+        # temperatures, dates and conditions or switching to another provider.
+        def columns(name):
+            return {key: values for key, values in fc_r[name].items() if isinstance(values, list)}
+
+        d_obj = columns('daily')
         d_dates = d_obj.get('time') or []
         d_codes = d_obj.get('weather_code') or []
         d_max = d_obj.get('temperature_2m_max') or []
@@ -3477,7 +3562,7 @@ class Weather:
         d_class = d_obj.get('wind_class') or []
         daily7 = []
         for i in range(min(7, len(d_dates))):
-            pm = d_pr[i] if i < len(d_pr) else None
+            pm = _wx_metric(d_pr[i]) if i < len(d_pr) else None
             cd = d_codes[i] if i < len(d_codes) else None
             dt_txt, dt_ic = _om_wmo_info(cd, is_day=True, precip_mm=pm, is_daily=True)
             nt_txt, nt_ic = _om_wmo_info(cd, is_day=False, precip_mm=pm, is_daily=True)
@@ -3496,8 +3581,8 @@ class Weather:
                 'moonrise': '',
                 'moonset': '',
                 'moon_phase': '',
-                'uv': _om_num_str(d_uv[i] if i < len(d_uv) else None, 0, 4),
-                'humidity': _om_num_str(cur.get('relative_humidity_2m'), 0, 4) if i == 0 else '',
+                'uv': _om_num_str(_wx_metric(d_uv[i]) if i < len(d_uv) else None, 0, 4),
+                'humidity': _om_num_str(_wx_metric(cur.get('relative_humidity_2m'), 100), 0, 4) if i == 0 else '',
                 'vis': vis_s if i == 0 else '',
                 'precip': _om_num_str(pm, 1, 6),
                 'wind_dir': wd_s,
@@ -3506,7 +3591,7 @@ class Weather:
                 'wind_scale_night': ws_s,
             })
 
-        h_obj = fc_r.get('hourly') or {}
+        h_obj = columns('hourly')
         h_times = h_obj.get('time') or []
         h_temps = h_obj.get('temperature_2m') or []
         h_codes = h_obj.get('weather_code') or []
@@ -3536,7 +3621,7 @@ class Weather:
                 'temp': _om_num_str(h_temps[i] if i < len(h_temps) else None, 0, 5),
                 'icon': hic,
                 'text': htxt[:12],
-                'pop': _om_num_str(h_pops[i] if i < len(h_pops) else None, 0, 4),
+                'pop': _om_num_str(_wx_metric(h_pops[i], 100) if i < len(h_pops) else None, 0, 4),
                 'interval': fc_r.get('interval', 3600),
                 'wind_dir': hw_dir,
                 'wind_scale': hw_sc,
@@ -3546,7 +3631,6 @@ class Weather:
 
         air_cur = (air_r.get('current') if isinstance(air_r, dict) else None) if not isinstance(air_r, Exception) else None
         air_short, air_detail = _om_air_from_current(air_cur)
-        d0 = daily7[0] if daily7 else {}
         indices = _om_build_indices(
             cur.get('temperature_2m'),
             d_max[0] if d_max else None,
@@ -3554,7 +3638,7 @@ class Weather:
             cur.get('relative_humidity_2m'),
             now_w_sc,
             d_uv[0] if d_uv else None,
-            d_pr[0] if d_pr else cur.get('precipitation'),
+            d_pr[0] if d_pr else None,
             (air_short or {}).get('aqi'),
         )
         ts = fc_r.get('_at', int(time.time()))
@@ -3575,7 +3659,7 @@ class Weather:
                 'feels': _om_num_str(cur.get('apparent_temperature'), 0, 4),
                 'text': now_txt[:12],
                 'icon': now_ic,
-                'humidity': _om_num_str(cur.get('relative_humidity_2m'), 0, 4),
+                'humidity': _om_num_str(_wx_metric(cur.get('relative_humidity_2m'), 100), 0, 4),
                 'wind_dir': now_w_dir,
                 'wind_scale': now_w_sc,
             },
@@ -3606,14 +3690,14 @@ class Weather:
                 'feels': _om_num_str(cur.get('apparent_temperature'), 0, 5),
                 'text': now_txt[:14],
                 'icon': now_ic,
-                'humidity': _om_num_str(cur.get('relative_humidity_2m'), 0, 4),
+                'humidity': _om_num_str(_wx_metric(cur.get('relative_humidity_2m'), 100), 0, 4),
                 'wind_dir': now_w_dir,
                 'wind_scale': now_w_sc,
-                'wind_speed': _om_num_str(cur.get('wind_speed_10m'), 0, 6),
-                'pressure': _om_num_str(cur.get('surface_pressure'), 0, 6),
+                'wind_speed': _om_num_str(_wx_metric(cur.get('wind_speed_10m')), 0, 6),
+                'pressure': _om_num_str(_wx_metric(cur.get('surface_pressure')), 0, 6),
                 'vis': vis_s,
-                'precip': _om_num_str(cur.get('precipitation'), 1, 6),
-                'cloud': _om_num_str(cur.get('cloud_cover'), 0, 4),
+                'precip': _om_num_str(_wx_metric(cur.get('precipitation')), 1, 6),
+                'cloud': _om_num_str(_wx_metric(cur.get('cloud_cover'), 100), 0, 4),
                 'dew': _om_num_str(cur.get('dew_point_2m'), 0, 5),
             },
             'hourly': hourly,
@@ -7547,6 +7631,7 @@ def make_app(inbox=None, countdowns=None):
         probe = Weather()
         probe.locs_by_id.update(weather.locs_by_id)
         probe.free_cache = weather.free_cache
+        probe.free_inflight = weather.free_inflight
         probe.free_failed = weather.free_failed
         probe.free_cooldown = weather.free_cooldown
         try:

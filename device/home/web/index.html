@@ -3974,8 +3974,12 @@ async function loadWeather(force = false) {
     syncWpCities((Array.isArray(w.cities) && w.cities.length) ? w.cities : [w.city || '北京', ...WP_EXTRA_CITIES]);
     if (wpOpen()) {
       renderWpCityTabs();
-      if (wpCurCity === hc && !weatherCityMap.has(hc)) renderWeatherPage();
-      else renderRain(curWpDetail());
+      if (wpCurCity === hc && !weatherCityMap.has(hc)) {
+        renderWeatherPage();
+        // A summary-only refresh can evict the open page's seven-day data.
+        // Join a warm-up in progress and never force an upstream refresh.
+        if (!weatherDetailBusy) loadWeatherDetail(false, hc);
+      } else renderRain(curWpDetail());
     }
     paintWxDays(w);
     if (res.unchanged && weatherDomSig) return;
@@ -4359,7 +4363,9 @@ function renderWeatherPage() {
 
   const detLoaded = Array.isArray(d.hourly);
   $('wpAirPill').innerHTML = airBadge;
-  setText($('wpAirPri'), sourceName && air && air.aqi ? 'CAMS ENSEMBLE 估算' : air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '实时监测' : ''));
+  const estimatedAir = sourceName && air && air.aqi;
+  setAttr($('wpAirPri'), 'title', estimatedAir ? 'CAMS ENSEMBLE 估算' : '');
+  setText($('wpAirPri'), estimatedAir ? (orientPortraitMql.matches ? 'CAMS 估算' : 'CAMS ENSEMBLE 估算') : air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '实时监测' : ''));
   setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}）。` : (detLoaded ? '空气质量数据暂不可用，稍后自动重试' : '正在获取空气质量与污染物分项…')));
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length

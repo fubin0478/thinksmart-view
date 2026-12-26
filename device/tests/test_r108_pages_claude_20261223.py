@@ -146,6 +146,29 @@ class WeatherTests(Page):
         """)
         self.assertEqual(got, ['赤峰', '上海', '北京', ['北京', '天津']])
 
+    def test_open_page_reloads_detail_once_after_summary_switch(self):
+        h = read('home')
+        code = between(h, 'const WP_EXTRA_CITIES = ', 'function renderWpCityTabs()')
+        got = self.js(self.code() + code + fn(h, 'loadWeather') + """
+          const $=()=>({classList:{toggle(){}}}), noop=()=>{}, wpOpen=()=>true;
+          const paintWxAlert=noop, setSunTimes=noop, refreshHomeThemes=noop, setDisp=noop, setText=noop,
+                renderWpCityTabs=noop, renderWeatherPage=noop, renderRain=noop, paintWxDays=noop,
+                syncWeatherTimer=noop, etagCache=new Map();
+          const updated=at('2026-12-24 10:00');
+          const w={ok:true, city:'北京', cities:['北京','上海'], updated, source:'met_no'};
+          const apiCached=async()=>({data:w,unchanged:true}), weatherFailed=()=>{throw Error('failed')};
+          const calls=[], loadWeatherDetail=(force, city)=>calls.push([force,city]);
+          loadWeather._warmed=true; weatherDomSig='cached';
+          const seed=()=>weatherCityMap.set('北京',{data:{...w,source:'qweather'}});
+          seed();
+          loadWeather().then(async()=>{
+            seed(); weatherDetailBusy=true; await loadWeather();
+            seed(); weatherDetailBusy=false; wpCurCity='上海'; await loadWeather();
+            globalThis.out=calls;
+          });
+        """)
+        self.assertEqual(got, [[False, '北京']])
+
     def test_model_conditions_are_labeled_on_the_home_screen(self):
         got = self.js(fn(read('home'), 'wxCondition') + """
           globalThis.out = ['qweather', 'open_meteo_fallback', 'met_no', 'seven_timer'].map(

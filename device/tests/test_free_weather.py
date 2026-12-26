@@ -661,3 +661,83 @@ class PublicForecastTests(_WeatherFixture):
             self.assertEqual(det['source'], 'qweather')
             self.assertEqual(det['air']['aqi'], '51')
             self.assertEqual(det['air']['pollutants'], [])
+
+    async def test_outage_filters_expired_forecasts_without_erasing_last_reading(self):
+        w = self.weather
+        det, _ = await w.get_detail_with_seq(self)
+        first_sig = self.m._weather_now_view(det, self.epoch())[0]
+        self.elapsed = 8 * 86400
+        self.status = {s: 503 for s in self.source.values()}
+        with self.assertLogs(level='WARNING'):
+            stale, _ = await w.get_detail_with_seq(self)
+        sig, patch = self.m._weather_now_view(stale, self.epoch())
+        shown = {**stale, **patch}
+        self.assertEqual((shown['daily'], shown['hourly'], shown['indices']), ([], [], []))
+        self.assertEqual((shown['now'], shown['updated']), (det['now'], det['updated']))
+        self.assertNotEqual(first_sig, sig)
+        self.assertEqual((len(det['daily']), len(det['hourly'])), (7, 24))
+
+    async def test_optional_columns_do_not_break_good_public_forecast(self):
+        raw = self.sample('om')
+        raw['daily'].update(uv_index_max=True, sunrise=123, precipitation_sum=[-9] * 7)
+        raw['hourly'].update(precipitation_probability=[230, -1, 0], wind_speed_10m={'bad': 1})
+        raw['current'].update(relative_humidity=115, precipitation=-1, visibility=-5)
+        self.bad = {'om': raw}
+        d, _ = await self.weather.get_detail_with_seq(self)
+        self.assertTrue(d.get('ok'))
+        self.assertEqual((d['source'], len(d['daily']), len(d['hourly'])), ('open_meteo', 7, 24))
+        self.assertEqual([r['pop'] for r in d['hourly'][:3]], ['', '', '0'])
+        self.assertEqual([d['now'][k] for k in ('humidity', 'precip', 'vis')], ['', '', ''])
+        self.assertEqual(d['daily'][0]['precip'], '')
+        self.assertEqual(self.count('met'), 0)
+
+    async def test_missing_free_metrics_cannot_generate_dry_or_uv_advice(self):
+        d, _ = await self.weather.get_detail_with_seq(self)
+        self.assertEqual([x['name'] for x in d['indices']], ['穿衣'])
+
+    async def test_qweather_optional_metrics_must_not_replace_good_temperature(self):
+        self.m.weather_credentials = self.qw
+        raw = {'temperature': {'value': 0}, 'condition': {'text': '晴', 'code': '100'},
+               'wind': True, 'pressure': 'unavailable', 'precipitation': {'amount': {'value': -1}},
+               'humidity': 2, 'cloudCover': -0.1}
+        d, _ = await self.weather.get_detail_with_seq(self.session_with('/weather/v1/current/', 200, body=raw))
+        self.assertEqual((d['source'], d['now']['temp']), ('qweather', '0'))
+        self.assertEqual([d['now'][k] for k in ('wind_speed', 'pressure', 'precip', 'humidity', 'cloud')], [''] * 5)
+        self.assertEqual(self.count('om'), 0)
+
+    async def test_only_valid_weather_codes_can_select_open_meteo(self):
+        raw = self.sample('om')
+        raw['current']['weather_code'] = False
+        self.bad = {'om': raw}
+        d, _ = await self.weather.get_detail_with_seq(self)
+        self.assertEqual(d['source'], 'met_no')
+
+    async def test_same_public_forecast_in_flight_is_shared_and_cancellation_is_local(self):
+        w = self.weather
+        loc = {'lat': 39, 'lon': 116, 'tz': 'UTC'}
+        original = self.get
+        entered, release = asyncio.Event(), asyncio.Event()
+        def slow(url, **kw):
+            response = original(url, **kw)
+            read = response.content.read
+            async def wait(*a, **k):
+                entered.set()
+                await release.wait()
+                return await read(*a, **k)
+            response.content.read = wait
+            return response
+        self.get = slow
+        tasks = [asyncio.create_task(w._free_forecast(self, loc)) for _ in range(3)]
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            tasks[0].cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await tasks[0]
+        finally:
+            release.set()
+        self.assertEqual([src for src, _ in await asyncio.gather(*tasks[1:])], ['open_meteo'] * 2)
+        self.assertEqual(self.count('om'), 1)
+        self.assertEqual(self.count('met'), 0)
+        self.elapsed = 901
+        await w._free_forecast(self, loc)
+        self.assertEqual(self.count('om'), 2)

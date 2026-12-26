@@ -301,6 +301,47 @@ class WeatherReportTests(unittest.TestCase):
         d = self.data(hourly=[{'time': '11:00', 'ts': int(time.time()) + 900, 'text': '', 'pop': ''}])
         self.assertNotIn('基本不会下雨', self.gw._format_home_weather_report(d))
 
+    def test_public_voice_never_converts_gaps_to_zero_rain_probability(self):
+        start = datetime(2026, 12, 26, 12, 0)
+        hours = [(start + timedelta(hours=i)).isoformat() for i in range(12)]
+        rain = self.gw._rain_next_hours
+        for row in ({'time': hours}, {'time': hours, 'precipitation_probability': [0]},
+                    {'time': hours, 'precipitation': [-999] * 12}, {'time': hours[:1], 'precipitation': [0]}):
+            self.assertEqual(rain(row, start), '')
+        self.assertIn('基本不会下雨', rain({'time': hours, 'precipitation_probability': [0] * 12}, start))
+        wet = rain({'time': hours, 'precipitation': [0.6], 'weather_code': [71]}, start)
+        self.assertIn('下雪', wet)
+        self.assertNotIn('0%', wet)
+        self.assertIn('下雨', rain({'time': hours, 'weather_code': [63]}, start))
+        self.assertNotIn('多云', self.gw._day_weather(65, None))
+
+    def test_voice_for_a_favorite_does_not_depend_on_main_city(self):
+        calls = []
+        def fetch(base, path, timeout_s):
+            calls.append(path)
+            return dict(self.data(), city='上海') if '/detail?city=' in path else {'ok': False}
+        with mock.patch.object(self.gw, '_fetch_home_json_sync', side_effect=fetch):
+            report = self.gw._query_home_weather_sync('上海', 'http://127.0.0.1')
+        self.assertIn('上海', report or '')
+        self.assertEqual(len(calls), 1)
+
+    def test_voice_summary_keeps_active_warning_when_detail_is_unavailable(self):
+        def fetch(base, path, timeout_s):
+            if '/detail' in path:
+                return None
+            return {'ok': True, 'city': '北京', 'cities': ['北京'], 'updated': int(time.time()),
+                    'now': {'temp': '6', 'text': '晴'},
+                    'alert': {'short': '大风黄色预警', 'ends': int(time.time()) + 300}}
+        with mock.patch.object(self.gw, '_fetch_home_json_sync', side_effect=fetch):
+            report = self.gw._query_home_weather_sync('', 'http://127.0.0.1')
+        self.assertIn('大风黄色预警', report)
+        old = fetch('', '/api/home/weather', 0)
+        old['alert']['ends'] = int(time.time()) - 1
+        self.assertNotIn('大风黄色预警', self.gw._format_home_weather_report(old))
+        old['alerts'] = []
+        old['alert']['ends'] = int(time.time()) + 300
+        self.assertNotIn('大风黄色预警', self.gw._format_home_weather_report(old))
+
     def test_days_that_are_over_are_not_read_out(self):
         d = self.data()
         gone = datetime.now(SH).date() - timedelta(days=1)
