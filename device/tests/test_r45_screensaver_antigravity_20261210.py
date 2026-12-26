@@ -1269,12 +1269,11 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
             td_p = pathlib.Path(td)
             old_hint = cli_dev.HINT_PATH
             old_sock = cli_dev.PHASE_SOCKET
-            old_cfg_save = cli_cfg.save
+            old_cfg_path = cli_cfg.PATH
             cli_dev.HINT_PATH = td_p / 'thinksmart-screen.json'
             cli_dev.PHASE_SOCKET = td_p / 'thinksmart-screen-phase.sock'
 
-            saved_cfg = {}
-            cli_cfg.save = lambda **kw: saved_cfg.update(kw)
+            cli_cfg.PATH = td_p / 'config.json'
 
             class _FakeClient:
                 _saver_after_seconds = cli_app.Client._saver_after_seconds
@@ -1395,6 +1394,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(state['wake_at_end'])
                     self.assertEqual(state['seq'], json.loads(before)['seq'])
                     self.assertEqual((await cli.post('/api/screen-off', json={'minutes': 5})).status, 200)
+                    saved_cfg = json.loads(cli_cfg.PATH.read_text())
                     self.assertEqual(saved_cfg['screen_off']['start'], '22:25')
                     self.assertEqual(saved_cfg['screensaver']['brightness'], 0)
 
@@ -1410,6 +1410,31 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(1.15)
                     self.assertFalse(fc.screen.sync_pending)
                     self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text())['idle'], 180)
+                    # A web edit may have been persisted while the client
+                    # could not answer. A partial edit must use the disk copy.
+                    cfg = json.loads(cli_cfg.PATH.read_text())
+                    cfg['screen_off'].update(end='07:10', wake_at_end=True)
+                    cfg['screensaver'].update(brightness=41, end='22:40')
+                    cfg['untouched'] = 'abc'
+                    cli_cfg.PATH.write_text(json.dumps(cfg))
+                    changed = await cli.post('/api/screen-off', json={'start':'23:10'})
+                    self.assertEqual((await changed.json())['screen_off']['end'], '07:10')
+                    changed = await cli.post('/api/screensaver', json={'minutes': 2})
+                    self.assertEqual((await changed.json())['screensaver']['brightness'], 41)
+                    self.assertEqual(json.loads(cli_cfg.PATH.read_text())['untouched'], 'abc')
+                    hint = json.loads(cli_dev.HINT_PATH.read_text())
+                    self.assertEqual((hint['idle_window'], hint['saver_window']), ([1390,430],[400,1360]))
+                    self.assertEqual((hint['wake_at_end'], hint['saver_level']), (True,41))
+                    self.assertEqual((await cli.post('/api/screen-off', json={'start':'07:10'})).status, 400)
+                    healthy = cli_cfg.PATH.read_bytes()
+                    for broken in (b'{"partial":', b'[]'):
+                        cli_cfg.PATH.write_bytes(broken)
+                        for endpoint in ('screen-off','screensaver'):
+                            response = await cli.post('/api/' + endpoint, json={'enabled':False})
+                            self.assertEqual(response.status, 503)
+                            self.assertEqual(cli_cfg.PATH.read_bytes(), broken)
+                            self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text()), hint)
+                    cli_cfg.PATH.write_bytes(healthy)
                     r_photo = await cli.post('/api/screensaver/hold', json={'hold': False, 'why': 'photo'})
                     self.assertEqual(r_photo.status, 200)
                     state = json.loads(cli_dev.HINT_PATH.read_text())
@@ -1547,7 +1572,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     }))
             finally:
                 fc._close_phase_socket()
-                cli_cfg.save = old_cfg_save
+                cli_cfg.PATH = old_cfg_path
                 cli_dev.HINT_PATH = old_hint
                 cli_dev.PHASE_SOCKET = old_sock
 

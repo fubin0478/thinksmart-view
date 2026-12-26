@@ -761,6 +761,25 @@ function offSetting() {
   return Object.assign({ enabled: true, minutes: 5, scheduled:false, start:'23:00', end:'06:30', wake_at_end:true }, ui.status.screen_off || {}, offEdit);
 }
 let _lastOffSig = '';
+function idleTimingNote(sv, off) {
+  if (!off.enabled) return sv.enabled ?
+    (sv.style === 'black' ? '纯黑屏保仍有背光。若要关闭背光，请开启自动息屏。' :
+      '只显示屏保，不会自动息屏。') : '两项都已关闭，空闲时保留当前画面。';
+  if ([sv, off].some(s => s.enabled && s.scheduled && (!s.start || !s.end || s.start === s.end)))
+    return '请检查时段，开始和结束时间不能相同。';
+  if (!sv.enabled) {
+    if (!off.scheduled) return '空闲后直接息屏，轻触屏幕即可唤醒。';
+    return '到 ' + off.start + ' 时，若已空闲满 ' + off.minutes + ' 分钟，会立即息屏。' +
+      (off.wake_at_end ? '手动关屏不会定时亮起。' : '时段结束后保持息屏。');
+  }
+  // Local times are zero-padded HH:MM. Touching endpoints do not overlap.
+  const covers = (s, t) => s.start < s.end ? s.start <= t && t < s.end : s.start <= t || t < s.end;
+  if (sv.scheduled && off.scheduled && !covers(sv, off.start) && !covers(off, sv.start))
+    return '两个时段不重叠。空闲时间从最后一次操作算起，切换时段不重新计时。';
+  const when = sv.scheduled || off.scheduled ? '两个时段重叠时，' : '';
+  if (off.minutes <= sv.minutes) return when + '空闲满 ' + off.minutes + ' 分钟直接息屏，跳过屏保。';
+  return when + '从最后一次操作算起，满 ' + sv.minutes + ' 分钟显示屏保，满 ' + off.minutes + ' 分钟息屏。';
+}
 function renderScreenOff() {
   const s = offSetting();
   const sv = svSetting();
@@ -777,9 +796,7 @@ function renderScreenOff() {
   $('offWakeRow').hidden = !s.enabled || !s.scheduled;
   $('offWake').setAttribute('aria-checked', String(s.wake_at_end));
   $('offNote').textContent = s.enabled ? idlePeriod(s)+' · 空闲 '+s.minutes+' 分钟后息屏' : '已关闭，空闲时保持亮屏';
-  $('idleSummary').textContent = sv.enabled && s.enabled ?
-    '屏保和息屏都从最后一次操作开始计时。时段重叠时，达到息屏时间就直接息屏。' :
-    '屏保和息屏可单独使用。息屏后轻触屏幕即可唤醒，音乐继续播放。';
+  $('idleSummary').textContent = idleTimingNote(sv, s) + '音乐继续播放。';
 }
 let offSaveQueue = null, offSaveProm = null;
 function sendScreenOff(changes) {

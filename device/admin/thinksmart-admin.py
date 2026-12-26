@@ -1760,7 +1760,7 @@ INTENT_PLUGIN_IDS = {p['id'] for p in INTENT_PLUGINS}
 _kiosk_dir = str(Path(__file__).resolve().parents[1] / 'kiosk')
 if os.path.isdir(_kiosk_dir) and _kiosk_dir not in sys.path:
     sys.path.append(_kiosk_dir)
-from thinksmart_display import normalize_screen_off, normalize_screensaver, stored_rule
+from thinksmart_display import SCREENSAVER_STYLES, normalize_screen_off, normalize_screensaver, stored_rule
 
 _IDLE_RULES = {'screen_off': (normalize_screen_off, '/api/screen-off'),
                'screensaver': (normalize_screensaver, '/api/screensaver')}
@@ -2783,9 +2783,19 @@ def write_client_cfg_patch(patch: dict) -> None:
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        data = read_json(CLIENT_CFG, {})
-        if not isinstance(data, dict):
-            data = {}
+        if any(k in _IDLE_RULES for k in patch):
+            try:
+                data = json.loads(CLIENT_CFG.read_text(encoding='utf-8'))
+                if not isinstance(data, dict):
+                    raise ValueError('expected settings object')
+            except FileNotFoundError:
+                data = {}
+            except (ValueError, OSError) as exc:
+                raise ApiError('设备配置无法读取，已保留原文件，屏幕设置未保存', 503) from exc
+        else:
+            data = read_json(CLIENT_CFG, {})
+            if not isinstance(data, dict):
+                data = {}
         # Fallback when the local client was offline. A different page could
         # have edited the same rule between the HTTP attempt and the lock.
         for key, edit in patch.items():
@@ -4195,11 +4205,11 @@ class Admin:
                 raise ApiError('屏保样式无效', 400)
             if style == 'photo':
                 _require_photos_plugin()
-            payload = {'style': style}
-            if 'enabled' in body:
-                payload['enabled'] = bool(body['enabled'])
-            if 'minutes' in body and not isinstance(body['minutes'], bool) and isinstance(body['minutes'], int) and body['minutes'] in (1, 2, 3, 5, 10):
-                payload['minutes'] = body['minutes']
+            payload = {'style': style, **{k: body[k] for k in ('enabled', 'minutes') if k in body}}
+            try:
+                normalize_screensaver(None, payload)
+            except ValueError as exc:
+                raise ApiError(str(exc), 400) from exc
             try:
                 async with self.sess.post(
                     f'{CLIENT_API}/api/screensaver',
@@ -4217,7 +4227,7 @@ class Admin:
                 raise ApiError(f'无法连接设备客户端：{exc}', 502)
         if act == 'preview_screensaver':
             style = str(body.get('style') or 'photo').strip().lower()
-            if style not in ('classic', 'flip', 'photo', 'black'):
+            if style not in SCREENSAVER_STYLES:
                 raise ApiError('屏保样式无效', 400)
             if style == 'photo':
                 _require_photos_plugin()

@@ -214,8 +214,9 @@ print('R59_CLIENT_WEB_OK')
         self.assertIsNotNone(m, 'sunrise wake block not found')
         block = m.group(0)
         self.assertIn('saver_active = False', block)
-        self.assertIn('black_blank_at = None', block)
-        self.assertIn('notify_screen_phase("awake", night=False, reason="sunrise")', block)
+        self.assertIn('physical_blank = scheduled_blank = False', block)
+        self.assertIn('set_blank_render_paused(False)', block)
+        self.assertIn('publish_phase("awake", night=False, reason="sunrise")', block)
 
     def test_03_admin_live_adjust_city_promotion_clash_sleep_and_ime(self):
         try:

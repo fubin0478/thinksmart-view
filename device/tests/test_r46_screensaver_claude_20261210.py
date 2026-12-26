@@ -634,9 +634,10 @@ class Client(unittest.TestCase):
             me.set_state = lambda *_a, **_k: None
             me.events = types.SimpleNamespace(publish=lambda *_a: None)
             me.screen = types.SimpleNamespace(set_screensaver=lambda after, rule, style: told.append((after, style)))
-            with mock.patch.object(app.config, 'save', side_effect=lambda **k: saved.append(dict(k['screensaver']))):
+            with tempfile.TemporaryDirectory() as td, mock.patch.object(app.config, 'PATH', pathlib.Path(td) / 'config.json'):
                 for on in (False, True):
                     got = asyncio.run(app.Client.set_screensaver(me, enabled=on))
+                    saved.append(json.loads(app.config.PATH.read_text())['screensaver'])
                     self.assertEqual(got, app.normalize_screensaver({'enabled': on, 'minutes': 3, 'style': style}))
             self.assertEqual([x['style'] for x in saved], [style, style])
             self.assertEqual(told, [(0, style), (180, style)])

@@ -900,24 +900,54 @@ def _run_loop(fds, preview=None):
             return "key"
         return (preview.by if preview is not None else "") or "page"
 
+    # The phase socket is nonblocking. If the client is restarting or the
+    # socket is full, resend only the latest state, never an old user action.
+    phase_retry = level_retry = None
+
+    def publish_phase(phase, night, reason, delay=1.0):
+        nonlocal phase_retry
+        if notify_screen_phase(phase, night=night, reason=reason):
+            phase_retry = None
+            return True
+        phase_retry = (time.monotonic() + delay, phase, night, reason, min(30.0, delay * 2))
+        return False
+
+    def apply_lit_level(level, delay=1.0):
+        nonlocal level_retry
+        level_retry = None if set_brightness(level) else (
+            time.monotonic() + delay, level, min(30.0, delay * 2))
+
     def enter_saver(why, reason="idle", *, ready_bl=None):
         nonlocal saver_active, saver_is_preview, saver_notified_night, saver_touch_wake_at, saver_touch_ignore_until, target_brightness
-        if blanked:
-            return
-        saver_active = True
+        nonlocal blanked, physical_blank, scheduled_blank, clock_pulse_until
+        if blanked and reason != "preview":
+            return False
         saver_is_preview = (reason == "preview")
+        sv_bl = saver_brightness() if ready_bl is None else ready_bl
+        if blanked:
+            # A one-shot preview must not consume the scheduled morning
+            # wake or turn a failed manual preview into a delayed wake.
+            if not set_brightness(sv_bl):
+                saver_is_preview = False
+                publish_phase("blank", night=bool(night_hold or in_saver_night()), reason="preview_failed")
+                return False
+            ready_bl = sv_bl
+            clock_pulse_until = None
+            physical_blank = scheduled_blank = blanked = False
+            set_blank_render_paused(False)
+        saver_active = True
         now_s = time.monotonic()
         saver_touch_wake_at = None
         saver_touch_ignore_until = (now_s + SAVER_PREVIEW_GRACE_SEC) if reason == "preview" else 0.0
-        sv_bl = saver_brightness() if ready_bl is None else ready_bl
         logger.info(f"{why} -- entering screensaver (style={_active_saver_style()}, bl={sv_bl})")
         write_screen_phase_state("saver", _active_saver_style(), level=saver_level, preview=saver_is_preview)
         if ready_bl is None:
-            set_brightness(sv_bl)
+            apply_lit_level(sv_bl)
         target_brightness = sv_bl
         saver_notified_night = bool(night_hold or in_saver_night())
-        notify_screen_phase("saver", night=saver_notified_night, reason=reason)
+        publish_phase("saver", night=saver_notified_night, reason=reason)
         note_screen("saver", reason)
+        return True
 
     def exit_saver(why, restore_bl=True, by=""):
         nonlocal saver_active, saver_is_preview, saver_notified_night, saver_touch_wake_at, saver_touch_ignore_until, target_brightness, last_wake
@@ -930,11 +960,11 @@ def _run_loop(fds, preview=None):
         logger.info(f"{why} -- exiting screensaver")
         saver_active = False
         write_screen_phase_state("awake", saver_style)
-        notify_screen_phase("awake", night=night_hold, reason=why)
+        publish_phase("awake", night=night_hold, reason=why)
         lit(by)
         if restore_bl and not blanked:
             awake_bl = awake_brightness()
-            set_brightness(awake_bl)
+            apply_lit_level(awake_bl)
             target_brightness = awake_bl
             last_wake = None if switched_to_auto else time.monotonic()
 
@@ -956,7 +986,7 @@ def _run_loop(fds, preview=None):
             scheduled_blank = reason == "idle" and idle_window is not None
             wake_retry_at, wake_retry_delay = 0.0, 1.0
             write_screen_phase_state("blank", cur_sty, scheduled=scheduled_blank)
-            notified = notify_screen_phase("blank", night=bool(night), reason=reason)
+            notified = publish_phase("blank", night=bool(night), reason=reason)
             if notified:
                 clock_pulse_until = time.monotonic() + BLANK_PAINT_GRACE_SEC
             else:
@@ -1019,12 +1049,12 @@ def _run_loop(fds, preview=None):
         write_screen_phase_state("awake", saver_style)
         target_brightness = awake_bl
         blanked = False
-        notify_screen_phase("awake", night=night_hold, reason=why)
+        publish_phase("awake", night=night_hold, reason=why)
         lit(by)
         return True
 
     def _tick():
-        nonlocal wake_retry_at, wake_retry_delay
+        nonlocal wake_retry_at, wake_retry_delay, level_retry
         nonlocal switched_to_auto, last_rescan, last_logged_hold_to, preview_level, mode_sig, mode_data, hint_mtime, hint_seq, last_blank_seq, last_saver_preview_seq, last_saver_keep_seq
         nonlocal client_level, dim, manual, night_hold, last_als, last_wake, idle_timeout, timeout, last_input, hold, ui_hold
         nonlocal idle_window, saver_window, wake_at_end, scheduled_blank, new_rules, saver_level, saver_suspended
@@ -1089,6 +1119,9 @@ def _run_loop(fds, preview=None):
         if idle_window is not None or saver_window is not None:
             # Re-evaluate at the next minute boundary, even with manual brightness or paused rendering.
             poll_wait = min(poll_wait, 60.01 - time.time() % 60)
+        for retry in (phase_retry, level_retry):
+            if retry is not None:
+                poll_wait = min(poll_wait, max(0.05, retry[0] - time.monotonic()))
         had_input = drain(fds, poll_wait, preview)
         preview_level = preview.current() if preview is not None else None
 
@@ -1153,7 +1186,7 @@ def _run_loop(fds, preview=None):
                 target_brightness = saver_brightness()
                 write_screen_phase_state("saver", _active_saver_style(), level=saver_level, preview=saver_is_preview)
                 if get_brightness() != target_brightness:
-                    set_brightness(target_brightness)
+                    apply_lit_level(target_brightness)
             b_seq = hint.get("blank_seq")
             blank_req = (type(b_seq) is int and b_seq > (last_blank_seq or 0))
             if blank_req:
@@ -1207,14 +1240,11 @@ def _run_loop(fds, preview=None):
                         logger.info(f"Voice client: hold={hold} timeout={timeout}s")
             if sv_preview_req and not blank_req and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
                 if blanked:
-                    clock_pulse_until = None
-                    physical_blank = scheduled_blank = blanked = False
                     night_hold = bool(night_view or in_night())
-                    set_blank_render_paused(False)
-                last_input = quiet_from = time.monotonic()
-                kept = False
-                enter_saver("Screensaver preview requested", reason="preview")
-                entered_preview_this_tick = True
+                if enter_saver("Screensaver preview requested", reason="preview"):
+                    last_input = quiet_from = time.monotonic()
+                    kept = False
+                    entered_preview_this_tick = True
             if blank_req and not hold and sunrise is None and not (MIRROR_FLAG_PATH.exists() or INTERCOM_FLAG_PATH.exists()):
                 if blanked and scheduled_blank:
                     scheduled_blank = False
@@ -1287,9 +1317,9 @@ def _run_loop(fds, preview=None):
                     sunrise_lvl = target_brightness = start_lvl
                     set_brightness(sunrise_lvl)
                     blanked = False
-                    physical_blank = False
+                    physical_blank = scheduled_blank = False
                     last_wake = now
-                    notify_screen_phase("awake", night=False, reason="sunrise")
+                    publish_phase("awake", night=False, reason="sunrise")
                     lit("sunrise")
                 last_input = now
                 timeout = idle_timeout
@@ -1366,7 +1396,7 @@ def _run_loop(fds, preview=None):
             idle_secs = 0
             blanked   = False
             physical_blank = False
-            notify_screen_phase("awake", night=night_hold, reason="external")
+            publish_phase("awake", night=night_hold, reason="external")
             lit("outside")
 
         if back is not None:
@@ -1419,7 +1449,7 @@ def _run_loop(fds, preview=None):
             scheduled_blank = False
             note_screen("off", "outside")
             write_screen_phase_state("blank", _active_saver_style())
-            notified_ext = notify_screen_phase("blank", night=bool(night_hold or in_saver_night()), reason="external")
+            notified_ext = publish_phase("blank", night=bool(night_hold or in_saver_night()), reason="external")
             if notified_ext:
                 clock_pulse_until = time.monotonic() + BLANK_PAINT_GRACE_SEC
             else:
@@ -1556,7 +1586,18 @@ def _run_loop(fds, preview=None):
                 cur_sv_night = bool(night_hold or in_saver_night())
                 if saver_notified_night is not None and cur_sv_night != saver_notified_night:
                     saver_notified_night = cur_sv_night
-                    notify_screen_phase("saver", night=cur_sv_night, reason="preview" if saver_is_preview else "night_shift")
+                    publish_phase("saver", night=cur_sv_night, reason="preview" if saver_is_preview else "night_shift")
+
+        # Process after input and deadlines. A later change (especially
+        # manual power-off) always supersedes a failed brightness write.
+        if level_retry is not None:
+            due, level, delay = level_retry
+            if blanked or sunrise is not None or back is not None or level != target_brightness:
+                level_retry = None
+            elif now >= due:
+                apply_lit_level(level, delay)
+        if phase_retry is not None and now >= phase_retry[0]:
+            publish_phase(*phase_retry[1:])
 
     try:
         while True:

@@ -2299,7 +2299,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             </div>
             <div class="sub-sec pf-saver">
               <h3>屏保</h3>
-              <p class="lead">空闲时间和生效时段可前往「屏幕与声音」调整。</p>
+              <p class="lead">选择样式会开启屏保，预览不会改变开关。空闲时间和生效时段可在「屏幕与声音」调整。</p>
               <div class="inp-row">
                 <select class="sel" id="pfSaverSel" aria-label="屏保样式"></select>
                 <button class="btn" type="button" id="btnPfPreviewSaver">在大屏上看看</button>
@@ -3578,7 +3578,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   </div>
                   <label class="sw-row" id="devScreenOffWakeRow" hidden><span>时段结束时亮屏<small>手动关屏后保持关闭</small></span><input class="sw" id="devScreenOffWake" type="checkbox"></label>
                 </div>
-                <p class="lead">两项都从最后一次操作开始计时。时段重叠时，达到息屏时间就直接息屏。播放音乐不受影响。</p>
+                <p class="lead" id="devIdleSummary" aria-live="polite"></p>
               </div>
 
               <details class="card trash" id="devLitFold" data-find="半夜亮屏 自己亮 谁点亮的 为什么亮 一直不熄屏">
@@ -8633,6 +8633,25 @@ function readIdleForm(p) {
   else rule.wake_at_end = $('devScreenOffWake').checked;
   return rule;
 }
+function idleTimingNote(sv, off) {
+  if (!off.enabled) return sv.enabled ?
+    (sv.style === 'black' ? '纯黑屏保仍有背光。若要关闭背光，请开启自动息屏。' :
+      '只显示屏保，不会自动息屏。') : '两项都已关闭，空闲时保留当前画面。';
+  if ([sv, off].some(s => s.enabled && s.scheduled && (!s.start || !s.end || s.start === s.end)))
+    return '请检查时段，开始和结束时间不能相同。';
+  if (!sv.enabled) {
+    if (!off.scheduled) return '空闲后直接息屏，轻触屏幕即可唤醒。';
+    return '到 ' + off.start + ' 时，若已空闲满 ' + off.minutes + ' 分钟，会立即息屏。' +
+      (off.wake_at_end ? '手动关屏不会定时亮起。' : '时段结束后保持息屏。');
+  }
+  // Local times are zero-padded HH:MM. Touching endpoints do not overlap.
+  const covers = (s, t) => s.start < s.end ? s.start <= t && t < s.end : s.start <= t || t < s.end;
+  if (sv.scheduled && off.scheduled && !covers(sv, off.start) && !covers(off, sv.start))
+    return '两个时段不重叠。空闲时间从最后一次操作算起，切换时段不重新计时。';
+  const when = sv.scheduled || off.scheduled ? '两个时段重叠时，' : '';
+  if (off.minutes <= sv.minutes) return when + '空闲满 ' + off.minutes + ' 分钟直接息屏，跳过屏保。';
+  return when + '从最后一次操作算起，满 ' + sv.minutes + ' 分钟显示屏保，满 ' + off.minutes + ' 分钟息屏。';
+}
 function syncIdleForm(p) {
   const s = readIdleForm(p), sv = p === 'devSaver';
   $(p+'Options').hidden = !s.enabled;
@@ -8646,6 +8665,7 @@ function syncIdleForm(p) {
   const invalid = s.enabled && s.scheduled && (!s.start || !s.end || s.start===s.end);
   const desc = $(p+'Summary');
   desc.classList.toggle('bad',invalid);
+  $('devIdleSummary').textContent = idleTimingNote(readIdleForm('devSaver'), readIdleForm('devScreenOff')) + '音乐继续播放。';
   desc.textContent = invalid ? '请填写两个不同的时间' : !s.enabled ? (sv ? '已关闭，保留样式和时间' : '已关闭，空闲时保持亮屏') :
     period+' · 空闲 '+s.minutes+' 分钟后'+(sv ? '显示屏保' : '息屏')+(sv && s.style==='black' ? '。纯黑只显示黑色画面' : '');
 }
@@ -14793,6 +14813,7 @@ function pfRenderHeaderPills() {
   const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { market: '行情看板', muse: 'Muse 桌面', black: '纯黑' }[style] || style];
   pick.replaceChildren(...(extra ? [new Option(extra[1], extra[0])] : []), ...Object.entries(PF_SAVERS).map(([v, t]) => new Option(t, v)));
   pick.value = extra ? extra[0] : style;
+  $('btnPfPreviewSaver').textContent = on ? '在大屏上看看' : '预览电子相框';
 }
 function pfRenderNasForm() {
   const d = _pfData;
@@ -15412,7 +15433,7 @@ async function pfSendControl(payload) {
 }
 $('btnPfPreviewSaver').addEventListener('click', () => {
   const style = $('pfSaverSel').value;
-  pfSendControl({ action: 'preview_screensaver', style: PF_SAVERS[style] || style === 'black' ? style : 'photo' });
+  pfSendControl({ action: 'preview_screensaver', style: style === 'off' ? 'photo' : style });
 });
 $('pfSaverSel').addEventListener('change', async e => {
   if (!PF_SAVERS[e.target.value]) return;

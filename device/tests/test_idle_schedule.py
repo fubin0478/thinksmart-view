@@ -56,7 +56,7 @@ class LocalRules(unittest.TestCase):
 
 
 class DeviceLoop(unittest.TestCase):
-    def simulate(self, start, events, *, init=3100, previous=None, **overrides):
+    def simulate(self, start, events, *, init=3100, previous=None, lost=0, **overrides):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             m, bl = rig._isolated_blanker(Path(tmp), init_bl=init)
             hint = dict(seq=1, hold=False, brightness=70, idle=180, idle_window=NIGHT, wake_at_end=True,
@@ -70,6 +70,10 @@ class DeviceLoop(unittest.TestCase):
             changes, record = [], []
 
             def push(phase, **data):
+                nonlocal lost
+                if lost:
+                    lost -= 1
+                    return False
                 changes.append(phase)
                 return True
 
@@ -85,7 +89,11 @@ class DeviceLoop(unittest.TestCase):
                         hint.update(action)
                     if not step or isinstance(action, dict):
                         m.HINT_PATH.write_text(json.dumps(hint))
-                    if action == 'fail_light':
+                    if action == 'sunrise':
+                        _m.SUNRISE_PATH.write_text(json.dumps({'start': time.time(), 'ramp': 120,
+                                                               'hold': 5, 'max': 45}))
+                        _m.drain.fs_event = True
+                    if action == 'fail_light' or (isinstance(action, dict) and action.get('sysfs_error')):
                         # One transient sysfs error. The next tick can write again.
                         original = _m.set_brightness.side_effect
 
@@ -242,6 +250,39 @@ class DeviceLoop(unittest.TestCase):
             seq = self.simulate((6, 25), [0, 20, 300], init=0, hold=True, client_hold=False,
                                 previous=dict(phase='blank', scheduled=scheduled))
             self.assertEqual(seq, ['blank', 'blank', 'saver' if scheduled else 'blank'])
+
+    def test_failed_preview_keeps_original_blank_and_wake_rule(self):
+        for scheduled in (True, False):
+            seq = self.simulate((6,20), [0, 180 if scheduled else (180, {'blank_seq': 1}),
+                (240, {'saver_preview_seq': 2, 'sysfs_error': True}), 245, 600], saver_after=0)
+            self.assertEqual(self.snapshots[2], ('blank', 0, scheduled))
+            self.assertEqual(seq[-1], 'awake' if scheduled else 'blank')
+            self.assertNotIn('saver', self.transitions)
+
+    def test_missed_phase_is_retried_without_replaying_old_commands(self):
+        self.simulate((12,0), [0, 120, 122, 124, 128], lost=2)
+        self.assertEqual(self.transitions, ['saver'])
+        self.simulate((12,0), [0, 120, (121, 'touch'), 124], lost=1)
+        self.assertEqual(self.transitions, ['awake'])
+        self.simulate((12,0), [0, 120, 180, 181, 182], lost=1, idle_window=None)
+        self.assertEqual(self.transitions, ['blank'])
+        self.simulate((6,29), [0, 60, 62, 63], init=0, previous=dict(phase='blank',scheduled=True),
+                      lost=1, saver_after=0)
+        self.assertEqual(self.transitions, ['awake'])
+
+    def test_saver_backlight_recovers_without_delaying_power_off(self):
+        seq = self.simulate((12,0), [0, (120,'fail_light'), 122, 180], idle_window=None)
+        self.assertEqual(self.snapshots[2], ('saver', 1400, False))
+        self.assertEqual(seq[-1], 'blank')
+        self.simulate((12,0), [0,120,(125,{'saver_after':0, 'sysfs_error':True}),127])
+        self.assertEqual(self.snapshots[-1], self.snapshots[0])
+
+    def test_sunrise_resumes_renderer_and_releases_scheduled_blank(self):
+        seq = self.simulate((6,20), [0,180,(240,'sunrise'), 300, 366, 600], saver_after=0)
+        self.assertEqual(seq[:4], ['awake', 'blank', 'awake', 'awake'])
+        self.assertEqual(self.snapshots[2][2], False)
+        self.assertGreater(self.snapshots[2][1], 10)
+        self.assertEqual(self.transitions[:2], ['blank','awake'])
 
     def test_adjust_brightness_then_return_to_original(self):
         self.simulate((12, 0), [0, 120, (125, {'saver_level': 45}), (135, {'saver_level':'system'}),

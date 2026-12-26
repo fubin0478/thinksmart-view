@@ -320,6 +320,16 @@ async def _drain_internal_clip(client, deadline, tag, tags, generation):
         raise
 
 
+def _persist_idle_rule(key, normalize, cached, changes):
+    # Admin can write while the local API is offline. Validate the effective
+    # pair of times against that latest copy, not a stale in-memory snapshot.
+    def merge(data):
+        base = stored_rule(normalize, data[key]) if key in data else cached
+        return {key: normalize(base, changes)}
+
+    return config.save(_merge=merge)[key]
+
+
 class Client:
     _NATIVE_SPEAKER_HOLD = True
     screen_off = {'enabled': False, 'minutes': 5}
@@ -3100,8 +3110,8 @@ class Client:
 
     async def set_screen_off(self, **changes):
         async with self._idle_lock:
-            rule = normalize_screen_off(self.screen_off, changes)
-            await asyncio.to_thread(config.save, screen_off=rule)
+            rule = await asyncio.to_thread(_persist_idle_rule, 'screen_off', normalize_screen_off,
+                                           self.screen_off, changes)
             self.screen_off = rule
             self.screen.blank_after(self._screen_off_seconds(), rule)
             self.set_state(self.state)
@@ -3139,8 +3149,8 @@ class Client:
                 raise
             except Exception:
                 pass
-        rule = normalize_screensaver(self.screensaver, changes)
-        await asyncio.to_thread(config.save, screensaver=rule)
+        rule = await asyncio.to_thread(_persist_idle_rule, 'screensaver', normalize_screensaver,
+                                       self.screensaver, changes)
         self.screensaver = rule
         eff_style = Client._effective_saver_style(rule['style'])
         if self._screen_preview and 'style' not in changes:

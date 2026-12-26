@@ -316,6 +316,13 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual(self.posts, sent)
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), data)
 
+    async def test_offline_screen_patch_preserves_unreadable_file(self):
+        for broken in (b'{"partial":', b'[]'):
+            A.CLIENT_CFG.write_bytes(broken)
+            with self.assertRaises(A.ApiError):
+                A.write_client_cfg_patch({'screen_off': {'minutes': 3}})
+            self.assertEqual(A.CLIENT_CFG.read_bytes(), broken)
+
     async def test_concurrent_screen_edit_keeps_the_other_end_of_the_window(self):
         async def late_ack(req):
             # The device has saved the end time since the browser loaded. No
@@ -348,13 +355,22 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual(h['ASR']['SherpaXASR']['num_threads'], 2)
 
     async def test_screensaver_preview_style(self):
-        for style, status in (('flip', 200), ('classic', 200), ('photo', 200), ('nope', 400)):
+        for style, status in (('flip', 200), ('classic', 200), ('photo', 200), ('black', 200),
+                              ('muse', 200), ('market', 200), ('nope', 400)):
             self.posts.clear()
             r = await self.client.post('/admin/api/photos/control', json={'action': 'preview_screensaver', 'style': style}, headers=self.hdr())
             self.assertEqual(r.status, status, f'{style} {await r.text()}')
             sent = [b for p, b in self.posts if p == '/api/screensaver/preview']
             self.assertEqual(sent, [{'style': style}] if status == 200 else [])
             self.assertNotIn('/api/screensaver/wake', [path for path, _ in self.posts])
+
+    async def test_photo_shortcut_rejects_malformed_saver_settings(self):
+        for edit in ({'enabled': 'false'}, {'minutes': True}, {'minutes': 30}):
+            self.posts.clear()
+            r = await self.client.post('/admin/api/photos/control',
+                json={'action':'set_screensaver', 'style':'flip', **edit}, headers=self.hdr())
+            self.assertEqual(r.status, 400)
+            self.assertFalse(self.posts)
 
     async def test_one_restart_button_restarts_both(self):
         calls, st = [], {'state': 'idle', 'hub': 200}
@@ -398,6 +414,30 @@ class PageTests(unittest.TestCase):
         cls.html = ADMIN_HTML.read_text(encoding='utf-8')
         cls.js = '\n'.join(re.findall(r'<script[^>]*>([\s\S]*?)</script>', cls.html))
         cls.markup = re.sub(r'<script[^>]*>[\s\S]*?</script>|<style[^>]*>[\s\S]*?</style>', '', cls.html)
+
+    @unittest.skipUnless(shutil.which('node'), '需要 Node 执行网页表单')
+    def test_idle_note_matches_actual_overlap_on_both_pages(self):
+        path = DEV / 'xiaozhi-client/web/v2/app.js'
+        if not path.is_file():
+            path = Path('/opt/thinksmart/client/current/web/v2/app.js')
+        def note(text):
+            return text.split('function idleTimingNote(', 1)[1].split('\n}', 1)[0]
+        self.assertEqual(note(self.js), note(path.read_text()))
+        source = 'function idleTimingNote(' + note(self.js) + '\n}\n'
+        probe = source + '''
+        const sv = { enabled:true, scheduled:true, start:'06:30', end:'23:30', minutes:3 };
+        const off = { enabled:true, scheduled:true, start:'23:30', end:'06:30', minutes:3 };
+        for (const s of [sv, {...sv,end:'23:31'}, {...sv,minutes:2,scheduled:false},
+                         {...sv,start:'23:50',end:'05:00'}, {...sv,enabled:false}])
+          console.log(idleTimingNote(s,off));
+        '''
+        result = subprocess.run(['node','-'],input=probe,check=True,text=True,capture_output=True,timeout=8)
+        disjoint, tie, earlier, midnight, disabled = result.stdout.splitlines()
+        self.assertIn('不重叠', disjoint)
+        self.assertIn('跳过屏保', tie)
+        self.assertIn('满 2 分钟显示屏保，满 3 分钟息屏', earlier)
+        self.assertIn('跳过屏保', midnight)
+        self.assertIn('23:30', disabled)
 
     @unittest.skipUnless(shutil.which('node'), '需要 Node 执行网页表单')
     def test_screen_save_sends_no_stale_audio_settings(self):
