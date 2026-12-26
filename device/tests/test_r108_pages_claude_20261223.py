@@ -103,10 +103,10 @@ class WeatherTests(Page):
           at('2026-12-23 23:50'); const a = names(w);
           at('2026-12-24 00:10'); const b = names(w), one = fmtDayLabel('2026-12-23', 0, w.tz);       // no new forecast since
           at('2026-12-24 08:00'); const c = names({ ...w, tz: 'America/New_York' });                    // it is still the 23rd there
-          at('2027-01-09 08:00'); const d = wxDays(w).length;                                           // nothing left: shown with its dates
+          at('2027-01-09 08:00'); const d = wxDays(w).length;                                           // expired days cannot drive the sun band or the forecast
           globalThis.out = [a, b, one, c, d];
         """)
-        self.assertEqual(got, ['今天 明天 后天 周六 周日', '今天 明天 后天 周日', '昨天', '今天 明天 后天 周六 周日', 5])
+        self.assertEqual(got, ['今天 明天 后天 周六 周日', '今天 明天 后天 周日', '昨天', '今天 明天 后天 周六 周日', 0])
 
     def test_city_midnight_refreshes_once_and_preserves_the_other_timezone(self):
         h = read('home')
@@ -148,8 +148,18 @@ class WeatherTests(Page):
 
     def test_an_old_reading_shows_its_day(self):
         got = self.js(self.code() + "at('2026-12-24 08:00'); globalThis.out = [wxAtTxt(at('2026-12-24 00:41')), 0, 0]; const t = at('2026-12-23 23:10');"
-                      " at('2026-12-24 08:00'); globalThis.out[1] = wxAtTxt(t); globalThis.out[2] = [wxOld(t), wxOld(NOW / 1000 - 60)];")
-        self.assertEqual(got, ['00:41', '12/23 23:10', [True, False]])
+                      " at('2026-12-24 08:00'); globalThis.out[1] = wxAtTxt(t); globalThis.out[2] = [wxOld(t), wxOld(NOW / 1000 - 60), wxOld(NOW / 1000 + 600)];")
+        self.assertEqual(got, ['00:41', '12/23 23:10', [True, False, True]])
+
+    def test_cancel_without_a_chinese_headline_and_international_severity(self):
+        h = read('home')
+        start = h.index('const alLifted = a =>')
+        code = h[start:h.index("const alBtn = $('wpAlertBtn');", start)]
+        got = self.js("""
+          const d = {alerts:[{color:'blue', title:'低'}, {color:'extreme', title:'高'},
+                {color:'red', title:'大风预警', lifted:true}]};
+        """ + code + 'globalThis.out = alerts.map(alShort);')
+        self.assertEqual(got, ['高', '低', '已解除 · 大风预警'])
 
     def test_a_warning_can_be_opened_everywhere(self):
         h = read('home')
@@ -202,16 +212,17 @@ class WeatherTests(Page):
             self.assertIn(rule, h)
         self.assertRegex(h, r'\.wp-hpop \{[^}]*max-width: 76px; overflow: hidden; text-overflow: ellipsis; \}')
         part = between(h, "  const hiLo = [];", "  const idxs = ")
-        got = self.js("""
+        got = self.js(line(h, 'const wxOld = ') + """
           const out = {}, $ = id => id, setText = (id, t) => { out[id] = t; };
-          const run = (portrait, d0, n, active='classic') => {
+          const run = (portrait, d0, n, active='classic', forecastOnly=false, age=0) => {
+            const d = { updated: Date.now() / 1000 - age };
             const homeThemeState = { active }, orientPortraitMql = { matches: portrait };
         """ + part + """
             return out.wpHiLo; };
           globalThis.out = [run(false, { max: '-20', min: '-28' }, { feels: '-31' }), run(true, { max: '-20', min: '-28' }, { feels: '-31' }), run(false, {}, { feels: '-31' }), run(false, {}, {}),
-            run(true, {max:'-13', min:'-22'}, {temp:'-20', feels:'-25'}, 'vista')];
+            run(true, {max:'-13', min:'-22'}, {temp:'-20', feels:'-25'}, 'vista'), run(false, {}, {}, 'classic', true), run(false, {}, {}, 'classic', false, 7200)];
         """)
-        self.assertEqual(got, ['最高 -20° · 最低 -28°', '最高 -20° · 最低 -28° · 体感 -31°', '体感 -31°', '实时天气', '最高 -13° · 最低 -22°'])
+        self.assertEqual(got, ['最高 -20° · 最低 -28°', '最高 -20° · 最低 -28° · 体感 -31°', '体感 -31°', '实时天气', '最高 -13° · 最低 -22°', '天气预报', '上次天气'])
 
 
 class SoundTests(Page):

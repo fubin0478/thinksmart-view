@@ -254,6 +254,11 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         for v, ok in (('en-US-JennyNeural', True), ('zh-CN-XiaoxiaoNeural', True), ('zh-CN-liaoning-XiaobeiNeural', True), ('x"; rm', False), ('Jenny', False), ('en-US-JennyNeural\n', False), ('', False)):
             self.assertEqual(A.edge_voice_ok(v), ok, v)
 
+    async def test_weather_tabs_only_preserve_custom_plugins_and_other_apis(self):
+        before = self.hub()
+        await self.save('apis', {'qweather': {'extra_cities': ['北京', '深圳']}})
+        self.assertEqual(changes(before, self.hub()), {})
+
     async def test_weather_search_and_skills(self):
         before = self.hub()
         body = {

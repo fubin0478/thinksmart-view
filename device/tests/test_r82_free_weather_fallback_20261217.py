@@ -98,9 +98,10 @@ class _FakeOpenMeteoSession:
                 })
             point = {'temperature': {'value': 6}, 'feelsLike': {'value': 4}, 'humidity': 0.35,
                      'condition': {'text': '晴', 'code': '100'}, 'wind': {'direction': {'degree': 0}, 'scale': 2}}
-            start = dt.datetime.now(ZoneInfo('Asia/Shanghai')).replace(hour=0, minute=0, second=0, microsecond=0)
+            hour = dt.datetime.now(ZoneInfo('Asia/Shanghai')).replace(minute=0, second=0, microsecond=0)
+            start = hour.replace(hour=0)
             if '/weather/v1/current/' in url:
-                return _FakeResp(dict(point, validTime=(start + dt.timedelta(hours=13)).isoformat()))
+                return _FakeResp(dict(point, validTime=hour.isoformat()))
             if '/weather/v1/daily/' in url:
                 return _FakeResp({'days': [
                     {'forecastStartTime': (start + dt.timedelta(days=i)).isoformat(), 'temperatureMax': {'value': 8},
@@ -109,7 +110,7 @@ class _FakeOpenMeteoSession:
                                'sunset': (start + dt.timedelta(days=i, hours=16, minutes=52)).isoformat()}}
                     for i in range(7)]})
             if '/weather/v1/hourly/' in url:
-                return _FakeResp({'hours': [dict(point, forecastTime=(start + dt.timedelta(hours=13 + i)).isoformat())
+                return _FakeResp({'hours': [dict(point, forecastTime=(hour + dt.timedelta(hours=i)).isoformat())
                                             for i in range(24)]})
             return _FakeResp({'code': '200', 'daily': [], 'alerts': []})
 
@@ -438,7 +439,9 @@ class FreeWeatherFallbackTests(unittest.TestCase):
                     mock.patch.object(hm, 'qweather_jwt_fast', return_value=False),
                 ):
                     hm._HOME_CFG_MEMO['checked_mono'] = 0.0
-                    app = hm.make_app(inbox=hm.Inbox(td_p / 'messages.json'))
+                    test_weather = hm.Weather()
+                    with mock.patch.object(hm, 'Weather', return_value=test_weather):
+                        app = hm.make_app(inbox=hm.Inbox(td_p / 'messages.json'))
                     sess_cfg = _FakeOpenMeteoSession()
                     orig_box = {}
 
@@ -483,6 +486,23 @@ class FreeWeatherFallbackTests(unittest.TestCase):
                         # Unknown city still cleanly rejected with 400
                         r3 = await cli.post('/api/home/config', json={'city': '火星不存在城'}, headers=hdrs)
                         self.assertEqual(r3.status, 400)
+                        # Admin changing just the tabs must not evict the current weather.
+                        detail = '/api/home/weather/detail'
+                        before = await (await cli.get(detail, headers=hdrs)).json()
+                        self.assertTrue(before['ok'])
+                        n_calls = len(sess_cfg.calls)
+                        seq = test_weather.detail_seq
+                        current_cfg = json.loads(cfg_p.read_text())
+                        current_cfg['extra_cities'] = ['上海', '北京']
+                        cfg_p.write_text(json.dumps(current_cfg))
+                        changed = await cli.post('/api/home/weather/invalidate', json={},
+                                                 headers={**hdrs, 'X-TS-Weather-Change': 'cities'})
+                        self.assertEqual(changed.status, 200)
+                        after = await (await cli.get(detail, headers=hdrs)).json()
+                        self.assertEqual(after['cities'], ['多伦多', '上海', '北京'])
+                        self.assertEqual(before['updated'], after['updated'])
+                        self.assertEqual(len(sess_cfg.calls), n_calls)
+                        self.assertEqual(test_weather.detail_seq, seq)
                         # Invalidate endpoint + weather_sig in /api/home/state
                         ri = await cli.post('/api/home/weather/invalidate', json={}, headers=hdrs)
                         self.assertEqual(ri.status, 200)

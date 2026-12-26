@@ -128,7 +128,7 @@ class WeatherBudgetTests(_WeatherFixture):
         def respond(url, **kwargs):
             snapshots.append((urlsplit(url).path, kwargs['params']))
             response = self.get('https://test.invalid/weather/v1/current/39.00/116.00')
-            data = {'validTime': '2026-12-26T09:15+08:00', 'temperature': {'value': -3.8},
+            data = {'validTime': dt.datetime.fromtimestamp(self.epoch(), dt.timezone.utc).isoformat(), 'temperature': {'value': -3.8},
                     'visibility': {'value': 12500}, 'humidity': 0.67, 'uvIndex': 0, 'condition': {'text': '晴', 'code': '100'},
                     'wind': {'direction': {'degree': 90}, 'speed': {'value': 5}, 'scale': 3}}
             response.content.read = AsyncMock(return_value=json.dumps(data).encode())

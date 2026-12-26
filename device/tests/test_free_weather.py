@@ -313,12 +313,48 @@ class PublicForecastTests(_WeatherFixture):
         await after._remember_locations()
         self.assertEqual(list(json.loads(path.read_text())), ['OM6058560'])
 
+    async def test_name_only_config_keeps_resolved_points_and_recovers_from_geo_failure(self):
+        m, w = self.m, self.weather
+        m.weather_credentials = self.qw
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        path = m.STATE / 'weather-locations.json'
+        self.assertEqual(set(json.loads(path.read_text())), {'name:北京', 'name:上海'})
+        after = m.Weather()
+        d, _ = await after.get_detail_with_seq(self.session_with('/geo/v2/city/lookup', 503))
+        self.assertEqual(d['source'], 'open_meteo_fallback')
+        args = next(args for tag, _, args in self.history if tag == 'om')
+        self.assertEqual((float(args['latitude']), float(args['longitude'])), (39, 116))
+        self.elapsed += 300
+        d, _ = await after.get_detail_with_seq(self)
+        self.assertEqual(d['source'], 'qweather')
+        m.weather_cities = lambda: ['北京']
+        await after._remember_locations()
+        self.assertEqual(list(json.loads(path.read_text())), ['name:北京'])
+
     async def test_pinned_id_never_replaced_by_a_different_namesake(self):
         other = {'name': '伦敦', 'id': 2643743, 'latitude': 51.51, 'longitude': -0.13, 'timezone': 'Europe/London'}
         self.bad = {'get': other, 'find': {'results': [other]}}
         with self.assertRaisesRegex(RuntimeError, 'selected city'):
             await self.weather._om_ensure_loc(self, '伦敦', loc_id='OM6058560')
         self.assertNotIn('OM6058560', self.weather.locs_by_id)
+
+    async def test_qweather_cannot_replace_a_pinned_city_with_another_match(self):
+        m, w = self.m, self.weather
+        m.load_config = lambda: {'city': '伦敦', 'city_ids': {'伦敦': 'CA01'}}
+        m.weather_cities = lambda: ['伦敦']
+        m.get_config_city = lambda: '伦敦'
+        m.weather_credentials = self.qw
+        w._cache_put_loc_id('CA01', {'name': '伦敦', 'id': 'CA01', 'lat': 42.98, 'lon': -81.23, 'tz': 'America/Toronto'})
+        await w._remember_locations()
+        after = m.Weather()
+        wrong = {'location': [{'id': 'GB01', 'name': '伦敦', 'lat': 51.5, 'lon': -0.13}]}
+        session = self.session_with('/geo/v2/city/lookup', 200, body=wrong)
+        with self.assertRaisesRegex(RuntimeError, 'selected city'):
+            await after._ensure_loc(session, 'test.invalid', 'fake', '伦敦')
+        exact = await after._om_ensure_loc(self, '伦敦')
+        self.assertEqual((exact['id'], exact['lon']), ('CA01', -81.23))
+        self.assertNotIn('GB01', after.locs_by_id)
 
     async def test_recovered_qweather_resolves_exact_free_city_by_coordinates(self):
         w = self.weather
@@ -393,3 +429,144 @@ class PublicForecastTests(_WeatherFixture):
         d, _ = await w.get_detail_with_seq(self, city='上海')
         self.assertTrue(d['air'])
         self.assertEqual((self.count('air'), self.count('met')), (2, 1))
+
+    def test_update_cancel_and_duplicate_alerts_do_not_reactivate_superseded_warnings(self):
+        m = self.m
+        old = {'id': 'a', 'headline': '旧暴雨预警', 'color': {'code': 'red'}}
+        replacement = {'id': 'b', 'headline': '更新暴雨预警', 'color': {'code': 'blue'},
+                       'messageType': {'code': 'update', 'supersedes': ['a']}}
+        cancel = {'id': 'c', 'headline': '暴雨预警解除', 'messageType': {'code': 'cancel', 'supersedes': ['b']}}
+        active = {'id': 'd', 'headline': '寒潮预警', 'color': {'code': 'yellow'}}
+        for rows in ([old, replacement, cancel, active, active], [active, cancel, replacement, old]):
+            cleaned = m._clean_alerts(rows)
+            self.assertEqual([a['title'] for a in cleaned if not a['lifted']], ['寒潮预警'])
+        self.assertEqual([a['title'] for a in m._clean_alerts([old, replacement])], ['更新暴雨预警'])
+
+    async def test_expired_alerts_cannot_crowd_out_active_alerts(self):
+        old = [{'id': str(i), 'headline': '已过期', 'expireTime': '2020-01-01T00:00:00Z',
+                'color': {'code': 'red'}} for i in range(7)]
+        rows = old + [{'id': 'x', 'headline': '有效预警', 'color': {'code': 'yellow'}}]
+        self.m.weather_credentials = self.qw
+        session = self.session_with('/weatheralert/', 200, body={'alerts': rows})
+        det, _ = await self.weather.get_detail_with_seq(session)
+        self.assertEqual([a['title'] for a in self.m._live_alerts(det, self.epoch())], ['有效预警'])
+
+    async def test_official_all_clear_wins_during_observation_outage(self):
+        self.m.weather_credentials = self.qw
+        path = '/weatheralert/'
+        good = {'alerts': [{'id': 'a', 'headline': '大风黄色预警'}]}
+        old, _ = await self.weather.get_detail_with_seq(self.session_with(path, 200, body=good))
+        self.assertEqual(len(old['alerts']), 1)
+        self.elapsed = 900
+        det, _ = await self.weather.get_detail_with_seq(self.session_with('/weather/v1/current/', 503))
+        self.assertEqual(det['source'], 'open_meteo_fallback')
+        self.assertEqual(det['alerts'], [])
+        self.assertEqual(self.calls['/weatheralert/v1/current/39.00/116.00'], 2)
+
+    async def test_fresh_alert_survives_current_failure_and_free_forecast_outage(self):
+        self.m.weather_credentials = self.qw
+        original, _ = await self.weather.get_detail_with_seq(self)
+        self.status = {k: 503 for k in ('om', 'met', 'civil')}
+        self.elapsed = 900
+        normal = self.get
+
+        def fault(url, **kw):
+            if '/weatheralert/' in url:
+                return self._reply({'alerts': [{'headline': '暴雪红色预警', 'color': {'code': 'red'}}]})
+            return normal(url, **kw)
+
+        self.get = fault
+        d, _ = await self.weather.get_detail_with_seq(self.session_with('/weather/v1/current/', 503))
+        self.assertEqual(d['updated'], original['updated'])
+        self.assertEqual([a['title'] for a in d['alerts']], ['暴雪红色预警'])
+        self.assertEqual(d['alerts_at'], self.epoch())
+
+    async def test_stale_invalid_or_future_observations_use_another_source(self):
+        self.m.weather_credentials = self.qw
+        for age, value in [(10800, 2), (-7200, 2), (0, -9999), (0, 888)]:
+            stamp = dt.datetime.fromtimestamp(self.epoch() - age, dt.timezone.utc)
+            raw = {'validTime': stamp.isoformat(), 'temperature': {'value': value}}
+            bad = self.session_with('/weather/v1/current/', 200, body=raw)
+            d, _ = await self.m.Weather().get_detail_with_seq(bad)
+            self.assertEqual(d['source'], 'open_meteo_fallback')
+
+    async def test_expired_hourly_series_not_marked_as_updated(self):
+        self.m.weather_credentials = self.qw
+        start = dt.datetime.fromtimestamp(self.epoch() - 2 * 86400, dt.timezone.utc)
+        raw = {'hours': [{'temperature': {'value': 0}, 'forecastTime': (start + dt.timedelta(hours=i)).isoformat()}
+                         for i in range(24)]}
+        w = self.weather
+        d, _ = await w.get_detail_with_seq(self.session_with('/weather/v1/hourly/', 200, body=raw))
+        self.assertEqual(d['source'], 'qweather')
+        self.assertEqual((d['hourly'], d['hourly_at']), ([], 0))
+
+    async def test_qweather_honors_retry_after_http_date(self):
+        self.m.weather_credentials = self.qw
+        path = '/weather/v1/current/'
+        session = self.session_with(path, 429, retry_after=formatdate(self.epoch() + 2400, usegmt=True))
+        await self.weather.get_detail_with_seq(session)
+        self.elapsed = 905
+        d, _ = await self.weather.get_detail_with_seq(self)
+        self.assertEqual(d['source'], 'open_meteo_fallback')
+        self.assertEqual(self.calls[path + '39.00/116.00'], 1)
+        self.elapsed = 2401
+        recovered, _ = await self.weather.get_detail_with_seq(self)
+        self.assertEqual(recovered['source'], 'qweather')
+
+    async def test_limited_city_search_uses_public_results_and_resumes_after_deadline(self):
+        m, w = self.m, self.weather
+        m.weather_credentials = self.qw
+        path = '/geo/v2/city/lookup'
+        self.bad['find'] = {'results': [{'name': '伦敦', 'id': 2643743, 'country': '英国',
+                                         'latitude': 51.5, 'longitude': -0.1, 'timezone': 'Europe/London'}]}
+        session = self.session_with(path, 429, retry_after=formatdate(self.epoch() + 2400, usegmt=True))
+        items, src, _ = await w.search_cities_ex(session, 'London')
+        self.assertEqual((src, items[0]['name']), ('open_meteo', '伦敦'))
+        self.elapsed = 905
+        self.assertEqual((await w.search_cities_ex(self, '伦敦'))[1], 'open_meteo')
+        self.assertEqual(self.calls[path], 1)
+        self.elapsed = 2401
+        lookup = self.session_with(path, 200, body={'code': '200', 'location': [
+            {'id': 'GB101', 'name': '伦敦', 'lat': '51.5', 'lon': '-0.1'}]})
+        results = await asyncio.gather(*(w.search_cities_ex(lookup, '伦敦') for _ in range(3)))
+        self.assertTrue(all(r[1] == 'qweather' and r[0][0]['id'] == 'GB101' for r in results))
+        self.assertEqual(self.calls[path], 2)
+        await w._remember_locations()
+        self.assertFalse((m.STATE / 'weather-locations.json').exists())
+
+    async def test_slow_geocoding_backs_off_even_during_manual_refresh(self):
+        m, w = self.m, self.weather
+        m.weather_credentials = self.qw
+        m.QW_PRIMARY_TIMEOUT = 0.1
+        original = w._request_qw
+        async def stall(session, host, key, path, params, **kw):
+            if path == '/geo/v2/city/lookup':
+                await asyncio.sleep(10)
+            return await original(session, host, key, path, params, **kw)
+        w._request_qw = AsyncMock(side_effect=stall)
+        for self.elapsed in (0, 35, 70):
+            det, _ = await w.get_detail_with_seq(self, force=True)
+            self.assertEqual(det['source'], 'open_meteo_fallback')
+        self.assertEqual(w._request_qw.await_count, 1)
+        self.elapsed = 310
+        w._request_qw = original
+        self.assertEqual((await w.get_detail_with_seq(self, force=True))[0]['source'], 'qweather')
+
+    async def test_one_stalled_preview_does_not_block_the_other_city(self):
+        m, w = self.m, self.weather
+        m.weather_cities = lambda: ['北京', '上海', '天津']
+        first, second, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        async def preview(session, host, key, city, generation):
+            if city == '上海':
+                first.set()
+                await resume.wait()
+            else:
+                second.set()
+        w._preview_city = preview
+        pending = asyncio.create_task(w.refresh_outlook(self))
+        try:
+            await asyncio.wait_for(first.wait(), 1)
+            await asyncio.wait_for(second.wait(), 0.5)
+        finally:
+            resume.set()
+            await pending

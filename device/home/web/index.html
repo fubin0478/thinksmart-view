@@ -1452,9 +1452,9 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
 .wp-al { padding: 14px 18px; border-radius: 16px; background: var(--inset); }
 .wp-al b { display: flex; align-items: center; gap: 10px; font-size: 19px; line-height: 26px; color: var(--t1); }
 .wp-al b::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--sv); flex: none; }
-.wp-al.lv-yellow b::before { background: var(--ms); }
-.wp-al.lv-orange b::before { background: var(--fo); }
-.wp-al.lv-red b::before { background: var(--bad); }
+.wp-al.lv-yellow b::before, .wp-al.lv-moderate b::before { background: var(--ms); }
+.wp-al.lv-orange b::before, .wp-al.lv-severe b::before { background: var(--fo); }
+.wp-al.lv-red b::before, .wp-al.lv-extreme b::before { background: var(--bad); }
 .wp-al p { margin: 8px 0 0 22px; font-size: 17px; line-height: 27px; color: var(--t2); }
 .wp-al.lifted b { color: var(--t2); } .wp-al.lifted b::before { background: var(--t3); } .wp-al.lifted p { color: var(--t3); }
 .wp-alert.lifted { background: var(--ctl); color: var(--t2); }
@@ -3835,9 +3835,10 @@ function wxToday(tz) {
   }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-function wxDays(w) {      // 今天起的几天；数据太旧、一天都不剩时原样给出
-  const all = w && Array.isArray(w.daily) ? w.daily.filter(Boolean) : [], t = wxToday(w && w.tz), rest = all.filter(d => !d.date || d.date >= t);
-  return rest.length ? rest : all;
+function wxDays(w) {
+  // An old reading can still show its timestamp. A past forecast cannot supply today's sun or temperature range.
+  const t = wxToday(w && w.tz);
+  return w && Array.isArray(w.daily) ? w.daily.filter(d => d && (!d.date || d.date >= t)) : [];
 }
 function wxDayDiff(iso, tz) {
   const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')), b = wxToday(tz).split('-');
@@ -3847,7 +3848,7 @@ function wxAtTxt(sec) {   // 「00:41」；不是今天的写上日期「12/22 2
   const u = new Date(sec * 1000), n = new Date(), hm = `${pad(u.getHours())}:${pad(u.getMinutes())}`;
   return u.toDateString() === n.toDateString() ? hm : `${u.getMonth() + 1}/${u.getDate()} ${hm}`;
 }
-const wxOld = sec => !sec || Date.now() - sec * 1000 > 1800000;
+const wxOld = sec => !Number.isFinite(+sec) || sec * 1000 > Date.now() + 300000 || Date.now() - sec * 1000 > 1800000;
 const WP_EXTRA_CITIES = ['上海', '广州', '深圳'];
 let weatherBusy = false, weatherLoaded = false, weatherDomSig = '', lastWeatherBase = null;
 let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpRefSeq = 0, wpDayIdx = 0;
@@ -3901,11 +3902,14 @@ function renderWpCityTabs() {
   const list = (wpCurCity && !wpCities.includes(wpCurCity)) ? [...wpCities, wpCurCity] : wpCities;
   const tabTemp = c => {
     const hit = weatherCityMap.get(c);
-    const recent = row => row && Math.abs(Date.now() / 1000 - row.updated) < 7200 ? row : null;
+    const recent = row => {
+      const age = row && Date.now() / 1000 - row.updated;
+      return row && age >= -300 && age < 7200 ? row : null;
+    };
     const detail = recent(hit && hit.data);
     const preview = recent(lastWeatherBase && lastWeatherBase.previews && lastWeatherBase.previews[c]);
     if (preview && (!detail || preview.updated > detail.updated)) return preview.temp;
-    const src = detail || (c === hc && lastWeatherBase);
+    const src = detail || (c === hc && recent(lastWeatherBase));
     return src && src.now && src.now.temp != null ? src.now.temp : '';
   };
   const sig = list.map(c => {
@@ -4020,7 +4024,7 @@ let wxAlertSig = '';
 function paintWxAlert(w) {
   const a = w && wxAlert(), el = $('wAlert'), sig = a ? `${a.short}|${a.color}|${a.n}` : '';
   setText(el, a ? `⚠ ${a.n > 1 ? `${a.short.replace(/预警$/, '')}等 ${a.n} 条` : a.short}` : '');
-  toggleCls(el, 'warn', !!a && (a.color === 'blue' || a.color === 'yellow'));
+  toggleCls(el, 'warn', !!a && ['blue', 'yellow', 'minor', 'moderate'].includes(a.color));
   setDisp(el, a ? '' : 'none');
   if (sig !== wxAlertSig) { wxAlertSig = sig; renderUpNext(); }
 }
@@ -4046,7 +4050,7 @@ function wxNewDay() {
 }
 function wpNeedsDetail(hit, seconds) {
   return !hit || !hit.data || elapsedSince(hit.at) > seconds ||
-    hit.day !== wxToday(hit.data.tz) || Date.now() / 1000 - hit.data.updated >= 900;
+    hit.day !== wxToday(hit.data.tz) || wxOld(hit.data.updated) || Date.now() / 1000 - hit.data.updated >= 900;
 }
 function wpOpen() { return $('wpage').classList.contains('show'); }
 function airAdviceText(air) {   // 2026-11-18 Claude: effect + advice, each sentence once
@@ -4247,12 +4251,12 @@ function renderRain(d) {
 }
 function renderWpAlerts(d) {
   const alLifted = a => !!(a && a.lifted) || /解除/.test((a && a.title) || '');   // 2026-11-18 Claude: 「解除」 notices are not warnings
-  const stale = d.alerts_at != null && Date.now() / 1000 - d.alerts_at > 21600;
+  const stale = d.alerts_at != null && (d.alerts_at > Date.now() / 1000 + 300 || Date.now() / 1000 - d.alerts_at > 21600);
   const alertsRaw = (!stale && Array.isArray(d.alerts) ? d.alerts : []).filter(a => !(a && a.ends && a.ends * 1000 <= Date.now()));
   // 2026-12-06 Claude r26：同时有几条预警时最严重的排前面（红 > 橙 > 黄 > 蓝），顶上按钮显示它；按钮上去掉标题里的
   // 发布时间（「北京市气象台2026年12月6日09时00分发布暴雪蓝色预警信号」原来只露出到「…发布」），去掉后还太长就只写
   // 「暴雪蓝色预警」（已解除的写「解除道路结冰黄色预警」）。点开的弹窗里仍是完整标题。
-  const AL_RANK = { red: 4, orange: 3, yellow: 2, blue: 1 };
+  const AL_RANK = { red: 4, orange: 3, yellow: 2, blue: 1, extreme: 4, severe: 3, moderate: 2, minor: 1 };
   const AL_CN = { red: '红色', orange: '橙色', yellow: '黄色', blue: '蓝色' };
   const alActive = alertsRaw.filter(a => !alLifted(a)).map((a, i) => [a, i])
     .sort((x, y) => ((AL_RANK[y[0].color] || 0) - (AL_RANK[x[0].color] || 0)) || (x[1] - y[1])).map(x => x[0]);
@@ -4260,6 +4264,7 @@ function renderWpAlerts(d) {
   const alShort = a => {
     let t = String((a && a.title) || '').replace(/(?:\d{4}年)?\d{1,2}月\d{1,2}日(?:\d{1,2}时(?:\d{1,2}分)?)?/g, '').replace(/预警信号$/, '预警').trim();
     if ((!t || t.length > 16) && a.type && AL_CN[a.color]) t = `${alLifted(a) ? '解除' : ''}${a.type}${AL_CN[a.color]}预警`;
+    if (alLifted(a) && !/解除/.test(t)) return '已解除 · ' + (t || '气象预警');
     return t || '气象预警';
   };
   const alBtn = $('wpAlertBtn');
@@ -4268,7 +4273,7 @@ function renderWpAlerts(d) {
   alBtn.dataset.sig = sig;
   if (alerts.length) {
     const a0 = alerts[0];
-    alBtn.className = 'wp-alert' + (alLifted(a0) ? ' lifted' : (a0.color === 'blue' || a0.color === 'yellow' ? ' warn' : ''));
+    alBtn.className = 'wp-alert' + (alLifted(a0) ? ' lifted' : (AL_RANK[a0.color] <= 2 ? ' warn' : ''));
     setText(alBtn, alLifted(a0) ? alShort(a0) : `⚠ ${alShort(a0)}`);
     setDisp(alBtn, 'inline-flex');
     alBtn.onclick = () => openModal(`<h3>气象预警${closeBtn}</h3><div class="wp-al-list" id="wpAlertList">${alerts.map(a => `<div class="wp-al lv-${esc(a.color || 'blue')}${alLifted(a) ? ' lifted' : ''}"><b>${esc(a.title || '')}</b><p>${esc(a.text || '')}</p></div>`).join('')}</div><div class="m-actions" style="margin-top:20px"><button class="btn sky" onclick="closeModal()">知道了</button></div>`);
@@ -4295,7 +4300,7 @@ function renderWeatherPage() {
   const n = d.now || {};
   wpLocalDay = wxToday(d.tz);
   const daily = wxDays(d);
-  const d0 = daily[0] || {};
+  const d0 = daily[0] && (!daily[0].date || daily[0].date === wpLocalDay) ? daily[0] : {};
   const forecastOnly = d.source === 'met_no' || d.source === 'seven_timer';
   const sourceName = d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' :
     d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' :
@@ -4320,7 +4325,7 @@ function renderWeatherPage() {
   if (d0.min != null && d0.min !== '') hiLo.push(`最低 ${d0.min}°`);
   const compact = homeThemeState.active === 'vista' && String(n.temp ?? '').length > 2;
   if (n.feels != null && n.feels !== '' && ((orientPortraitMql.matches && !compact) || !hiLo.length)) hiLo.push(`体感 ${n.feels}°`);   // 横屏放不下，下面第一格就是体感
-  setText($('wpHiLo'), hiLo.join(' · ') || '实时天气');
+  setText($('wpHiLo'), hiLo.join(' · ') || (wxOld(d.updated) ? '上次天气' : forecastOnly ? '天气预报' : '实时天气'));
 
   const idxs = Array.isArray(d.indices) && d.daily && d.daily[0] && d.daily[0].date === wpLocalDay ? d.indices : [];
   const wsStr = n.wind_scale != null && n.wind_scale !== '' ? String(n.wind_scale) : '';
@@ -4358,7 +4363,7 @@ function renderWeatherPage() {
   $('wpPols').innerHTML = pols.map(([nm, val, u]) => `<div class="wp-pol"><span>${esc(nm)}</span><b>${esc(val)}</b><small>${esc(u)}</small></div>`).join('');
 
   const rise = d0.sunrise || '--:--', set = d0.sunset || '--:--';
-  let daylightTxt = '天文实况';
+  let daylightTxt = d0.sunrise && d0.sunset ? '天文实况' : '暂无日照数据';
   if (!d0.moon_phase && /^\d{2}:\d{2}$/.test(rise) && /^\d{2}:\d{2}$/.test(set)) {
     const rMin = parseInt(rise.slice(0, 2), 10) * 60 + parseInt(rise.slice(3, 5), 10);
     const sMin = parseInt(set.slice(0, 2), 10) * 60 + parseInt(set.slice(3, 5), 10);
@@ -4435,7 +4440,13 @@ function renderWpHourly(hourly, loaded) {
 
 function renderWpDays(daily, nowTemp, tz) {
   const box = $('wpDays7');
-  if (!daily.length) { box.innerHTML = ''; return; }
+  if (!daily.length) {
+    box.innerHTML = '';
+    box.onclick = null;
+    wpDayIdx = 0;
+    setText($('wpDaySum'), '暂无有效预报，联网后自动更新');
+    return;
+  }
   if (wpDayIdx >= daily.length) wpDayIdx = 0;
   const mins = daily.map(d => parseFloat(d.min)).filter(v => !Number.isNaN(v));
   const maxs = daily.map(d => parseFloat(d.max)).filter(v => !Number.isNaN(v));
@@ -4450,7 +4461,7 @@ function renderWpDays(daily, nowTemp, tz) {
     const dws = d.wind_scale != null && d.wind_scale !== '' ? String(d.wind_scale) : '';
     const wind = (dws === '0' || d.wind_dir === '无风') ? '无风' : (d.wind_dir ? `${d.wind_dir}${dws ? ' ' + dws + '级' : ''}` : (dws ? `${dws}级` : '--'));
     let dot = '';
-    if (i === 0 && !Number.isNaN(curT)) {
+    if (i === 0 && !Number.isNaN(curT) && (!d.date || d.date === wxToday(tz))) {
       const dp = Math.max(0, Math.min(100, ((gMax - curT) / span) * 100));
       dot = `<b class="wp-ddot" style="left:${dp.toFixed(1)}%"></b>`;
     }
@@ -5068,6 +5079,7 @@ const hhmm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 const durTxt = n => n >= 60 ? `${Math.floor(n / 60)} 小时${n % 60 ? ` ${n % 60} 分` : ''}` : `${n} 分`;
 function setSunTimes(w) {
   const d = wxDays(w);
+  if (d[0] && d[0].date && d[0].date !== wxToday(w.tz)) d.length = 0;
   const rise = hmOf(d[0] && d[0].sunrise), set = hmOf(d[0] && d[0].sunset), next = hmOf(d[1] && d[1].sunrise);
   sunTimes = rise !== null && set !== null && set > rise ? { rise, set, next } : null;
   if (sunTimes) post({ cmd: 'sun', rise, set });
@@ -9804,7 +9816,7 @@ function setVisible(v, bySaver = false) {
     if (!weatherAt || elapsedSince(weatherAt) > 600) setTimeout(refreshWeather, 200);
     if (wpOpen()) {
       const hit = weatherCityMap.get(wpCurCity);
-      if (!hit || elapsedSince(hit.at) > 600) setTimeout(() => loadWeatherDetail(false, wpCurCity), 240);
+      if (wpNeedsDetail(hit, 600)) setTimeout(() => { if (wpOpen()) loadWeatherDetail(false, wpCurCity); }, 240);
       setTimeout(prefetchOtherWpCities, 360);
     }
     if (tpOpen()) renderTpage();

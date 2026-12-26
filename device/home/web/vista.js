@@ -137,10 +137,13 @@
   let far = null, farTry = null;
   function days(w) {
     const city = homeCityName(), hit = weatherCityMap.get(city);
-    if (hit && hit.data && wxDays(hit.data).length > 3) far = { city, data: hit.data, at: hit.at };
+    // A new location can have the same name. Never append rows from the previous selection.
+    if (far && far.generation !== weatherGeneration) far = null;
+    if (farTry && farTry.generation !== weatherGeneration) farTry = null;
+    if (hit && hit.data && wxDays(hit.data).length > 3) far = { city, data: hit.data, at: hit.at, generation: weatherGeneration };
     const own = far && far.city === city;
     if ((typeof visible === 'undefined' || visible) && (!own || elapsedSince(far.at) > 10800) && (!farTry || farTry.city !== city || elapsedSince(farTry.at) > 900)) {
-      farTry = { city, at: monoNow() };
+      farTry = { city, at: monoNow(), generation: weatherGeneration };
       fetchCityDetail(city, false).then(() => { if (on) update(); }).catch(() => {});
     }
     let a = wxDays(w);

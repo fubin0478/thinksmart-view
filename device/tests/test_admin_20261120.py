@@ -1239,10 +1239,11 @@ class SettingsConsoleTests(Base):
         stale_pcm.write_bytes(b'\x00' * 320)
 
         # 模拟真实 thinksmart-home.py (:8095/api/home/weather/invalidate)
-        home_hits = []
+        home_hits, changes = [], []
         home_app = web.Application()
         async def home_weather_ep(req):
             home_hits.append(req.rel_url.path_qs)
+            changes.append(req.headers.get('X-TS-Weather-Change'))
             return web.json_response({'ok': True})
         home_app.router.add_post('/api/home/weather/invalidate', home_weather_ep)
         A.HOME_API = await self.fake(home_app)
@@ -1367,6 +1368,32 @@ class SettingsConsoleTests(Base):
         self.assertIn('/api/home/weather/invalidate', home_hits)
         for raw_sec in ('qw_secret_key_123456', 'ws-secret-0001', 'mk-secret-0002', 'amap-secret-0003'):
             self.assertNotIn(raw_sec, json.dumps(ja))
+
+        # Unrelated or identical API updates should not clear the weather
+        # account or geo cache. Explicit city IDs survive changing providers.
+        weather_path = A.HOME_STATE / 'config.json'
+        wx_saved = json.loads(weather_path.read_text())
+        wx_saved['city_ids'] = {'杭州': '101210101', '上海': 'OM1796236'}
+        weather_path.write_text(json.dumps(wx_saved), encoding='utf-8')
+        invalidations = len(home_hits)
+        for patch in ({'tool_call_timeout': 45}, {'qweather': {'city': '杭州'}},
+                      {'qweather': {'api_host': 'nn3p3y773n.re.qweatherapi.com', 'city': '杭州', 'extra_cities': ['上海', '三亚']}}):
+            no_change = await self.client.post('/admin/api/settings/apis', json=patch, headers=self.hdr())
+            self.assertEqual(no_change.status, 200)
+            state = (await no_change.json())['apis']['qweather']
+            self.assertEqual((state['city'], state['api_host']), ('杭州', 'nn3p3y773n.re.qweatherapi.com'))
+            self.assertEqual(json.loads(weather_path.read_text()), wx_saved)
+            self.assertEqual(len(home_hits), invalidations)
+        for new_host in ('', 'nn3p3y773n.re.qweatherapi.com'):
+            swap = await self.client.post('/admin/api/settings/apis', json={'qweather': {'api_host': new_host}}, headers=self.hdr())
+            self.assertEqual(swap.status, 200)
+            self.assertEqual(json.loads(weather_path.read_text())['city_ids'], wx_saved['city_ids'])
+        self.assertEqual(len(home_hits), invalidations + 2)
+        update = await self.client.post('/admin/api/settings/apis', json={
+            'qweather': {'extra_cities': ['上海', '北京']}}, headers=self.hdr())
+        self.assertEqual(update.status, 200)
+        self.assertEqual(changes[-3:], ['credentials', 'credentials', 'cities'])
+        self.assertEqual(json.loads(weather_path.read_text())['city_ids'], wx_saved['city_ids'])
 
         # 非法新闻源拦截 + 一键清除已存秘塔密钥 + 清空已读新闻去重记录
         ra_bad_nw = await self.client.post('/admin/api/settings/apis', json={

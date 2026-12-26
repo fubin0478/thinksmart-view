@@ -53,7 +53,9 @@ class FakeQWeather:
             if self.fail_24h > 0:
                 self.fail_24h -= 1
                 raise ConnectionError('weather HTTP 502')
-            return {'code': '200', 'hourly': [{'fxTime': f'2026-12-03T{(17 + i) % 24:02d}:00+08:00', 'temp': str(i), 'icon': '100',
+            anchor = int(time.time()) // 3600 * 3600
+            return {'code': '200', 'hourly': [{'fxTime': time.strftime('%Y-%m-%dT%H:00Z', time.gmtime(anchor + i * 3600)),
+                                               'temp': str(i), 'icon': '100',
                                                'text': '晴', 'pop': '0', 'windDir': '北风', 'windScale': '1-3'} for i in range(24)]}
         if path == '/v7/indices/1d':
             return {'code': '200', 'daily': []}
@@ -98,6 +100,10 @@ class WeatherH24Tests(unittest.TestCase):
         self.assertEqual(carry(old, t0 + 3 * 3600 + 60), ([], 0), '最初取到超过 3 小时就不再沿用')
         self.assertEqual(carry({**old, 'ok': False}, t0), ([], 0))
         self.assertEqual(carry({**old, 'hourly': hourly(13)}, t0 + 3600 * 2), ([], 0), '剩不到 12 格就不用了')
+        expired = [dict(h, ts=t0 - (25 - i) * 3600) for i, h in enumerate(hourly())]
+        self.assertEqual(carry({**old, 'hourly': expired}, t0), ([], 0))
+        expired[3].pop('ts')
+        self.assertEqual(carry({**old, 'hourly': expired}, t0), ([], 0))
         self.assertEqual(carry(None, t0), ([], 0))
         self.assertEqual(carry({'ok': True, 'updated': 'x', 'hourly': hourly()}, t0), ([], 0))
         # 连续沿用：第二次以上一份的 updated 为准往后挪，但 3 小时上限仍按最初那次算

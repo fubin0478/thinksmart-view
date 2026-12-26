@@ -8109,8 +8109,8 @@ class Admin:
         qw_key = check_no_ws_secret(qw.get('api_key', ''), '和风天气 API Key')
         if qw_key and not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', qw_key):
             raise ApiError('和风天气 API Key 格式不对（8~128 位字母数字）')
-        city = str(qw.get('city') or DEFAULT_HOME_CITY).strip()
-        if not (1 <= len(city) <= 40):
+        city = str(qw.get('city') or '').strip()
+        if 'city' in qw and not (1 <= len(city) <= 40):
             raise ApiError('主城市名请在 1~40 个字符以内')
         raw_ex = qw.get('extra_cities')
         has_extra = isinstance(raw_ex, list)
@@ -8158,6 +8158,12 @@ class Admin:
         def _write():
             with self.cfg_lock:
                 merged, _ = load_hub_configs()
+                old_gw = (merged.get('plugins') or {}).get('get_weather') or {}
+                previous_host = clean_text_val(old_gw.get('api_host')).removeprefix('https://').removeprefix('http://').strip('/').lower()
+                previous_key = str(old_gw.get('api_key') or '').strip()
+                auth_change = ('api_host' in qw and qw_host != previous_host) or (
+                    (bool(qw_key) or bool(qw.get('clear_api_key')))
+                    and ('' if qw.get('clear_api_key') else qw_key) != previous_key)
                 fc = ((merged.get('Intent') or {}).get('function_call') or {})
                 all_funcs = [str(f).strip() for f in (fc.get('functions') or ['get_weather', 'get_news_from_newsnow', 'play_music', 'web_search', 'change_role'])]
                 cur_funcs = [f for f in all_funcs if f in INTENT_PLUGIN_IDS]
@@ -8171,16 +8177,13 @@ class Admin:
                         elif not ws_enabled and 'web_search' in chosen:
                             chosen = [f for f in chosen if f != 'web_search']
                     cur_funcs = list(dict.fromkeys(chosen))
-                else:
+                elif 'enabled' in ws:
                     if ws_enabled and 'web_search' not in cur_funcs:
                         cur_funcs.append('web_search')
                     elif not ws_enabled and 'web_search' in cur_funcs:
                         cur_funcs = [f for f in cur_funcs if f != 'web_search']
 
                 ops = [
-                    {'op': 'set', 'path': ['plugins', 'get_weather', 'api_host'], 'value': qw_host},
-                    {'op': 'set', 'path': ['plugins', 'get_weather', 'location'], 'value': city},
-                    {'op': 'set', 'path': ['plugins', 'get_weather', 'default_location'], 'value': city},
                     {'op': 'set', 'path': ['Intent', 'function_call', 'type'], 'value': 'function_call'},
                     {'op': 'set', 'path': ['Intent', 'function_call', 'functions'], 'value': cur_funcs + own_funcs},
                     {'op': 'del', 'path': ['plugins', 'web_search', 'provider']},
@@ -8206,6 +8209,19 @@ class Admin:
                         ops.append({'op': 'set', 'path': ['plugins', 'get_news_from_newsnow', 'url'], 'value': news_url})
                     else:
                         ops.append({'op': 'del', 'path': ['plugins', 'get_news_from_newsnow', 'url']})
+                # Sections share a save endpoint. A partial request must not
+                # erase the other sections' settings or rotate the weather cache.
+                if raw_plugs is None and 'enabled' not in ws:
+                    ops = [op for op in ops if op['path'][0] != 'Intent']
+                if not ws:
+                    ops = [op for op in ops if op['path'][:2] != ['plugins', 'web_search']]
+                if not nw:
+                    ops = [op for op in ops if op['path'][:2] != ['plugins', 'get_news_from_newsnow']]
+                if 'api_host' in qw:
+                    ops.append({'op': 'set', 'path': ['plugins', 'get_weather', 'api_host'], 'value': qw_host})
+                if 'city' in qw:
+                    for field in ('location', 'default_location'):
+                        ops.append({'op': 'set', 'path': ['plugins', 'get_weather', field], 'value': city})
                 if qw_key or qw.get('clear_api_key'):
                     ops.append({'op': 'set', 'path': ['plugins', 'get_weather', 'api_key'], 'value': '' if qw.get('clear_api_key') else qw_key})
                 if ws_key or ws.get('clear_api_key'):
@@ -8216,33 +8232,32 @@ class Admin:
                     ops.append({'op': 'set', 'path': ['plugins', 'web_search', 'amap_key'], 'value': '' if ws.get('clear_amap_key') else am_key})
                 mutate_hub_yaml(_resolve_init_ops(ops, merged), self.cfg_lock)
 
+                if 'city' not in qw and not has_extra:
+                    return 'credentials' if auth_change else None
                 with state_file_lock(HOME_STATE / 'config.json'):
                     hcfg = read_json(HOME_STATE / 'config.json', {})
                     if not isinstance(hcfg, dict):
                         hcfg = {}
                     prev_city = str(hcfg.get('city') or '').strip()
                     prev_extras = [str(x).strip() for x in (hcfg.get('extra_cities') or []) if isinstance(x, str) and x.strip()]
-                    hcfg['city'] = city
+                    selected = city or prev_city or clean_text_val(old_gw.get('default_location')) or DEFAULT_HOME_CITY
+                    hcfg['city'] = selected
                     if has_extra:
-                        hcfg['extra_cities'] = extra_cities
+                        hcfg['extra_cities'] = [c for c in extra_cities if c != selected]
                     elif isinstance(hcfg.get('extra_cities'), list):
-                        hcfg['extra_cities'] = [str(x).strip() for x in hcfg['extra_cities'][:8] if isinstance(x, str) and 0 < len(x.strip()) <= 40 and x.strip() != city]
+                        hcfg['extra_cities'] = [str(x).strip() for x in hcfg['extra_cities'][:8] if isinstance(x, str) and 0 < len(x.strip()) <= 40 and x.strip() != selected]
                     else:
-                        hcfg['extra_cities'] = [x for x in DEFAULT_EXTRA_CITIES if x != city]
+                        hcfg['extra_cities'] = [x for x in DEFAULT_EXTRA_CITIES if x != selected]
                     old_ids = hcfg.get('city_ids') if isinstance(hcfg.get('city_ids'), dict) else {}
-                    kept_names = {city, *hcfg['extra_cities']}
+                    kept_names = {selected, *hcfg['extra_cities']}
                     prev_names = {prev_city, *prev_extras}
-                    # Prune cross-provider city_ids whenever QWeather is enabled or cleared
-                    _, next_merged = load_hub_configs()
-                    next_gw = (next_merged.get('plugins') or {}).get('get_weather') or {}
-                    next_qw_h = normalize_qweather_host(clean_text_val(next_gw.get('api_host')))
-                    next_qw_k = '' if is_placeholder_secret(next_gw.get('api_key')) else str(next_gw.get('api_key') or '').strip()
-                    next_qw_ok = bool(next_qw_h and (next_qw_k or _has_valid_qweather_jwt()))
+                    # Both providers can resolve saved selections by coordinates.
+                    # Keep their IDs until the city itself is removed.
                     if old_ids:
                         cleaned_ids = {
                             k: v for k, v in old_ids.items()
                             if k in kept_names and k in prev_names
-                            and (not str(v).startswith('OM') if next_qw_ok else str(v).startswith('OM'))
+                            and isinstance(v, str) and re.fullmatch(r'[A-Za-z0-9]{1,32}', v)
                         }
                         if cleaned_ids:
                             hcfg['city_ids'] = cleaned_ids
@@ -8258,17 +8273,22 @@ class Admin:
                             hcfg['city_timezones'] = cleaned_tzs
                         else:
                             hcfg.pop('city_timezones', None)
-                    write_private_json(HOME_STATE / 'config.json', hcfg)
+                    city_change = prev_city != selected or prev_extras != hcfg['extra_cities']
+                    if city_change:
+                        write_private_json(HOME_STATE / 'config.json', hcfg)
+                    return 'credentials' if auth_change else ('cities' if city_change else None)
 
-        await asyncio.get_running_loop().run_in_executor(None, _write)
-        with contextlib.suppress(Exception):
-            async with self.sess.post(
-                HOME_API + '/api/home/weather/invalidate',
-                json={},
-                headers={'Host': urllib.parse.urlsplit(HOME_API).netloc or '127.0.0.1:8095'},
-                timeout=aiohttp.ClientTimeout(total=3),
-            ) as resp:
-                await resp.read()
+        change = await asyncio.get_running_loop().run_in_executor(None, _write)
+        if change:
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    HOME_API + '/api/home/weather/invalidate',
+                    json={},
+                    headers={'Host': urllib.parse.urlsplit(HOME_API).netloc or '127.0.0.1:8095',
+                             'X-TS-Weather-Change': change},
+                    timeout=aiohttp.ClientTimeout(total=3),
+                ) as resp:
+                    await resp.read()
         note = await self._notify_hub_reload(['Intent'])
         log.info('settings/apis updated: city=%s ws_enabled=%s', city, ws_enabled)
         return jok(note=note, **(await self._full_settings()))
