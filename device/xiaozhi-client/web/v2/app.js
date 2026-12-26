@@ -614,7 +614,17 @@ function bindIdleWindow(p, get, save) {
       b.onclick = e => { if (!repeated || !e.detail) step(); };
     }
     cancel.onclick = () => closeIdleEditor(p);
-    ok.onclick = () => { if (!ok.disabled) { save(values()); closeIdleEditor(p); } };
+    ok.onclick = () => {
+      if (ok.disabled) return;
+      const edit = values(), latest = get();
+      // Keep a time changed in the web admin while this editor was open.
+      for (const k of ['start','end']) if (edit[k] === s[k]) delete edit[k];
+      if ((edit.start ?? latest.start) === (edit.end ?? latest.end)) {
+        toast('时段已更新，开始和结束不能相同', 'error'); return;
+      }
+      if (Object.keys(edit).length) save(edit);
+      closeIdleEditor(p);
+    };
     refresh();
     box.hidden = false;
     $(p+'Edit').setAttribute('aria-expanded','true');
@@ -687,7 +697,10 @@ function sendScreensaver(changes) {
             body: JSON.stringify(batch),
           })).json();
           if (r.ok === false) toast(r.error || '没保存上', 'error');
-          else if (r.screensaver) ui.status.screensaver = r.screensaver;
+          else if (r.screensaver) {
+            ui.status.screensaver = r.screensaver;
+            if (r.pending) toast('已保存，正在重试同步到屏幕');
+          }
         } catch (e) {
           toast('没保存上：客户端没有响应', 'error');
         }
@@ -783,7 +796,10 @@ function sendScreenOff(changes) {
           const r = await (await fetch('/api/screen-off', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                             body: JSON.stringify(batch) })).json();
           if (r.ok === false) toast(r.error || '没保存上', 'error');
-          else if (r.screen_off) ui.status.screen_off = r.screen_off;
+          else if (r.screen_off) {
+            ui.status.screen_off = r.screen_off;
+            if (r.pending) toast('已保存，正在重试同步到屏幕');
+          }
         } catch (e) {
           toast('没保存上：客户端没有响应', 'error');
         }

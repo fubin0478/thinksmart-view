@@ -802,7 +802,12 @@ def make_app(client: Client, display_ctl=None):
             value = await client.set_screen_off(**changes)
         except (TypeError, ValueError, OverflowError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
-        return web.json_response({'ok': True, 'screen_off': value})
+        except OSError:
+            return web.json_response({'ok': False, 'error': '设置未保存，请检查设备存储后重试'}, status=503)
+        result = {'ok': True, 'screen_off': value}
+        if getattr(getattr(client, 'screen', None), 'sync_pending', False) is True:
+            result['pending'] = True
+        return web.json_response(result)
 
     async def screensaver_get(request):
         sv = dict(getattr(client, 'screensaver', None) or {})
@@ -827,7 +832,12 @@ def make_app(client: Client, display_ctl=None):
             value = await client.set_screensaver(**changes)
         except (TypeError, ValueError, OverflowError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
-        return web.json_response({'ok': True, 'screensaver': value})
+        except OSError:
+            return web.json_response({'ok': False, 'error': '设置未保存，请检查设备存储后重试'}, status=503)
+        result = {'ok': True, 'screensaver': value}
+        if getattr(getattr(client, 'screen', None), 'sync_pending', False) is True:
+            result['pending'] = True
+        return web.json_response(result)
 
     async def screensaver_preview(request):
         if not _local_origin_ok(request):

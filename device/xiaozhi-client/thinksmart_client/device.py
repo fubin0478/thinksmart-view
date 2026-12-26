@@ -37,8 +37,11 @@ EVIOCGSW = (2 << 30) | (8 << 16) | (ord('E') << 8) | 0x1b
 
 
 def current_screen_phase(socket_path):
-    phase = read_json(Path(socket_path).with_suffix('.json')).get('phase')
-    return phase if phase in ('blank', 'saver') else 'awake'
+    state = read_json(Path(socket_path).with_suffix('.json'))
+    phase, style = state.get('phase'), state.get('style')
+    if phase == 'saver' and state.get('preview') is True and style in SCREENSAVER_STYLES:
+        return phase, style
+    return (phase if phase in ('blank', 'saver') else 'awake'), None
 
 
 class Screen:
@@ -48,6 +51,7 @@ class Screen:
     short word for the blanker's record of who lit the screen."""
 
     def __init__(self):
+        self._sync_retry = None
         self.held = None
         self.ringing = False         # an alarm rings: on until it stops, whatever the conversation does
         self.dimmed = False
@@ -59,6 +63,7 @@ class Screen:
         self.saver_level = 'style'
         self.saver_style = 'flip'
         self.saver_preview_style = ''
+        self.saver_suspended = False  # full-screen photo frame still allows automatic screen-off
         self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
         self.ui_why = ''
         self.why = ''
@@ -77,8 +82,11 @@ class Screen:
     def release(self, activity=True):
         if self.held is not False:
             self.held = False
-            self.saver_preview_style = ''
-            self._write(activity=activity)
+            if activity:
+                self.saver_preview_style = ''
+                self._write(activity=True)
+            else:
+                self._publish_rules()
 
     def alarm(self, on):
         """An alarm rings: light the screen (it may be blank) and keep it on; when it stops, blank after
@@ -104,22 +112,42 @@ class Screen:
             self.level = level
             self._write(activity=False)
 
+    @property
+    def sync_pending(self):
+        return self._sync_retry is not None
+
+    def _publish_rules(self, delay=1):
+        # Settings are durable before we publish them. Retry only the latest
+        # passive state, never replay a preview, an immediate blank or a wake.
+        if self._write(activity=False) or self.sync_pending:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        def retry():
+            self._sync_retry = None
+            self._publish_rules(min(30, delay * 2))
+
+        self._sync_retry = loop.call_later(delay, retry)
+
     def blank_after(self, seconds, rule, *, publish=True):
         self.idle = seconds
         self.idle_window = idle_window(rule)
         self.wake_at_end = bool(self.idle_window and rule.get('wake_at_end', True))
         if publish:
-            self._write(activity=False)
+            self._publish_rules()
 
-    def set_screensaver(self, after_seconds, rule, style, *, publish=True):
+    def set_screensaver(self, after_seconds, rule, style, *, publish=True, preview_style=None):
         self.saver_after = after_seconds
         self.saver_style = style
         self.saver_window = idle_window(rule)
         mode = rule.get('brightness_mode', 'style')
         self.saver_level = rule['brightness'] if mode == 'custom' else mode
-        self.saver_preview_style = ''
+        self.saver_preview_style = preview_style if preview_style in SCREENSAVER_STYLES else ''
         if publish:
-            self._write(activity=False)
+            self._publish_rules()
 
     def preview_screensaver(self, style=None):
         """Ask the blanker to show the screensaver now. False: it could not be told, and the request is
@@ -139,14 +167,14 @@ class Screen:
 
     def set_ui_hold(self, on, why=''):
         """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
-        on_b = bool(on)
-        self.ui_why = why if on_b else ''
-        if self.ui_hold == on_b:
+        before = self.ui_hold, self.ui_why, self.saver_suspended
+        next_state = bool(on), (why if on else ''), (not on and why == 'photo')
+        if next_state == before:
             return True
-        self.ui_hold = on_b
+        self.ui_hold, self.ui_why, self.saver_suspended = next_state
         if self._write(activity=False):
             return True
-        self.ui_hold = not on_b
+        self.ui_hold, self.ui_why, self.saver_suspended = before
         return False
 
     def blank_now(self):
@@ -155,6 +183,7 @@ class Screen:
         self._write(activity=False, blank=True)
 
     def _write(self, activity, blank=False, saver_preview=False, saver_keep=False):
+        before = self._seq, self._blank_seq, self.saver_preview_seq, self.saver_keep_seq
         ext_seq = None
         ext_blank_seq = None
         ext_saver_preview_seq = None
@@ -205,6 +234,7 @@ class Screen:
         except OSError:
             ext_hold = False
         hint = {'hold': bool(self.held or self.ringing or ext_hold), 'ui_hold': bool(self.ui_hold), 'dim': self.dimmed,
+                'client_hold': bool(self.held or self.ringing), 'saver_suspended': self.saver_suspended,
                 'seq': self._seq, 'brightness': self.level, 'idle': self.idle,
                 'idle_window': self.idle_window, 'wake_at_end': self.wake_at_end,
                 'saver_after': self.saver_after, 'saver_window': self.saver_window, 'saver_level': self.saver_level,
@@ -228,8 +258,12 @@ class Screen:
             HINT_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(hint), encoding='utf-8')
             tmp.replace(HINT_PATH)
+            if self._sync_retry is not None:
+                self._sync_retry.cancel()
+                self._sync_retry = None
             return True
         except OSError as e:
+            self._seq, self._blank_seq, self.saver_preview_seq, self.saver_keep_seq = before
             try:
                 tmp.unlink()
             except OSError:

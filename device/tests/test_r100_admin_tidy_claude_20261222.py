@@ -314,6 +314,24 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual(self.posts, sent)
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), data)
 
+    async def test_concurrent_screen_edit_keeps_the_other_end_of_the_window(self):
+        async def late_ack(req):
+            # The device has saved the end time since the browser loaded. No
+            # rule in the reply, so the offline merge runs under the file lock.
+            if req.method != 'POST':
+                return web.json_response({}, status=404)
+            cfg = json.loads(A.CLIENT_CFG.read_text())
+            cfg['screen_off'].update(scheduled=True, end='07:05')
+            A.CLIENT_CFG.write_text(json.dumps(cfg))
+            return web.json_response({'ok': True})
+
+        app = web.Application()
+        app.router.add_route('*', '/{tail:.*}', late_ack)
+        A.CLIENT_API = await self.fake(app)
+        await self.save('device', {'screen_off': {'start': '23:30'}})
+        rule = json.loads(A.CLIENT_CFG.read_text())['screen_off']
+        self.assertEqual(rule, {**CLIENT['screen_off'], 'start':'23:30', 'end':'07:05', 'scheduled':True})
+
     async def test_music_cache_size_is_left_to_the_music_service(self):
         await self.save('extra', {'action': 'qq_quality', 'quality_level': 'hq', 'play_mode': 'shuffle', 'radio_audio_mode': 'voice', 'wake': False, 'wake_time': '07:10'})
         sent = dict(self.posts)

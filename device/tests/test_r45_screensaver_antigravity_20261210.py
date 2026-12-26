@@ -1149,7 +1149,7 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview'), ('saver', 'preview')])
             self.assertEqual(bl_hist[1], m.MANUAL_MIN)
             self.assertEqual(bl_hist[2], m.MANUAL_MIN)
-            self.assertEqual(ph_state, {'phase': 'saver', 'style': 'classic', 'fixed_min': True})
+            self.assertEqual(ph_state, {'phase': 'saver', 'style': 'classic', 'fixed_min': True, 'preview': True})
 
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
@@ -1355,8 +1355,16 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                 fc._open_phase_socket()
                 self.assertEqual(fc.screen_phase, 'blank')
                 fc._close_phase_socket()
+                phase_file.write_text('{"phase":"saver","style":"classic","preview":true}')
+                fc._open_phase_socket()
+                self.assertTrue(fc._screen_preview)
+                self.assertEqual(fc._preview_style, 'classic')
+                fc.screen.release(activity=False)
+                self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text())['saver_preview_style'], 'classic')
+                fc._close_phase_socket()
                 phase_file.unlink()
                 fc._open_phase_socket()
+                self.assertFalse(fc._screen_preview)
                 self.assertEqual(fc.screen_phase, 'awake')
                 st_sock = os.lstat(fc._phase_sock_path)
                 self.assertEqual(st_sock.st_mode & 0o777, 0o600)
@@ -1390,6 +1398,25 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(saved_cfg['screen_off']['start'], '22:25')
                     self.assertEqual(saved_cfg['screensaver']['brightness'], 0)
 
+                    # Disk I/O errors must not report a successful change.
+                    with mock.patch.object(cli_cfg, 'save', side_effect=OSError('disk full')):
+                        self.assertEqual((await cli.post('/api/screen-off', json={'minutes': 30})).status, 503)
+                        self.assertEqual((await cli.post('/api/screensaver', json={'minutes': 1})).status, 503)
+                    self.assertEqual(fc.screen_off['minutes'], 5)
+                    self.assertEqual(fc.screensaver['minutes'], 5)
+                    with mock.patch.object(fc.screen, '_write', return_value=False):
+                        ack = await cli.post('/api/screen-off', json={'minutes': 3})
+                        self.assertTrue((await ack.json())['pending'])
+                    await asyncio.sleep(1.15)
+                    self.assertFalse(fc.screen.sync_pending)
+                    self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text())['idle'], 180)
+                    r_photo = await cli.post('/api/screensaver/hold', json={'hold': False, 'why': 'photo'})
+                    self.assertEqual(r_photo.status, 200)
+                    state = json.loads(cli_dev.HINT_PATH.read_text())
+                    self.assertTrue(state['saver_suspended'])
+                    self.assertFalse(state['ui_hold'])
+                    await cli.post('/api/screensaver/hold', json={'hold': False})
+                    self.assertFalse(json.loads(cli_dev.HINT_PATH.read_text())['saver_suspended'])
                     r_bad = await cli.post('/api/screensaver', json={'style': 'invalid'})
                     self.assertEqual(r_bad.status, 400)
 
@@ -1401,6 +1428,8 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(r_prev.status, 200)
                     self.assertEqual(fc.screen_phase, 'saver')
                     self.assertEqual(fc._preview_style, 'flip')
+                    await cli.post('/api/screensaver', json={'brightness': 35})
+                    self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text())['saver_preview_style'], 'flip')
 
                     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as tx:
                         tx.sendto(json.dumps({'phase': 'saver', 'night': False, 'reason': 'preview'}).encode('utf-8'), str(fc._phase_sock_path))

@@ -4464,7 +4464,11 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   }
   async function svSyncHold() {
     if (svHoldPending || svHoldRetry || svHoldWanted === svHoldConfirmed) return;
-    const hold = svHoldWanted;
+    const wanted = svHoldWanted, hold = wanted === true;
+    // A full-screen frame only suppresses saver rendering and its brightness.
+    // Keep its own state for reconnects and for changes during a pending request.
+    const body = wanted === 'photo' ? { hold: false, why: 'photo' } :
+      (hold ? { hold, why: svHoldWhy } : { hold });
     svHoldPending = true;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3500);
@@ -4472,11 +4476,11 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       const r = await fetch('/api/screensaver/hold', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(hold ? { hold, why: svHoldWhy } : { hold }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       if (!r.ok) throw new Error('screensaver hold request failed');
-      svHoldConfirmed = hold;
+      svHoldConfirmed = wanted;
     } catch (_) {
       // The server may have applied the request before the response was lost.
       svHoldConfirmed = null;
@@ -4503,6 +4507,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
+    if (!svHoldWanted && homeVisNow && svHold.photo && cfg.scheduled !== undefined) svHoldWanted = 'photo';
     svHoldWhy = !homeHold ? 'page' : svHold.focus ? 'focus' : 'muse';
     svSyncHold();
     let want = false, blankDim = false;
@@ -4655,7 +4660,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const ph = d.phase;
     if (ph === 'awake' || ph === 'saver' || ph === 'blank') {
       const serverHold = window.__tsUi?.status?.screen_hold;
-      if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') svHoldConfirmed = serverHold;
+      if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') {
+        svHoldConfirmed = window.__tsUi.status.screen_saver_suspended ? 'photo' : serverHold;
+      }
       if ((d.reason === 'style' || d.reason === 'clock_tick') && svPhase === 'awake' && Date.now() < svLocalWakeUntil) return;
       if (d.reason === 'style' && svSwipePendingUntil && Date.now() < svSwipePendingUntil && svStyleOverride && d.style !== svStyleOverride) return;
       const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
@@ -4696,7 +4703,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     }
   });
   const initSt = window.__tsUi?.status;
-  svHoldConfirmed = !!initSt?.screen_hold;
+  svHoldConfirmed = initSt?.screen_saver_suspended ? 'photo' : !!initSt?.screen_hold;
   if (initSt && ['awake', 'saver', 'blank'].includes(initSt.screen_phase)) {
     svPhase = initSt.screen_phase;
     svNight = !!initSt.screen_night;

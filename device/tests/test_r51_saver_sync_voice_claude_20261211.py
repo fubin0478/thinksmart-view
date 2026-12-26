@@ -90,6 +90,13 @@ const focus = (s, on) => s.window.__tsSaverHold({ focus: on });
 var __out = '';
 (async () => {
   const out = {};
+  {
+    const s = make({cfg:{scheduled:false}});
+    s.window.__tsSaverHold({photo:true}); await tick();
+    s.window.__tsSaverHold({photo:true}); await tick();
+    s.window.__tsSaverHold({photo:false}); await tick();
+    out.photo = s.posts.map(p => p[1]);
+  }
   { // 正常：开始、结束各一次，中间别的事不重复发
     const s = make({ reply: ['ok'] }); focus(s, true); await tick(); s.phase('awake', 'ui'); s.data(); await go(s, 5000);
     const r = out.once = [s.holds()]; focus(s, false); await go(s, 5000); r.push(s.holds());
@@ -155,6 +162,9 @@ class HoldPage(unittest.TestCase):
     def test_01_once_each(self):
         self.assertEqual(self.r['once'], [[True], [True, False], [True, False, True]])
 
+    def test_photo_only_pauses_the_saver(self):
+        self.assertEqual(self.r['photo'], [{'hold': False, 'why': 'photo'}, {'hold': False}])
+
     def test_02_failures_are_repeated_calmly(self):
         self.assertEqual(self.r['retry'], {'holds': [True, True, True], 'at': [0, 1500, 3000]})
         d = self.r['down']
@@ -217,6 +227,20 @@ class HintFile(unittest.TestCase):
         self.assertGreater(h['saver_preview_seq'], seq)
         self.assertEqual(h['saver_preview_style'], 'black')
         self.assertEqual([p.name for p in self.dev.HINT_PATH.parent.iterdir()], ['thinksmart-screen.json'])   # 没有留下半个文件
+
+    def test_a_failed_one_shot_cannot_fire_during_a_passive_update(self):
+        s = self.s
+        s.poke()
+        before = self.hint()
+        with mock.patch.object(pathlib.Path, 'replace', side_effect=OSError('disk full')), self.assertLogs(self.dev.log, 'WARNING'):
+            s.blank_now()
+            s.poke()
+            s.keep_screensaver()
+        s.brightness(52)
+        hint = self.hint()
+        self.assertNotIn('blank_seq', hint)
+        self.assertNotIn('saver_keep_seq', hint)
+        self.assertEqual(hint['seq'], before['seq'])
 
     def test_02_a_failed_hold_can_be_sent_again(self):
         s = self.s

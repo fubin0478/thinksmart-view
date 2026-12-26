@@ -87,11 +87,16 @@ def idle_window(rule):
     return [int(rule[k][:2]) * 60 + int(rule[k][3:]) for k in ('start', 'end')]
 
 
+def valid_idle_window(window):
+    return (isinstance(window, (list, tuple)) and len(window) == 2 and window[0] != window[1]
+            and all(type(v) is int and 0 <= v < 1440 for v in window))
+
+
 def in_idle_window(window, minute):
     """Local wall clock, start inclusive, end exclusive. Invalid hints never fire."""
     if window is None:
         return True
-    if not isinstance(window, (list, tuple)) or len(window) != 2 or not all(type(v) is int and 0 <= v < 1440 for v in window):
+    if not valid_idle_window(window):
         return False
     start, end = window
     return start <= minute < end if start <= end else minute >= start or minute < end

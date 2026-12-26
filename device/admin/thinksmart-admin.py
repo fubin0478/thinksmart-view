@@ -2786,7 +2786,23 @@ def write_client_cfg_patch(patch: dict) -> None:
         data = read_json(CLIENT_CFG, {})
         if not isinstance(data, dict):
             data = {}
-        data.update(patch)
+        # Fallback when the local client was offline. A different page could
+        # have edited the same rule between the HTTP attempt and the lock.
+        for key, edit in patch.items():
+            if key not in _IDLE_RULES:
+                data[key] = edit
+                continue
+            normalize = _IDLE_RULES[key][0]
+            current = data.get(key)
+            try:
+                base = normalize(current)
+            except ValueError:
+                current = base = stored_rule(normalize, current)
+            try:
+                merged = normalize(base, edit)
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
+            data[key] = {**current, **edit} if isinstance(current, dict) else merged
         tmp = CLIENT_CFG.with_name(f'.config.{secrets.token_hex(4)}.tmp')
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
         try:
@@ -9500,6 +9516,7 @@ class Admin:
         if not isinstance(prev_cc, dict):
             prev_cc = {}
         rules, pending = {}, {}
+        retrying_display = False
         for key, (normalize, path) in _IDLE_RULES.items():
             if key not in d:
                 continue
@@ -9510,7 +9527,7 @@ class Admin:
             if not changes:
                 continue
             try:
-                rule = normalize(base, changes)
+                normalize(base, changes)
             except ValueError as exc:
                 raise ApiError(str(exc))
             if key == 'screensaver' and changes.get('style') == base['style']:
@@ -9518,8 +9535,7 @@ class Admin:
             if changes:
                 rules[path] = (key, changes)
                 # Fallback for an offline client. Preserve fields absent from an older page.
-                old = prev_cc.get(key)
-                pending[key] = {**old, **changes} if isinstance(old, dict) else rule
+                pending[key] = changes
 
         bt_en = bool(d.get('bluetooth', True))
         has_ap = 'airplay' in d and isinstance(d.get('airplay'), bool)
@@ -9556,13 +9572,19 @@ class Admin:
                     raw = await read_resp_bounded(resp, 16384)
                     if path_s in rules:
                         key, _ = rules[path_s]
-                        result = json.loads(raw)
+                        try:
+                            result = json.loads(raw)
+                        except (ValueError, UnicodeDecodeError) as exc:
+                            raise ApiError('屏幕设置未确认，请刷新后重试') from exc
+                        if not isinstance(result, dict):
+                            raise ApiError('屏幕设置未确认，请刷新后重试')
                         if resp.status != 200 or result.get('ok') is False:
                             raise ApiError(result.get('error') or '屏幕设置未保存')
                         if isinstance(result.get(key), dict):
                             # Client has persisted the merge under its own lock. Do not
                             # overwrite a subsequent touch-screen edit from the browser.
                             pending.pop(key, None)
+                            retrying_display |= result.get('pending') is True
             except ApiError:
                 raise
             except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError):
@@ -9621,6 +9643,8 @@ class Admin:
         warns = []
         if pending:
             warns.append('设备端未确认，屏幕设置将在客户端重启后生效')
+        if retrying_display:
+            warns.append('正在重试同步到屏幕')
         if disp_warn:
             warns.append(f'自动亮度：{disp_warn}')
         if ap_warn:

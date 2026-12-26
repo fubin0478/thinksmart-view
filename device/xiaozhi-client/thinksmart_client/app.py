@@ -863,6 +863,7 @@ class Client:
                 'screen_preview': self._screen_preview,
                 'screen_style': getattr(self, '_effective_saver_style', Client._effective_saver_style)(self._preview_style or self.screensaver['style']),
                 'screen_hold': bool(getattr(self.screen, 'ui_hold', False)),
+                'screen_saver_suspended': bool(getattr(self.screen, 'saver_suspended', False)),
                 'volume': self.volume}
 
     def mic_off_toast(self):
@@ -3142,7 +3143,10 @@ class Client:
         await asyncio.to_thread(config.save, screensaver=rule)
         self.screensaver = rule
         eff_style = Client._effective_saver_style(rule['style'])
-        self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style)
+        if self._screen_preview and 'style' not in changes:
+            self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style, preview_style=self._preview_style)
+        else:
+            self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style)
         if not self.screensaver['enabled'] and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'
             self.screen_night = False
@@ -3261,7 +3265,9 @@ class Client:
             self.loop.add_reader(sock.fileno(), self._on_phase_dgram)
             # No periodic clock ticks while the backlight is fully off. Read once
             # after binding so we cannot miss a transition on client restart.
-            self.screen_phase = current_screen_phase(sock_path)
+            self.screen_phase, self._preview_style = current_screen_phase(sock_path)
+            self._screen_preview = self._preview_style is not None
+            self.screen.saver_preview_style = self._preview_style or ''
             self.screen_night = self.screen_phase != 'awake' and self._in_saver_night()
         except OSError as e:
             log.warning('screen phase socket unavailable: %s', e)

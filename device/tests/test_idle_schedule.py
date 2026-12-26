@@ -89,8 +89,11 @@ class DeviceLoop(unittest.TestCase):
                         _bl[0] = 10
                     if action == 'call':
                         _m.INTERCOM_FLAG_PATH.touch()
+                    if action == 'airplay':
+                        _m.MIRROR_FLAG_PATH.touch()
                     if action == 'hangup':
-                        _m.INTERCOM_FLAG_PATH.unlink()
+                        _m.INTERCOM_FLAG_PATH.unlink(missing_ok=True)
+                        _m.MIRROR_FLAG_PATH.unlink(missing_ok=True)
                     return action == 'touch'
                 return run
 
@@ -171,6 +174,45 @@ class DeviceLoop(unittest.TestCase):
         self.assertEqual(seq, ['awake']*5+['blank'])
         self.assertEqual(self.simulate((13, 0), [0, 120, (160, {'saver_style':'black'}), 180], idle_window=None),
                          ['awake','saver','saver','blank'])
+
+    def test_changes_to_saver_delay_apply_without_postponing_screen_off(self):
+        # Extending the delay removes an early saver, not the original screen-off deadline.
+        seq = self.simulate((13, 0), [0, 120, (125, {'saver_after': 300}), 179, 180], idle_window=None)
+        self.assertEqual(seq, ['awake','saver','awake','awake','blank'])
+        self.assertEqual(self.simulate((13, 0), [0, (50, {'saver_preview_seq': 1}),
+                         (55, {'saver_after': 300}), 229, 230], idle_window=None),
+                         ['awake','saver','saver','saver','blank'])
+
+    def test_full_screen_photo_suppresses_only_automatic_saver(self):
+        seq = self.simulate((13, 0), [0, 120, (128, {'saver_suspended': True}), 179, 180],
+                            idle_window=None)
+        self.assertEqual(seq, ['awake','saver','awake','awake','blank'])
+        self.assertEqual(self.snapshots[2][1], self.snapshots[0][1])
+        self.assertEqual(self.simulate((6, 20), [0, 180, 600, 720], saver_suspended=True),
+                         ['awake','blank','awake','awake'])
+        self.assertEqual(self.simulate((13, 0), [0, 120, (125, {'saver_preview_seq': 2})],
+                                      saver_suspended=True), ['awake','awake','saver'])
+
+    def test_ui_release_starts_a_full_delay(self):
+        # No touches while the focus timer runs. The release is between two sensor polls.
+        seq = self.simulate((23, 40), [0, 300, (305, {'ui_hold': False}), 480, 484, 485], ui_hold=True)
+        self.assertEqual(seq, ['awake'] * 5 + ['blank'])
+
+    def test_projection_or_call_release_preserves_voice_hold(self):
+        # Call and projection services also write hold. A killed service may only
+        # remove the marker. Its old hint cannot keep the screen lit forever.
+        for why in ('call', 'airplay'):
+            seq = self.simulate((23, 40), [0, (130, why), (131, {'hold': True, 'client_hold': False, 'why': why}),
+                                           320, (325, 'hangup'), 504, 505])
+            self.assertEqual(seq, ['awake'] * 6 + ['blank'])
+        seq = self.simulate((23, 40), [0, (110, 'call'), (120, {'client_hold': True, 'hold': True}),
+            (300, 'hangup'), (301, {'hold': False, 'why': 'call'}), 690, (700, {'client_hold': False}),
+            879, 880])
+        self.assertEqual(seq, ['awake'] * 8 + ['blank'])
+
+    def test_no_premature_resume_if_wake_rule_is_corrupt(self):
+        self.assertEqual(self.simulate((6, 20), [0, 180, (185, {'idle_window': [2000, 390]}), 200]),
+                         ['awake', 'blank', 'blank', 'blank'])
 
     def test_adjust_brightness_then_return_to_original(self):
         self.simulate((12, 0), [0, 120, (125, {'saver_level': 45}), (135, {'saver_level':'system'}),
