@@ -229,7 +229,7 @@ def _read_boot_id() -> str:
     return ''
 WEATHER_TTL = 900
 # Each device owns its local request ledger, including retries and city searches.
-QW_DAILY_LIMIT = 520
+QW_DAILY_LIMIT = 700
 QW_RAIN_TTL = 600
 QW_PREVIEW_TTL = 3600
 _QW_HOME = contextvars.ContextVar('qw_home', default=False)

@@ -344,7 +344,11 @@ class WeatherBudgetTests(_WeatherFixture):
         self.assertEqual(self.calls['/v7/minutely/5m'], 144)
         self.assertEqual(self.calls['/weather/v1/current/39.00/121.00'], 72)
         self.assertEqual(usage['total'], 472)
-        self.assertLessEqual(self.m.QW_DAILY_LIMIT * 31 * 3, 50000)
+        self.assertLess(usage['total'], self.m.QW_DAILY_LIMIT)
+
+    def test_two_displays_sharing_one_account(self):
+        self.assertEqual(self.m.QW_DAILY_LIMIT, 700)
+        self.assertEqual(50_000 - self.m.QW_DAILY_LIMIT * 31 * 2, 6_600)
 
     async def test_outlook_scope_and_failure(self):
         w = self.weather
@@ -503,7 +507,10 @@ class WeatherBudgetTests(_WeatherFixture):
         m._QW_HOME.set(True)
         results = await asyncio.gather(*(m._qw_reserve('forecast:current') for _ in range(9)), return_exceptions=True)
         self.assertEqual(results.count(None), 2)
+        self.assertEqual(sum(isinstance(r, m._QWBudget) for r in results), 7)
         self.assertEqual(json.loads(self.path.read_text())['total'], m.QW_DAILY_LIMIT)
+        with self.assertRaises(m._QWBudget):
+            await m._qw_reserve('forecast:current')
         fresh = m.Weather()
         fresh._fetch_detail_open_meteo = AsyncMock(return_value=({}, {'source': 'open_meteo_fallback'}))
         _, det = await fresh._fetch_detail(self, city='北京')

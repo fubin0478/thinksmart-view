@@ -223,10 +223,11 @@ class PublicForecastTests(_WeatherFixture):
 
     async def test_budget_empty_bad_credentials_or_timeout_still_get_forecasts(self):
         self.m.weather_credentials = self.qw
+        daily_limit = self.m.QW_DAILY_LIMIT
         for failure in (401, 403, 429, 'depleted', 'timeout'):
             with self.subTest(failure=failure):
                 w = self.m.Weather()
-                self.m.QW_DAILY_LIMIT = 0 if failure == 'depleted' else 520
+                self.m.QW_DAILY_LIMIT = 0 if failure == 'depleted' else daily_limit
                 sess = self
                 if failure == 'timeout':
                     self.m.QW_PRIMARY_TIMEOUT = 0.05
