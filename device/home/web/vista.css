@@ -474,8 +474,12 @@ html[data-home-theme="vista"] .wpage .wp-idx b { font-size: 21px; }
   html[data-home-theme="vista"] .wpage :is(.wp-stats, .wp-hcard, .wp-dcard, .wp-air, .wp-life) { background-size: 800px 1280px; }
   html[data-home-theme="vista"] .wpage .wp-stats { --x: 28px; --y: 380px; width: 744px; height: 200px; padding: 8px 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
   html[data-home-theme="vista"] .wpage .wp-st:nth-child(2) { border-top: 0; }
-  html[data-home-theme="vista"] .wpage .wp-hcard.wp-hcard { --x: 28px; --y: 596px; width: 744px; height: 236px; padding: 20px 20px 12px; display: flex; }
-  html[data-home-theme="vista"] .wpage .wp-hcard .wp-sec-h { display: none; }
+  html[data-home-theme="vista"] .wpage .wp-hcard.wp-hcard { --x: 28px; --y: 596px; width: 744px; height: 236px; padding: 8px 20px; display: flex; }
+  html[data-home-theme="vista"] .wpage .wp-hcard .wp-sec-h { position: static; height: 36px; max-width: none; }
+  html[data-home-theme="vista"] .wpage .wp-hcard .wp-sec-h > b { display: block; font-size: 18px; }
+  html[data-home-theme="vista"] .wpage .wp-hcard .wp-hint { white-space: nowrap; }
+  html[data-home-theme="vista"] .wpage .wp-htrack { height: 180px; }
+  html[data-home-theme="vista"] .wpage .wp-hsvg { top: 86px; }
   html[data-home-theme="vista"] .wpage :is(.wp-dcard, .wp-air, .wp-life) { --x: 28px; --y: 848px; width: 744px; height: 404px; padding: 74px 20px 16px; }
   html[data-home-theme="vista"] .wpage[data-vs-tab="h"] .wp-dcard { display: flex; }
   html[data-home-theme="vista"] .vs-wxtabs { left: 42px; top: 862px; }

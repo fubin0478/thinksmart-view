@@ -62,8 +62,10 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
     def get(self, url, **kwargs):
         path = urlsplit(url).path
         self.calls[path] += 1
+
         def stamp(i):
             return dt.datetime.fromtimestamp(self.epoch() + i * 300, dt.timezone.utc).isoformat()
+
         city = kwargs.get('params', {}).get('location', '北京')
         fixtures = {
             '/geo/v2/city/lookup': {'location': [{'id': city, 'name': city, 'country': '中国', 'lat': '39',
@@ -72,7 +74,8 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
             '/weather/v1/current/39.00/121.00': {'temperature': {'value': 8}},
             '/weather/v1/daily/39.00/116.00': {'days': [{'temperatureMax': {'value': 5}, 'temperatureMin': {'value': -1},
                                                         'forecastStartTime': stamp(0)}] * 7},
-            '/weather/v1/hourly/39.00/116.00': {'hours': [{'forecastTime': stamp(0), 'temperature': {'value': 2}}] * 24},
+            '/weather/v1/hourly/39.00/116.00': {'hours': [
+                {'forecastTime': stamp(i * 12), 'temperature': {'value': 2}} for i in range(24)]},
             '/v7/minutely/5m': {'updateTime': stamp(0), 'minutely': [
                 {'fxTime': stamp(i), 'precip': '0.12' if i == 4 else '0', 'type': 'rain'} for i in range(24)]},
             '/v7/indices/1d': {'daily': [{'type': '3', 'name': '穿衣指数'}]},
@@ -108,7 +111,7 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
             snapshots.append((urlsplit(url).path, kwargs['params']))
             response = self.get('https://test.invalid/weather/v1/current/39.00/116.00')
             data = {'validTime': '2026-12-26T09:15+08:00', 'temperature': {'value': -3.8},
-                    'visibility': {'value': 12500}, 'humidity': 0.67, 'condition': {'text': '晴', 'code': '100'},
+                    'visibility': {'value': 12500}, 'humidity': 0.67, 'uvIndex': 0, 'condition': {'text': '晴', 'code': '100'},
                     'wind': {'direction': {'degree': 90}, 'speed': {'value': 5}, 'scale': 3}}
             response.content.read = AsyncMock(return_value=json.dumps(data).encode())
             return response
@@ -117,6 +120,7 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
             data = await w._get(SimpleNamespace(get=respond), 'test.invalid', 'fake', 'forecast:current', {'location': loc})
             self.assertEqual(snapshots[-1], (expected, {'localTime': 'true', 'lang': 'zh'}))
             now = data['now']
+            self.assertEqual((now['uvIndex'], now['precip']), ('0', ''))
             self.assertEqual([now[k] for k in ('temp', 'humidity', 'vis', 'windSpeed', 'windDir')],
                              ['-4', '67', '12.5', '18', '东风'])
         self.assertEqual(json.loads(self.path.read_text())['calls'], {'/weather/v1/current': 2})
@@ -190,7 +194,6 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
         await w.refresh_outlook(self)
         self.assertEqual(w._get.await_count, 1)
 
-
     async def test_selected_city_refreshes_only_stale_components(self):
         w = self.weather
         await w.get_detail_with_seq(self)
@@ -223,6 +226,114 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.m._qw_rain(raw, '北京', now + 1801)
 
+    def session_with(self, resource, status, *, retry_after=None, body=None):
+        def get(url, **kwargs):
+            response = self.get(url, **kwargs)
+            if resource in url:
+                response.status = status
+                if retry_after is not None:
+                    response.headers = {'Retry-After': str(retry_after)}
+                if body is not None:
+                    response.content.read = AsyncMock(return_value=json.dumps(body).encode())
+            return response
+        return SimpleNamespace(get=get)
+
+    async def test_summary_first_reuses_week_and_observation_without_extending_their_life(self):
+        w = self.weather
+        base, _ = await w.get_with_seq(self)
+        self.assertEqual(len(base['daily']), 3)
+        self.assertNotIn('_until', base)
+        self.elapsed = 840
+        detail, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(len(detail['daily']), 7)
+        self.assertEqual(detail['updated'], base['updated'])
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 1)
+        self.assertEqual(self.calls['/weather/v1/daily/39.00/116.00'], 1)
+        self.elapsed += 60
+        refreshed, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(refreshed['updated'], self.epoch())
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 2)
+        self.assertEqual(self.calls['/weatheralert/v1/current/39.00/116.00'], 1)
+        self.assertEqual(refreshed['alerts_at'], detail['alerts_at'])
+        self.assertNotIn('_alerts_until', refreshed)
+
+    async def test_preview_then_view_obeys_original_quarter_hour_and_hour_boundaries(self):
+        w = self.weather
+        await w.refresh_outlook(self)
+        self.elapsed = 120
+        det, _ = await w.get_detail_with_seq(self, city='上海')
+        self.assertEqual(self.calls['/weather/v1/current/39.00/121.00'], 1)
+        self.assertEqual(det['updated'], self.epoch() - 120)
+        self.elapsed = 3600
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/121.00'], 2)
+        self.assertEqual(w.outlook('北京')[1]['previews']['上海']['updated'], self.epoch())
+
+    async def test_access_denied_on_indices_does_not_exhaust_budget_or_refetch_other_data(self):
+        sess = self.session_with('/v7/indices/', 403)
+        w = self.weather
+        self.m.weather_cities = lambda: ['北京', '上海', '杭州', '天津']
+        for self.elapsed in range(0, 86400, 300):
+            d, _ = await w.get_detail_with_seq(sess)
+            await w.refresh_outlook(sess)
+            self.assertEqual(d['source'], 'qweather')
+            self.assertEqual(len(d['hourly']), 24)
+            self.assertLess(self.epoch() - d['updated'], 900)
+        self.assertEqual(sum(self.calls.values()), 472)
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 96)
+        self.assertEqual(self.calls['/weatheralert/v1/current/39.00/116.00'], 96)
+        self.assertEqual(self.calls['/v7/indices/1d'], 4)
+
+    async def test_rate_limit_respects_retry_after_and_keeps_original_hourly_age(self):
+        w = self.weather
+        det, _ = await w.get_detail_with_seq(self)
+        self.calls.clear()
+        self.elapsed = 3600
+        hourly = '/weather/v1/hourly/39.00/116.00'
+        d, _ = await w.get_detail_with_seq(self.session_with(hourly, 429, retry_after=1800))
+        self.assertEqual(self.calls[hourly], 1)
+        self.assertEqual(d['hourly_at'], det['hourly_at'])
+        self.elapsed += 900
+        await w.get_detail_with_seq(self)
+        self.assertEqual(self.calls[hourly], 1)
+        self.elapsed += 900
+        d, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(self.calls[hourly], 2)
+        self.assertEqual(d['hourly_at'], self.epoch())
+
+    async def test_partial_response_retry_keeps_warning_until_explicit_all_clear(self):
+        path = '/weatheralert/v1/current/'
+        w = self.weather
+        good = {'alerts': [{'headline': '大风预警', 'eventType': {'name': '大风'}, 'color': {'code': 'red'}}]}
+        det, _ = await w.get_detail_with_seq(self.session_with(path, 200, body=good))
+        self.assertEqual(len(det['alerts']), 1)
+        self.elapsed = 900
+        stale, _ = await w.get_detail_with_seq(self.session_with(path, 200, body={}))
+        self.assertEqual(stale['alerts'], det['alerts'])
+        self.assertEqual(stale['alerts_at'], det['alerts_at'])
+        self.elapsed += 300
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(fresh['alerts'], [])
+        self.assertEqual(fresh['updated'], stale['updated'])
+        self.assertEqual(self.calls['/weather/v1/current/39.00/116.00'], 2)
+        self.assertEqual(self.m._weather_now_view(stale, stale['alerts_at'] + self.m.ALERT_KEEP + 1)[1]['alerts'], [])
+
+    async def test_rain_failure_backoff_does_not_affect_core_or_another_account(self):
+        w, m = self.weather, self.m
+        await w.get_detail_with_seq(self)
+        path = '/v7/minutely/5m'
+        await w.refresh_outlook(self.session_with(path, 403))
+        self.elapsed = 900
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls[path], 1)
+        self.assertIsNone(w.outlook('北京')[1]['rain'])
+        self.assertEqual((await w.get_detail_with_seq(self))[0]['source'], 'qweather')
+        m.weather_credentials = lambda: ('other.invalid', 'other')
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls[path], 2)
+        self.assertEqual(len(w.outlook('北京')[1]['rain']['points']), 24)
+
     async def test_budget_races_restart_fallback_and_new_day(self):
         m = self.m
         self.path.write_text(json.dumps({'day': str(m.dt.datetime.now(dt.timezone.utc).date()),
@@ -241,6 +352,37 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.elapsed += 86400
         await m._qw_reserve('/geo/v2/city/lookup')
         self.assertEqual(json.loads(self.path.read_text())['total'], 1)
+
+    async def test_manual_refresh_cannot_spend_reserved_quarter_hour_calls(self):
+        w = self.weather
+        first, _ = await w.get_detail_with_seq(self)
+        ledger = json.loads(self.path.read_text())
+        ledger['total'] = self.m.QW_DAILY_LIMIT - 2
+        self.path.write_text(json.dumps(ledger))
+        self.calls.clear()
+        self.elapsed += 120
+        same, _ = await w.get_detail_with_seq(self, force=True)
+        self.assertEqual(same['updated'], first['updated'])
+        self.assertEqual(same['source'], 'qweather')
+        self.assertFalse(self.calls)
+        self.elapsed = 900
+        fresh, _ = await w.get_detail_with_seq(self)
+        self.assertEqual(fresh['updated'], self.epoch())
+        self.assertEqual(self.calls, {'/weather/v1/current/39.00/116.00': 1,
+                                      '/weatheralert/v1/current/39.00/116.00': 1})
+
+    async def test_changing_only_extra_city_keeps_rain_and_existing_previews(self):
+        w = self.weather
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.calls.clear()
+        self.elapsed = 150
+        self.m.weather_cities = lambda: ['北京', '上海', '杭州']
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls, {'/geo/v2/city/lookup': 1, '/weather/v1/current/39.00/121.00': 1})
+        data = w.outlook('北京')[1]
+        self.assertTrue(data['rain'])
+        self.assertEqual(set(data['previews']), {'上海', '杭州'})
 
     async def test_manual_refresh_and_midnight(self):
         w = self.weather

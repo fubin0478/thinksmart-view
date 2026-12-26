@@ -142,6 +142,20 @@ class WeatherTests(Page):
         names = {n for n in re.findall(r'(?<![.\w$])([a-zA-Z_$][\w$]*)\(', src)} - known
         return ''.join(f"globalThis.{n} = globalThis.{n} || (() => '');\n" for n in sorted(names)) + src
 
+    def test_rain_uses_now_not_time_when_page_first_opened(self):
+        h = read('home')
+        got = self.js(fn(h, 'rainWindow') + """
+          let wpCurCity = '北京';
+          const homeCityName = () => '北京', now = at('2026-12-24 23:50');
+          const points = Array.from({length:24}, (_,i)=>({ts:now+i*300, mm:i===3 ? 0.2 : 0, type:'snow'}));
+          const d = {tz:'Asia/Shanghai', rain:{city:wpCurCity, updated:now, points}};
+          const label = t => rainWindow(d, now+t)?.label || null;
+          globalThis.out = [label(0), label(900), label(1200), label(1801)];
+          wpCurCity = '天津';
+          globalThis.out.push(label(0));
+        """)
+        self.assertEqual(got, ['明天 00:05 起有降雪', '当前有降雪', '预计无降水', None, None])
+
     def test_two_digits_below_zero_fit_the_header(self):
         """-13° pushed its box under 「最高 / 最低」 on the landscape page; long names were cut although there was room."""
         h = read('home')
@@ -152,12 +166,14 @@ class WeatherTests(Page):
         part = between(h, "  const hiLo = [];", "  const idxs = ")
         got = self.js("""
           const out = {}, $ = id => id, setText = (id, t) => { out[id] = t; };
-          const run = (portrait, d0, n) => { const orientPortraitMql = { matches: portrait };
+          const run = (portrait, d0, n, active='classic') => {
+            const homeThemeState = { active }, orientPortraitMql = { matches: portrait };
         """ + part + """
             return out.wpHiLo; };
-          globalThis.out = [run(false, { max: '-20', min: '-28' }, { feels: '-31' }), run(true, { max: '-20', min: '-28' }, { feels: '-31' }), run(false, {}, { feels: '-31' }), run(false, {}, {})];
+          globalThis.out = [run(false, { max: '-20', min: '-28' }, { feels: '-31' }), run(true, { max: '-20', min: '-28' }, { feels: '-31' }), run(false, {}, { feels: '-31' }), run(false, {}, {}),
+            run(true, {max:'-13', min:'-22'}, {temp:'-20', feels:'-25'}, 'vista')];
         """)
-        self.assertEqual(got, ['最高 -20° · 最低 -28°', '最高 -20° · 最低 -28° · 体感 -31°', '体感 -31°', '实时天气'])
+        self.assertEqual(got, ['最高 -20° · 最低 -28°', '最高 -20° · 最低 -28° · 体感 -31°', '体感 -31°', '实时天气', '最高 -13° · 最低 -22°'])
 
 
 class SoundTests(Page):

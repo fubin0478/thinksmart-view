@@ -164,7 +164,7 @@
     toggleCls(de, 'vs-nocal', !pluginOn('calendar'));
     if (w) { const h = weatherLine(w); put(one('.vs-wx'), h, h); const q = days(w); put(one('.vs-days'), q, q); }
     else if (pluginOn('weather')) put(one('.vs-wx'), 'wait', `<span>${esc($('wEmpty').textContent || '天气加载中…')}</span>`);
-    const a = w && w.alert && w.alert.short ? w.alert : null;
+    const a = wxAlert();
     setDisp(one('.vs-alert'), a ? '' : 'none');
     if (a) setText(one('.vs-alert span'), a.n > 1 ? `${a.short}等 ${a.n} 条` : a.short);
     // 右边：接下来有几条就占几行，剩下的给「正在发生的事」

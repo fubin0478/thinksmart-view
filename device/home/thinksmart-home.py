@@ -232,8 +232,9 @@ QW_DAILY_LIMIT = 520
 QW_RAIN_TTL = 600
 QW_PREVIEW_TTL = 3600
 _QW_HOME = contextvars.ContextVar('qw_home', default=False)
+_QW_MANUAL = contextvars.ContextVar('qw_manual', default=False)
 _QW_COMPONENTS = {
-    'forecast:current': (20, 'now'),
+    'forecast:current': (WEATHER_TTL, 'now'),
     'forecast:daily3': (10800, 'daily'),
     'forecast:daily7': (10800, 'daily'),
     'forecast:hourly': (3600, 'hourly'),
@@ -1191,6 +1192,10 @@ def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
     out = {'daily': rest} if rest and len(rest) != len(daily) else {}
     al = w.get('alerts') if isinstance(w.get('alerts'), list) else []
     good = [a for a in al if not (isinstance(a, dict) and a.get('ends') and a['ends'] <= now_ts)]
+    if good and 'alerts_at' in w:
+        stamp = _finite_float(w.get('alerts_at'))
+        if stamp is None or not 0 <= now_ts - stamp <= ALERT_KEEP:
+            good = []
     if len(good) != len(al):
         out['alerts'] = good
     return (len(out.get('daily', daily)), len(good)), out
@@ -1202,7 +1207,9 @@ def _alert_brief(det, now_ts):
     if not live:
         return None
     a = live[0]
-    return {'type': a.get('type') or '', 'color': a.get('color') or '', 'short': a.get('short') or a.get('title') or '气象预警', 'n': len(live)}
+    until = int(det['alerts_at']) + ALERT_KEEP
+    return {'type': a.get('type') or '', 'color': a.get('color') or '', 'short': a.get('short') or a.get('title') or '气象预警',
+            'n': len(live), 'ends': min(until, a.get('ends') or until)}
 
 
 _POLLUTANT_LABELS = {
@@ -1825,7 +1832,7 @@ def _qw_v1_data(path, data):
                             humidity=scaled(data.get('humidity'), 100),
                             feelsLike=unit(data, 'feelsLike'), pressure=unit(data, 'pressure'),
                             vis=unit(data, 'visibility', 0.001, 1),
-                            cloud=scaled(data.get('cloudCover'), 100),
+                            cloud=scaled(data.get('cloudCover'), 100), uvIndex=scaled(data.get('uvIndex')),
                             windSpeed=unit(data.get('wind') or {}, 'speed', 3.6),
                             precip=unit(rain, 'amount', 1, 1), dew=unit(data, 'dewPoint'))}
     if kind == 'hourly':
@@ -1883,6 +1890,40 @@ def _qw_rain(raw, city, now):
     return {'city': city, 'updated': updated, 'points': points}
 
 
+class _QWError(ConnectionError):
+    def __init__(self, status, retry_after=0):
+        self.status = str(status)
+        delay = str(retry_after).strip()
+        self.retry_after = min(86400, int(delay)) if re.fullmatch(r'[0-9]{1,9}', delay) else 0
+        super().__init__(f'weather response {self.status}')
+
+
+class _QWBudget(ConnectionError):
+    """The local ledger denied a request, without contacting the provider."""
+
+
+class _QWDeferred(ConnectionError):
+    """This resource already failed and is waiting for its next attempt."""
+
+
+def _qw_retry_delay(path, failures, exc):
+    # Never retry permission / rate errors in the same batch. A temporary loss
+    # of hourly data still gets one immediate second chance.
+    status = getattr(exc, 'status', '')
+    if status == '429':
+        return max(getattr(exc, 'retry_after', 0), min(3600, 900 * 2 ** min(failures - 1, 2)))
+    if status == '401':
+        return 600
+    if status in ('400', '402', '403', '404', '204'):
+        return 3600 if path.startswith('/weatheralert/') or path == 'forecast:current' else 21600
+    if path == 'forecast:hourly':
+        if failures == 1:
+            return 0
+        failures -= 1
+    maximum = 900 if path.startswith('/weatheralert/') or path == 'forecast:current' else 3600
+    return min(maximum, WEATHER_H24_RETRY * 2 ** min(failures - 1, 4))
+
+
 def _reserve_qw_request(kind, home):
     """Count before sending, including retries. A failed write must never unlock quota."""
     path = STATE / 'qweather-usage.json'
@@ -1899,17 +1940,17 @@ def _reserve_qw_request(kind, home):
         # forecasts and air quality even if a secondary page is used heavily.
         reserve = 0 if home else math.ceil((1440 - now.hour * 60 - now.minute) * 17 / 60)
         if usage['day'] != today or not 0 <= usage['total'] < QW_DAILY_LIMIT - reserve:
-            raise ConnectionError('weather daily budget reserved')
+            raise _QWBudget('weather daily budget reserved')
         usage['total'] += 1
         calls = usage['calls']
         calls[kind] = calls.get(kind, 0) + 1
         _write_private_json(path, usage)
 
 
-async def _qw_reserve(path):
+async def _qw_reserve(path, *, optional=False):
     # Keep only service names on disk, never coordinates or search terms.
     kind = path[:path.index('/', 1)] if path.startswith(('/airquality/', '/weatheralert/')) else path
-    await asyncio.to_thread(_reserve_qw_request, kind, _QW_HOME.get())
+    await asyncio.to_thread(_reserve_qw_request, kind, _QW_HOME.get() and not optional)
 
 
 class Weather:
@@ -1927,6 +1968,7 @@ class Weather:
         self.detail_map = {}
         self.detail_locks = {}
         self.components = {}
+        self.component_failures = {}
         self._reset_outlook()
         self.seq = 0
         self.detail_seq = 0
@@ -1969,7 +2011,10 @@ class Weather:
         cur = (*weather_credentials(), jwt_sig if jwt_ready else None, jwt_usable)
         if self.cred_sig is not None and cur != self.cred_sig:
             self.components = {}
+            self.component_failures = {}
             self._reset_outlook()
+            if cur[:3] != self.cred_sig[:3]:
+                self._invalidate_seq += 1
             if cur[0] != self.cred_sig[0]:
                 self.loc = None
                 self.locs.clear()
@@ -1990,19 +2035,26 @@ class Weather:
         ids_now = tuple(sorted((cfg_now.get('city_ids') or {}).items()))
         cfg_cur = (cities_now, ids_now)
         if self.cfg_sig is not None and cfg_cur != self.cfg_sig:
-            self._reset_outlook()
             prev_cities, prev_ids_t = self.cfg_sig
+            prev_ids, new_ids = dict(prev_ids_t), dict(ids_now)
+            self.outlook_generation = object()
+            kept = {c for c in cities_now[1:] if c in prev_cities[1:] and prev_ids.get(c) == new_ids.get(c)}
+            self.previews = {c: v for c, v in self.previews.items() if c in kept}
+            self.preview_due = {c: v for c, v in self.preview_due.items() if c in kept}
+            if cities_now[:1] != prev_cities[:1] or (cities_now and prev_ids.get(cities_now[0]) != new_ids.get(cities_now[0])):
+                self.rain, self.rain_due = None, 0
+            self.seq += 1
             self.last_force = 0.0
             for slot in self.detail_map.values():
                 slot['last_force'] = 0.0
             if not cities_now or not prev_cities or cities_now[0] != prev_cities[0]:
-                self.fetched = None
+                self.loc = self.data = self.detail = None
+                self.fetched = self.detail_fetched = None
                 self.failed = None
                 self.failed_city = None
             if ids_now != prev_ids_t:
-                prev_m, cur_m = dict(prev_ids_t), dict(ids_now)
-                for cname in set(prev_m) | set(cur_m):
-                    if prev_m.get(cname) != cur_m.get(cname):
+                for cname in set(prev_ids) | set(new_ids):
+                    if prev_ids.get(cname) != new_ids.get(cname):
                         self.locs.pop(cname, None)
                         if self.loc and self.loc.get('query') == cname:
                             self.loc = None
@@ -2030,12 +2082,13 @@ class Weather:
         extras = weather_cities()[1:]
         previews = {name: row for name, row in self.previews.items()
                     if name in extras and 0 <= now - row['updated'] < 7200}
-        sig = (self.seq, bool(rain), tuple(previews))
+        sig = (self.seq, bool(rain), tuple((name, row['updated'], row['temp']) for name, row in previews.items()))
         return sig, {'rain': rain, 'previews': previews}
 
     async def _refresh_rain(self, session, host, key, city):
         loc = self.locs.get(city) or {}
-        if not (loc.get('country') in ('中国', 'China', 'CN') or str(loc.get('id', '')).startswith('101')):
+        country = loc.get('country')
+        if not (country in ('中国', 'China', 'CN') or (not country and str(loc.get('id', '')).startswith('101'))):
             return
         if time.monotonic() < self.rain_due:
             return
@@ -2066,14 +2119,26 @@ class Weather:
             if city not in weather_cities()[1:] or now < self.preview_due.get(city, 0):
                 return
             slot = self.detail_map.get(city) or {}
-            if slot.get('fetched') is not None and now - slot['fetched'] < QW_PREVIEW_TTL:
-                return
-            self.preview_due[city] = now + QW_PREVIEW_TTL
-            loc = await self._ensure_loc(session, host, key, city)
+            det = slot.get('data') or {}
+            if slot.get('fetched') is not None and det.get('source') == 'qweather':
+                age = time.time() - det.get('updated', 0)
+                if 0 <= age < QW_PREVIEW_TTL and det.get('now'):
+                    self.previews[city] = {'temp': det['now']['temp'], 'updated': det['updated']}
+                    self.preview_due[city] = now + QW_PREVIEW_TTL - age
+                    return
+            # A transient failure must not leave a newly added tab blank for a full hour.
+            self.preview_due[city] = now + WEATHER_H24_RETRY
+            try:
+                loc = await self._ensure_loc(session, host, key, city)
+            except (RuntimeError, _QWError):
+                if generation is self.outlook_generation:
+                    self.preview_due[city] = now + QW_PREVIEW_TTL
+                raise
             data = await self._get(session, host, key, 'forecast:current', {'location': loc['id']})
             self._sync_creds()
             if generation is self.outlook_generation:
-                self.previews[city] = {'temp': data['now']['temp'], 'updated': int(time.time())}
+                self.preview_due[city] = time.monotonic() + QW_PREVIEW_TTL
+                self.previews[city] = {'temp': data['now']['temp'], 'updated': data.get('_at', int(time.time()))}
                 self.seq += 1
 
     async def refresh_outlook(self, session):
@@ -2091,12 +2156,16 @@ class Weather:
                 await self._preview_city(session, host, key, city, generation)
 
     async def _get(self, session, host, key, path, params=None):
-        # Base and detail share a per-city lock. Reuse only successful weather
-        # components, never failed/empty hourly responses or GeoAPI responses.
+        # Reuse observations and successful empty alert lists even when a
+        # different component is being retried. Keep each retry local to its city.
         policy = _QW_COMPONENTS.get(path)
         if path.startswith('/airquality/v1/current/'):
             policy = (3600, 'indexes')
-        if not policy or ',' in str((params or {}).get('location', '')):
+        elif path.startswith('/weatheralert/v1/current/'):
+            policy = (WEATHER_TTL, 'alerts')
+        elif path == '/v7/minutely/5m':
+            policy = (0, 'minutely')  # success cached by _refresh_rain
+        if not policy or (path in _QW_V1_FORECASTS and ',' in str((params or {}).get('location', ''))):
             return await self._request_qw(session, host, key, path, params)
         ttl, field = policy
         args = tuple(sorted((params or {}).items()))
@@ -2108,25 +2177,60 @@ class Weather:
                 with contextlib.suppress(ValueError, ZoneInfoNotFoundError):
                     zone = ZoneInfo(loc['tz'])
             bucket = dt.datetime.now(zone).date()
-        cache = self.components
+        cache, failures = self.components, self.component_failures
         now = time.monotonic()
         paths = ('forecast:daily7', path) if path == 'forecast:daily3' else (path,)
+        live = field in ('now', 'alerts')
+        recent = None
         for candidate in paths:
             hit = cache.get((host, candidate, args))
             if hit and hit[0] > now and hit[1] == bucket:
-                return hit[2]
-        data = await self._request_qw(session, host, key, path, params)
-        if data.get(field):
-            if field == 'hourly':
-                # Carry-forward on network failure is limited from the original fetch.
-                data = {**data, '_hourly_at': int(time.time())}
-            ck = (host, path, args)
+                if not live:
+                    return hit[2]
+                recent = {**hit[2], '_until': hit[0]}
+                if not _QW_MANUAL.get() or now - (hit[0] - ttl) < 20:
+                    return recent
+        ck = (host, path, args)
+        retry_at, count = failures.get(ck, (0, 0))
+        if now < retry_at:
+            if recent:
+                return recent
+            raise _QWDeferred('weather component cooling down')
+        try:
+            # A manual refresh of valid data may use spare calls only.
+            data = await self._request_qw(session, host, key, path, params, optional=bool(recent))
+            if field in ('alerts', 'indexes') or path == '/v7/indices/1d':
+                if not isinstance(data.get(field), list):
+                    raise ValueError('missing weather list')
+            elif not data.get(field):
+                raise ValueError('empty weather component')
+        except _QWBudget:
+            # No upstream failure. Do not extend today's cutoff into tomorrow.
+            if recent:
+                return recent
+            raise
+        except Exception as exc:
+            delay = _qw_retry_delay(path, count + 1, exc)
+            if len(failures) >= 96 and ck not in failures:
+                failures.pop(next(iter(failures)))
+            failures[ck] = (time.monotonic() + delay, count + 1)
+            if recent and recent['_until'] > time.monotonic():
+                return recent
+            if delay:
+                raise _QWDeferred('weather component unavailable') from exc
+            raise
+        failures.pop(ck, None)
+        if live:
+            data = {**data, '_at': int(time.time())}
+        if field == 'hourly':
+            data = {**data, '_hourly_at': int(time.time())}
+        if ttl:
             if len(cache) >= 96 and ck not in cache:
                 cache.pop(next(iter(cache)))
-            cache[ck] = (now + ttl, bucket, data)
+            cache[ck] = (time.monotonic() + ttl, bucket, data)
         return data
 
-    async def _request_qw(self, session, host, key, path, params):
+    async def _request_qw(self, session, host, key, path, params, *, optional=False):
         await qweather_jwt_fast()
         hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude：配了 JWT 就用 JWT
         if not hdrs:
@@ -2139,18 +2243,18 @@ class Weather:
         for attempt in (0, 1):
             if path != '/v7/ocean/tide':  # separately billed, user-opened tide tool
                 # Ledger keys must not contain coordinates.
-                await _qw_reserve(endpoint.rsplit('/', 2)[0] if forecast else path)
+                await _qw_reserve(endpoint.rsplit('/', 2)[0] if forecast else path, optional=optional)
             async with session.get(f'https://{host}{endpoint}', params=params or {}, headers=hdrs,
                                    timeout=aiohttp.ClientTimeout(total=10, sock_connect=5), allow_redirects=False) as r:
                 if used_jwt and attempt == 0 and r.status in (401, 403):
                     if r.status == 401 or (core_path and bool(key)):
                         qweather_jwt_rejected()
                     if not key:
-                        raise ConnectionError(f'weather HTTP {r.status}')
+                        raise _QWError(r.status, getattr(r, 'headers', {}).get('Retry-After'))
                     hdrs, used_jwt = {'X-QW-Api-Key': key}, False
                     continue
                 if r.status != 200:
-                    raise ConnectionError(f'weather HTTP {r.status}')
+                    raise _QWError(r.status, getattr(r, 'headers', {}).get('Retry-After'))
                 raw = await _read_bounded(r.content, 512 * 1024)
                 if len(raw) > 512 * 1024:
                     raise ConnectionError('weather body too large')
@@ -2165,7 +2269,7 @@ class Weather:
                 if path == '/geo/v2/city/lookup' and code_s in ('404', '204'):
                     raise RuntimeError('city not found')
                 if not isinstance(data, dict) or (code_s and code_s != '200'):
-                    raise ConnectionError(f"weather code {data.get('code') if isinstance(data, dict) else '?'}")
+                    raise _QWError(code_s or '?')
                 return _qw_v1_data(path, data) if forecast else data
         raise ConnectionError('weather HTTP auth')
 
@@ -2534,6 +2638,13 @@ class Weather:
         items, _, _ = await self.search_cities_ex(session, query)
         return items
 
+    @staticmethod
+    def _summary_ttl(base, now):
+        # Reusing a 14-minute observation must not buy it another 15 minutes.
+        ttl = WEATHER_FALLBACK_TTL if base.get('source') == 'open_meteo_fallback' else WEATHER_TTL
+        deadline = base.pop('_until', None)
+        return ttl if deadline is None else min(ttl, max(0, deadline - now))
+
     async def get_with_seq(self, session, force=False):
         self._sync_creds()
         now = time.monotonic()
@@ -2565,9 +2676,11 @@ class Weather:
             key = self._request_key(city)
             try:
                 token = _QW_HOME.set(city == get_config_city())
+                manual = _QW_MANUAL.set(allow_force)
                 try:
                     fetched_data = await self._fetch(session, city=city)
                 finally:
+                    _QW_MANUAL.reset(manual)
                     _QW_HOME.reset(token)
                 self._sync_creds()
                 if self._request_key(city) != key or get_config_city() != city:
@@ -2575,7 +2688,7 @@ class Weather:
                     return _WEATHER_UNAVAILABLE, 0
                 self.data = fetched_data
                 self.fetched = time.monotonic() if self.cred_sig == sig_before else None
-                self.ttl = WEATHER_FALLBACK_TTL if (self.data or {}).get('source') == 'open_meteo_fallback' else WEATHER_TTL
+                self.ttl = self._summary_ttl(self.data, time.monotonic())
                 self.failed = None
                 self.failed_city = None
                 self.seq += 1
@@ -2650,17 +2763,20 @@ class Weather:
             key = self._request_key(target)
             try:
                 token = _QW_HOME.set(is_home)
+                manual = _QW_MANUAL.set(allow_force)
                 try:
                     base, det = await self._fetch_detail(session, city=target)
                 finally:
+                    _QW_MANUAL.reset(manual)
                     _QW_HOME.reset(token)
                 self._sync_creds()
-                if self._request_key(target) != key or self.detail_map.get(target) is not slot:
+                if (self._request_key(target) != key or self.detail_map.get(target) is not slot
+                        or is_home != (target == get_config_city())):
                     return _WEATHER_UNAVAILABLE, 0
                 h24_missing = not det.get('hourly')
                 if h24_missing:
                     # 2026-12-03 Claude：逐小时预报这次没取到：先沿用上次的，5 分钟后再取（原来空着缓存 15 分钟）
-                    det['hourly'], det['hourly_at'] = _carry_hourly(slot['data'], det.get('updated') or time.time())
+                    det['hourly'], det['hourly_at'] = _carry_hourly(slot['data'], time.time())
                 missed = det.pop('_missed', None) or ()
                 if missed:
                     # 2026-12-23 Claude r108：预警、生活指数这次没取到：先沿用上次的（预警要还没过期），5 分钟后再取
@@ -2671,11 +2787,13 @@ class Weather:
                     if 'indices' in missed and [d.get('date') for d in (old_det.get('daily') or [])[:1]] == [d.get('date') for d in (det.get('daily') or [])[:1]]:
                         det['indices'] = old_det.get('indices') or []
                 t_mono = time.monotonic()
+                base_ttl = self._summary_ttl(base, t_mono)
                 slot['data'] = det
                 slot['fetched'] = t_mono if self.cred_sig == sig_before else None
                 slot['ttl'] = min(
                     WEATHER_H24_RETRY if h24_missing or missed else WEATHER_TTL,
                     WEATHER_FALLBACK_TTL if det.get('source') == 'open_meteo_fallback' else WEATHER_TTL,
+                    base_ttl, max(0, det.pop('_alerts_until', t_mono + WEATHER_TTL) - t_mono),
                 )
                 slot['failed'] = None
                 self.detail_seq += 1
@@ -2684,16 +2802,20 @@ class Weather:
                     self.loc = self.locs.get(target)
                     self.data = base
                     self.fetched = t_mono if self.cred_sig == sig_before else None
-                    self.ttl = WEATHER_FALLBACK_TTL if base.get('source') == 'open_meteo_fallback' else WEATHER_TTL
+                    self.ttl = base_ttl
                     self.failed = None
                     self.failed_city = None
                     self.seq += 1
                     self.detail = det
                     self.detail_fetched = t_mono if self.cred_sig == sig_before else None
                     self.detail_failed = None
+                elif target in weather_cities()[1:] and det.get('source') == 'qweather' and det.get('now'):
+                    self.previews[target] = {'temp': det['now']['temp'], 'updated': det['updated']}
+                    self.preview_due[target] = t_mono + QW_PREVIEW_TTL - (WEATHER_TTL - base_ttl)
             except Exception as exc:
                 self._sync_creds()
-                if self._request_key(target) != key or self.detail_map.get(target) is not slot:
+                if (self._request_key(target) != key or self.detail_map.get(target) is not slot
+                        or is_home != (target == get_config_city())):
                     return _WEATHER_UNAVAILABLE, 0
                 slot['failed'] = time.monotonic()
                 if is_home and load_config()['city'] == target:
@@ -2989,7 +3111,7 @@ class Weather:
                 'wind_speed': _om_num_str(cur.get('wind_speed_10m'), 0, 6),
                 'pressure': _om_num_str(cur.get('surface_pressure'), 0, 6),
                 'vis': vis_s,
-                'precip': _om_num_str(cur.get('precipitation'), 1, 6) or (d0.get('precip') or '0.0'),
+                'precip': _om_num_str(cur.get('precipitation'), 1, 6),
                 'cloud': _om_num_str(cur.get('cloud_cover'), 0, 4),
                 'dew': _om_num_str(cur.get('dew_point_2m'), 0, 5),
             },
@@ -3030,9 +3152,17 @@ class Weather:
                 return await self._get(session, host, key, f'/airquality/v1/current/{lat:.2f}/{lon:.2f}')
             return None
 
+        async def _days():
+            # The summary uses the first three days. The detail page and the
+            # background refresh reuse the very same seven-day response.
+            try:
+                return await self._get(session, host, key, 'forecast:daily7', {'location': loc['id']})
+            except ConnectionError:
+                return await self._get(session, host, key, 'forecast:daily3', {'location': loc['id']})
+
         now_r, d3_r, aq_v1 = await asyncio.gather(
             self._get(session, host, key, 'forecast:current', {'location': loc['id']}),
-            self._get(session, host, key, 'forecast:daily3', {'location': loc['id']}),
+            _days(),
             _safe_air_v1(),
         )
         n = now_r.get('now') or {}
@@ -3052,7 +3182,8 @@ class Weather:
             if pick and pick.get('aqi') is not None:
                 air = {'aqi': s(pick.get('aqiDisplay') or pick.get('aqi'), 5), 'category': s(pick.get('category'), 8)}
         self.loc = loc
-        return {'ok': True, 'source': 'qweather', 'city': loc['name'], 'tz': loc.get('tz', ''), 'cities': weather_cities(), 'updated': int(time.time()),
+        return {'ok': True, 'source': 'qweather', 'city': loc['name'], 'tz': loc.get('tz', ''), 'cities': weather_cities(),
+                'updated': now_r.get('_at', int(time.time())), '_until': now_r.get('_until'),
                 'now': {'temp': s(n.get('temp'), 4), 'feels': s(n.get('feelsLike'), 4), 'text': s(n.get('text')),
                         'icon': s(n.get('icon'), 4), 'humidity': s(n.get('humidity'), 4),
                         'wind_dir': s(n.get('windDir')), 'wind_scale': s(n.get('windScale'), 6)},
@@ -3101,7 +3232,7 @@ class Weather:
         if d7_r is None:
             d7_r = await self._get(session, host, key, 'forecast:daily3', {'location': loc['id']})
         h24_r = res[2] if not isinstance(res[2], Exception) and isinstance(res[2], dict) else None
-        if not (h24_r or {}).get('hourly'):
+        if not (h24_r or {}).get('hourly') and not isinstance(res[2], (_QWDeferred, _QWBudget)):
             # 2026-12-03 Claude：逐小时预报偶尔一次取不到（12-03 14:00 就空了一次），马上再取一次
             LOG.warning('weather 24h missing (%s): %s, retrying once', city, type(res[2]).__name__)
             try:
@@ -3192,7 +3323,8 @@ class Weather:
                 pri_code = str(pri.get('code') or '').lower()
                 hlth = pick.get('health') if isinstance(pick.get('health'), dict) else {}
                 adv = hlth.get('advice') if isinstance(hlth.get('advice'), dict) else {}
-                adv_txt = ' '.join(x for x in (s(adv.get('generalPopulation'), 80), s(adv.get('sensitivePopulation'), 80)) if x)
+                advice = (s(adv.get('generalPopulation'), 80), s(adv.get('sensitivePopulation'), 80))
+                adv_txt = ' '.join(dict.fromkeys(x for x in advice if x))
                 air_detail = {
                     'aqi': aqi_s,
                     'category': cat_s,
@@ -3268,6 +3400,7 @@ class Weather:
                 'pressure': s(n.get('pressure'), 6),
                 'vis': s(n.get('vis'), 6),
                 'precip': s(n.get('precip'), 6),
+                'uv': s(n.get('uvIndex'), 4),
                 'cloud': s(n.get('cloud'), 4),
                 'dew': s(n.get('dew'), 5),
             },
@@ -3277,8 +3410,13 @@ class Weather:
             'air': air_detail,
             'indices': indices,
             'alerts': alerts,
-            'alerts_at': 0 if 'alerts' in missed else ts,
+            'alerts_at': 0 if 'alerts' in missed else al_r.get('_at', ts),
         }
+        base['updated'] = det['updated'] = now_r.get('_at', ts)
+        if '_until' in now_r:
+            base['_until'] = now_r['_until']
+        if '_until' in al_r:
+            det['_alerts_until'] = al_r['_until']
         if missed:
             det['_missed'] = missed
         return base, det
@@ -6683,7 +6821,8 @@ def make_app(inbox=None, countdowns=None):
         w_cid = str((w_cfg_s.get('city_ids') or {}).get(w_city) or '')
         qw_h_s, qw_k_s = weather_credentials()
         w_qw_on = 1 if (qw_h_s and (qw_k_s or _qw_jwt_configured())) else 0
-        w_sig = f'{w_city}|{",".join(w_extras)}|{w_cid}|{w_qw_on}|{weather.seq}'
+        extra_ids = ','.join(str((w_cfg_s.get('city_ids') or {}).get(c) or '') for c in w_extras)
+        w_sig = f'{w_city}|{",".join(w_extras)}|{w_cid}|{extra_ids}|{w_qw_on}|{weather.seq}'
         h_theme = get_config_home_theme()
         theme_sig = (str(h_theme.get('active') or 'classic'), tuple(h_theme.get('dock_order') or ()), str(h_theme.get('backdrop') or ''), tuple(h_theme.get('dock_hidden') or ()))   # r86: + 隐藏的底栏按钮
         ph_on = _plg_on('photos')
@@ -6856,7 +6995,7 @@ def make_app(inbox=None, countdowns=None):
                 if inbox.path == Path('/var/lib/thinksmart-home/messages.json'):
                     async def _warm_cfg_cities(sess, c_main):
                         with contextlib.suppress(Exception):
-                            await weather.get_detail_with_seq(sess, force=True, city=c_main)
+                            await weather.get_detail_with_seq(sess, city=c_main)
                             await weather.refresh_outlook(sess)
                     _spawn_bg(_warm_cfg_cities(request.app[SESSION], city))
             return web.json_response({'ok': True, 'city': city, 'extra_cities': extras, 'city_ids': merged_ids})
@@ -6902,6 +7041,7 @@ def make_app(inbox=None, countdowns=None):
         weather.cred_sig = None
         # Keep the previous city IDs for _sync_creds to detect same-name moves.
         weather.components = {}
+        weather.component_failures = {}
         weather._reset_outlook()
         weather._invalidate_seq += 1
         weather._sync_creds()
