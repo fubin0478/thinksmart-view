@@ -259,6 +259,7 @@ class TideApiTests(AioHTTPTestCase):
         # Find the Weather instance captured by make_app via closure on tide_data_api
         # Patch Weather._get on the class cleanly for this test
         orig_get = self.home_mod.Weather._get
+        orig_public = self.home_mod.Weather._free_forecast
         calls = []
 
         async def _mock_get(_self, _sess, _host, _key, path, params=None):
@@ -353,8 +354,32 @@ class TideApiTests(AioHTTPTestCase):
             j_mf = await r_mf.json()
             self.assertFalse(j_mf['offline'])
             self.assertTrue(bool(j_mf['moon_phase']))
+
+            # Tide table and coastal weather can fail independently. A
+            # usable current observation must survive a missing tide table.
+            async def _missing_tide(_self, _sess, _host, _key, path, params=None):
+                if path == '/v7/ocean/tide':
+                    raise ConnectionError('no table')
+                if path == 'forecast:current':
+                    return {'now': {'temp': '16', 'text': '多云'}}
+                return await orig_mock(_self, _sess, _host, _key, path, params)
+
+            async def _offline(*args, **kwargs):
+                raise ConnectionError('no public weather')
+
+            self.home_mod.Weather._get = _missing_tide
+            self.home_mod.Weather._free_forecast = _offline
+            mixed = await self.client.get('/api/home/tide/data?station=P2951&day=0&refresh=1', headers=h)
+            row = await mixed.json()
+            self.assertFalse(row['offline'])
+            self.assertEqual(row['weather']['temp'], '16')
+            no_table = await self.client.get('/api/home/tide/data?station=P2462&day=0&refresh=1', headers=h)
+            fallback = await no_table.json()
+            self.assertTrue(fallback['offline'])
+            self.assertEqual(fallback['weather']['temp'], '16')
         finally:
             self.home_mod.Weather._get = orig_get
+            self.home_mod.Weather._free_forecast = orig_public
 
 
 if __name__ == '__main__':

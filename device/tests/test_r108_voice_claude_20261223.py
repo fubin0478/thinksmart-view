@@ -278,6 +278,8 @@ class WeatherReportTests(unittest.TestCase):
         fresh, old = (self.gw._format_home_weather_report(self.data(age=a)) for a in (60, 9 * 3600))
         self.assertRegex(fresh, r'现在（\d\d:\d\d）：晴，3°C')
         self.assertIn('最近一次实况（9 小时前', old)
+        stale = self.gw._format_home_weather_report(self.data(age=35 * 60))
+        self.assertIn('最近一次实况（35 分钟前', stale)
         self.assertNotIn('现在（', old)
 
     def test_hours_that_are_over_say_nothing_about_the_next_ones(self):
@@ -285,6 +287,19 @@ class WeatherReportTests(unittest.TestCase):
         rows = lambda start: [{'ts': start + i * 3600, 'time': '08:00', 'temp': 1, 'text': '晴', 'pop': 0} for i in range(12)]
         self.assertIn('基本不会下雨', self.gw._format_home_weather_report(self.data(hourly=rows(now + 60))))
         self.assertNotIn('接下来', self.gw._format_home_weather_report(self.data(age=20 * 3600, hourly=rows(now - 20 * 3600))))
+
+    def test_all_forecast_days_expired_and_old_alerts_are_silent(self):
+        old = self.data(age=9 * 86400, alerts=[{'title': '大风红色预警'}])
+        old['alerts_at'] = int(time.time()) - 7 * 3600
+        old['daily'] = [{'date': '2020-01-02', 'text': '暴雨', 'sunrise': '05:15', 'sunset': '16:00'}]
+        report = self.gw._format_home_weather_report(old)
+        self.assertIn('9 天前', report)
+        for label in ('暴雨', '日出', '日落', '大风红色预警'):
+            self.assertNotIn(label, report)
+
+    def test_missing_hourly_conditions_must_not_imply_dry_weather(self):
+        d = self.data(hourly=[{'time': '11:00', 'ts': int(time.time()) + 900, 'text': '', 'pop': ''}])
+        self.assertNotIn('基本不会下雨', self.gw._format_home_weather_report(d))
 
     def test_days_that_are_over_are_not_read_out(self):
         d = self.data()

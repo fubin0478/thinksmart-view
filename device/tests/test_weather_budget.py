@@ -167,12 +167,38 @@ class WeatherBudgetTests(_WeatherFixture):
         with self.assertRaises(ValueError):
             m._qw_v1_data('forecast:current', {})
 
+    async def test_world_clock_and_tide_obey_coordinate_cooldowns(self):
+        m, w = self.m, self.weather
+        path = '/weather/v1/current/39.00/116.00'
+        params = {'location': '116.00,39.00', 'lang': 'zh'}
+        for code in (429, 503):
+            self.calls.clear()
+            limited = self.session_with(path, code, retry_after=1800)
+            with self.assertRaises(ConnectionError):
+                await w._get(limited, 'test.invalid', 'fake', 'forecast:current', params)
+            self.elapsed += 901
+            with self.assertRaises(ConnectionError):
+                await w._get(self, 'test.invalid', 'fake', 'forecast:current', {'location': '116,39'})
+            self.assertEqual(self.calls[path], 1)
+            # Same host, another station remains available.
+            other = await w._get(self, 'test.invalid', 'fake', 'forecast:current', {'location': '121,39'})
+            self.assertEqual(other['now']['temp'], '8')
+            self.elapsed += 900
+            now = await w._get(self, 'test.invalid', 'fake', 'forecast:current', params)
+            self.assertEqual(now['now']['temp'], '3')
+
     async def test_daily_rate_limit_applies_to_both_lengths(self):
+        await self._check_daily_retry_after(429)
+
+    async def test_daily_unavailable_with_retry_after_blocks_both_lengths(self):
+        await self._check_daily_retry_after(503)
+
+    async def _check_daily_retry_after(self, status):
         w = self.weather
         path = '/weather/v1/daily/39.00/116.00'
         w._fetch_detail_open_meteo = AsyncMock(side_effect=ConnectionError)
         with self.assertLogs(level='WARNING'):
-            await w.get_detail_with_seq(self.session_with(path, 429, retry_after=1800))
+            await w.get_detail_with_seq(self.session_with(path, status, retry_after=1800))
         self.assertEqual(self.calls[path], 1)
         self.elapsed = 900
         with self.assertRaises(ConnectionError):

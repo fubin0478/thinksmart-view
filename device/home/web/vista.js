@@ -129,8 +129,9 @@
     const air = w.air && w.air.aqi ? String(w.air.category || '') : '';
     if (air) bits.push(air.length > 1 ? air : '空气' + air);
     const s = sunTimes, d = new Date(), m = d.getHours() * 60 + d.getMinutes();
-    if (s) bits.push(m < s.rise ? `${hm(s.rise)} 日出` : m < s.set ? `${hm(s.set)} 日落` : `明早 ${hm(s.rise)} 日出`);
-    return `${wxLine(n.icon, 'big')}<b class="num">${esc(n.temp ?? '--')}°</b><span>${esc(n.text || '')}</span>${bits.map(x => `<i></i><span class="num">${esc(x)}</span>`).join('')}${wxOld(w.updated) ? '<i></i><span class="vs-old">待更新</span>' : ''}`;
+    if (s) bits.push(m < s.rise ? `${hm(s.rise)} 日出` : m < s.set ? `${hm(s.set)} 日落` :
+      s.next != null ? `明早 ${hm(s.next)} 日出` : '已日落');
+    return `${wxLine(n.icon, 'big')}<b class="num">${esc(n.temp ?? '--')}°</b><span>${esc(wxCondition(w))}</span>${bits.map(x => `<i></i><span class="num">${esc(x)}</span>`).join('')}${wxOld(w.updated) ? '<i></i><span class="vs-old">待更新</span>' : ''}`;
   }
   // 天气概况只有 3 天，第 4、5 天从天气页那份 7 天预报里补。概况一更新主页就把那一份丢掉，所以这里自己留着；
   // 超过 3 小时再取一次，取不到就隔 15 分钟再试，不然过一会儿就从 5 天变回 3 天

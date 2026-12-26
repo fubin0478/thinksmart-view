@@ -232,6 +232,7 @@ WEATHER_TTL = 900
 QW_DAILY_LIMIT = 700
 QW_RAIN_TTL = 600
 QW_PREVIEW_TTL = 3600
+QW_GEO_REUSE = 7 * 86400  # confirmed locations on restart only
 _QW_HOME = contextvars.ContextVar('qw_home', default=False)
 _QW_MANUAL = contextvars.ContextVar('qw_manual', default=False)
 _QW_COMPONENTS = {
@@ -1508,7 +1509,7 @@ def _finite_float(val) -> float | None:
         return None
     try:
         f = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -1965,13 +1966,28 @@ def _city_point(entry):
     return {'lat': lat, 'lon': lon, 'tz': _clean_geo_tz(entry.get('tz'))}
 
 
+def _stored_city_point(entry):
+    """Whitelist the location fields needed to restart without a fresh lookup."""
+    point = _city_point(entry)
+    if not point:
+        return None
+    gid = str(entry.get('id') or '')
+    stamp = _finite_float(entry.get('geo_at'))
+    if stamp and 0 <= time.time() - stamp < QW_GEO_REUSE and _CITY_ID_RE.fullmatch(gid) and not gid.startswith('OM'):
+        point.update(id=gid, geo_at=int(stamp))
+        for key in ('name', 'country', 'adm1', 'adm2'):
+            if isinstance(entry.get(key), str) and entry[key]:
+                point[key] = entry[key][:_CITY_NAME_MAX]
+    return point
+
+
 def _store_city_points(ids, entries):
     path = STATE / 'weather-locations.json'
     with _state_file_lock(path):
         old = _saved_city_points()
         points = {}
         for loc_id in ids:
-            point = _city_point(entries.get(loc_id)) or _city_point(old.get(loc_id))
+            point = _stored_city_point(entries.get(loc_id)) or _stored_city_point(old.get(loc_id))
             if point:
                 points[loc_id] = point
         if points != old:
@@ -1989,7 +2005,7 @@ def _free_datetime(value, data, zone):
     return t.astimezone(zone)
 
 
-def _check_free_periods(data, now):
+def _check_free_periods(data, now, *, days=7, daily_codes=True):
     """Do not let a successful status with stale/partial data replace a usable forecast."""
     zone = _weather_zone({'tz': data.get('timezone')})
     today = dt.datetime.fromtimestamp(now, zone).date()
@@ -1997,12 +2013,12 @@ def _check_free_periods(data, now):
     if not -1800 <= now - cur.timestamp() <= 7200 or data['current']['weather_code'] not in _OM_WMO_MAP:
         raise ValueError('invalid weather observation')
     daily = data['daily']
-    for i in range(7):
+    for i in range(days):
         low = _finite_float(daily['temperature_2m_min'][i])
         high = _finite_float(daily['temperature_2m_max'][i])
         if (daily['time'][i] != (today + dt.timedelta(days=i)).isoformat()
                 or low is None or high is None or not -100 <= low <= high <= 70
-                or daily['weather_code'][i] not in _OM_WMO_MAP):
+                or (daily_codes and daily['weather_code'][i] not in _OM_WMO_MAP)):
             raise ValueError('invalid daily periods')
     hourly = data['hourly']
     start = _free_datetime(hourly['time'][0], data, zone).timestamp()
@@ -2433,14 +2449,14 @@ class Weather:
         for city in cities:
             key = pinned.get(city)
             if key:
-                entries[key] = _city_point(self.locs_by_id.get(key))
+                entries[key] = _stored_city_point(self.locs_by_id.get(key))
                 continue
             # Admin and older installations select by name. Save a location only
             # after serving that city, never from a list of search suggestions.
             active = self.loc if self.loc and self.loc.get('query') == city else None
             if city in self.previews:
                 active = self.locs.get(city)
-            entries['name:' + city] = _city_point(active)
+            entries['name:' + city] = _stored_city_point(active)
         ids = tuple(entries)
         if self.saved_points_sig == (ids, entries):
             return
@@ -2484,10 +2500,16 @@ class Weather:
             policy = (WEATHER_TTL, 'alerts')
         elif path == '/v7/minutely/5m':
             policy = (0, 'minutely')  # success cached by _refresh_rain
-        if not policy or (path in _QW_V1_FORECASTS and ',' in str((params or {}).get('location', ''))):
+        if not policy:
             return await self._request_qw(session, host, key, path, params)
         ttl, field = policy
         args = tuple(sorted((params or {}).items()))
+        if path in _QW_V1_FORECASTS and ',' in str((params or {}).get('location', '')):
+            # World clock and tide manage their own success TTL. Still share
+            # per-point retry deadlines across equivalent coordinate strings.
+            endpoint, _ = _qw_v1_target(path, params, self.locs_by_id)
+            args = (('point', endpoint),)
+            ttl, field = 0, 'point'
         bucket = None
         if field == 'daily':
             loc = self.locs_by_id.get((params or {}).get('location'), {})
@@ -2512,8 +2534,8 @@ class Weather:
             # bypass a Retry-After received on the 7-day request (or vice versa).
             other = 'forecast:daily3' if path == 'forecast:daily7' else 'forecast:daily7'
             until, _, code = failures.get((host, other, args), (0, 0, ''))
-            if code == '429' and now < until:
-                raise _QWDeferred('daily forecast rate limited')
+            if code in ('429', '503') and now < until:
+                raise _QWDeferred('daily forecast cooling down')
         # A manual retry can recover a lookup after credentials are repaired,
         # but must never defeat a provider's rate limit.
         retry_auth = field == 'location' and status in ('401', '403') and _QW_MANUAL.get()
@@ -2540,12 +2562,17 @@ class Weather:
                 places = data.get(field)
                 if not places:
                     raise _QWError(204)
-                if not isinstance(places, list) or not isinstance(places[0], dict) or not places[0].get('id'):
+                if (not isinstance(places, list) or not isinstance(places[0], dict)
+                        or not places[0].get('id') or not _city_point(places[0])):
                     raise ValueError('invalid weather location')
             elif field in ('alerts', 'indexes') or path == '/v7/indices/1d':
                 rows = data.get(field)
                 if not isinstance(rows, list):
                     raise ValueError('missing weather list')
+                if field == 'indexes':
+                    # A malformed optional index must not poison the forecast.
+                    rows = [r for r in rows if isinstance(r, dict) and (v := _finite_float(r.get('aqi'))) is not None and v >= 0]
+                    data = dict(data, indexes=rows)
                 if field == 'alerts' and rows and not _clean_alerts(rows):
                     raise ValueError('unreadable weather alerts')
                 if path == '/v7/indices/1d' and any(
@@ -2561,7 +2588,7 @@ class Weather:
                 if len(days) < _QW_V1_FORECASTS[path][1]['days']:
                     ttl = WEATHER_TTL
                 data = {'daily': days}
-            elif not data.get(field):
+            elif field != 'point' and not data.get(field):
                 raise ValueError('empty weather component')
         except _QWBudget:
             # No upstream failure. Do not extend today's cutoff into tomorrow.
@@ -2569,6 +2596,8 @@ class Weather:
                 return recent
             raise
         except Exception as exc:
+            if field == 'point' and getattr(exc, 'status', '') not in ('429', '503'):
+                raise  # caller handles ordinary transient errors
             delay = _qw_retry_delay(path, count + 1, exc)
             if len(failures) >= 96 and ck not in failures:
                 failures.pop(next(iter(failures)))
@@ -2659,6 +2688,16 @@ class Weather:
                     and (not selected_om or self.loc.get('selected_om') == selected_om)):
                 cached = self.loc
                 self._cache_put_loc(city, cached)
+        if not cached and not selected_om and city in weather_cities():
+            # The key must still select this exact location. A free provider's
+            # coordinates alone cannot serve as a QWeather ID.
+            selected = (load_config().get('city_ids') or {}).get(city) or ''
+            if selected == wanted_id:
+                saved = await asyncio.to_thread(_saved_city_points)
+                point = _stored_city_point(saved.get(wanted_id or 'name:' + city))
+                if point and point.get('id') and (not wanted_id or point['id'] == wanted_id):
+                    cached = dict(point, query=city, name=point.get('name') or city)
+                    self._cache_put_loc(city, cached)
         if not cached:
             first = None
             if wanted_id:
@@ -2685,6 +2724,7 @@ class Weather:
             cached = {
                 'query': city,
                 'id': resolved_id,
+                'geo_at': int(time.time()),
                 'name': str(first.get('name') or city)[:_CITY_NAME_MAX],
                 'adm1': str(first.get('adm1') or '')[:_CITY_NAME_MAX],
                 'adm2': str(first.get('adm2') or '')[:_CITY_NAME_MAX],
@@ -2809,13 +2849,20 @@ class Weather:
                 if source != 'open_meteo':
                     model = _model_forecast(source, raw, loc, time.time())
                     model['_cached'] = '_at' in raw
+                    # Reprojecting a cached model to the next period is not a
+                    # new observation. Keep its original receipt time.
+                    if '_at' in raw:
+                        model['_at'] = raw['_at']
                     return source, model
                 current = raw.get('current') or {}
                 temp = _finite_float(current.get('temperature_2m'))
                 if temp is None or not -100 <= temp <= 70:
                     raise ValueError('missing current temperature')
-                if not preview and fields is None:
-                    _check_free_periods(raw, raw.get('_at', time.time()))
+                if 'weather_code' in params['current'] and current.get('weather_code') not in _OM_WMO_MAP:
+                    raise ValueError('missing weather condition')
+                if 'daily' in params and 'hourly' in params:
+                    _check_free_periods(raw, raw.get('_at', time.time()), days=params['forecast_days'],
+                                        daily_codes='weather_code' in params['daily'])
                 elif current.get('time'):
                     zone = _weather_zone({'tz': raw.get('timezone') or loc.get('tz')})
                     stamp = _free_datetime(current['time'], raw, zone).timestamp()
@@ -3096,7 +3143,7 @@ class Weather:
             seen = set()
             items = []
             for loc in matches:
-                if not isinstance(loc, dict) or not loc.get('id'):
+                if not isinstance(loc, dict) or not loc.get('id') or not _city_point(loc):
                     continue
                 loc_id = str(loc['id']).strip()[:32]
                 name = str(loc.get('name') or '').strip()[:_CITY_NAME_MAX]
@@ -3110,6 +3157,7 @@ class Weather:
                 loc_entry = {
                     'query': name,
                     'id': loc_id,
+                    'geo_at': int(time.time()),
                     'name': name,
                     'adm1': adm1,
                     'adm2': adm2,
@@ -3762,16 +3810,16 @@ class Weather:
             idx_list = [i for i in (aq_r.get('indexes') or []) if isinstance(i, dict)]
             pick = next((i for i in idx_list if i.get('code') == 'cn-mee'), idx_list[0] if idx_list else None)
             pols = []
-            for p_it in (aq_r.get('pollutants') or [])[:8]:
+            pollutants = aq_r.get('pollutants')
+            for p_it in pollutants[:8] if isinstance(pollutants, list) else ():
                 if not isinstance(p_it, dict):
                     continue
                 code = str(p_it.get('code') or '').lower()
                 conc = p_it.get('concentration') if isinstance(p_it.get('concentration'), dict) else {}
-                val = conc.get('value')
-                if isinstance(val, (int, float)):
-                    v_str = f'{val:.1f}' if code == 'co' else (str(int(round(val))) if abs(val - round(val)) < 0.05 else f'{val:.1f}')
-                else:
-                    v_str = s(val, 8)
+                val = _finite_float(conc.get('value'))
+                if val is None or val < 0:
+                    continue
+                v_str = f'{val:.1f}' if code == 'co' else (str(int(round(val))) if abs(val - round(val)) < 0.05 else f'{val:.1f}')
                 pols.append({
                     'code': code[:10],
                     'name': _POLLUTANT_LABELS.get(code, s(p_it.get('name'), 10)),
@@ -11481,7 +11529,7 @@ def make_app(inbox=None, countdowns=None):
                         'feels': _om_num_str(oc.get('apparent_temperature'), 0, 5),
                         'humidity': _om_num_str(oc.get('relative_humidity_2m'), 0, 4),
                         'icon': oic, 'text': otxt,
-                    }, wall)
+                    }, om_r.get('_at', wall))
                     cur['source'] = source
                 if want_fc and not hours:
                     tz_zi = None
@@ -11526,8 +11574,10 @@ def make_app(inbox=None, countdowns=None):
     def _wc_wx_item(slot):
         now_m, wall = time.monotonic(), time.time()
         out = {}
-        if slot.get('now') and now_m - slot.get('now_at', -1e9) < 7200:
-            out['now'] = slot['now']
+        current = slot.get('now')
+        if (current and now_m - slot.get('now_at', -1e9) < 7200
+                and -300 <= wall - current.get('at', wall) < 7200):
+            out['now'] = current
         hours = [h for h in slot.get('hours') or [] if h[0] > wall - slot.get('interval', 3600)]
         if hours:
             out['hours'] = hours
@@ -11543,7 +11593,11 @@ def make_app(inbox=None, countdowns=None):
             return {}
         at = int(det.get('updated') or 0)
         h_at = int(det.get('hourly_at') or at)
-        out = {'now': _wc_wx_now(det.get('now'), at)}
+        out = {}
+        if -300 <= time.time() - at < 7200:
+            out['now'] = _wc_wx_now(det.get('now'), at)
+            if out['now'] and det.get('source'):
+                out['now']['source'] = det['source']
         if det.get('source') == 'seven_timer':
             out['interval'] = 10800
         now_cut = time.time() - out.get('interval', 3600)
@@ -12943,11 +12997,12 @@ def make_app(inbox=None, countdowns=None):
         return web.json_response({'ok': True, 'stations': res_list}, headers={'Cache-Control': 'no-store'})
 
     async def _tide_fetch_wx_now(app_sess, host: str, key: str | None, sid: str, loc_ll: str, now_m: float, force: bool = False) -> dict | None:
-        wx_hit = None if force else tide_wx_cache.get(sid)
-        if wx_hit and (now_m - wx_hit[0]) < _TIDE_WX_TTL:
-            return wx_hit[1]
-        if not force and (now_m - tide_wx_fail.get(sid, -1e9)) < 60.0:
-            return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
+        if not _plg_on('weather'):
+            return None
+        wx_hit = tide_wx_cache.get(sid)
+        fresh = wx_hit[1] if wx_hit and now_m - wx_hit[0] < _TIDE_WX_TTL else None
+        if not force and (fresh or now_m - tide_wx_fail.get(sid, -1e9) < 60.0):
+            return fresh
         wx_now = None
         if host:
             with contextlib.suppress(Exception):
@@ -12999,7 +13054,7 @@ def make_app(inbox=None, countdowns=None):
         if len(tide_wx_fail) >= 32:
             tide_wx_fail.pop(next(iter(tide_wx_fail)), None)
         tide_wx_fail[sid] = now_m
-        return tide_wx_cache[sid][1] if sid in tide_wx_cache else None
+        return fresh
 
     async def tide_data_api(request):
         if not _plg_on('tide'):
@@ -13044,7 +13099,7 @@ def make_app(inbox=None, countdowns=None):
             return web.json_response({'ok': True, **res_body}, headers={'Cache-Control': 'no-store'})
 
         async def _compute_tide() -> dict:
-            payload = None
+            payload = wx_now = None
             delta_days = (day_obj - today).days
             # QWeather /v7/ocean/tide serves today through +9 days (past dates always error)
             if has_qw and 0 <= delta_days <= 9:
@@ -13055,9 +13110,7 @@ def make_app(inbox=None, countdowns=None):
                             tasks.append(weather._get(sess, host, key, '/v7/astronomy/sun', {'location': loc_ll, 'date': date_ymd}))
                             tasks.append(weather._get(sess, host, key, '/v7/astronomy/moon', {'location': loc_ll, 'date': date_ymd}))
                             if day_obj == today:
-                                wx_hit = None if force else tide_wx_cache.get(sid)
-                                if not wx_hit or (now_m - wx_hit[0]) >= _TIDE_WX_TTL:
-                                    tasks.append(weather._get(sess, host, key, 'forecast:current', {'location': loc_ll, 'lang': 'zh'}))
+                                tasks.append(_tide_fetch_wx_now(sess, host, key, sid, loc_ll, now_m, force=force))
                         return await asyncio.gather(*tasks, return_exceptions=True)
 
                     app_sess = request.app.get(SESSION)
@@ -13066,6 +13119,9 @@ def make_app(inbox=None, countdowns=None):
                     else:
                         async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=_get_ssl_ctx()), trust_env=False) as tmp_sess:
                             results = await _pull_qw(tmp_sess)
+                    # A missing tide table must not discard valid weather.
+                    if len(results) > 3 and isinstance(results[3], dict):
+                        wx_now = results[3]
                     jt = results[0] if isinstance(results[0], dict) else {}
                     raw_h = jt.get('tideHourly') if isinstance(jt.get('tideHourly'), list) else []
                     raw_t = jt.get('tideTable') if isinstance(jt.get('tideTable'), list) else []
@@ -13098,27 +13154,6 @@ def make_app(inbox=None, countdowns=None):
                         mp_idx = min(now_dt.hour if day_obj == today else 12, len(mp_list) - 1) if mp_list else 0
                         mp0 = mp_list[mp_idx] if mp_list and isinstance(mp_list[mp_idx], dict) else {}
                         fb_pname, fb_illum, fb_pval = _tide_astro_moon_fallback(lu_info['lunar_day'])
-                        wx_now = None
-                        if day_obj == today:
-                            if len(results) > 3 and isinstance(results[3], dict) and isinstance(results[3].get('now'), dict):
-                                n = results[3]['now']
-                                wx_now = {
-                                    'temp': str(n.get('temp') or ''),
-                                    'text': str(n.get('text') or ''),
-                                    'wind_dir': str(n.get('windDir') or ''),
-                                    'wind_scale': str(n.get('windScale') or ''),
-                                    'wind_speed': str(n.get('windSpeed') or ''),
-                                    'pressure': str(n.get('pressure') or ''),
-                                    'humidity': str(n.get('humidity') or ''),
-                                }
-                                if len(tide_wx_cache) >= 32 and sid not in tide_wx_cache:
-                                    tide_wx_cache.pop(next(iter(tide_wx_cache)), None)
-                                tide_wx_cache[sid] = (now_m, wx_now)
-                                tide_wx_fail.pop(sid, None)
-                            elif sid in tide_wx_cache:
-                                wx_now = tide_wx_cache[sid][1]
-                            elif loc_ll:
-                                wx_now = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=False)
                         sr_hm = _hhmm_from_iso(jsun.get('sunrise'))
                         ss_hm = _hhmm_from_iso(jsun.get('sunset'))
                         if (not sr_hm or not ss_hm) and st.get('lat') and st.get('lon'):
@@ -13151,13 +13186,15 @@ def make_app(inbox=None, countdowns=None):
                 # 2026-12-23 Claude r108：潮汐表是提前算好的，几小时前取到的同一天照样准。这次没刷新成功就接着用，10 分钟后再试
                 # （原来满 6 小时那次没连上，准的表就被离线估算顶掉）
                 kept = dict(old[2])
-                kept['weather'] = (await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m)) if day_obj == today and loc_ll else None
+                kept['weather'] = wx_now
                 tide_data_cache[ckey] = (time.monotonic(), _TIDE_KEEP_TTL, kept)
                 return kept
             if payload is None:
                 payload = _offline_tide_payload(st, day_obj, lu_info)
                 if day_obj == today and loc_ll:
-                    payload['weather'] = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=force)
+                    if not has_qw:
+                        wx_now = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=force)
+                    payload['weather'] = wx_now
             _enrich_tide_metrics(payload, lu_info['lunar_day'])
             body_out = {
                 'station': st,
@@ -13176,7 +13213,7 @@ def make_app(inbox=None, countdowns=None):
             return body_out
 
         # Coalesce concurrent requests for the same (station, date) to avoid duplicate QWeather bursts
-        inflight = None if force else tide_inflight.get(ckey)
+        inflight = tide_inflight.get(ckey)
         if inflight is None or inflight.done():
             inflight = asyncio.create_task(_compute_tide())
             tide_inflight[ckey] = inflight

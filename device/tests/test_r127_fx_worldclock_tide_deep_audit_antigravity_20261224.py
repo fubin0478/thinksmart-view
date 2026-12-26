@@ -230,7 +230,7 @@ class R127FxWorldClockTideDeepAuditTests(unittest.TestCase):
         self.assertIn("cur_sig = _reg_file_sig(tide_path)", home_src)
         self.assertIn("def _tide_fast_cached()", home_src)
         self.assertIn("fb_sr, fb_ss = _sun_hm(_lat_s, _lon_s, day_obj, off_min)", home_src)
-        self.assertIn("wx_now = await _tide_fetch_wx_now(request.app.get(SESSION), '', None, sid, loc_ll, now_m, force=False)", home_src)
+        self.assertIn('tasks.append(_tide_fetch_wx_now(sess, host, key, sid, loc_ll, now_m, force=force))', home_src)
         self.assertIn("max(0, min(100, int(round(raw_mi))))", home_src)
         self.assertIn("max(0.0, min(1.0, round(raw_mv, 3)))", home_src)
         self.assertNotIn("tide_data_cache.clear()", home_src)
@@ -552,6 +552,7 @@ class R127HomeServerIntegrationTests(AioHTTPTestCase):
             # Open-Meteo coastal weather fallback filled even though forecast:current failed
             self.assertIsNotNone(j['weather'])
             self.assertEqual(j['weather']['temp'], '14')
+            self.assertEqual(j['weather']['source'], 'open_meteo')
             # Moon illumination/value clamped to [0..100] and [0..1]
             self.assertEqual(j['moon_illum'], 100)
             self.assertEqual(j['moon_value'], 1.0)

@@ -615,24 +615,26 @@ html[data-theme="light"]:not(.gal-night) .gal-h-wx { background: rgba(250,248,24
   }
   function paintWx() {
     const w = plug('weather') && weatherNow(), n = w && w.now;
+    const stale = n && wxOld(w.updated);
+    const caption = stale ? '待更新' : wxCondition(w);
     let key = '';
-    if (n) key = `${n.icon}|${n.temp}|${n.text}|${w.air ? `${w.air.aqi}|${w.air.category}` : ''}`;
+    if (n) key = `${n.icon}|${n.temp}|${caption}|${w.air ? `${w.air.aqi}|${w.air.category}` : ''}`;
     if (key === sig.wx) return;
     sig.wx = key;
     if (!n) { byId('galWx').innerHTML = ''; byId('galHWx').innerHTML = ''; return; }
     let icon = '';
     try { icon = typeof wIcon === 'function' ? wIcon(n.icon) : ''; } catch (_) {}
     let air = '';
-    if (w.air && w.air.aqi) {
+    if (!stale && w.air && w.air.aqi) {
       const cat = String(w.air.category || '');
       let lvl = 5;
       try { lvl = (typeof AQ_LEVEL !== 'undefined' && AQ_LEVEL[cat]) || 5; } catch (_) {}
       air = `<i class="gal-air aq${lvl}">${escH(cat.length > 1 ? cat : '空气' + cat)} ${escH(w.air.aqi)}</i>`;
     }
     const temp = n.temp == null || n.temp === '' ? '--' : n.temp;
-    byId('galWx').classList.toggle('wide', String(n.text || '').length >= 5 || String(w.air?.category || '').length > 2);
-    byId('galWx').innerHTML = `<span class="gw-i">${icon}</span><span class="gw-t"><b class="num">${escH(temp)}°</b><small>${escH(n.text || '')}${air}</small></span>`;
-    byId('galHWx').innerHTML = `${icon}<b class="num">${escH(temp)}°</b><span>${escH(n.text || '')}</span>`;
+    byId('galWx').classList.toggle('wide', caption.length >= 5 || String(w.air?.category || '').length > 2);
+    byId('galWx').innerHTML = `<span class="gw-i">${icon}</span><span class="gw-t"><b class="num">${escH(temp)}°</b><small>${escH(caption)}${air}</small></span>`;
+    byId('galHWx').innerHTML = `${icon}<b class="num">${escH(temp)}°</b><span>${escH(caption)}</span>`;
   }
   function unreadMsg() {
     if (!plug('messages')) return null;

@@ -1268,8 +1268,9 @@
         slot.dataset.code = String(wx.icon);
         slot.innerHTML = wIcon(wx.icon);
       }
-      write('.tem b', (wx.temp ?? '--') + '°');
-      setAttr(by('weather'), 'aria-label', (wx.text || '天气') + ' ' + (wx.temp ?? '') + '°');
+      const stale = wxOld(lastWeatherBase.updated);
+      write('.tem b', stale ? '待更新' : (wx.temp ?? '--') + '°');
+      setAttr(by('weather'), 'aria-label', stale ? '天气待更新' : (wxCondition(lastWeatherBase) || '天气') + ' ' + (wx.temp ?? '') + '°');
     }
     all('[data-act=calendar]').forEach(b => hide(b, !pluginOn('calendar')));
     appGrid();

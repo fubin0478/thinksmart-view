@@ -2561,7 +2561,7 @@
   // 那个时刻的天气：现在用实况，换算到后面的时间用逐小时预报；已经过去的时间没有，返回 null
   function wcWeatherAt(w, ms, live) {
     if (!w) return null;
-    if (live && w.now) return w.now;
+    if (live && w.now && (w.now.at == null || (ms / 1000 - w.now.at >= -300 && ms / 1000 - w.now.at < 7200))) return w.now;
     if (w.interval === 10800) {
       const period = (w.hours || []).find(h => h[0] <= ms / 1000 && ms / 1000 < h[0] + w.interval);
       return period ? { temp: period[1], icon: period[2], text: period[3] } : null;
@@ -2794,8 +2794,10 @@
     if (!box) return;
     const n = wcWeatherAt(w, date.getTime(), !stTool.wcAt), range = n ? wcDayRange(w, x.ymd, n.temp) : '';
     const none = { day: '白天', twi: x.mins < sky.noon ? '天蒙蒙亮' : '天快黑了', night: '夜里' }[phase];
-    const more = n && n.feels !== undefined && n.feels !== null ? `体感 ${n.feels}° · 湿度 ${n.humidity}%` : '';
-    const key = n ? `${n.icon}|${n.temp}|${n.text}|${range}|${more}` : phase + none;
+    const more = n ? [n.feels != null ? `体感 ${n.feels}°` : '', n.humidity != null ? `湿度 ${n.humidity}%` : ''].filter(Boolean).join(' · ') : '';
+    const forecast = n && (n !== w.now || n.source === 'met_no' || n.source === 'seven_timer');
+    const label = n ? (forecast ? '预报 · ' : '') + (n.text || '--') : none;
+    const key = n ? `${n.icon}|${n.temp}|${label}|${range}|${more}` : phase + none;
     if (box._k === key) return;
     box._k = key;
     box.classList.toggle('none', !n);
@@ -2805,7 +2807,7 @@
       box.querySelector('.wc-wx-i').innerHTML = n ? wIcon(n.icon) : { day: ICO_SUN, twi: ICO_TWI, night: ICO_MOON }[phase];
     }
     wcPut(box, '.wc-wx-t', n ? `${n.temp}°` : '');
-    wcPut(box, '.wc-wx-d', n ? n.text : none);
+    wcPut(box, '.wc-wx-d', label);
     wcPut(box, '.wc-wx-r', range);
     wcPut(box, '.wc-wx-x', more);
   }
@@ -4129,10 +4131,11 @@
     }).join('') || '<div class="tl-hint">暂无极值数据</div>';
 
     const wx = d.weather;
+    const coastalModel = wx && (wx.source === 'met_no' || wx.source === 'seven_timer');
     const wxHtml = wx ? `
       <section class="tl-card td-wx-card">
         <div class="td-wx-row">
-          <span>海边实况 · ${esc(wx.text || '--')} <span class="num">${esc(wx.temp || '--')}°C</span></span>
+          <span>${coastalModel ? '海边预报' : '海边实况'} · ${esc(wx.text || '--')} <span class="num">${esc(wx.temp || '--')}°C</span></span>
           <span class="td-wx-meta num">${esc(wx.wind_dir || '')} ${esc(wx.wind_scale || '--')}级 · ${esc(wx.wind_speed || '--')}km/h</span>
         </div>
         <div class="td-wx-meta num">气压 ${esc(wx.pressure || '--')} hPa · 相对湿度 ${esc(wx.humidity || '--')}%</div>

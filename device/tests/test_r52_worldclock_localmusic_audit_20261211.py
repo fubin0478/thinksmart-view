@@ -207,11 +207,11 @@ class WorldClockServerR52Tests(AioHTTPTestCase):
 
     async def test_02_wc_wx_home_uses_hourly_at_and_cached_fallback(self):
         base_hour = (int(dt.datetime.now().timestamp()) // 3600) * 3600
-        t_prev = base_hour - 3600
+        t_prev = base_hour - 4 * 3600
         det = {
             'ok': True,
             'city': '呼和浩特',
-            'updated': base_hour + 3600 * 3 + 600,
+            'updated': int(dt.datetime.now().timestamp()),
             'hourly_at': t_prev + 120,
             'now': {'temp': -12, 'icon': '100', 'text': '晴', 'feels': -15, 'humidity': 55},
             'hourly': [
@@ -247,6 +247,14 @@ class WorldClockServerR52Tests(AioHTTPTestCase):
                 self.assertIsNotNone(home_item)
                 self.assertEqual(home_item['now']['temp'], -12)
                 self.assertTrue(home_item.get('hours'), '应使用 hourly_at 还原逐小时预报')
+                self.assertEqual(home_item['hours'][0][0], base_hour)
+                for delta in (-7201, 601):
+                    det['updated'] = int(dt.datetime.now().timestamp()) + delta
+                    with mock.patch.object(self.home.asyncio, 'wait', side_effect=_fast_wait):
+                        r = await self.client.get('/api/home/worldclock/weather', headers=self.HDR)
+                    item = (await r.json())['items'][self.home.LOCAL_TZ.key]
+                    self.assertNotIn('now', item)
+                    self.assertEqual(item['hours'], home_item['hours'])
         finally:
             stop_ev.set()
             await asyncio.sleep(0)

@@ -146,6 +146,13 @@ class WeatherTests(Page):
         """)
         self.assertEqual(got, ['赤峰', '上海', '北京', ['北京', '天津']])
 
+    def test_model_conditions_are_labeled_on_the_home_screen(self):
+        got = self.js(fn(read('home'), 'wxCondition') + """
+          globalThis.out = ['qweather', 'open_meteo_fallback', 'met_no', 'seven_timer'].map(
+            source => wxCondition({source, now: {text: '晴'}}));
+        """)
+        self.assertEqual(got, ['晴', '晴', '预报 · 晴', '预报 · 晴'])
+
     def test_an_old_reading_shows_its_day(self):
         got = self.js(self.code() + "at('2026-12-24 08:00'); globalThis.out = [wxAtTxt(at('2026-12-24 00:41')), 0, 0]; const t = at('2026-12-23 23:10');"
                       " at('2026-12-24 08:00'); globalThis.out[1] = wxAtTxt(t); globalThis.out[2] = [wxOld(t), wxOld(NOW / 1000 - 60), wxOld(NOW / 1000 + 600)];")

@@ -477,7 +477,7 @@ def _format_home_weather_report(data: dict) -> str:
             city_tz = ZoneInfo(tz_name)
     try:
         now_dt = datetime.fromtimestamp(float(data["updated"]), tz=city_tz) if data.get("updated") else datetime.now(city_tz)
-    except (TypeError, ValueError, OSError):
+    except (TypeError, ValueError, OSError, OverflowError):
         now_dt = datetime.now(city_tz)
     real_now = datetime.now(city_tz) if city_tz is not None else datetime.now()
     age_min = max(0, int(time.time() - now_dt.timestamp()) // 60) if data.get("updated") else 0
@@ -493,8 +493,13 @@ def _format_home_weather_report(data: dict) -> str:
     lines = [f"地点：{city}（{model} 模型预报）" if model else f"地点：{city}（主页同源实况）"]
     # 2026-12-23 Claude r108：有气象预警先说预警（原来语音从来不提）；同时过滤已过期的预警
     now_wall = time.time()
+    try:
+        age = now_wall - float(data.get("alerts_at", data.get("updated", 0)))
+        alerts_fresh = 0 <= age <= 6 * 3600
+    except (ValueError, TypeError, OverflowError):
+        alerts_fresh = False
     alerts = [
-        a for a in (data.get("alerts") if isinstance(data.get("alerts"), list) else [])
+        a for a in (data.get("alerts") if alerts_fresh and isinstance(data.get("alerts"), list) else [])
         if isinstance(a, dict)
         and not a.get("lifted")
         and "解除" not in str(a.get("title") or "")
@@ -522,12 +527,14 @@ def _format_home_weather_report(data: dict) -> str:
     else:
         wind_s = w_dir
 
+    ago = (f"{age_min} 分钟前" if age_min < 60 else
+           f"{age_min // 60} 小时前" if age_min < 1440 else f"{age_min // 1440} 天前")
+    stale = now_wall - now_dt.timestamp() > 1800
     if model:
         when = str(data.get("obs_hm") or now_dt.strftime("%H:%M"))
-        label = f"{age_min // 60} 小时前缓存的" if age_min >= 60 else ""
+        label = f"{ago}缓存的" if stale else ""
         cur_parts = [f"{label}{when} 时段预报为{cond}，{temp}°C"]
-    elif age_min >= 60:      # 天气服务连不上时主页拿上次的数据顶着：要说清楚是什么时候的
-        ago = f"{age_min // 60} 小时前" if age_min < 1440 else f"{age_min // 1440} 天前"
+    elif stale:
         cur_parts = [f"最近一次实况（{ago}，{now_dt.month}月{now_dt.day}日 {now_dt:%H:%M}，之后一直没更新上）：{cond}，{temp}°C"]
     else:
         cur_parts = [f"现在（{now_dt:%H:%M}）：{cond}，{temp}°C"]
@@ -551,10 +558,8 @@ def _format_home_weather_report(data: dict) -> str:
         lines.append(f"空气质量：{cat or '实时'}" + (f"（{extra}）" if extra else ""))
 
     today = real_now.date()      # 「今天」按现在算，不按数据是哪天取的；已经过去的日子不报
-    ahead = [d for d in daily if isinstance(d, dict) and str(d.get("date") or "9") >= today.isoformat()]
-    if ahead:
-        daily = ahead
-    if daily and isinstance(daily[0], dict) and daily[0].get("sunrise") and daily[0].get("sunset"):
+    daily = [d for d in daily if isinstance(d, dict) and str(d.get("date") or "") >= today.isoformat()]
+    if daily and daily[0].get("date") == today.isoformat() and daily[0].get("sunrise") and daily[0].get("sunset"):
         lines.append(f"日出 {daily[0]['sunrise']}，日落 {daily[0]['sunset']}")
 
     if hourly:
@@ -572,20 +577,24 @@ def _format_home_weather_report(data: dict) -> str:
                 continue
             fresh_h.append(h)
         wet, fresh_h = [], fresh_h[:12 // step]
+        complete = True
         span_label = f"接下来 {len(fresh_h)} 小时" if step == 1 else f"未来 {len(fresh_h)} 个三小时时段"
         for h in fresh_h:
             try:
-                pf = float(h.get("pop") or 0)
-                pop = int(pf) if math.isfinite(pf) else 0
+                pf = float(h.get("pop"))
+                pop = int(pf) if 0 <= pf <= 100 else -1
             except (TypeError, ValueError, OverflowError):
-                pop = 0
-            htxt = str(h.get("text") or "")
+                pop = -1
+            htxt = str(h.get("text") or "").strip()
+            if pop < 0 and htxt in ("", "--", "未知"):
+                complete = False
             if pop >= 45 or any(k in htxt for k in ("雨", "雪", "雹")):
                 wet.append((str(h.get("time") or ""), pop, htxt))
         if not fresh_h:
             pass                 # 逐小时预报全是过去的钟点：不拿它说接下来
         elif not wet:
-            lines.append(f"{span_label}：基本不会下雨")
+            if complete:
+                lines.append(f"{span_label}：基本不会下雨")
         else:
             what = "下雪" if any("雪" in x[2] for x in wet) else "下雨"
             top_pop = max(x[1] for x in wet)

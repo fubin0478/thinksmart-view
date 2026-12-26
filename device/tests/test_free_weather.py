@@ -320,7 +320,10 @@ class PublicForecastTests(_WeatherFixture):
         await w.get_detail_with_seq(self)
         await w.refresh_outlook(self)
         path = m.STATE / 'weather-locations.json'
-        self.assertEqual(set(json.loads(path.read_text())), {'name:北京', 'name:上海'})
+        saved = json.loads(path.read_text())
+        self.assertEqual(set(saved), {'name:北京', 'name:上海'})
+        # Simulate an upgrade from an installation with only coordinates on disk.
+        path.write_text(json.dumps({key: m._city_point(point) for key, point in saved.items()}))
         after = m.Weather()
         d, _ = await after.get_detail_with_seq(self.session_with('/geo/v2/city/lookup', 503))
         self.assertEqual(d['source'], 'open_meteo_fallback')
@@ -367,6 +370,19 @@ class PublicForecastTests(_WeatherFixture):
         self.assertEqual(w._get.await_args.args[-1]['location'], '-81.23,42.98')
         await w._ensure_loc(self, 'test.invalid', 'fake', '伦敦', loc_id='OM6058560')
         self.assertEqual(w._get.await_count, 1)
+
+    async def test_world_clock_missing_days_or_hours_uses_complete_model(self):
+        fields = dict(current='temperature_2m,weather_code', forecast_days=3, forecast_hours=24,
+                      hourly='temperature_2m,weather_code', daily='temperature_2m_max,temperature_2m_min')
+        loc = {'lat': 31, 'lon': 121, 'tz': 'UTC'}
+        for key in ('hourly', 'daily'):
+            self.bad = {'om': self.sample('om')}
+            self.bad['om'].pop(key)
+            source, data = await self.m.Weather()._free_forecast(self, loc, fields=fields)
+            self.assertEqual(source, 'met_no')
+            self.assertEqual(len(data['hourly']['time']), 24)
+            self.assertGreaterEqual(len(data['daily']['time']), 3)
+        self.assertEqual(self.count('air'), 0)
 
     async def test_other_views_get_backup_models_without_extra_air_or_daily_requests(self):
         self.status['om'] = 503
@@ -571,3 +587,77 @@ class PublicForecastTests(_WeatherFixture):
         finally:
             resume.set()
             await pending
+
+    async def test_confirmed_geo_survives_a_restart_without_storing_queries_or_keys(self):
+        m, w = self.m, self.weather
+        m.weather_credentials = self.qw
+        cities = ['北京', '上海', '杭州', '天津']
+        m.weather_cities = lambda: cities
+        geo = '/geo/v2/city/lookup'
+        original = self.get
+        def serve(url, **kw):
+            res = original(url, **kw)
+            if geo in url:
+                city = kw['params']['location']
+                row = dict(id='10100000' + str(cities.index(city)), name=city, country='中国',
+                           lat=39, lon=116 if city == '北京' else 121, tz='UTC')
+                return self._reply({'location': [row]})
+            return res
+        self.get = serve
+        await w.get_detail_with_seq(self)
+        await w.refresh_outlook(self)
+        self.assertEqual(self.calls[geo], 4)
+        path = m.STATE / 'weather-locations.json'
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('fake', path.read_text())
+        self.assertEqual(set(json.loads(path.read_text())), {'name:' + c for c in cities})
+        self.elapsed = 120
+        after = m.Weather()
+        det, _ = await after.get_detail_with_seq(self)
+        await after.refresh_outlook(self)
+        self.assertEqual(self.calls[geo], 4)
+        self.assertEqual(det['source'], 'qweather')
+        self.assertEqual(len(after.outlook('北京')[1]['rain']['points']), 24)
+        self.assertEqual(len(after.previews), 3)
+        self.elapsed = 7 * 86400 + 1
+        rebooted = m.Weather()
+        await rebooted.get_detail_with_seq(self)
+        self.assertEqual(self.calls[geo], 5)
+
+    async def test_corrupt_location_response_cannot_poison_future_weather(self):
+        m, w = self.m, self.weather
+        m.weather_credentials = self.qw
+        path = '/geo/v2/city/lookup'
+        broken = {'location': [{'name': '北京', 'id': '101010100', 'lat': 99, 'lon': 116}]}
+        first, _ = await w.get_detail_with_seq(self.session_with(path, 200, body=broken))
+        self.assertEqual(first.get('source'), 'open_meteo_fallback')
+        self.assertNotIn('101010100', w.locs_by_id)
+        self.elapsed = 300
+        recovered, _ = await w.get_detail_with_seq(self)
+        self.assertEqual((recovered['source'], self.calls[path]), ('qweather', 2))
+
+    async def test_cached_model_retains_fetch_time_while_advancing_periods(self):
+        self.status['om'] = 503
+        w = self.weather
+        self.headers['met'] = {'Expires': formatdate(self.epoch() + 5400, usegmt=True)}
+        loc = await w._om_ensure_loc(self, '北京')
+        _, first = await w._free_forecast(self, loc)
+        self.assertFalse(first.get('_cached') or '_at' in first)
+        d0, _ = await w.get_detail_with_seq(self)
+        self.elapsed = 3600
+        d1, _ = await w.get_detail_with_seq(self)
+        self.assertEqual((self.count('met'), d1['source']), (1, 'met_no'))
+        self.assertEqual(d1['updated'], d0['updated'])
+        self.assertEqual(d1['hourly_at'], d0['hourly_at'])
+        self.assertEqual(d1['hourly'][0]['ts'] - d0['hourly'][0]['ts'], 3600)
+
+    async def test_malformed_air_payload_does_not_replace_valid_forecast(self):
+        m = self.m
+        m.weather_credentials = self.qw
+        for pols in (True, [{'code': 'pm10', 'concentration': {'value': float('nan')}},
+                            {'code': 'co', 'concentration': {'value': -1}}]):
+            data = {'indexes': [{'code': 'cn-mee', 'aqi': 51}], 'pollutants': pols}
+            det, _ = await m.Weather().get_detail_with_seq(self.session_with('/airquality/', 200, body=data))
+            self.assertEqual(det['source'], 'qweather')
+            self.assertEqual(det['air']['aqi'], '51')
+            self.assertEqual(det['air']['pollutants'], [])

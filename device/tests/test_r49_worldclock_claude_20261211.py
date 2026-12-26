@@ -200,16 +200,20 @@ check(wcWeatherAt(w, NOW + 2.4 * 3600000, false).temp === 12 && wcWeatherAt(w, N
 check(wcWeatherAt(w, NOW - 3 * 3600000, false) === null && wcWeatherAt(w, NOW + 9 * 3600000, false) === null, '没有预报的时间不瞎写');
 check(wcWeatherAt({ hours: w.hours }, NOW, true).temp === 11, '没有实况就用最近一小时的预报');
 check(wcWeatherAt(undefined, NOW, true) === null, '没数据');
+check(wcWeatherAt({now:{...w.now, at:NOW/1000-7201}}, NOW, true) === null, '过期实况');
 check(wcDayRange({ days: { d: [22, 29] } }, 'd', 19) === '29° / 19°' && wcDayRange({ days: { d: [22, 29] } }, 'd', 31) === '31° / 22°', '最高最低要包住眼前的气温');
 check(wcDayRange({ days: { d: [-16, -6] } }, 'd', -14) === '-6° / -16°' && wcDayRange({ days: {} }, 'd', 3) === '' && wcDayRange({}, 'd', 3) === '', '没有那天的预报就不写');
-""", 8)
+""", 9)
 
     def test_08_what_a_card_says(self):
         self.js(r"""
 const el = () => ({ k: {}, cls: {}, textContent: '', innerHTML: '', style: {}, firstElementChild: { style: {} }, classList: { toggle() {} },
   querySelector(s) { return this.k[s] || (this.k[s] = el()); } });
 const card = tz => { const c = el(); c.dataset = { wctz: tz }; c.cls = {}; c.classList = { toggle: (n, on) => { c.cls[n] = on; } };
-  const d = new Date(stTool.wcAt || NOW); wcFillCard(c, d, t => wcCompute(d, t, stTool.wcHour12, wcDayNum(d), -d.getTimezoneOffset())); return s => c.k[s] ? c.k[s].textContent : (s === 'cls' ? c.cls : undefined); };
+  const d = new Date(stTool.wcAt || NOW); wcFillCard(c, d, t => wcCompute(d, t, stTool.wcHour12, wcDayNum(d), -d.getTimezoneOffset())); return s => {
+    const node = c.k[s] || c.k['.wc-wx'].k[s];
+    return node ? node.textContent : (s === 'cls' ? c.cls : undefined);
+  }; };
 NOW = at('2026-12-10T16:28:00Z');      // 北京 12-11 00:28
 stTool.wcWx = { 'Asia/Shanghai': { city: '某市', now: { temp: -14, icon: '150', text: '晴', feels: -17, humidity: 72 }, days: { '2026-12-11': [-16, -6] } },
   'Australia/Sydney': { now: { temp: 19, icon: '150', text: '晴', feels: 18, humidity: 84 }, days: { '2026-12-11': [22, 29] } } };
@@ -220,9 +224,12 @@ check(c('.wc-hm') === '03:28' && c('.wc-diff') === '快 3 小时' && c('.wc-utc'
 check(/^日出 05:3\d$/.test(c('.wc-rise')) && /^日落 19:5\d$/.test(c('.wc-set')) && /^白天 14 小时/.test(c('.wc-len')), [c('.wc-rise'), c('.wc-set'), c('.wc-len')]);
 c = card('America/Los_Angeles');
 check(c('.wc-hm') === '08:28' && c('.wc-rel') === '昨天' && c('.wc-diff') === '慢 16 小时' && c('cls').day, '洛杉矶 ' + [c('.wc-hm'), c('.wc-rel'), c('.wc-diff')]);
+stTool.wcWx['Australia/Sydney'].now = {temp:19, icon:'150', text:'晴', feels:18, source:'met_no'};
+c = card('Australia/Sydney');
+check(c('.wc-wx-d') === '预报 · 晴' && c('.wc-wx-x') === '体感 18°', '标明预报，缺失湿度时留空');
 stTool.wcWx = {}; c = card('Asia/Shanghai');
 check(c('.wc-diff') === '本地时间', '没有天气时照旧');
-""", 5)
+""", 6)
 
     def test_06_map_labels(self):
         self.js(r"""

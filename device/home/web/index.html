@@ -3849,6 +3849,10 @@ function wxAtTxt(sec) {   // 「00:41」；不是今天的写上日期「12/22 2
   return u.toDateString() === n.toDateString() ? hm : `${u.getMonth() + 1}/${u.getDate()} ${hm}`;
 }
 const wxOld = sec => !Number.isFinite(+sec) || sec * 1000 > Date.now() + 300000 || Date.now() - sec * 1000 > 1800000;
+function wxCondition(w) {
+  const label = w && w.now && w.now.text || '';
+  return w && (w.source === 'met_no' || w.source === 'seven_timer') ? '预报 · ' + (label || '--') : label;
+}
 const WP_EXTRA_CITIES = ['上海', '广州', '深圳'];
 let weatherBusy = false, weatherLoaded = false, weatherDomSig = '', lastWeatherBase = null;
 let wpCities = ['北京', ...WP_EXTRA_CITIES], wpCurCity = '北京', weatherDetailBusy = false, wpRefSeq = 0, wpDayIdx = 0;
@@ -3947,6 +3951,7 @@ async function loadWeather(force = false) {
     const hc = homeCityName();
     const hcHit = weatherCityMap.get(hc);
     if (hcHit && hcHit.data && (w.source !== hcHit.data.source ||
+        (w.model_at && w.obs_hm !== hcHit.data.obs_hm) ||
         (Number(w.updated) || 0) > (Number(hcHit.data.updated) || 0))) {
       weatherCityMap.delete(hc);
       etagCache.delete('/api/home/weather/detail?city=' + encodeURIComponent(hc));
@@ -3974,7 +3979,7 @@ async function loadWeather(force = false) {
     }
     paintWxDays(w);
     if (res.unchanged && weatherDomSig) return;
-    const sig = `${w.source || ''}:${w.updated || 0}:${w.city || ''}:${(w.now && w.now.temp) ?? ''}:${(w.now && w.now.icon) || ''}`;
+    const sig = JSON.stringify([w.source, w.updated, w.city, w.now, w.air]);
     if (sig === weatherDomSig) return;
     weatherDomSig = sig;
     setText($('wCity'), w.city || '天气');
@@ -3982,7 +3987,7 @@ async function loadWeather(force = false) {
     $('wIcon').innerHTML = wIcon(n.icon);
     $('weather').dataset.sky = wKind(n.icon);
     setText($('wTemp'), `${n.temp ?? '--'}°`);
-    setText($('wText'), n.text || '');
+    setText($('wText'), wxCondition(w));
     syncSaverMeta({ wxText: String(n.text || ''), wxTemp: n.temp != null && n.temp !== '' ? String(n.temp) : '', wxKind: wKind(n.icon), wxAt: Number(w.updated) || 0 });
     const metas = [];
     if (n.feels != null && n.feels !== '') metas.push(['体感', `${n.feels}°`]);
@@ -4312,7 +4317,7 @@ function renderWeatherPage() {
   $('wpIcon').innerHTML = wIcon(n.icon);
   setText($('wpTemp'), `${n.temp ?? '--'}°`);
   toggleCls($('wpTemp'), 'long', String(n.temp ?? '').length > 2);
-  setText($('wpCond'), (forecastOnly ? '预报 · ' : '') + (n.text || '--'));
+  setText($('wpCond'), wxCondition(d) || '--');
   const air = d.air || null;
   let airBadge = '';
   if (air && air.aqi) {

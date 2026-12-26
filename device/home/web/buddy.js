@@ -794,14 +794,16 @@ html.bd-night .bd-info { opacity: .5; }
   }
   function paintWx() {
     const w = plug('weather') && weatherNow(), n = w && w.now;
-    const key = n ? `${n.icon}|${n.temp}|${n.text}` : '';
+    const stale = n && wxOld(w.updated);
+    const caption = stale ? '待更新' : wxCondition(w);
+    const key = n ? `${n.icon}|${n.temp}|${caption}` : '';
     if (key === sig.wx) return;
     sig.wx = key;
     if (!n) { byId('bdWx').innerHTML = ''; return; }
     let icon = '';
     try { icon = typeof wIcon === 'function' ? wIcon(n.icon) : ''; } catch (_) {}
     const temp = n.temp == null || n.temp === '' ? '--' : n.temp;
-    byId('bdWx').innerHTML = `${icon}<b class="num">${escH(temp)}°</b><span>${escH(n.text || '')}</span>`;
+    byId('bdWx').innerHTML = `${icon}<b class="num">${escH(temp)}°</b><span>${escH(caption)}</span>`;
   }
   function unreadMsg() {
     if (!plug('messages')) return null;
