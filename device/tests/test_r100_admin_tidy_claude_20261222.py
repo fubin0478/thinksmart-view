@@ -13,6 +13,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -395,6 +397,25 @@ class PageTests(unittest.TestCase):
         cls.html = ADMIN_HTML.read_text(encoding='utf-8')
         cls.js = '\n'.join(re.findall(r'<script[^>]*>([\s\S]*?)</script>', cls.html))
         cls.markup = re.sub(r'<script[^>]*>[\s\S]*?</script>|<style[^>]*>[\s\S]*?</style>', '', cls.html)
+
+    @unittest.skipUnless(shutil.which('node'), '需要 Node 执行网页表单')
+    def test_screen_save_sends_no_stale_audio_settings(self):
+        source = self.js[self.js.index('let initialDeviceControls ='):self.js.index('function syncMonitorForm()')]
+        js = """
+        const box = {devBtEn:{checked:true},devAlarmTone:{value:'coffee'},devAirplayEn:{checked:true}};
+        const $ = key => box[key];
+        const idleEdits = p => p === 'devScreenOff' ? {start:'23:30'} : {};
+        const cfgState = {device:{bluetooth:false,alarm_tone:'morning',airplay:false}};
+        """ + source + """
+        initialDeviceControls = readDeviceControls();
+        const idle = buildDevicePayload();
+        box.devAlarmTone.value = 'morning';
+        box.devBtEn.checked = false;
+        console.log(JSON.stringify([idle,buildDevicePayload()]));
+        """
+        result = subprocess.run(['node','-'], input=js, capture_output=True, text=True, timeout=8, check=True)
+        expected = {'screen_off': {'start': '23:30'}}
+        self.assertEqual(json.loads(result.stdout), [expected, {**expected, 'bluetooth': False, 'alarm_tone': 'morning'}])
 
     def test_one_list_of_pages(self):
         block = self.js[self.js.index('const CFG_PAGES = ['):]

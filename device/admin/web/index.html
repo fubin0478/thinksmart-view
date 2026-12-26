@@ -8157,6 +8157,7 @@ function renderSettings(j, keep) {
   $('devBtEn').checked = dv.bluetooth !== false;
   $('devAirplayEn').checked = dv.airplay !== false;
   $('devAirplayEn').disabled = (dv.airplay_detail || {}).available === false;
+  initialDeviceControls = readDeviceControls();
   }
   const apd = dv.airplay_detail || {}, apNm = apd.name || 'ThinkSmart';
   $('devAirplayNote').textContent = apd.available === false ? '这台大屏上没有投屏组件。'
@@ -8679,16 +8680,21 @@ function idleEdits(p) {
   }
   return Object.fromEntries(Object.entries(s).filter(([k,v])=>v!==idleInitial[p]?.[k]));
 }
+let initialDeviceControls = null;
+function readDeviceControls() {
+  return {alarm_tone: $('devAlarmTone').value, bluetooth: $('devBtEn').checked, airplay: $('devAirplayEn').checked};
+}
 function buildDevicePayload() {
-  const out = {   // 亮度和音量一拖就生效，不在这里再存一遍
-    alarm_tone: $('devAlarmTone').value,
-    bluetooth: $('devBtEn').checked,
-  };
+  // Screen and sound share a save button. Keep the baseline from when the
+  // form was filled, even if a refresh brought in newer settings meanwhile.
+  const out = {}, now = readDeviceControls(), initial = initialDeviceControls || now;
+  if (now.alarm_tone && now.alarm_tone !== initial.alarm_tone) out.alarm_tone = now.alarm_tone;
+  if (now.bluetooth !== initial.bluetooth) out.bluetooth = now.bluetooth;
   const so = idleEdits('devScreenOff'), sv = idleEdits('devSaver');
   if (Object.keys(so).length) out.screen_off = so;
   if (Object.keys(sv).length) out.screensaver = sv;
   const ap = $('devAirplayEn');
-  if (!ap.disabled) {
+  if (!ap.disabled && now.airplay !== initial.airplay) {
     out.airplay = ap.checked;
     out.force_airplay = ap.checked !== (((cfgState || {}).device || {}).airplay !== false);
   }
