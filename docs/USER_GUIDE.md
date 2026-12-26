@@ -107,8 +107,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/settings-music-display-dark.webp">
-    <img src="images/settings-music-display-light.webp" alt="设置：音乐分区和显示分区里的屏保设置" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="images/settings-display-dark.webp">
+    <img src="images/settings-display-light.webp" alt="设置里的显示分区：屏保和自动息屏各有自己的开关、空闲时间和时段" width="100%">
   </picture>
 </p>
 

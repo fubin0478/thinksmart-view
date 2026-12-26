@@ -105,8 +105,8 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/settings-music-display-dark.webp">
-    <img src="images/settings-music-display-light.webp" alt="Settings: the music section and the screensaver settings" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="images/settings-display-dark.webp">
+    <img src="images/settings-display-light.webp" alt="Display settings: the screensaver and automatic screen-off each have their own switch, idle time and time window" width="100%">
   </picture>
 </p>
 

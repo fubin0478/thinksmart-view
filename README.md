@@ -414,8 +414,8 @@ AirPlay 的开关在屏幕上的「设置 → 声音」，网页后台在「设�
 ## 致谢与许可
 
 - **上游项目**：[`justhalfbit/thinksmart-ubuntu-image`](https://github.com/justhalfbit/thinksmart-ubuntu-image)、[`rickx/ubuntu-thinksmart`](https://github.com/rickx/ubuntu-thinksmart)、[`xiaozhi-esp32-server`](https://github.com/xinnan-tech/xiaozhi-esp32-server)、[`Sherpa-ONNX`](https://github.com/k2-fsa/sherpa-onnx)、[`UxPlay`](https://github.com/FDH2/UxPlay)
-- **贡献者**：[swizardlv](https://github.com/swizardlv) 带来了世界时钟、飞牛音乐和 SMB 共享的最初版本，[linysky](https://github.com/linysky) 找到并修复了插件中心和在线更新的问题，[khao1110](https://github.com/khao1110) 提了很多有用的建议，还查清了大屏突然黑一下的原因，[fly2fire](https://github.com/fly2fire) 带来了 Immich 相册的最初版本，[morecrazyang](https://github.com/morecrazyang) 找到了在屏幕上连 Wi-Fi 的两个问题，还给出了改法
-- **提建议、报问题**：[thejimkeen](https://github.com/thejimkeen) 建议接入 Uptime Kuma 和增加行情看板，[wenxin1221-design](https://github.com/wenxin1221-design) 建议收起过长的模型列表，[irol765](https://github.com/irol765) 发现屏保相框两边发黑
+- **贡献者**：[swizardlv](https://github.com/swizardlv) 带来了世界时钟、飞牛音乐和 SMB 共享的最初版本，[linysky](https://github.com/linysky) 找到并修复了插件中心和在线更新的问题，[khao1110](https://github.com/khao1110) 提了很多有用的建议，还查清了大屏突然黑一下的原因，[fly2fire](https://github.com/fly2fire) 带来了 Immich 相册的最初版本，[morecrazyang](https://github.com/morecrazyang) 找到了连 Wi-Fi、Muse 通话和 Mac 投屏的几个问题，还给出了改法
+- **提建议、报问题**：[thejimkeen](https://github.com/thejimkeen) 建议接入 Uptime Kuma 和增加行情看板，[wenxin1221-design](https://github.com/wenxin1221-design) 建议收起过长的模型列表，还发现声音连不上时屏幕上没有回答，[irol765](https://github.com/irol765) 发现屏保相框两边发黑，[wanjq1991](https://github.com/wanjq1991) 建议加上亮屏记录，还查到了搜不到 Wi-Fi 的原因
 - **开源协议**：[GPL-3.0](LICENSE)。[`device/prebuilt/arm64/`](device/prebuilt/arm64/) 里的驱动和底层组件按各自上游的许可分发，见[说明](device/prebuilt/arm64/README.md)
 
 觉得有用的话，欢迎点个 Star；遇到问题请到 [Issues](https://github.com/fubin0478/thinksmart-view/issues) 告诉我们。
