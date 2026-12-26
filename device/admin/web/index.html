@@ -3540,7 +3540,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
               </div>
 
-              <div class="card idle-card" id="devSaverCard" data-find="屏保 样式 待机 显示 时钟 相框 亮度 夜间">
+              <div class="card idle-card" id="devSaverCard" data-find="屏保 样式 待机 时钟">
                 <div class="card-hd"><h2><label for="devSaverEn">屏保</label></h2><input class="sw" id="devSaverEn" type="checkbox"></div>
                 <p class="lead" id="devSaverSummary"></p>
                 <div class="sw-list" id="devSaverOptions">
@@ -3564,7 +3564,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
               </div>
 
-              <div class="card idle-card" id="devScreenOffCard" data-find="熄屏 息屏 关屏 黑屏 待机 指定时段 夜间 省电 常亮 半夜 亮屏">
+              <div class="card idle-card" id="devScreenOffCard" data-find="熄屏 息屏 关屏 锁屏 黑屏 待机 指定时段 夜间 省电 常亮 一直亮着 半夜 亮屏">
                 <div class="card-hd"><h2><label for="devScreenOffEn">自动息屏</label></h2><input class="sw" id="devScreenOffEn" type="checkbox"></div>
                 <p class="lead" id="devScreenOffSummary"></p>
                 <div class="sw-list" id="devScreenOffOptions">
@@ -6453,7 +6453,7 @@ const FIND_WORDS = {
   themes: '桌面 壁纸 背景 底栏 图标 排序 隐藏 按钮 换肤 界面 经典桌面 画报 小伙伴 球球 光谱 窗景', muse: 'Meta 你好缪斯 权限 通知 场景 汇报 简报',
 };
 const FIND_SCREEN = [   // 只在大屏上能改的：说清楚去哪里
-  ['Wi-Fi', '网络', '无线网 WLAN 网络 联网 连网 没网 断网 上不了网 路由器'], ['屏保样式', '显示', '屏保 时钟 待机'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏 倒了 反了 歪了'],
+  ['Wi-Fi', '网络', '无线网 WLAN 网络 联网 连网 没网 断网 上不了网 路由器'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏 倒了 反了 歪了'],
   ['深色和浅色', '显示', '外观 暗色 夜间模式 白天'], ['关机', '系统', '断电'],
 ];
 const FIND_PLUG = { schedule: '课表 排课', checkins: '药 服药 打卡', dict: '查单词 背单词 翻译', fx: '换钱 美元', sleep: '白噪音 雨声 睡觉', calc: '算数', alarms: '起床' };   // 功能开关里的那几行

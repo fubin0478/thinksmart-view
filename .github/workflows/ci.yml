@@ -54,6 +54,9 @@ jobs:
             device.tests.test_r80_study_dual_mode_local_cv_antigravity_20261216 \
             device.tests.test_r81_ambient_noise_and_admin_reboot_20261217 \
             device.tests.test_r82_free_weather_fallback_20261217 \
+            device.tests.test_free_weather \
+            device.tests.test_weather_budget \
+            device.tests.test_idle_schedule \
             device.tests.test_r83_muse_ops_extended_20261217 \
             device.tests.test_r84_gallery_theme_claude_20261217 \
             device.tests.test_r85_buddy_theme_claude_20261217 \
