@@ -2562,6 +2562,10 @@
   function wcWeatherAt(w, ms, live) {
     if (!w) return null;
     if (live && w.now) return w.now;
+    if (w.interval === 10800) {
+      const period = (w.hours || []).find(h => h[0] <= ms / 1000 && ms / 1000 < h[0] + w.interval);
+      return period ? { temp: period[1], icon: period[2], text: period[3] } : null;
+    }
     let best = null;
     for (const h of w.hours || []) if (!best || Math.abs(h[0] - ms / 1000) < Math.abs(best[0] - ms / 1000)) best = h;
     return best && Math.abs(best[0] - ms / 1000) <= (live ? 3600 : 2700) ? { temp: best[1], icon: best[2], text: best[3] } : null;

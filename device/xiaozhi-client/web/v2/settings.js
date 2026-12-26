@@ -721,7 +721,7 @@
       const noQw = h0.qweather_configured === false;
       hintEl.hidden = !noQw;
       hintEl.textContent = noQw
-        ? '当前未配置和风天气，大屏与语音自动使用免 Key 天气（Open-Meteo），支持全球城市搜索与 7 天/24 小时预报；如需国内灾害预警与更高精度站点实况，可在网页管理后台配置和风天气。'
+        ? '未配置和风天气时，设备依次尝试 Open-Meteo、MET Norway 和 7Timer!。天气页标明预报来源。需要官方预警时，可在网页后台配置和风天气。'
         : '';
     }
     paintWeatherResults('main');

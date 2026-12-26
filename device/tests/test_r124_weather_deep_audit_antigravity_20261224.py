@@ -468,10 +468,11 @@ class WeatherAdminFrontendAndIntegrationContractsTests(unittest.TestCase):
         self.assertIn("api('/api/settings/cities?q=' + encodeURIComponent(q), null, { signal: ac.signal })", v2)
 
         cw = CLIENT_WEB_PY.read_text('utf-8')
-        self.assertIn("h['ts'] <= now_ts - 3600", cw)
+        self.assertIn("h['ts'] <= now_ts - (10800 if h.get('interval') == 10800 else 3600)", cw)
         self.assertIn("a['ends'] <= now_ts", cw)
 
         mh = HOOK_HANDLERS_PY.read_text('utf-8')
+        self.assertIn("h['ts'] <= now_ts - (10800 if h.get('interval') == 10800 else 3600)", mh)
         self.assertIn("if act == 'weather' and not _plg_on('weather'):", mh)
         self.assertIn("want_weather = act in ('both', 'weather') and _plg_on('weather')", mh)
         self.assertIn("a['ends'] <= now_ts", mh)

@@ -230,7 +230,12 @@ class WeatherDetailTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(data.get('ok'))
                     self.assertEqual(data.get('city'), city)
                     self.assertEqual(data.get('cities'), live_cities)
-                    self.assertEqual(len(data.get('hourly') or []), 24)
+                    periods = data.get('hourly') or []
+                    interval = 10800 if data.get('source') == 'seven_timer' else 3600
+                    self.assertEqual(len(periods), 86400 // interval)
+                    if interval == 10800:
+                        self.assertTrue(all(h.get('interval') == interval for h in periods))
+                        self.assertTrue(all(b['ts'] - a['ts'] == interval for a, b in zip(periods, periods[1:])))
                     self.assertEqual(len(data.get('daily') or []), 7)
                 async with sess.get(u, headers={'Host': '127.0.0.1:8095', 'If-None-Match': etag}) as r304:
                     self.assertEqual(r304.status, 304)

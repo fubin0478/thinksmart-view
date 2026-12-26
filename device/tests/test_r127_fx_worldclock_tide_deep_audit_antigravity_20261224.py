@@ -534,7 +534,7 @@ class R127HomeServerIntegrationTests(AioHTTPTestCase):
                     return {'code': '200', 'moonPhase': [{'name': '满月', 'illumination': '150', 'value': '1.8'}]}
                 return {'code': '404'}
 
-            async def _mock_om(_self, _sess, _url, _params, timeout_s=6):
+            async def _mock_om(_self, _sess, _url, _params, timeout_s=6, cache_s=0):
                 return {'current': {
                     'temperature_2m': 14.2, 'relative_humidity_2m': 68, 'is_day': 1,
                     'weather_code': 0, 'surface_pressure': 1018.4, 'wind_speed_10m': 12.0, 'wind_direction_10m': 180,

@@ -10031,6 +10031,35 @@ class Admin:
             city = str(d.get('city') or clean_text_val(gw.get('location') or gw.get('default_location')) or DEFAULT_HOME_CITY).strip()[:40]
             if not city:
                 city = DEFAULT_HOME_CITY
+            # Prefer Home's no-key chain, including its built-in coordinates,
+            # saved city IDs and upstream rate limits. Older Home builds may
+            # not have this internal route yet.
+            try:
+                async with self.sess.post(
+                    HOME_API + '/api/home/weather/free-test', json={'city': city},
+                    headers={'Host': '127.0.0.1:8095', 'X-TS-Internal': '1'}, allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=18, sock_connect=1),
+                ) as resp:
+                    if resp.status not in (404, 405):
+                        body = json.loads((await read_resp_bounded(resp, 4096)).decode('utf-8'))
+                        names = {'open_meteo': 'Open-Meteo', 'met_no': 'MET Norway', 'seven_timer': '7Timer!'}
+                        if not isinstance(body, dict) or not body.get('ok') or body.get('source') not in names:
+                            raise ApiError('没有找到该城市' if resp.status == 400 else '免费天气源暂时不可用，请稍后重试', 502)
+                        label = names[body['source']]
+                        if body.get('cached'):
+                            label += ' · 缓存'
+                        loc_nm = body.get('city') or city
+                        if body.get('adm1') and body['adm1'] != loc_nm:
+                            loc_nm += f"（{body['adm1']}）"
+                        humid = f"，湿度 {body['humidity']}%" if body.get('humidity') else ''
+                        ms = round((time.monotonic() - t0) * 1000)
+                        return jok(ms=ms, message=f"免 Key 天气可用 · {label} · {loc_nm} {body['text']} {body['temp']}°C{humid}（{ms} ms）")
+            except aiohttp.ClientConnectorError:
+                pass
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '本机免费天气测试'), 502)
             q_cands = [city]
             for _suf in ('特别行政区', '自治州', '自治县', '新区', '市', '区', '县', '盟', '旗'):
                 if city.endswith(_suf) and len(city) - len(_suf) >= 2:

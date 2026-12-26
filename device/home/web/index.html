@@ -782,6 +782,7 @@ body.enter .dock > * { animation-delay: .06s; }
 .wp-astro b { color: var(--t1); font-weight: 700; }
 .wp-idxs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .wp-idx { height: 56px; border-radius: 14px; background: var(--ctl); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; text-align: left; }
+.wp-idx:only-child { grid-column: 1 / -1; }
 .wp-idx span { font-size: 16px; color: var(--t2); white-space: nowrap; }
 .wp-idx b { font-size: 17px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wp-hcard { height: 244px; flex: none; padding: 15px 22px 12px; }
@@ -2957,7 +2958,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     </div>
     <div class="wp-col">
       <section class="wp-card wp-hcard" aria-label="24小时预报">
-        <div class="wp-sec-h"><b>24 小时逐时预报</b><span class="wp-hint num" id="wpH24Sub">左右滑动查看 24 小时</span><button id="wpRain" class="wp-rain" hidden></button></div>
+        <div class="wp-sec-h"><b id="wpHoursTitle">24 小时逐时预报</b><span class="wp-hint num" id="wpH24Sub">左右滑动查看 24 小时</span><button id="wpRain" class="wp-rain" hidden></button></div>
         <div class="wp-hscroll" id="wpHourly"><div class="wp-htrack" id="wpHTrack"></div></div>
       </section>
       <section class="wp-card wp-dcard" aria-label="未来7天预报">
@@ -3444,7 +3445,9 @@ async function api(path, body) {
 async function apiCached(path, isCurrent = null, cacheBody = true) {
   const prev = etagCache.get(path);
   const opt = { cache: 'no-store', headers: prev && prev.etag ? { 'If-None-Match': prev.etag } : undefined };
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+  // Allow a cold weather request to finish geocoding and sequential failover.
+  const timeoutMs = path.startsWith('/api/home/weather') ? 22000 : 9000;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(path, Object.assign(opt, { signal: ctl.signal }));
     if (isCurrent && !isCurrent()) return null;
@@ -3939,7 +3942,8 @@ async function loadWeather(force = false) {
     lastWeatherBase = w;
     const hc = homeCityName();
     const hcHit = weatherCityMap.get(hc);
-    if (hcHit && hcHit.data && (Number(w.updated) || 0) > (Number(hcHit.data.updated) || 0)) {
+    if (hcHit && hcHit.data && (w.source !== hcHit.data.source ||
+        (Number(w.updated) || 0) > (Number(hcHit.data.updated) || 0))) {
       weatherCityMap.delete(hc);
       etagCache.delete('/api/home/weather/detail?city=' + encodeURIComponent(hc));
     } else if (hcHit && hcHit.data && w.updated === hcHit.data.updated) {
@@ -3966,7 +3970,7 @@ async function loadWeather(force = false) {
     }
     paintWxDays(w);
     if (res.unchanged && weatherDomSig) return;
-    const sig = `${w.updated || 0}:${w.city || ''}:${(w.now && w.now.temp) ?? ''}:${(w.now && w.now.icon) || ''}`;
+    const sig = `${w.source || ''}:${w.updated || 0}:${w.city || ''}:${(w.now && w.now.temp) ?? ''}:${(w.now && w.now.icon) || ''}`;
     if (sig === weatherDomSig) return;
     weatherDomSig = sig;
     setText($('wCity'), w.city || '天气');
@@ -4120,18 +4124,10 @@ function fetchCityDetail(city, force = false) {
   return p;
 }
 async function prefetchOtherWpCities() {
-  // QWeather supplies hourly tab temperatures. Only load details for the selected city.
-  if (!lastWeatherBase || lastWeatherBase.source !== 'open_meteo') return;
-  for (const c of wpCities) {
-    if (!wpOpen()) break;
-    if (c === wpCurCity) continue;
-    const hit = weatherCityMap.get(c);
-    if (hit && elapsedSince(hit.at) <= 600) continue;
-    try {
-      await fetchCityDetail(c, false);
-      if (wpOpen()) renderWpCityTabs();
-    } catch (e) {}
-  }
+  // The service warms lightweight previews for all providers. If the page
+  // opened during startup, read the local summary once after the first batch.
+  if (!wpOpen() || !lastWeatherBase || weatherBusy || lastWeatherBase.source === 'qweather') return;
+  if (wpCities.length > 1 && !Object.keys(lastWeatherBase.previews || {}).length) await loadWeather(false);
 }
 function selectWpCity(city) {
   if (!city) return;
@@ -4164,7 +4160,8 @@ async function loadWeatherDetail(force = false, city = wpCurCity) {
     renderWpCityTabs();
     if (d && d.ok) {
       // 2026-11-24 Claude：详情比卡片新时（服务端已顺带更新概况）卡片也刷新，两边数字一致
-      if (city === homeCityName() && (force || !lastWeatherBase || (Number(d.updated) || 0) > (Number(lastWeatherBase.updated) || 0))) loadWeather(false);
+      if (city === homeCityName() && (force || !lastWeatherBase || d.source !== lastWeatherBase.source ||
+          (Number(d.updated) || 0) > (Number(lastWeatherBase.updated) || 0))) loadWeather(false);
       if (wpOpen() && forCur()) renderWeatherPage();
     } else if (forCur() && !curWpDetail()) {
       setText($('wpPending'), city + '天气暂时不可用，请点右上角刷新重试');
@@ -4207,7 +4204,7 @@ function uvDesc(uv, idxs) {
 }
 function rainWindow(d, now) {
   const rain = d && d.rain;
-  if (wpCurCity !== homeCityName() || !rain || rain.city !== wpCurCity ||
+  if (wpCurCity !== homeCityName() || !rain || rain.city !== wpCurCity || (d.source && d.source !== 'qweather') ||
       !(now - rain.updated >= -300 && now - rain.updated <= 1800)) return null;
   const pts = rain.points;
   if (!Array.isArray(pts) || pts.length !== 24 || pts[23].ts + 300 <= now) return null;
@@ -4299,13 +4296,18 @@ function renderWeatherPage() {
   wpLocalDay = wxToday(d.tz);
   const daily = wxDays(d);
   const d0 = daily[0] || {};
-  setText($('wpReg'), d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' : (d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' : ''));
+  const forecastOnly = d.source === 'met_no' || d.source === 'seven_timer';
+  const sourceName = d.source === 'open_meteo_fallback' ? '免 Key 兜底 · Open-Meteo' :
+    d.source === 'open_meteo' ? '免 Key 天气 · Open-Meteo' :
+    d.source === 'met_no' ? 'MET Norway · 预报' : d.source === 'seven_timer' ? '7Timer! · 预报' : '';
+  setText($('wpReg'), sourceName);
+  setText($('wpHoursTitle'), d.source === 'seven_timer' ? '每 3 小时预报' : '24 小时逐时预报');
 
   renderWpAlerts(d);
   $('wpIcon').innerHTML = wIcon(n.icon);
   setText($('wpTemp'), `${n.temp ?? '--'}°`);
   toggleCls($('wpTemp'), 'long', String(n.temp ?? '').length > 2);
-  setText($('wpCond'), n.text || '--');
+  setText($('wpCond'), (forecastOnly ? '预报 · ' : '') + (n.text || '--'));
   const air = d.air || null;
   let airBadge = '';
   if (air && air.aqi) {
@@ -4327,7 +4329,12 @@ function renderWeatherPage() {
   const windVal = isCalmW ? '无风' : (wsStr ? `${wsStr} 级` : '--');
   const precipVal = n.precip != null && n.precip !== '' ? `${n.precip} mm` : '--';
   const dewCloud = `${n.dew != null && n.dew !== '' ? n.dew + '°' : '--'}/${n.cloud != null && n.cloud !== '' ? n.cloud + '%' : '--'}`;
-  const stats = [
+  const stats = forecastOnly ? [
+    ['预报时段起点', d.obs_hm || '--'],
+    ['相对湿度', n.humidity ? `${n.humidity}%` : '--'],
+    [windLbl, windVal],
+    ['云量', n.cloud_range || n.cloud ? `${n.cloud_range || n.cloud}%` : '--'],
+  ] : [
     ['体感温度', n.feels != null && n.feels !== '' ? `${n.feels}°` : '--'],
     ['相对湿度', n.humidity != null && n.humidity !== '' ? `${n.humidity}%` : '--'],
     [windLbl, windVal],
@@ -4342,7 +4349,7 @@ function renderWeatherPage() {
 
   const detLoaded = Array.isArray(d.hourly);
   $('wpAirPill').innerHTML = airBadge;
-  setText($('wpAirPri'), air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '实时监测' : ''));
+  setText($('wpAirPri'), sourceName && air && air.aqi ? 'CAMS ENSEMBLE 估算' : air && air.primary ? `${orientPortraitMql.matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '实时监测' : ''));
   setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}）。` : (detLoaded ? '空气质量数据暂不可用，稍后自动重试' : '正在获取空气质量与污染物分项…')));
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length
@@ -4386,8 +4393,9 @@ function renderWeatherPage() {
 }
 
 function renderWpHourly(hourly, loaded) {
-  hourly = hourly.filter(x => x && (!x.ts || x.ts > Date.now() / 1000 - 3600));   // 2026-12-23 Claude r108：旧数据里已经过去的钟点不再当「接下来」
-  wpNextHour = hourly.length && hourly[0].ts ? (hourly[0].ts + 3600) * 1000 : 0;
+  const step = hourly[0] && hourly[0].interval === 10800 ? 10800 : 3600;
+  hourly = hourly.filter(x => x && (!x.ts || x.ts > Date.now() / 1000 - step));   // 2026-12-23 Claude r108：旧数据里已经过去的钟点不再当「接下来」
+  wpNextHour = hourly.length && hourly[0].ts ? (hourly[0].ts + step) * 1000 : 0;
   const tr = $('wpHTrack');
   if (!hourly.length) {
     // 2026-12-03 Claude：详情到了但这次没带逐小时预报（服务端 5 分钟内会重取），不再一直显示「正在加载」
@@ -4396,11 +4404,12 @@ function renderWpHourly(hourly, loaded) {
     tr.innerHTML = `<div style="margin:auto;color:var(--t3);font-size:18px">${loaded ? '过几分钟再打开，或点右上角刷新' : '正在获取逐小时天气趋势…'}</div>`;
     return;
   }
-  const colW = 76, W = hourly.length * colW;
+  const colW = step === 10800 ? Math.max(76, Math.floor($('wpHourly').clientWidth / 8)) : 76;
+  const W = hourly.length * colW;
   const temps = hourly.map(h => parseFloat(h.temp)).filter(v => !Number.isNaN(v));
   const tMin = temps.length ? Math.min(...temps) : 0, tMax = temps.length ? Math.max(...temps) : 10;
   const span = Math.max(1, tMax - tMin);
-  setText($('wpH24Sub'), `未来 ${hourly.length} 小时 ${tMax}° ~ ${tMin}° · 左右滑动查看`);
+  setText($('wpH24Sub'), `${step === 10800 ? hourly.length + ' 个时段' : '未来 ' + hourly.length + ' 小时'} ${tMax}° ~ ${tMin}° · 左右滑动查看`);
   const pts = hourly.map((h, i) => {
     const tv = parseFloat(h.temp);
     const v = Number.isNaN(tv) ? tMin : tv;
@@ -4418,7 +4427,7 @@ function renderWpHourly(hourly, loaded) {
     const hws = h.wind_scale != null && h.wind_scale !== '' ? String(h.wind_scale) : '';
     const wdShort = h.wind_dir ? (h.wind_dir.length > 2 ? h.wind_dir.replace(/风$/, '') : h.wind_dir) : '';  // 3 字方位去掉「风」
     const wnd = (hws === '0' || h.wind_dir === '无风') ? '无风' : (wdShort ? `${esc(wdShort)}${hws ? '<br>' + esc(hws) + '级' : ''}` : (hws ? `${esc(hws)}级` : ''));   // 2026-11-29：方向、风力分两行
-    return `<div class="wp-hcol"><div class="wp-htop"><span class="wp-hhm num">${esc(i === 0 ? '接下来' : h.time)}</span>${wIcon(h.icon)}${sub}</div><span class="wp-hwind">${wnd}</span></div>`;
+    return `<div class="wp-hcol" style="width:${colW}px"><div class="wp-htop"><span class="wp-hhm num">${esc(i === 0 ? '接下来' : h.time)}</span>${wIcon(h.icon)}${sub}</div><span class="wp-hwind">${wnd}</span></div>`;
   }).join('');
   tr.style.width = `${W}px`;
   tr.innerHTML = svgHtml + colsHtml;
@@ -4439,7 +4448,7 @@ function renderWpDays(daily, nowTemp, tz) {
     const right = Number.isNaN(lo) ? 100 : Math.max(left + 6, Math.min(100, ((gMax - lo) / span) * 100));
     const cond = d.text_night && d.text_night !== d.text ? `${d.text}转${d.text_night}` : (d.text || '--');
     const dws = d.wind_scale != null && d.wind_scale !== '' ? String(d.wind_scale) : '';
-    const wind = (dws === '0' || d.wind_dir === '无风') ? '无风' : (d.wind_dir ? `${d.wind_dir}${dws ? ' ' + dws + '级' : ''}` : (dws ? `${dws}级` : '微风'));
+    const wind = (dws === '0' || d.wind_dir === '无风') ? '无风' : (d.wind_dir ? `${d.wind_dir}${dws ? ' ' + dws + '级' : ''}` : (dws ? `${dws}级` : '--'));
     let dot = '';
     if (i === 0 && !Number.isNaN(curT)) {
       const dp = Math.max(0, Math.min(100, ((gMax - curT) / span) * 100));

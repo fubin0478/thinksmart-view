@@ -17,7 +17,7 @@ Most features work right after the installation. This page covers the accounts y
 
 **Recommended**
 
-- **A QWeather API Host and API Key** ([dev.qweather.com](https://dev.qweather.com/)) for live weather, hourly forecasts and air quality on the home screen. The free personal plan is enough for one device
+- **Optional QWeather API Host with JWT or API Key** ([developer console](https://dev.qweather.com/)). Use your own project with Weather v1 current, hourly and daily forecasts enabled.
 - **A model that understands images** for the photo tutor. Qwen's `qwen-vl-plus` is very cheap and Zhipu's `glm-4v-flash` is free. If you leave this empty, the tutor uses the conversation LLM
 
 **If you want these features**
@@ -45,7 +45,7 @@ Open `http://<device-ip>:18091/admin/` on a phone or computer. The device IP is 
 
 1. Sign in with **`admin`** / **`admin`** and change the password at the top right
 2. Under **设置 → 大模型** (Settings → LLM), choose a provider, enter your API key and run the test
-3. Under **设置 → 天气** (Settings → Weather), choose your city. Weather works without a QWeather key; adding one brings official alerts
+3. Under **设置 → 天气** (Settings → Weather), select your city. Add QWeather credentials for official alerts where available.
 
 <p align="center">
   <picture>
@@ -91,6 +91,9 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 - **网络** (Network): join Wi-Fi, change DNS or set a proxy. Test before saving; a wrong setting is undone automatically. The address and QR code of the web admin are at the bottom
 - **小智, 对话** (Voice assistant, Conversation): LLM, wake words, sensitivity, voices and follow-up questions
 - **天气** (Weather): search cities in Pinyin or Chinese, with up to 8 favorites
+  - No key is required. The device first tries [Open-Meteo](https://open-meteo.com/), then [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation), then [7Timer! CIVIL](https://www.7timer.info/doc.php?lang=en). If configured, QWeather has priority. The device switches automatically when core weather requests fail or the local allowance runs out and resumes using QWeather when it recovers.
+  - The weather page names the source. MET Norway provides hourly model forecasts. 7Timer! provides three-hour periods. Neither supplies official QWeather alerts or minute-by-minute precipitation. Air quality is estimated from [CAMS ENSEMBLE data via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) when available. During an outage, check the timestamp on the last result cached for that city.
+  - The device sends the selected coordinates to weather services and may send city names to search providers. It stores coordinates and time zones locally for saved city IDs. QWeather credentials are never sent to public providers. Review the [Open-Meteo non-commercial terms](https://open-meteo.com/en/terms) and [MET Norway terms](https://api.met.no/doc/TermsOfService). Open-Meteo and MET Norway data are credited under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The device translates weather symbols, converts units and groups forecasts by local date.
 - **音乐** (Music): quality, play order and your own libraries
 - **学习** (Study): dictation and the tutor
 - **插件** (Plugins): one switch per feature, with the memory used by each service

@@ -25,7 +25,7 @@ if not HOME.is_file():
 sys.path.insert(0, str(DEV / 'system' / 'bin'))
 
 
-class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
+class _WeatherFixture(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -87,6 +87,10 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
             fixture = fixtures[path.replace('/39.00/121.00', '/39.00/116.00')]
         if fixture is None:
             raise AssertionError(path)
+        return self._reply(fixture)
+
+    @staticmethod
+    def _reply(fixture):
         raw = json.dumps(fixture).encode()
 
         class Response:
@@ -101,6 +105,20 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
 
         return Response()
 
+    def session_with(self, resource, status, *, retry_after=None, body=None):
+        def get(url, **kwargs):
+            response = self.get(url, **kwargs)
+            if resource in url:
+                response.status = status
+                if retry_after is not None:
+                    response.headers = {'Retry-After': str(retry_after)}
+                if body is not None:
+                    response.content.read = AsyncMock(return_value=json.dumps(body).encode())
+            return response
+        return SimpleNamespace(get=get)
+
+
+class WeatherBudgetTests(_WeatherFixture):
     async def test_v1_default_and_coordinate_order(self):
         m, w = self.m, self.weather
         w.locs_by_id['123'] = dict(lat='39.121', lon='116.875')
@@ -379,18 +397,6 @@ class WeatherBudgetTests(unittest.IsolatedAsyncioTestCase):
                 self.m._qw_rain(dict(raw, minutely=bad), '北京', now)
         with self.assertRaises(ValueError):
             self.m._qw_rain(raw, '北京', now + 1801)
-
-    def session_with(self, resource, status, *, retry_after=None, body=None):
-        def get(url, **kwargs):
-            response = self.get(url, **kwargs)
-            if resource in url:
-                response.status = status
-                if retry_after is not None:
-                    response.headers = {'Retry-After': str(retry_after)}
-                if body is not None:
-                    response.content.read = AsyncMock(return_value=json.dumps(body).encode())
-            return response
-        return SimpleNamespace(get=get)
 
     async def test_summary_first_reuses_week_and_observation_without_extending_their_life(self):
         w = self.weather

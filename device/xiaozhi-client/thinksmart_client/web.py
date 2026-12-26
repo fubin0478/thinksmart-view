@@ -727,14 +727,15 @@ def make_app(client: Client, display_ctl=None):
                 fresh_h = [
                     h for h in (wj.get('hourly') or [])
                     if isinstance(h, dict)
-                    and not (isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) and h['ts'] <= now_ts - 3600)
+                    and not (isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) and h['ts'] <= now_ts - (10800 if h.get('interval') == 10800 else 3600))
                 ]
                 out['weather'] = {
                     'city': wj.get('city') or city or '本地',
                     'tz': wj.get('tz') or '',
+                    'source': wj.get('source') or '',
                     'now': {k: now_w.get(k) for k in ('temp', 'text', 'icon', 'wind_dir', 'wind_scale', 'humidity', 'feels')},
                     'daily': [{k: d.get(k) for k in ('date', 'max', 'min', 'text', 'icon')} for d in (wj.get('daily') or [])[:5] if isinstance(d, dict)],
-                    'hourly': [{k: h.get(k) for k in ('time', 'temp', 'icon', 'pop')} for h in fresh_h[:8]],
+                    'hourly': [{k: h.get(k) for k in ('time', 'temp', 'icon', 'pop', 'interval')} for h in fresh_h[:8]],
                     'air': {k: air.get(k) for k in ('aqi', 'category')} if air else None,
                     'alert': str(alert.get('short') or alert.get('title') or '')[:40] if alert else '',
                 }

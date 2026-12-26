@@ -158,7 +158,7 @@ class _FakeOpenMeteoSession:
             return _FakeResp({
                 'timezone': 'Asia/Shanghai',
                 'current': {
-                    'time': '2026-12-17T13:00',
+                    'time': dt.datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(),
                     'pm2_5': 27.8, 'pm10': 31.1, 'nitrogen_dioxide': 22.0,
                     'ozone': 52.0, 'sulphur_dioxide': 8.6, 'carbon_monoxide': 689.0,
                 },
@@ -167,10 +167,13 @@ class _FakeOpenMeteoSession:
         if 'api.open-meteo.com' in url:
             lat = float(p.get('latitude') or 39.9)
             tz_name = 'America/Toronto' if lat > 42.5 else 'Asia/Shanghai'
+            now = dt.datetime.now(ZoneInfo(tz_name))
+            start = now.replace(minute=0, second=0, microsecond=0)
+            dates = [(now.date() + dt.timedelta(days=i)).isoformat() for i in range(7)]
             return _FakeResp({
                 'timezone': tz_name,
                 'current': {
-                    'time': '2026-12-17T13:15',
+                    'time': now.isoformat(),
                     'temperature_2m': 1.2,
                     'relative_humidity_2m': 34,
                     'apparent_temperature': -4.7,
@@ -185,7 +188,7 @@ class _FakeOpenMeteoSession:
                     'visibility': 18680.0,
                 },
                 'hourly': {
-                    'time': [f'2026-12-{17 + (13 + i) // 24:02d}T{(13 + i) % 24:02d}:00' for i in range(24)],
+                    'time': [(start + dt.timedelta(hours=i)).isoformat() for i in range(24)],
                     'temperature_2m': [1.0 + (i % 5) for i in range(24)],
                     'weather_code': [0 if i < 12 else 2 for i in range(24)],
                     'precipitation_probability': [5 if i < 18 else 35 for i in range(24)],
@@ -194,12 +197,12 @@ class _FakeOpenMeteoSession:
                     'is_day': [1 if 7 <= (13 + i) % 24 < 17 else 0 for i in range(24)],
                 },
                 'daily': {
-                    'time': [f'2026-12-{17 + i:02d}' for i in range(7)],
+                    'time': dates,
                     'weather_code': [0, 51, 61, 3, 71, 2, 0],
                     'temperature_2m_max': [4.2, 5.1, 3.0, 2.5, -1.0, 1.5, 4.0],
                     'temperature_2m_min': [-6.4, -5.2, -4.0, -7.0, -9.2, -6.0, -5.5],
-                    'sunrise': [f'2026-12-{17 + i:02d}T07:31' for i in range(7)],
-                    'sunset': [f'2026-12-{17 + i:02d}T16:52' for i in range(7)],
+                    'sunrise': [d + 'T07:31' for d in dates],
+                    'sunset': [d + 'T16:52' for d in dates],
                     'uv_index_max': [2.4, 2.0, 1.2, 1.5, 1.0, 2.2, 2.8],
                     'precipitation_sum': [0.0, 0.1, 4.5, 0.0, 3.2, 0.0, 0.0],
                     'wind_speed_10m_max': [18.0 for _ in range(7)],
@@ -249,7 +252,7 @@ class FreeWeatherFallbackTests(unittest.TestCase):
         if GET_WEATHER_PY.is_file():
             gw_src = GET_WEATHER_PY.read_text(encoding='utf-8')
             self.assertIn('if w_sc == "0" or w_dir == "无风":', gw_src)
-            self.assertIn('hts <= now_ts - 3600', gw_src)
+            self.assertIn('hts <= now_ts - step * 3600', gw_src)
 
         node_bin = shutil.which('node')
         if node_bin:
@@ -451,6 +454,21 @@ class FreeWeatherFallbackTests(unittest.TestCase):
                     app.on_cleanup.insert(0, _restore_sess)
                     hdrs = {'Host': '127.0.0.1:8095'}
                     async with TestClient(TestServer(app)) as cli:
+                        endpoint = '/api/home/weather/free-test'
+                        probe = {'city': '杭州'}
+                        self.assertEqual((await cli.post(endpoint, json=probe, headers=hdrs)).status, 403)
+                        internal = {**hdrs, 'X-TS-Internal': '1'}
+                        web_origin = {**internal, 'Origin': 'http://127.0.0.1:8095'}
+                        self.assertEqual((await cli.post(endpoint, json=probe, headers=web_origin)).status, 403)
+                        self.assertEqual((await cli.post(endpoint, json={'city': ''}, headers=internal)).status, 400)
+                        previous = cfg_p.read_bytes()
+                        first = await (await cli.post(endpoint, json=probe, headers=internal)).json()
+                        self.assertEqual(first['source'], 'open_meteo')
+                        self.assertFalse(first['cached'])
+                        again = await (await cli.post(endpoint, json=probe, headers=internal)).json()
+                        self.assertTrue(again['cached'])
+                        self.assertEqual(cfg_p.read_bytes(), previous)
+                        self.assertFalse(any('qweather' in u for u, _ in sess_cfg.calls))
                         r1 = await cli.post('/api/home/config', json={'city': '杭州'}, headers=hdrs)
                         self.assertEqual(r1.status, 200, await r1.text())
                         j1 = await r1.json()

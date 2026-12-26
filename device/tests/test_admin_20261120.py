@@ -2631,6 +2631,30 @@ class SettingsConsoleTests(Base):
             self.assertIn('杭州（浙江）', vw_msg)
             self.assertIn('14.5°C', vw_msg)
 
+            # Updated Home tests the chain without using the user's QWeather
+            # credentials or treating cached/model data as a live observation.
+            home_weather = web.Application()
+            async def public_probe(req):
+                self.assertEqual(req.headers.get('X-TS-Internal'), '1')
+                self.assertNotIn('Authorization', req.headers)
+                self.assertEqual(await req.json(), {'city': '嘉兴'})
+                return web.json_response({'ok': True, 'source': 'met_no', 'city': '嘉兴', 'cached': True,
+                                          'text': '晴', 'temp': '3.2', 'humidity': ''})
+            home_weather.router.add_post('/api/home/weather/free-test', public_probe)
+            old_home = A.HOME_API
+            try:
+                A.HOME_API = await self.fake(home_weather)
+                r = await self.client.post('/admin/api/settings/test', json={
+                    'kind': 'voice_weather', 'city': '嘉兴',
+                }, headers=self.hdr())
+                self.assertEqual(r.status, 200, await r.text())
+                msg = (await r.json())['message']
+                self.assertIn('MET Norway · 缓存', msg)
+                self.assertIn('嘉兴 晴 3.2°C', msg)
+                self.assertNotIn('湿度', msg)
+            finally:
+                A.HOME_API = old_home
+
         finally:
             A._PROTECTED_LOOPBACK_PORTS = saved_prot
 

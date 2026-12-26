@@ -1,7 +1,5 @@
-"""查天气：天气和空气质量用 Open-Meteo，地名用 OpenStreetMap 的 Nominatim 换成经纬度（查不到再试 Open-Meteo 自带的地名查询）。
-都免费、不用 Key。原来用和风天气：项目共用的 Key 已经失效（2026-11 起返回 401），天气数据还是抓网页解析的，已舍弃。
-
-没说地点时查「本地」：后台设置的所在地 > 宽带公网 IP 定位的城市 > 配置里的 default_location。
+"""语音优先读取主页服务的天气与预报。主页未覆盖的地点通过
+Nominatim 或 Open-Meteo 解析坐标，再直接查 Open-Meteo。
 """
 
 from __future__ import annotations
@@ -490,7 +488,9 @@ def _format_home_weather_report(data: dict) -> str:
         s = str(v).strip()
         return s if s else "?"
 
-    lines = [f"地点：{city}（主页同源实况）"]
+    source = data.get("source")
+    model = {"met_no": "MET Norway", "seven_timer": "7Timer!"}.get(source)
+    lines = [f"地点：{city}（{model} 模型预报）" if model else f"地点：{city}（主页同源实况）"]
     # 2026-12-23 Claude r108：有气象预警先说预警（原来语音从来不提）；同时过滤已过期的预警
     now_wall = time.time()
     alerts = [
@@ -522,7 +522,11 @@ def _format_home_weather_report(data: dict) -> str:
     else:
         wind_s = w_dir
 
-    if age_min >= 60:      # 天气服务连不上时主页拿上次的数据顶着：要说清楚是什么时候的
+    if model:
+        when = str(data.get("obs_hm") or now_dt.strftime("%H:%M"))
+        label = f"{age_min // 60} 小时前缓存的" if age_min >= 60 else ""
+        cur_parts = [f"{label}{when} 时段预报为{cond}，{temp}°C"]
+    elif age_min >= 60:      # 天气服务连不上时主页拿上次的数据顶着：要说清楚是什么时候的
         ago = f"{age_min // 60} 小时前" if age_min < 1440 else f"{age_min // 1440} 天前"
         cur_parts = [f"最近一次实况（{ago}，{now_dt.month}月{now_dt.day}日 {now_dt:%H:%M}，之后一直没更新上）：{cond}，{temp}°C"]
     else:
@@ -556,17 +560,19 @@ def _format_home_weather_report(data: dict) -> str:
     if hourly:
         now_ts = time.time()
         fresh_h = []
+        step = 3 if source == 'seven_timer' else 1
         for h in hourly:
             if not isinstance(h, dict):
                 continue
             hts = h.get("ts")
             if isinstance(hts, (int, float)) and not isinstance(hts, bool) and math.isfinite(hts):
-                if hts <= now_ts - 3600:
+                if hts <= now_ts - step * 3600:
                     continue
             elif age_min >= 180:
                 continue
             fresh_h.append(h)
-        wet, fresh_h = [], fresh_h[:12]
+        wet, fresh_h = [], fresh_h[:12 // step]
+        span_label = f"接下来 {len(fresh_h)} 小时" if step == 1 else f"未来 {len(fresh_h)} 个三小时时段"
         for h in fresh_h:
             try:
                 pf = float(h.get("pop") or 0)
@@ -579,12 +585,12 @@ def _format_home_weather_report(data: dict) -> str:
         if not fresh_h:
             pass                 # 逐小时预报全是过去的钟点：不拿它说接下来
         elif not wet:
-            lines.append(f"接下来 {len(fresh_h)} 小时：基本不会下雨")
+            lines.append(f"{span_label}：基本不会下雨")
         else:
             what = "下雪" if any("雪" in x[2] for x in wet) else "下雨"
             top_pop = max(x[1] for x in wet)
             span = wet[0][0] if len(wet) == 1 else f"{wet[0][0]}到{wet[-1][0]}"
-            lines.append(f"接下来 {len(fresh_h)} 小时：{span}可能{what}" + (f"，降水概率最高 {top_pop}%" if top_pop > 0 else ""))
+            lines.append(f"{span_label}：{span}可能{what}" + (f"，降水概率最高 {top_pop}%" if top_pop > 0 else ""))
 
     for d in daily[:FORECAST_DAYS]:
         if not isinstance(d, dict) or not d.get("date"):
@@ -604,7 +610,7 @@ def _format_home_weather_report(data: dict) -> str:
 def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
     clean = str(target_city or "").strip()
     if not clean:
-        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=2.8)
+        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=6.5)
         if isinstance(det0, dict) and det0.get("ok") and (det0.get("daily") or det0.get("days") or det0.get("now")):
             return _format_home_weather_report(det0)
     base_w = _fetch_home_json_sync(base_url, "/api/home/weather", timeout_s=2.2)
@@ -632,7 +638,7 @@ def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
             det_direct = _fetch_home_json_sync(
                 base_url,
                 "/api/home/weather/detail?" + urllib.parse.urlencode({"city": clean}),
-                timeout_s=3.2,
+                timeout_s=8.0,
             )
             if isinstance(det_direct, dict) and det_direct.get("ok"):
                 return _format_home_weather_report(det_direct)
@@ -642,7 +648,7 @@ def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
         det = _fetch_home_json_sync(
             base_url,
             "/api/home/weather/detail?" + urllib.parse.urlencode({"city": matched}),
-            timeout_s=2.6,
+            timeout_s=8.0,
         )
         if isinstance(det, dict) and det.get("ok"):
             return _format_home_weather_report(det)

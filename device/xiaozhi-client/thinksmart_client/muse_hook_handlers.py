@@ -3617,7 +3617,7 @@ def register_hook_routes(
                     fresh_h = [
                         h for h in (rj.get('hourly') or [])
                         if isinstance(h, dict)
-                        and not (isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) and h['ts'] <= now_ts - 3600)
+                        and not (isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) and h['ts'] <= now_ts - (10800 if h.get('interval') == 10800 else 3600))
                     ]
                     out['weather'] = {
                         'city': rj.get('city') or rj.get('location') or '',

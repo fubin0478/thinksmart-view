@@ -257,6 +257,16 @@ class WeatherReportTests(unittest.TestCase):
             'hourly': list(hourly), 'air': {}, 'indices': [], 'alerts': list(alerts), 'alerts_at': int(now),
         }
 
+    def test_backup_forecast_is_not_an_observation_or_an_hourly_series(self):
+        rows = [{'time': '08:00', 'ts': time.time() - 7200 + i * 10800,
+                 'text': '小雨' if i == 0 else '晴'} for i in range(8)]
+        rep = self.gw._format_home_weather_report(dict(self.data(hourly=rows), source='seven_timer', obs_hm='08:00'))
+        self.assertIn('7Timer! 模型预报', rep)
+        self.assertNotIn('实况', rep)
+        self.assertIn('未来 4 个三小时时段', rep)
+        self.assertIn('可能下雨', rep)
+        self.assertNotIn('降水概率最高', rep)
+
     def test_a_warning_is_part_of_the_report(self):
         got = self.gw._format_home_weather_report(self.data(alerts=[{'title': '发布暴雪红色预警', 'short': '暴雪红色预警', 'color': 'red', 'text': '停课', 'lifted': False, 'ends': 0}]))
         self.assertRegex(got.splitlines()[1], '^气象预警（正在生效.*暴雪红色预警.*停课')

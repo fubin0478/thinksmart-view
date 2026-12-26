@@ -38,6 +38,7 @@ import datetime as dt
 import fcntl
 import functools
 import gzip
+from email.utils import parsedate_to_datetime
 import hashlib
 import html
 import json
@@ -243,12 +244,19 @@ _QW_COMPONENTS = {
 }
 WEATHER_RETRY = 30             # a failed refresh (e.g. network still settling after boot) retries soon
 WEATHER_H24_RETRY = 300        # 2026-12-03 Claude: a detail saved without the 24h list is refreshed after 5 min, not 15
-WEATHER_FALLBACK_TTL = 300     # when QWeather is configured but transiently fell back to Open-Meteo, retry QWeather sooner
+WEATHER_FALLBACK_TTL = 300     # try the configured source again sooner after a fallback
 QW_HOST_RE = re.compile(r'^(?:[a-z0-9-]+\.)*(?:qweatherapi\.com|qweather\.com)$')
 OM_GEO_URL = os.environ.get('HOME_OPEN_METEO_GEO_URL', 'https://geocoding-api.open-meteo.com/v1/search')
 OM_GEO_GET_URL = os.environ.get('HOME_OPEN_METEO_GEO_GET_URL', 'https://geocoding-api.open-meteo.com/v1/get')
 OM_FORECAST_URL = os.environ.get('HOME_OPEN_METEO_FORECAST_URL', 'https://api.open-meteo.com/v1/forecast')
 OM_AIR_URL = os.environ.get('HOME_OPEN_METEO_AIR_URL', 'https://air-quality-api.open-meteo.com/v1/air-quality')
+MET_FORECAST_URL = 'https://api.met.no/weatherapi/locationforecast/2.0/compact'
+CIVIL_FORECAST_URL = 'https://www.7timer.info/bin/api.pl'
+WEATHER_AGENT = 'ThinkSmart-View/1.0 (+https://github.com/fubin0478/thinksmart-view)'
+QW_PRIMARY_TIMEOUT = 4.0
+QW_OPTIONAL_TIMEOUT = 2.5
+FREE_FORECAST_TIMEOUT = 4.0
+FREE_AIR_TIMEOUT = 3.0
 _OM_CLASH_PROXY = os.environ.get('HOME_CLASH_PROXY', 'http://127.0.0.1:7890').strip()
 _OM_PROXY_CACHE = {'at': -1e9, 'url': None}
 
@@ -1534,6 +1542,7 @@ _OM_WMO_MAP = {
     65: ('大雨', '307', '307'),
     66: ('冻雨', '313', '313'),
     67: ('冻雨', '313', '313'),
+    68: ('雨夹雪', '404', '404'),
     71: ('小雪', '400', '400'),
     73: ('中雪', '401', '401'),
     75: ('大雪', '402', '402'),
@@ -1593,8 +1602,8 @@ def _om_wind_scale(kmh) -> str:
     return str(lvl)
 
 
-def _om_wind_pair(deg, kmh) -> tuple[str, str]:
-    sc = _om_wind_scale(kmh)
+def _om_wind_pair(deg, kmh, wind_class=0) -> tuple[str, str]:
+    sc = _CIVIL_BEAUFORT[_civil_category(wind_class, _CIVIL_BEAUFORT)] if wind_class else _om_wind_scale(kmh)
     if sc == '0':
         return '无风', '0'
     return _om_wind_dir(deg), sc
@@ -1644,9 +1653,9 @@ def _om_air_from_current(cur: dict | None) -> tuple[dict | None, dict | None]:
     iaqis = []
     for om_k, code, lbl, unit, scale, is_co in specs:
         raw_v = _finite_float(cur.get(om_k))
-        if raw_v is None:
+        if raw_v is None or raw_v < 0:
             continue
-        v = max(0.0, raw_v * scale)
+        v = raw_v * scale
         v_str = f'{v:.1f}' if is_co else (str(int(round(v))) if abs(v - round(v)) < 0.05 else f'{v:.1f}')
         pols.append({'code': code, 'name': lbl, 'value': v_str[:8], 'unit': unit})
         bps = _HJ633_BP.get(code)
@@ -1907,6 +1916,205 @@ def _qw_rain(raw, city, now):
     return {'city': city, 'updated': updated, 'points': points}
 
 
+
+def _saved_city_points():
+    """Only previously selected IDs, never search history, credentials or voice queries."""
+    try:
+        points = json.loads(_read_regular_bytes(STATE / 'weather-locations.json', 16384, private=True))
+        if isinstance(points, dict):
+            return points
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def _city_point(entry):
+    if not isinstance(entry, dict):
+        return None
+    lat, lon = _finite_float(entry.get('lat')), _finite_float(entry.get('lon'))
+    if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
+        return None
+    return {'lat': lat, 'lon': lon, 'tz': _clean_geo_tz(entry.get('tz'))}
+
+
+def _store_city_points(ids, entries):
+    path = STATE / 'weather-locations.json'
+    with _state_file_lock(path):
+        old = _saved_city_points()
+        points = {}
+        for loc_id in ids:
+            point = _city_point(entries.get(loc_id)) or _city_point(old.get(loc_id))
+            if point:
+                points[loc_id] = point
+        if points != old:
+            _write_private_json(path, points)
+
+
+def _free_datetime(value, data, zone):
+    # Open-Meteo ISO times are local to the response's UTC offset. Restore
+    # instants first, then project into the city (including a DST change).
+    t = dt.datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    if t.tzinfo is None:
+        offset = _finite_float(data.get('utc_offset_seconds'))
+        tz = dt.timezone(dt.timedelta(seconds=offset)) if offset is not None and abs(offset) <= 50400 else zone
+        t = t.replace(tzinfo=tz)
+    return t.astimezone(zone)
+
+
+def _check_free_periods(data, now):
+    """Do not let a successful status with stale/partial data replace a usable forecast."""
+    zone = _weather_zone({'tz': data.get('timezone')})
+    today = dt.datetime.fromtimestamp(now, zone).date()
+    cur = _free_datetime(data['current']['time'], data, zone)
+    if not -1800 <= now - cur.timestamp() <= 7200 or data['current']['weather_code'] not in _OM_WMO_MAP:
+        raise ValueError('invalid weather observation')
+    daily = data['daily']
+    for i in range(7):
+        low = _finite_float(daily['temperature_2m_min'][i])
+        high = _finite_float(daily['temperature_2m_max'][i])
+        if (daily['time'][i] != (today + dt.timedelta(days=i)).isoformat()
+                or low is None or high is None or not -100 <= low <= high <= 70
+                or daily['weather_code'][i] not in _OM_WMO_MAP):
+            raise ValueError('invalid daily periods')
+    hourly = data['hourly']
+    start = _free_datetime(hourly['time'][0], data, zone).timestamp()
+    if not -3600 < start - now <= 3600:
+        raise ValueError('stale hourly forecast')
+    for i in range(24):
+        t = _free_datetime(hourly['time'][i], data, zone)
+        temp = _finite_float(hourly['temperature_2m'][i])
+        if (temp is None or not -100 <= temp <= 70 or t.timestamp() != start + i * 3600
+                or hourly['weather_code'][i] not in _OM_WMO_MAP):
+            raise ValueError('invalid hourly periods')
+
+
+def _model_code(symbol):
+    name = str(symbol or '').lower().split('_')[0].removesuffix('night').removesuffix('day')
+    if 'thunder' in name or name in ('ts', 'tsrain'):
+        return 95
+    if 'sleet' in name or name == 'rainsnow':
+        return 68
+    if 'snow' in name:
+        return 75 if 'heavy' in name else (71 if 'light' in name else 73)
+    if 'shower' in name:
+        return 82 if 'heavy' in name else 80
+    if 'rain' in name or 'shower' in name:
+        return 65 if 'heavy' in name else (61 if 'light' in name else 63)
+    return {'clear': 0, 'clearsky': 0, 'fair': 1, 'pcloudy': 1, 'partlycloudy': 2,
+            'mcloudy': 2, 'cloudy': 3, 'fog': 45, 'humid': 45}.get(name)
+
+
+# 7Timer! CIVIL categories span several Beaufort levels. Never present
+# the category number as measured km/h, or a midpoint as an observation.
+_CIVIL_BEAUFORT = ('', '0', '1–2', '3–4', '5', '6–7', '8–9', '10–11', '≥12')
+_CIVIL_CLOUD = ('', '0–6', '6–19', '19–31', '31–44', '44–56', '56–69', '69–81', '81–94', '94–100')
+
+
+def _civil_category(value, labels):
+    number = _finite_float(value)
+    return int(number) if number is not None and 0 < number < len(labels) and number.is_integer() else 0
+
+
+def _model_rows(source, payload):
+    """Yield UTC timestamps, standard metric values and available period extrema."""
+    if source == 'met_no':
+        block = payload['properties']
+        issued = dt.datetime.fromisoformat(block['meta']['updated_at'].replace('Z', '+00:00')).timestamp()
+        for p in block['timeseries'][:300]:
+            ts = dt.datetime.fromisoformat(p['time'].replace('Z', '+00:00')).timestamp()
+            values = p['data']
+            inst = values['instant']['details']
+            period = values.get('next_1_hours') or values.get('next_6_hours') or {}
+            limits = period.get('details') or {}
+            wind = _finite_float(inst.get('wind_speed'))
+            yield issued, int(ts), {
+                'temperature_2m': inst.get('air_temperature'),
+                'relative_humidity_2m': inst.get('relative_humidity'),
+                'weather_code': _model_code((period.get('summary') or {}).get('symbol_code')),
+                'cloud_cover': inst.get('cloud_area_fraction'),
+                'wind_direction_10m': inst.get('wind_from_direction'),
+                'wind_speed_10m': None if wind is None else wind * 3.6,
+            }, limits.get('air_temperature_min'), limits.get('air_temperature_max')
+    else:
+        issued = dt.datetime.strptime(str(payload['init']), '%Y%m%d%H').replace(tzinfo=dt.timezone.utc).timestamp()
+        dirs = ('N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW')
+        for p in payload['dataseries'][:100]:
+            ts = int(issued + int(p['timepoint']) * 3600)
+            wind = p.get('wind10m') or {}
+            direction = wind.get('direction')
+            rh = _finite_float(str(p.get('rh2m', '')).rstrip('%'))
+            # 7Timer! wind speed is a category, not a speed in km/h.
+            yield issued, ts, {
+                'temperature_2m': p.get('temp2m'),
+                'relative_humidity_2m': rh if rh is not None and 0 <= rh <= 100 else None,
+                'weather_code': _model_code(p.get('weather')),
+                'cloud_range': _CIVIL_CLOUD[_civil_category(p.get('cloudcover'), _CIVIL_CLOUD)],
+                'wind_class': _civil_category(wind.get('speed'), _CIVIL_BEAUFORT),
+                'wind_direction_10m': dirs.index(direction) * 45 if direction in dirs else None,
+            }, None, None
+
+
+def _model_forecast(source, payload, loc, now):
+    """Project the model to the city's current day, actual time steps and seven local dates."""
+    zone = _weather_zone(loc)
+    today = dt.datetime.fromtimestamp(now, zone).date()
+    step = 3600 if source == 'met_no' else 10800
+    lat, lon = float(loc['lat']), float(loc['lon'])
+    hours, days = [], {}
+    previous = first_ts = 0
+    for issued, ts, values, low, high in _model_rows(source, payload):
+        if not -3600 <= now - issued <= 24 * 3600 or ts <= previous:
+            raise ValueError('outdated or unordered model response')
+        previous = ts
+        local = dt.datetime.fromtimestamp(ts, zone)
+        # A three-hour period that starts at 23:00 still applies at 00:15.
+        date = today if ts <= now < ts + step else local.date()
+        temp = _finite_float(values.get('temperature_2m'))
+        if temp is None or not -100 <= temp <= 70 or (date - today).days not in range(7):
+            continue
+        if date not in days:
+            off_min = int(local.utcoffset().total_seconds() // 60)
+            rise, sunset = _sun_hm(lat, lon, date, off_min)
+            days[date] = {'time': date.isoformat(), 'sunrise': rise, 'sunset': sunset, 'weather_code': None,
+                          'temperature_2m_min': temp, 'temperature_2m_max': temp,
+                          'wind_speed_10m_max': None, 'wind_direction_10m_dominant': None, 'wind_class': 0}
+        day = days[date]
+        speed = _finite_float(values.get('wind_speed_10m'))
+        if speed is not None and speed >= 0 and (day['wind_speed_10m_max'] is None or speed > day['wind_speed_10m_max']):
+            day['wind_speed_10m_max'] = speed
+            day['wind_direction_10m_dominant'] = values.get('wind_direction_10m')
+        if values.get('wind_class', 0) > day['wind_class']:
+            day['wind_class'] = values['wind_class']
+            day['wind_direction_10m_dominant'] = values.get('wind_direction_10m')
+        for v in (temp, _finite_float(low), _finite_float(high)):
+            if v is not None and -100 <= v <= 70:
+                day['temperature_2m_min'] = min(day['temperature_2m_min'], v)
+                day['temperature_2m_max'] = max(day['temperature_2m_max'], v)
+        code = values['weather_code']
+        if code is not None and (day['weather_code'] is None or code > day['weather_code']):
+            day['weather_code'] = code
+        if now - step < ts <= now + 86400 and len(hours) < 86400 // step:
+            hm = local.strftime('%H:%M')
+            daylight = day['sunrise'] <= hm < day['sunset'] if day['sunrise'] and day['sunset'] else 6 <= local.hour < 19
+            if code is None or (hours and ts != first_ts + len(hours) * step):
+                raise ValueError('invalid forecast interval')
+            if not hours:
+                first_ts = ts
+            hours.append(dict(values, time=local.isoformat(), is_day=int(daylight)))
+    if (len(hours) != 86400 // step or first_ts > now + step or len(days) != 7
+            or any(d['weather_code'] is None for d in days.values())):
+        raise ValueError('incomplete model forecast')
+
+    def columns(rows):
+        return {key: [row.get(key) for row in rows] for key in rows[0]}
+    for row in days.values():
+        for field in ('sunrise', 'sunset'):
+            if row[field]:
+                row[field] = row['time'] + 'T' + row[field]
+    return {'current': hours[0], 'hourly': columns(hours), 'daily': columns(list(days.values())),
+            'timezone': str(loc.get('tz') or ''), 'interval': step, 'model_at': int(issued)}
+
+
 class _QWError(ConnectionError):
     def __init__(self, status, retry_after=0):
         self.status = str(status)
@@ -1933,7 +2141,7 @@ def _qw_retry_delay(path, failures, exc):
         return 600
     if status in ('400', '402', '403', '404', '204'):
         return 3600 if path.startswith('/weatheralert/') or path == 'forecast:current' else 21600
-    if path == 'forecast:hourly':
+    if path == 'forecast:hourly' and not isinstance(exc, asyncio.TimeoutError):
         if failures == 1:
             return 0
         failures -= 1
@@ -1987,6 +2195,10 @@ class Weather:
         self.detail_locks = {}
         self.components = {}
         self.component_failures = {}
+        self.free_cache = {}
+        self.free_failed = {}
+        self.saved_points_sig = None
+        self.free_cooldown = {}
         self._reset_outlook()
         self.seq = 0
         self.detail_seq = 0
@@ -2095,7 +2307,8 @@ class Weather:
     def outlook(self, city):
         now = time.time()
         rain = self.rain if city == get_config_city() and self.rain and self.rain['city'] == city else None
-        if rain and not -300 <= now - rain['updated'] <= 1800:
+        if rain and (not -300 <= now - rain['updated'] <= 1800
+                     or (self.data and self.data.get('source') != 'qweather')):
             rain = None
         extras = weather_cities()[1:]
         previews = {name: row for name, row in self.previews.items()
@@ -2138,7 +2351,7 @@ class Weather:
                 return
             slot = self.detail_map.get(city) or {}
             det = slot.get('data') or {}
-            if slot.get('fetched') is not None and det.get('source') == 'qweather':
+            if slot.get('fetched') is not None and det.get('ok'):
                 age = time.time() - det.get('updated', 0)
                 if 0 <= age < QW_PREVIEW_TTL and det.get('now'):
                     self.previews[city] = {'temp': det['now']['temp'], 'updated': det['updated']}
@@ -2146,32 +2359,54 @@ class Weather:
                     return
             # A transient failure must not leave a newly added tab blank for a full hour.
             self.preview_due[city] = now + WEATHER_H24_RETRY
-            try:
-                loc = await self._ensure_loc(session, host, key, city)
-            except (RuntimeError, _QWError):
-                if generation is self.outlook_generation:
-                    self.preview_due[city] = now + QW_PREVIEW_TTL
-                raise
-            data = await self._get(session, host, key, 'forecast:current', {'location': loc['id']})
+            data = None
+            if host:
+                try:
+                    loc = await self._ensure_loc(session, host, key, city)
+                    data = await self._get(session, host, key, 'forecast:current', {'location': loc['id']})
+                except Exception:
+                    if not self.data:
+                        raise
+            if data is None:
+                loc = await asyncio.wait_for(self._om_ensure_loc(session, city), timeout=FREE_FORECAST_TIMEOUT)
+                _, free = await self._free_forecast(session, loc, preview=True)
+                data = {'now': {'temp': _om_num_str(free['current']['temperature_2m'], 0, 4)},
+                        '_at': free.get('_at', int(time.time()))}
             self._sync_creds()
             if generation is self.outlook_generation:
                 self.preview_due[city] = time.monotonic() + QW_PREVIEW_TTL
                 self.previews[city] = {'temp': data['now']['temp'], 'updated': data.get('_at', int(time.time()))}
                 self.seq += 1
 
+    async def _remember_locations(self):
+        cfg = load_config()
+        ids = tuple(_clean_city_ids(cfg.get('city_ids'), weather_cities()).values())[:9]
+        entries = {key: _city_point(self.locs_by_id.get(key)) for key in ids}
+        if self.saved_points_sig == (ids, entries):
+            return
+        try:
+            await asyncio.to_thread(_store_city_points, ids, entries)
+            self.saved_points_sig = (ids, entries)
+        except OSError:
+            LOG.info('weather location cache unavailable')
+
     async def refresh_outlook(self, session):
         self._sync_creds()
         host, key = weather_credentials()
-        if not host or not (key or await qweather_jwt_fast()):
-            return
+        if (not host or not (key or await qweather_jwt_fast())
+                or (self.data and self.data.get('source') != 'qweather')):
+            host = None
         generation = self.outlook_generation
-        with contextlib.suppress(Exception):
-            await self._refresh_rain(session, host, key, get_config_city())
+        if host:
+            with contextlib.suppress(Exception):
+                await self._refresh_rain(session, host, key, get_config_city())
         for city in weather_cities()[1:]:
             if generation is not self.outlook_generation:
                 break
             with contextlib.suppress(Exception):
                 await self._preview_city(session, host, key, city, generation)
+        if generation is self.outlook_generation:
+            await self._remember_locations()
 
     async def _get(self, session, host, key, path, params=None):
         # Reuse observations and successful empty alert lists even when a
@@ -2224,7 +2459,13 @@ class Weather:
             raise _QWDeferred('weather component cooling down')
         try:
             # A manual refresh of valid data may use spare calls only.
-            data = await self._request_qw(session, host, key, path, params, optional=bool(recent))
+            pending = self._request_qw(session, host, key, path, params, optional=bool(recent))
+            if field in ('hourly', 'indexes', 'alerts') or path == '/v7/indices/1d':
+                # Leave room for the valid main observation even when an
+                # optional service stops responding.
+                data = await asyncio.wait_for(pending, timeout=QW_OPTIONAL_TIMEOUT)
+            else:
+                data = await pending
             if field == 'location':
                 places = data.get(field)
                 if not places:
@@ -2327,6 +2568,7 @@ class Weather:
         wanted_id = (loc_id or '').strip() if isinstance(loc_id, str) else ''
         if not wanted_id:
             wanted_id = str((load_config().get('city_ids') or {}).get(city) or '').strip()
+        selected_om = wanted_id if wanted_id.startswith('OM') and wanted_id[2:].isdigit() else ''
         if wanted_id.startswith('OM'):
             wanted_id = ''
         cached = self.locs_by_id.get(wanted_id) if wanted_id else None
@@ -2337,10 +2579,13 @@ class Weather:
             self._cache_put_loc(city, cached)
         if not cached:
             cand = self.locs.get(city)
-            if cand and not str(cand.get('id') or '').startswith('OM') and (not wanted_id or cand.get('id') == wanted_id):
+            if (cand and not str(cand.get('id') or '').startswith('OM')
+                    and (not selected_om or cand.get('selected_om') == selected_om)
+                    and (not wanted_id or cand.get('id') == wanted_id)):
                 cached = cand
         if not cached and self.loc and self.loc.get('query') == city and not str(self.loc.get('id') or '').startswith('OM'):
-            if not wanted_id or self.loc.get('id') == wanted_id:
+            if ((not wanted_id or self.loc.get('id') == wanted_id)
+                    and (not selected_om or self.loc.get('selected_om') == selected_om)):
                 cached = self.loc
                 self._cache_put_loc(city, cached)
         if not cached:
@@ -2352,7 +2597,12 @@ class Weather:
                     if not isinstance(first, dict) or not first.get('id'):
                         first = None
             if first is None:
-                geo = await self._get(session, host, key, '/geo/v2/city/lookup', {'location': city, 'number': 1, 'lang': 'zh'})
+                # An exact Open-Meteo selection may have several namesakes.
+                query = city
+                if selected_om:
+                    chosen = await self._om_ensure_loc(session, city, loc_id=selected_om)
+                    query = f"{float(chosen['lon']):.2f},{float(chosen['lat']):.2f}"
+                geo = await self._get(session, host, key, '/geo/v2/city/lookup', {'location': query, 'number': 1, 'lang': 'zh'})
                 first = (geo.get('location') or [None])[0]
             if not isinstance(first, dict) or not first.get('id'):
                 raise RuntimeError('city not found')
@@ -2368,44 +2618,171 @@ class Weather:
                 'lat': first.get('lat'),
                 'lon': first.get('lon'),
             }
+            if selected_om:
+                cached['selected_om'] = selected_om
+                cached['name'] = city
             self._cache_put_loc(city, cached)
         # City search can evict an ID while its name is still in the name cache.
         self._cache_put_loc_id(cached['id'], cached)
         return cached
 
-    async def _om_get_json(self, session, url: str, params: dict, *, max_bytes: int = 512 * 1024, timeout_s: int = 10) -> dict:
+    async def _om_get_json(self, session, url: str, params: dict, *, max_bytes: int = 512 * 1024,
+                           timeout_s: float = 10, cache_s: int = 0) -> dict:
+        """Requests to public weather services never carry QWeather credentials."""
         if session is None:
-            raise ConnectionError('open-meteo session unavailable')
+            raise ConnectionError('weather session unavailable')
+        now = time.monotonic()
+        key = (url, tuple(sorted(params.items())))
+        hit = self.free_cache.get(key) if cache_s else None
+        if hit and now < hit[0]:
+            return {**hit[1], '_until': hit[0], '_at': hit[2]}
+        if now < self.free_cooldown.get(url, 0) or now < self.free_failed.get(key, 0):
+            raise ConnectionError('weather service cooling down')
+        headers = {'User-Agent': WEATHER_AGENT}
+        if url == MET_FORECAST_URL and hit and hit[3]:
+            headers['If-Modified-Since'] = hit[3]
         prx = await _om_local_proxy_async(url)
-        prx_list = (None, prx) if prx else (None,)
-        last_exc: Exception | None = None
-        for idx, cand_p in enumerate(prx_list):
+        routes = (None, prx) if prx else (None,)
+        for idx, route in enumerate(routes):
+            retry_route = idx + 1 < len(routes)
             try:
-                kw = {'params': params, 'timeout': aiohttp.ClientTimeout(total=timeout_s, sock_connect=5), 'allow_redirects': False}
-                if cand_p:
-                    kw['proxy'] = cand_p
+                remaining = max(0.1, timeout_s - (time.monotonic() - now))
+                limit = min(2.5, remaining) if retry_route else remaining
+                kw = {'params': params, 'headers': headers, 'allow_redirects': False,
+                      'timeout': aiohttp.ClientTimeout(total=limit, sock_connect=min(4, limit))}
+                if route:
+                    kw['proxy'] = route
                 async with session.get(url, **kw) as r:
-                    if r.status != 200:
-                        raise ConnectionError(f'open-meteo HTTP {r.status}')
-                    raw = await _read_bounded(r.content, max_bytes)
-                    if len(raw) > max_bytes:
-                        raise ConnectionError('open-meteo body too large')
-                    data = json.loads(raw.decode('utf-8'))
-                    if not isinstance(data, dict) or data.get('error') is True:
-                        raise ConnectionError('open-meteo invalid payload')
-                    return data
+                    hdr = getattr(r, 'headers', {})
+                    if r.status == 304 and hit:
+                        data = hit[1]
+                    elif r.status in (200, 203):
+                        raw = await _read_bounded(r.content, max_bytes)
+                        if len(raw) > max_bytes:
+                            raise ConnectionError('weather body too large')
+                        data = json.loads(raw.decode('utf-8'))
+                        if not isinstance(data, dict) or data.get('error') is True:
+                            raise ConnectionError('invalid weather payload')
+                    else:
+                        if 400 <= r.status < 500:
+                            retry_route = False
+                        if r.status == 429 or (r.status == 503 and hdr.get('Retry-After')):
+                            retry_route = False
+                            value = str(hdr.get('Retry-After') or '')
+                            delay = int(value) if re.fullmatch(r'\d{1,9}', value) else 300
+                            if not value.isdigit():
+                                with contextlib.suppress(TypeError, ValueError, OverflowError, OSError):
+                                    delay = parsedate_to_datetime(value).timestamp() - time.time()
+                            self.free_cooldown[url] = time.monotonic() + min(86400, max(300, delay))
+                        raise ConnectionError(f'weather HTTP {r.status}')
+                if cache_s:
+                    # Retain the original validator across 304 responses. Never
+                    # check MET again before its server-specified expiry.
+                    if url == MET_FORECAST_URL:
+                        with contextlib.suppress(TypeError, ValueError, OverflowError, OSError):
+                            expiry = parsedate_to_datetime(hdr.get('Expires', '')).timestamp()
+                            cache_s = max(cache_s, expiry - time.time())
+                    if url == OM_FORECAST_URL and 'daily' in params:
+                        local = dt.datetime.now(_weather_zone({'tz': data.get('timezone')}))
+                        midnight = (local + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                        cache_s = min(cache_s, max(0, midnight.timestamp() - local.timestamp()))
+                    modified = hdr.get('Last-Modified') or (hit[3] if hit else None)
+                    if len(self.free_cache) >= 64 and key not in self.free_cache:
+                        self.free_cache.pop(next(iter(self.free_cache)))
+                    self.free_cache[key] = (time.monotonic() + cache_s, data, int(time.time()), modified)
+                    self.free_failed.pop(key, None)
+                return data
+            except Exception:
+                if not retry_route:
+                    raise
+
+    def _free_failure(self, url, args):
+        # A home card, detail page and voice request may follow in quick
+        # succession. Do not extend a cooldown just by reading it.
+        key = (url, tuple(sorted(args.items())))
+        now = time.monotonic()
+        if now < self.free_cooldown.get(url, 0) or now < self.free_failed.get(key, 0):
+            return
+        if len(self.free_failed) >= 64 and key not in self.free_failed:
+            self.free_failed.pop(next(iter(self.free_failed)))
+        self.free_failed[key] = now + WEATHER_FALLBACK_TTL
+        if url != MET_FORECAST_URL:
+            self.free_cache.pop(key, None)
+
+    async def _free_forecast(self, session, loc, *, preview=False, fields=None):
+        lat, lon = float(loc['lat']), float(loc['lon'])
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError('invalid weather coordinates')
+        coords = {'latitude': f'{lat:.4f}', 'longitude': f'{lon:.4f}', 'timezone': 'auto'}
+        params = dict(coords, current='temperature_2m')
+        if fields is not None:
+            params.update(fields)
+        elif not preview:
+            params.update(
+                forecast_days=7, forecast_hours=24,
+                current='temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,dew_point_2m,visibility',
+                hourly='temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m,is_day',
+                daily='weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant',
+            )
+        ll = {'lat': coords['latitude'], 'lon': coords['longitude']}
+        sources = (
+            ('open_meteo', OM_FORECAST_URL, params, WEATHER_TTL),
+            ('met_no', MET_FORECAST_URL, ll, 3600),
+            ('seven_timer', CIVIL_FORECAST_URL, dict(ll, product='civil', output='json'), 3600),
+        )
+        for source, url, args, ttl in sources:
+            try:
+                raw = await asyncio.wait_for(
+                    self._om_get_json(session, url, args, timeout_s=FREE_FORECAST_TIMEOUT, cache_s=ttl),
+                    timeout=FREE_FORECAST_TIMEOUT)
+                if source != 'open_meteo':
+                    model = _model_forecast(source, raw, loc, time.time())
+                    model['_cached'] = '_at' in raw
+                    return source, model
+                current = raw.get('current') or {}
+                temp = _finite_float(current.get('temperature_2m'))
+                if temp is None or not -100 <= temp <= 70:
+                    raise ValueError('missing current temperature')
+                if not preview and fields is None:
+                    _check_free_periods(raw, raw.get('_at', time.time()))
+                elif current.get('time'):
+                    zone = _weather_zone({'tz': raw.get('timezone') or loc.get('tz')})
+                    stamp = _free_datetime(current['time'], raw, zone).timestamp()
+                    if not -1800 <= time.time() - stamp <= 7200:
+                        raise ValueError('stale current temperature')
+                return source, raw
             except Exception as exc:
-                last_exc = exc
-                if idx + 1 < len(prx_list):
-                    continue
-                raise
-        raise last_exc or ConnectionError('open-meteo failed')
+                self._free_failure(url, args)
+                if source == 'seven_timer':
+                    raise ConnectionError('no usable public weather forecast') from exc
+                LOG.info('weather %s unavailable (%s), trying next provider', source, type(exc).__name__)
+
+    async def _free_air(self, session, lat, lon):
+        args = {'latitude': f'{lat:.4f}', 'longitude': f'{lon:.4f}', 'timezone': 'auto',
+                'current': 'pm2_5,pm10,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide'}
+        try:
+            result = await asyncio.wait_for(
+                self._om_get_json(session, OM_AIR_URL, args, timeout_s=FREE_AIR_TIMEOUT, cache_s=3600),
+                timeout=FREE_AIR_TIMEOUT)
+            current = result.get('current')
+            if not isinstance(current, dict) or not any(_finite_float(current.get(k)) is not None
+                                                       for k in args['current'].split(',')):
+                raise ValueError('missing air quality')
+            if current.get('time'):
+                zone = _weather_zone({'tz': result.get('timezone')})
+                stamp = _free_datetime(current['time'], result, zone).timestamp()
+                if not -1800 <= time.time() - stamp <= 10800:
+                    raise ValueError('stale air quality')
+            return result
+        except Exception:
+            self._free_failure(OM_AIR_URL, args)
+            return None
 
     def _om_entry_from_raw(self, loc: dict, query_name: str = '') -> tuple[dict, dict] | None:
         lat_f = _finite_float(loc.get('latitude'))
         lon_f = _finite_float(loc.get('longitude'))
         name = str(loc.get('name') or '').strip()[:_CITY_NAME_MAX]
-        if not name or lat_f is None or lon_f is None:
+        if not name or lat_f is None or lon_f is None or abs(lat_f) > 90 or abs(lon_f) > 180:
             return None
         raw_id = loc.get('id')
         loc_id = f'OM{raw_id}' if raw_id is not None and str(raw_id).isdigit() else ''
@@ -2494,7 +2871,8 @@ class Weather:
         return items, entries
 
     async def _om_search_cities(self, session, query: str, limit: int = 10) -> list[dict]:
-        items, _ = await self._om_search_raw(session, query, limit=limit)
+        items, _ = await asyncio.wait_for(self._om_search_raw(session, query, limit=limit),
+                                          timeout=FREE_FORECAST_TIMEOUT)
         return items
 
     async def _om_ensure_loc(self, session, city: str, loc_id=None) -> dict:
@@ -2506,7 +2884,7 @@ class Weather:
             wanted_id = str((load_config().get('city_ids') or {}).get(c) or '').strip()
 
         def _has_coords(obj) -> bool:
-            return isinstance(obj, dict) and _finite_float(obj.get('lat')) is not None and _finite_float(obj.get('lon')) is not None
+            return _city_point(obj) is not None
 
         # Reuse cached location carrying valid coordinates (either OM or QWeather)
         cached = self.locs_by_id.get(wanted_id) if wanted_id else None
@@ -2515,11 +2893,19 @@ class Weather:
             self._cache_put_loc(c, out_e)
             return out_e
         cand = self.locs.get(c)
-        if _has_coords(cand) and (not wanted_id or not wanted_id.startswith('OM') or cand.get('id') == wanted_id):
+        if _has_coords(cand) and (not wanted_id or cand.get('id') == wanted_id):
             return cand
         if _has_coords(self.loc) and self.loc.get('query') == c:
-            if not wanted_id or not wanted_id.startswith('OM') or self.loc.get('id') == wanted_id:
+            if not wanted_id or self.loc.get('id') == wanted_id:
                 return self.loc
+        if wanted_id and not wanted_id.startswith('OMCN') and (load_config().get('city_ids') or {}).get(c) == wanted_id:
+            saved = await asyncio.to_thread(_saved_city_points)
+            point = _city_point(saved.get(wanted_id))
+            if point:
+                entry = dict(point, query=c, name=c, id=wanted_id)
+                self._cache_put_loc(c, entry)
+                self._cache_put_loc_id(wanted_id, entry)
+                return entry
 
         # Built-in 94 Chinese cities carry verified coordinates: zero-latency direct weather fetch!
         base_c = c if c in _BUILTIN_CITY_COORDS else _om_strip_city_suffix(c)
@@ -2553,7 +2939,7 @@ class Weather:
                     timeout_s=6,
                 )
                 parsed = self._om_entry_from_raw(raw_obj, query_name=c)
-                if parsed is not None:
+                if parsed is not None and parsed[1]['id'] == wanted_id:
                     _, entry = parsed
                     self._cache_put_loc(c, entry)
                     self._cache_put_loc_id(entry['id'], entry)
@@ -2565,6 +2951,8 @@ class Weather:
         pick_e = None
         if wanted_id and wanted_id.startswith('OM'):
             pick_e = next((e for e in entries if e.get('id') == wanted_id), None)
+            if pick_e is None and wanted_id[2:].isdigit():
+                raise RuntimeError('selected city not found')
         if pick_e is None:
             pick_e = next((e for e in entries if e.get('name') == c), entries[0])
         entry = dict(pick_e, query=c)
@@ -2609,7 +2997,7 @@ class Weather:
                     f'https://{host}/geo/v2/city/lookup',
                     params={'location': q, 'number': 12, 'lang': 'zh'},
                     headers=hdrs,
-                    timeout=aiohttp.ClientTimeout(total=4.5, sock_connect=3.5),
+                    timeout=aiohttp.ClientTimeout(total=4, sock_connect=3.5),
                     allow_redirects=False,
                 ) as r:
                     if used_jwt and attempt == 0 and r.status in (401, 403):
@@ -2691,9 +3079,9 @@ class Weather:
     @staticmethod
     def _summary_ttl(base, now):
         # Reusing a 14-minute observation must not buy it another 15 minutes.
-        ttl = WEATHER_FALLBACK_TTL if base.get('source') == 'open_meteo_fallback' else WEATHER_TTL
+        ttl = WEATHER_FALLBACK_TTL if base.pop('_fallback', False) or base.get('source') == 'open_meteo_fallback' else WEATHER_TTL
         deadline = base.pop('_until', None)
-        if base.get('source') == 'qweather':
+        if base.get('source') in ('qweather', 'open_meteo', 'open_meteo_fallback', 'met_no', 'seven_timer'):
             # Rebuild the day-dependent fields at the city's midnight. Keep the
             # original deadlines of observations and alerts, including on DST days.
             local = dt.datetime.now(_weather_zone(base))
@@ -2750,7 +3138,9 @@ class Weather:
                 self.seq += 1
                 base_u = (self.data or {}).get('updated') or 0
                 home_slot = (self.detail_map or {}).get(city)
-                if isinstance(home_slot, dict) and home_slot.get('data') and ((home_slot['data'].get('updated') or 0) < base_u):
+                if isinstance(home_slot, dict) and home_slot.get('data') and (
+                        (home_slot['data'].get('updated') or 0) < base_u
+                        or home_slot['data'].get('source') != self.data.get('source')):
                     home_slot['fetched'] = None
             except Exception as exc:
                 self._sync_creds()
@@ -2865,7 +3255,7 @@ class Weather:
                     self.detail = det
                     self.detail_fetched = t_mono if self.cred_sig == sig_before else None
                     self.detail_failed = None
-                elif target in weather_cities()[1:] and det.get('source') == 'qweather' and det.get('now'):
+                elif target in weather_cities()[1:] and det.get('now'):
                     self.previews[target] = {'temp': det['now']['temp'], 'updated': det['updated']}
                     age = max(0, time.time() - det['updated'])
                     self.preview_due[target] = t_mono + max(0, QW_PREVIEW_TTL - age)
@@ -2882,117 +3272,21 @@ class Weather:
 
     async def _fetch_open_meteo(self, session, city=None, *, fallback: bool = False):
         city = (city or get_config_city()).strip()
-        loc = await self._om_ensure_loc(session, city)
-        lat, lon = float(loc['lat']), float(loc['lon'])
-        fc_params = {
-            'latitude': f'{lat:.4f}',
-            'longitude': f'{lon:.4f}',
-            'timezone': 'auto',
-            'forecast_days': 3,
-            'current': 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,wind_direction_10m',
-            'daily': 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum',
-        }
-        air_params = {
-            'latitude': f'{lat:.4f}',
-            'longitude': f'{lon:.4f}',
-            'timezone': 'auto',
-            'current': 'pm2_5,pm10,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide',
-        }
-        fc_r, air_r = await asyncio.gather(
-            self._om_get_json(session, OM_FORECAST_URL, fc_params),
-            self._om_get_json(session, OM_AIR_URL, air_params),
-            return_exceptions=True,
-        )
-        if isinstance(fc_r, Exception) or not isinstance(fc_r, dict):
-            raise fc_r if isinstance(fc_r, Exception) else ConnectionError('open-meteo forecast failed')
-        tz_s = _clean_geo_tz(fc_r.get('timezone')) or loc.get('tz', '')
-        if tz_s and not loc.get('tz'):
-            loc = dict(loc, tz=tz_s)
-            self._cache_put_loc(city, loc)
-            if loc.get('id'):
-                self._cache_put_loc_id(loc['id'], loc)
-        cur = fc_r.get('current') or {}
-        if not isinstance(cur, dict) or _finite_float(cur.get('temperature_2m')) is None:
-            raise ConnectionError('open-meteo missing current')
-        is_day = True if cur.get('is_day') is None else bool(cur.get('is_day'))
-        now_txt, now_ic = _om_wmo_info(cur.get('weather_code'), is_day=is_day)
-        now_w_dir, now_w_sc = _om_wind_pair(cur.get('wind_direction_10m'), cur.get('wind_speed_10m'))
-        d_obj = fc_r.get('daily') or {}
-        d_dates = d_obj.get('time') or []
-        d_codes = d_obj.get('weather_code') or []
-        d_max = d_obj.get('temperature_2m_max') or []
-        d_min = d_obj.get('temperature_2m_min') or []
-        d_rise = d_obj.get('sunrise') or []
-        d_set = d_obj.get('sunset') or []
-        d_pr = d_obj.get('precipitation_sum') or []
-        daily = []
-        for i in range(min(3, len(d_dates))):
-            pm = d_pr[i] if i < len(d_pr) else None
-            cd = d_codes[i] if i < len(d_codes) else None
-            dt_txt, dt_ic = _om_wmo_info(cd, is_day=True, precip_mm=pm, is_daily=True)
-            nt_txt, nt_ic = _om_wmo_info(cd, is_day=False, precip_mm=pm, is_daily=True)
-            daily.append({
-                'date': str(d_dates[i])[:12],
-                'max': _om_num_str(d_max[i] if i < len(d_max) else None, 0, 4),
-                'min': _om_num_str(d_min[i] if i < len(d_min) else None, 0, 4),
-                'text': dt_txt[:12],
-                'icon': dt_ic,
-                'text_night': nt_txt[:12],
-                'icon_night': nt_ic,
-                'sunrise': _om_hhmm(d_rise[i] if i < len(d_rise) else ''),
-                'sunset': _om_hhmm(d_set[i] if i < len(d_set) else ''),
-            })
-        air_cur = (air_r.get('current') if isinstance(air_r, dict) else None) if not isinstance(air_r, Exception) else None
-        air_short, _ = _om_air_from_current(air_cur)
-        self.loc = loc
-        self._cache_put_loc(city, loc)
-        return {
-            'ok': True,
-            'source': 'open_meteo_fallback' if fallback else 'open_meteo',
-            'city': loc['name'],
-            'tz': tz_s,
-            'cities': weather_cities(),
-            'updated': int(time.time()),
-            'now': {
-                'temp': _om_num_str(cur.get('temperature_2m'), 0, 4),
-                'feels': _om_num_str(cur.get('apparent_temperature'), 0, 4),
-                'text': now_txt[:12],
-                'icon': now_ic,
-                'humidity': _om_num_str(cur.get('relative_humidity_2m'), 0, 4),
-                'wind_dir': now_w_dir,
-                'wind_scale': now_w_sc,
-            },
-            'daily': daily,
-            'air': air_short,
-        }
+        base, _ = await self._fetch_detail_open_meteo(session, city=city, fallback=fallback)
+        self.loc = self.locs.get(city)
+        return base
 
     async def _fetch_detail_open_meteo(self, session, city=None, *, fallback: bool = False):
         target = (city or get_config_city()).strip()
-        loc = await self._om_ensure_loc(session, target)
+        loc = await asyncio.wait_for(self._om_ensure_loc(session, target), timeout=FREE_FORECAST_TIMEOUT)
         lat, lon = float(loc['lat']), float(loc['lon'])
-        fc_params = {
-            'latitude': f'{lat:.4f}',
-            'longitude': f'{lon:.4f}',
-            'timezone': 'auto',
-            'forecast_days': 7,
-            'forecast_hours': 24,
-            'current': 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,dew_point_2m,visibility',
-            'hourly': 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m,is_day',
-            'daily': 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant',
-        }
-        air_params = {
-            'latitude': f'{lat:.4f}',
-            'longitude': f'{lon:.4f}',
-            'timezone': 'auto',
-            'current': 'pm2_5,pm10,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide',
-        }
-        fc_r, air_r = await asyncio.gather(
-            self._om_get_json(session, OM_FORECAST_URL, fc_params),
-            self._om_get_json(session, OM_AIR_URL, air_params),
+        forecast, air_r = await asyncio.gather(
+            self._free_forecast(session, loc), self._free_air(session, lat, lon),
             return_exceptions=True,
         )
-        if isinstance(fc_r, Exception) or not isinstance(fc_r, dict):
-            raise fc_r if isinstance(fc_r, Exception) else ConnectionError('open-meteo detail failed')
+        if isinstance(forecast, BaseException):
+            raise forecast
+        provider, fc_r = forecast
         tz_s = _clean_geo_tz(fc_r.get('timezone')) or loc.get('tz', '')
         if tz_s and not loc.get('tz'):
             loc = dict(loc, tz=tz_s)
@@ -3013,7 +3307,7 @@ class Weather:
             raise ConnectionError('open-meteo missing current')
         is_day = True if cur.get('is_day') is None else bool(cur.get('is_day'))
         now_txt, now_ic = _om_wmo_info(cur.get('weather_code'), is_day=is_day)
-        now_w_dir, now_w_sc = _om_wind_pair(cur.get('wind_direction_10m'), cur.get('wind_speed_10m'))
+        now_w_dir, now_w_sc = _om_wind_pair(cur.get('wind_direction_10m'), cur.get('wind_speed_10m'), cur.get('wind_class'))
         vis_f = _finite_float(cur.get('visibility'))
         vis_s = ''
         if vis_f is not None:
@@ -3031,13 +3325,15 @@ class Weather:
         d_pr = d_obj.get('precipitation_sum') or []
         d_ws = d_obj.get('wind_speed_10m_max') or []
         d_wd = d_obj.get('wind_direction_10m_dominant') or []
+        d_class = d_obj.get('wind_class') or []
         daily7 = []
         for i in range(min(7, len(d_dates))):
             pm = d_pr[i] if i < len(d_pr) else None
             cd = d_codes[i] if i < len(d_codes) else None
             dt_txt, dt_ic = _om_wmo_info(cd, is_day=True, precip_mm=pm, is_daily=True)
             nt_txt, nt_ic = _om_wmo_info(cd, is_day=False, precip_mm=pm, is_daily=True)
-            wd_s, ws_s = _om_wind_pair(d_wd[i] if i < len(d_wd) else None, d_ws[i] if i < len(d_ws) else None)
+            wd_s, ws_s = _om_wind_pair(d_wd[i] if i < len(d_wd) else None, d_ws[i] if i < len(d_ws) else None,
+                                       d_class[i] if i < len(d_class) else 0)
             daily7.append({
                 'date': str(d_dates[i])[:12],
                 'max': _om_num_str(d_max[i] if i < len(d_max) else None, 0, 5),
@@ -3068,6 +3364,7 @@ class Weather:
         h_pops = h_obj.get('precipitation_probability') or []
         h_ws = h_obj.get('wind_speed_10m') or []
         h_wd = h_obj.get('wind_direction_10m') or []
+        h_class = h_obj.get('wind_class') or []
         h_day = h_obj.get('is_day') or []
         cur_hour_key = str(cur.get('time') or '')[:13]
         start_i = 0
@@ -3079,28 +3376,23 @@ class Weather:
         hourly = []
         for i in range(start_i, min(len(h_times), start_i + 24)):
             fxt = str(h_times[i] or '')
-            hm = _om_hhmm(fxt)
+            parsed_dt = _free_datetime(fxt, fc_r, city_zi or _weather_zone(loc))
+            hm = parsed_dt.strftime('%H:%M')
             h_is_day = bool(h_day[i]) if i < len(h_day) and h_day[i] is not None else (6 <= int(hm[:2] or '12') < 19)
             htxt, hic = _om_wmo_info(h_codes[i] if i < len(h_codes) else None, is_day=h_is_day)
-            hw_dir, hw_sc = _om_wind_pair(h_wd[i] if i < len(h_wd) else None, h_ws[i] if i < len(h_ws) else None)
+            hw_dir, hw_sc = _om_wind_pair(h_wd[i] if i < len(h_wd) else None, h_ws[i] if i < len(h_ws) else None,
+                                         h_class[i] if i < len(h_class) else 0)
             item_h = {
                 'time': hm or fxt[:5],
                 'temp': _om_num_str(h_temps[i] if i < len(h_temps) else None, 0, 5),
                 'icon': hic,
                 'text': htxt[:12],
-                'pop': _om_num_str(h_pops[i] if i < len(h_pops) else 0, 0, 4),
+                'pop': _om_num_str(h_pops[i] if i < len(h_pops) else None, 0, 4),
+                'interval': fc_r.get('interval', 3600),
                 'wind_dir': hw_dir,
                 'wind_scale': hw_sc,
             }
-            with contextlib.suppress(ValueError, TypeError):
-                if fxt:
-                    parsed_dt = dt.datetime.fromisoformat(fxt.replace('Z', '+00:00'))
-                    if parsed_dt.tzinfo is None:
-                        if city_zi is not None:
-                            parsed_dt = parsed_dt.replace(tzinfo=city_zi)
-                            item_h['ts'] = int(parsed_dt.timestamp())
-                    else:
-                        item_h['ts'] = int(parsed_dt.timestamp())
+            item_h['ts'] = int(parsed_dt.timestamp())
             hourly.append(item_h)
 
         air_cur = (air_r.get('current') if isinstance(air_r, dict) else None) if not isinstance(air_r, Exception) else None
@@ -3116,8 +3408,11 @@ class Weather:
             d_pr[0] if d_pr else cur.get('precipitation'),
             (air_short or {}).get('aqi'),
         )
-        ts = int(time.time())
-        src_tag = 'open_meteo_fallback' if fallback else 'open_meteo'
+        ts = fc_r.get('_at', int(time.time()))
+        src_tag = 'open_meteo_fallback' if fallback and provider == 'open_meteo' else provider
+        if provider != 'open_meteo':
+            # No UV, precipitation or observation data in the backup model.
+            indices = [x for x in indices if x['type'] == '3']
         obs_hm = _om_hhmm(cur.get('time'))
         base = {
             'ok': True,
@@ -3180,7 +3475,15 @@ class Weather:
             'alerts': [],          # Open-Meteo 没有官方预警
             'alerts_at': 0,
         }
+        if '_until' in fc_r:
+            base['_until'] = fc_r['_until']
+        if provider != 'open_meteo':
+            base['model_at'] = det['model_at'] = fc_r['model_at']
+            base['obs_hm'] = obs_hm
+            if provider == 'seven_timer':
+                det['now']['cloud_range'] = cur.get('cloud_range', '')
         if fallback:
+            base['_fallback'] = True
             det['_missed'] = ['alerts']
         return base, det
 
@@ -3193,10 +3496,11 @@ class Weather:
                 return await self._fetch_open_meteo(session, city=city, fallback=bool(host and jwt_cfg))
             raise RuntimeError('weather not configured')
         try:
-            return await self._fetch_qweather(session, host, key, city=city)
+            return await asyncio.wait_for(self._fetch_qweather(session, host, key, city=city),
+                                          timeout=QW_PRIMARY_TIMEOUT)
         except Exception as exc:
             if session is not None:
-                LOG.warning('qweather summary failed (%s), falling back to Open-Meteo', type(exc).__name__)
+                LOG.warning('qweather summary failed (%s), trying public forecasts', type(exc).__name__)
                 return await self._fetch_open_meteo(session, city=city, fallback=True)
             raise
 
@@ -3255,10 +3559,11 @@ class Weather:
                 return await self._fetch_detail_open_meteo(session, city=city, fallback=bool(host and jwt_cfg))
             raise RuntimeError('weather not configured')
         try:
-            return await self._fetch_detail_qweather(session, host, key, city=city)
+            return await asyncio.wait_for(self._fetch_detail_qweather(session, host, key, city=city),
+                                          timeout=QW_PRIMARY_TIMEOUT)
         except Exception as exc:
             if session is not None:
-                LOG.warning('qweather detail failed (%s: %s), falling back to Open-Meteo', city or get_config_city(), type(exc).__name__)
+                LOG.warning('qweather detail failed (%s: %s), trying public forecasts', city or get_config_city(), type(exc).__name__)
                 return await self._fetch_detail_open_meteo(session, city=city, fallback=True)
             raise
 
@@ -7046,6 +7351,7 @@ def make_app(inbox=None, countdowns=None):
                         _write_private_json(CONFIG_PATH, data)
                 await asyncio.get_running_loop().run_in_executor(None, _save)
                 _HOME_CFG_MEMO['checked_mono'] = 0.0
+                await weather._remember_locations()
                 weather_memo.clear()
                 weather_detail_memo.clear()
                 wc_wx.clear()
@@ -7076,6 +7382,36 @@ def make_app(inbox=None, countdowns=None):
             lambda: {**w, 'cities': list(cities_tup), 'alert': alert, **view, **outlook} if (isinstance(w, dict) and w.get('ok')) else w,
             4,
         )
+
+    async def post_weather_free_test(request):
+        # Use the same validation, request limits and public caches as the
+        # display. Testing a draft city must not change the active location.
+        internal(request)
+        body = await body_of(request, 512)
+        city = body.get('city')
+        if set(body) != {'city'} or not isinstance(city, str) or not 0 < len(city.strip()) <= _CITY_NAME_MAX:
+            raise web.HTTPBadRequest()
+        probe = Weather()
+        probe.locs_by_id.update(weather.locs_by_id)
+        probe.free_cache = weather.free_cache
+        probe.free_failed = weather.free_failed
+        probe.free_cooldown = weather.free_cooldown
+        try:
+            session = request.app[SESSION]
+            loc = await asyncio.wait_for(probe._om_ensure_loc(session, city.strip()), timeout=FREE_FORECAST_TIMEOUT)
+            source, data = await probe._free_forecast(session, loc)
+            current = data['current']
+            text, _ = _om_wmo_info(current.get('weather_code'), is_day=bool(current.get('is_day', 1)))
+            return web.json_response({
+                'ok': True, 'source': source, 'cached': bool(data.get('_cached') or '_at' in data),
+                'city': loc['name'], 'adm1': loc.get('adm1', ''), 'text': text,
+                'temp': _om_num_str(current['temperature_2m'], 1),
+                'humidity': _om_num_str(current.get('relative_humidity_2m')),
+            })
+        except RuntimeError:
+            return web.json_response({'ok': False, 'error': '找不到该城市，请检查城市名称'}, status=400)
+        except Exception:
+            return web.json_response({'ok': False, 'error': '免费天气源暂时不可用，请稍后重试'}, status=503)
 
     async def post_weather_invalidate(request):
         """Fast local-only cache invalidation called by Admin after saving weather APIs / JWT / cities."""
@@ -9536,6 +9872,7 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/api/home/weather', get_weather)
     app.router.add_get('/api/home/weather/detail', get_weather_detail)
     app.router.add_post('/api/home/weather/invalidate', post_weather_invalidate)
+    app.router.add_post('/api/home/weather/free-test', post_weather_free_test)
     app.router.add_get('/api/home/calendar', get_calendar)
     app.router.add_get('/api/home/music/lyrics', get_music_lyrics)
     app.router.add_post('/api/home/music', post_music)
@@ -11007,11 +11344,11 @@ def make_app(inbox=None, countdowns=None):
                     lo, hi = _wc_num(d.get('tempMin')), _wc_num(d.get('tempMax'))
                     if lo is not None and hi is not None:
                         days[str(d.get('fxDate') or '')[:10]] = [lo, hi]
-        # Free-key Open-Meteo fallback for World Clock when QWeather is unconfigured or unavailable
+        # World Clock reuses the same public fallback chain, without fetching air or indices.
         if (not cur or (want_fc and not (hours and days))) and sess is not None:
             try:
                 om_p = {
-                    'latitude': f'{lat:.4f}', 'longitude': f'{lon:.4f}', 'timezone': tz,
+                    'timezone': tz,
                     'current': 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code',
                 }
                 if want_fc:
@@ -11021,7 +11358,8 @@ def make_app(inbox=None, countdowns=None):
                         daily='temperature_2m_max,temperature_2m_min',
                     )
                 async with wc_wx_sem:
-                    om_r = await weather._om_get_json(sess, OM_FORECAST_URL, om_p, timeout_s=6)
+                    source, om_r = await weather._free_forecast(
+                        sess, {'lat': lat, 'lon': lon, 'tz': tz}, fields=om_p)
                 mono, wall = time.monotonic(), time.time()
                 oc = om_r.get('current') or {}
                 if not cur and isinstance(oc, dict) and _finite_float(oc.get('temperature_2m')) is not None:
@@ -11033,6 +11371,7 @@ def make_app(inbox=None, countdowns=None):
                         'humidity': _om_num_str(oc.get('relative_humidity_2m'), 0, 4),
                         'icon': oic, 'text': otxt,
                     }, wall)
+                    cur['source'] = source
                 if want_fc and not hours:
                     tz_zi = None
                     with contextlib.suppress(Exception):
@@ -11044,11 +11383,7 @@ def make_app(inbox=None, countdowns=None):
                             tv = _wc_num(htm[i] if i < len(htm) else None)
                             if tv is None:
                                 continue
-                            pdt = dt.datetime.fromisoformat(str(hts[i]))
-                            if pdt.tzinfo is None and tz_zi is not None:
-                                pdt = pdt.replace(tzinfo=tz_zi)
-                            if pdt.tzinfo is None:
-                                continue
+                            pdt = _free_datetime(hts[i], om_r, tz_zi or _local_tz())
                             hd_f = True if (i >= len(hdy) or hdy[i] is None) else bool(hdy[i])
                             htx, hic = _om_wmo_info(hcd[i] if i < len(hcd) else None, is_day=hd_f)
                             hours.append([int(pdt.timestamp()), tv, hic, htx[:12]])
@@ -11066,6 +11401,7 @@ def make_app(inbox=None, countdowns=None):
             slot['now'], slot['now_at'] = cur, mono
         if hours:
             slot['hours'] = hours
+            slot['interval'] = 10800 if len(hours) > 1 and hours[1][0] - hours[0][0] == 10800 else 3600
         if days:
             slot['days'] = days
         if hours and days:
@@ -11081,9 +11417,11 @@ def make_app(inbox=None, countdowns=None):
         out = {}
         if slot.get('now') and now_m - slot.get('now_at', -1e9) < 7200:
             out['now'] = slot['now']
-        hours = [h for h in slot.get('hours') or [] if h[0] > wall - 3600]
+        hours = [h for h in slot.get('hours') or [] if h[0] > wall - slot.get('interval', 3600)]
         if hours:
             out['hours'] = hours
+            if slot.get('interval') == 10800:
+                out['interval'] = 10800
         if out and slot.get('days'):
             out['days'] = slot['days']
         return out
@@ -11095,7 +11433,9 @@ def make_app(inbox=None, countdowns=None):
         at = int(det.get('updated') or 0)
         h_at = int(det.get('hourly_at') or at)
         out = {'now': _wc_wx_now(det.get('now'), at)}
-        now_cut = time.time() - 3600
+        if det.get('source') == 'seven_timer':
+            out['interval'] = 10800
+        now_cut = time.time() - out.get('interval', 3600)
         rows = [h for h in det.get('hourly') or [] if isinstance(h, dict)]
         if rows and all(isinstance(h.get('ts'), (int, float)) and not isinstance(h.get('ts'), bool) for h in rows):
             hours = [[int(h['ts']), _wc_num(h.get('temp')), str(h.get('icon') or ''), str(h.get('text') or '')] for h in rows]
@@ -12521,16 +12861,16 @@ def make_app(inbox=None, countdowns=None):
                 lon_s, lat_s = loc_ll.split(',', 1)
                 lat_f, lon_f = _finite_float(lat_s), _finite_float(lon_s)
                 if lat_f is not None and lon_f is not None:
-                    om_r = await weather._om_get_json(app_sess, OM_FORECAST_URL, {
-                        'latitude': f'{lat_f:.4f}', 'longitude': f'{lon_f:.4f}', 'timezone': 'auto',
+                    source, om_r = await weather._free_forecast(app_sess, {'lat': lat_f, 'lon': lon_f}, fields={
                         'current': 'temperature_2m,relative_humidity_2m,is_day,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m',
-                    }, timeout_s=6)
+                    })
                     oc = om_r.get('current') or {}
                     if isinstance(oc, dict) and _finite_float(oc.get('temperature_2m')) is not None:
                         is_d = True if oc.get('is_day') is None else bool(oc.get('is_day'))
                         otxt, _oic = _om_wmo_info(oc.get('weather_code'), is_day=is_d)
-                        owd, ows = _om_wind_pair(oc.get('wind_direction_10m'), oc.get('wind_speed_10m'))
+                        owd, ows = _om_wind_pair(oc.get('wind_direction_10m'), oc.get('wind_speed_10m'), oc.get('wind_class'))
                         wx_now = {
+                            'source': source,
                             'temp': _om_num_str(oc.get('temperature_2m'), 0, 5),
                             'text': otxt,
                             'wind_dir': owd,
@@ -12586,7 +12926,7 @@ def make_app(inbox=None, countdowns=None):
         if cached and (now_m - cached[0]) < cached[1]:
             res_body = dict(cached[2])
             if day_obj == today and loc_ll:
-                # Refresh coastal live weather independently every 15 min (QWeather or Open-Meteo fallback)
+                # Refresh coastal live weather independently every 15 min (QWeather or public forecast fallback)
                 res_body['weather'] = await _tide_fetch_wx_now(request.app.get(SESSION), host if has_qw else '', key if has_qw else None, sid, loc_ll, now_m, force=False)
             elif day_obj != today:
                 res_body['weather'] = None

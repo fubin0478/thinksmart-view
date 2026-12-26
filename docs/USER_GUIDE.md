@@ -17,7 +17,7 @@
 
 **推荐准备**
 
-- **和风天气的 API Host 和 JWT 或 API Key**（[和风开发者控制台](https://dev.qweather.com/)）。请使用自己的项目和凭据，确认已启用 Weather v1 实况、逐小时和逐日预报。未配置时仍可使用 Open-Meteo
+- **和风天气的 API Host 和 JWT 或 API Key（可选）**。在[和风开发者控制台](https://dev.qweather.com/)使用自己的项目和凭据，确认已启用 Weather v1 实况、逐小时和逐日预报。没有账号也可以查看天气。
 - **能看图的模型**，用于拍照讲题。通义 `qwen-vl-plus` 很便宜，智谱 `glm-4v-flash` 免费。不单独设置时，沿用对话用的大模型
 
 **按需要准备**
@@ -45,7 +45,7 @@
 
 1. 用初始账号 **`admin`**、密码 **`admin`** 登录，并在右上角改掉密码
 2. 在「设置 → 大模型」里选一家服务商，填上 API Key，点测试
-3. 在「设置 → 天气」里选好所在城市。不填和风天气的 Key 也有天气，填了能看到官方预警
+3. 在「设置 → 天气」里选好所在城市。免密钥天气可直接使用，配置和风后可在支持的地区接收官方预警。
 
 <p align="center">
   <picture>
@@ -91,6 +91,9 @@
 - **网络**：连 Wi-Fi、改 DNS、设代理。保存前可以测试，填错了会自动恢复。最下面有网页后台的地址和二维码
 - **小智、对话**：大模型、唤醒词、灵敏度、朗读音色和连续对话
 - **天气**：用拼音或汉字搜城市，最多添加 8 个常看的城市
+  - 未配置和风时，设备先访问 [Open-Meteo](https://open-meteo.com/)，预报不可用时依次尝试 [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation) 和 [7Timer! CIVIL](https://www.7timer.info/doc.php?lang=en)。已配置和风的设备遇到核心天气请求失败或额度用尽时也会自动切换，恢复后重新优先使用和风。系统不会修改凭据或把和风密钥发给免费天气源。
+  - 天气页会注明当前来源。MET Norway 和 7Timer! 提供模型预报，分别显示逐小时和每 3 小时的时段。免费源不提供和风的分钟级降水和官方预警。空气质量由 Open-Meteo 提供的 [CAMS ENSEMBLE 数据](https://open-meteo.com/en/docs/air-quality-api) 估算，缺失时不显示估值。所有来源都不可用时，页面保留本次开机以来同一城市的上次结果和更新时间。
+  - 设备在本机按已选城市 ID 缓存坐标和时区。查询预报会向天气服务发送城市坐标，搜索城市时可能发送查询词。使用前请查看 [Open-Meteo 免费接口的非商业使用条件](https://open-meteo.com/en/terms) 和 [MET Norway 使用条款](https://api.met.no/doc/TermsOfService)。预报数据经天气现象翻译、单位换算和当地日期汇总，Open-Meteo 与 MET Norway 数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 署名。
   - 配置和风后，主城市的实况和预警每 15 分钟更新。关注城市每小时只更新标签上的温度。点开城市时自动加载详情，15 分钟内再次查看会优先复用缓存。
   - 在支持的中国地区，点开主城天气，点击「24 小时逐时预报」右侧的「2 小时」查看[分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/)。每根柱表示 5 分钟累计降水量，每 10 分钟检查一次。预报缺失或过期时入口自动隐藏。
   - 逐日预报和生活指数按所在城市的当地日期更新。过了当地零点，昨天的生活指数会隐藏。逐小时数据不完整时，会暂用上次预报中仍有效的时段，最多保留 3 小时。
