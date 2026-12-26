@@ -226,7 +226,8 @@ class FreeWeatherFallbackTests(unittest.TestCase):
         self.assertIn("d.source === 'open_meteo_fallback'", home_html)
         self.assertIn('免 Key 天气 · Open-Meteo', home_html)
         self.assertIn('max-width: 600px; overflow-x: auto', home_html)
-        self.assertIn('if (wpOpen()) loadWeatherDetail(true, wpCurCity);', home_html)
+        self.assertIn('if (wpOpen()) loadWeatherDetail(false, wpCurCity);', home_html)
+        self.assertIn("$('wpRef').onclick = () => loadWeatherDetail(true, wpCurCity);", home_html)
         self.assertIn('空气质量数据暂不可用，稍后自动重试', home_html)
 
         v2_js = V2_JS.read_text(encoding='utf-8')

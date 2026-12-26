@@ -4829,13 +4829,18 @@ function render() {
     if (curWCity) lastWeatherCity = curWCity;
     if (prevWSig) {
       if (curWCity && wpCurCity === prevWCity) wpCurCity = curWCity;
-      etagCache.delete('/api/home/weather');
-      for (const k of Array.from(etagCache.keys())) {
-        if (k.startsWith('/api/home/weather/detail')) etagCache.delete(k);
+      // A new data revision means the server already refreshed. Forcing a
+      // second fetch here creates a feedback loop on every idle clock wake.
+      const configChanged = curWSig.replace(/\|\d+$/, '') !== prevWSig.replace(/\|\d+$/, '');
+      if (configChanged) {
+        etagCache.delete('/api/home/weather');
+        for (const k of Array.from(etagCache.keys())) {
+          if (k.startsWith('/api/home/weather/detail')) etagCache.delete(k);
+        }
+        weatherCityMap.clear();
       }
-      weatherCityMap.clear();
-      refreshWeather(true);
-      if (wpOpen()) loadWeatherDetail(true, wpCurCity);
+      refreshWeather(false);
+      if (wpOpen()) loadWeatherDetail(false, wpCurCity);
     }
   }
   if (typeof st.tutor_wake === 'string' && st.tutor_wake && st.tutor_wake !== lastHomeTutorWake) {

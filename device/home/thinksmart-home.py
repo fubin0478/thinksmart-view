@@ -33,6 +33,7 @@ import base64
 import collections
 import concurrent.futures
 import contextlib
+import contextvars
 import datetime as dt
 import fcntl
 import functools
@@ -226,6 +227,17 @@ def _read_boot_id() -> str:
         return Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()[:64]
     return ''
 WEATHER_TTL = 900
+# Three independent displays: at most 29,760 basic requests in a 31-day month.
+QW_DAILY_LIMIT = 320
+_QW_HOME = contextvars.ContextVar('qw_home', default=False)
+_QW_COMPONENTS = {
+    '/v7/weather/now': (20, 'now'),
+    '/v7/weather/3d': (10800, 'daily'),
+    '/v7/weather/7d': (10800, 'daily'),
+    '/v7/weather/24h': (3600, 'hourly'),
+    '/v7/indices/1d': (21600, 'daily'),
+    '/v7/air/now': (3600, 'now'),
+}
 WEATHER_RETRY = 30             # a failed refresh (e.g. network still settling after boot) retries soon
 WEATHER_H24_RETRY = 300        # 2026-12-03 Claude: a detail saved without the 24h list is refreshed after 5 min, not 15
 WEATHER_FALLBACK_TTL = 300     # when QWeather is configured but transiently fell back to Open-Meteo, retry QWeather sooner
@@ -1183,13 +1195,6 @@ def _weather_now_view(w, now_ts) -> tuple[tuple, dict]:
     return (len(out.get('daily', daily)), len(good)), out
 
 
-def _city_ready(slot, now_m, hour) -> bool:
-    """常用城市白天约 40 分钟备一次、夜里不备（点开那一页会当场刷新）；原来和本地一样 20 分钟一次，
-    一块屏每天多出八百来次和风请求（2026-12-23 Claude r108）。一次都没取到过、换过账号的照取。"""
-    s = slot or {}
-    return bool(s.get('data')) and s.get('fetched') is not None and (now_m - s['fetched'] < 1800 or hour < 6)
-
-
 def _alert_brief(det, now_ts):
     """主页卡片和「接下来」用的一条：最严重的那个，和一共几条。"""
     live = _live_alerts(det, now_ts)
@@ -1763,6 +1768,35 @@ def _builtin_city_search(query: str, limit: int = 10) -> list[dict]:
     return out
 
 
+def _reserve_qw_request(kind, home):
+    """Count before sending, including retries. A failed write must never unlock quota."""
+    path = STATE / 'qweather-usage.json'
+    with _state_file_lock(path):
+        now = dt.datetime.now(_local_tz())
+        today = now.date().isoformat()
+        try:
+            usage = json.loads(_read_regular_bytes(path, 4096, private=True))
+        except FileNotFoundError:
+            usage = {'day': today, 'total': 0, 'calls': {}}
+        if usage['day'] < today:
+            usage = {'day': today, 'total': 0, 'calls': {}}
+        # Leave room for the main city's quarter-hour observations and alerts,
+        # forecasts and air quality even if a secondary page is used heavily.
+        reserve = 0 if home else math.ceil((1440 - now.hour * 60 - now.minute) * 11 / 60)
+        if usage['day'] != today or not 0 <= usage['total'] < QW_DAILY_LIMIT - reserve:
+            raise ConnectionError('weather daily budget reserved')
+        usage['total'] += 1
+        calls = usage['calls']
+        calls[kind] = calls.get(kind, 0) + 1
+        _write_private_json(path, usage)
+
+
+async def _qw_reserve(path):
+    # Keep only service names on disk, never coordinates or search terms.
+    kind = path[:path.index('/', 1)] if path.startswith(('/airquality/', '/weatheralert/')) else path
+    await asyncio.to_thread(_reserve_qw_request, kind, _QW_HOME.get())
+
+
 class Weather:
     def __init__(self):
         self.data = None
@@ -1777,6 +1811,7 @@ class Weather:
         self.locs_by_id = {}
         self.detail_map = {}
         self.detail_locks = {}
+        self.components = {}
         self.seq = 0
         self.detail_seq = 0
         self.ttl = WEATHER_TTL
@@ -1817,6 +1852,7 @@ class Weather:
                 jwt_usable = bool(jwt_ready and time.time() >= 1700000000 and time.monotonic() >= float(_QW_JWT.get('bad_until_mono') or 0.0))
         cur = (*weather_credentials(), jwt_sig if jwt_ready else None, jwt_usable)
         if self.cred_sig is not None and cur != self.cred_sig:
+            self.components = {}
             if cur[0] != self.cred_sig[0]:
                 self.loc = None
                 self.locs.clear()
@@ -1862,12 +1898,50 @@ class Weather:
         self.cfg_sig = cfg_cur
 
     async def _get(self, session, host, key, path, params=None):
+        # Base and detail share a per-city lock. Reuse only successful weather
+        # components, never failed/empty hourly responses or GeoAPI responses.
+        policy = _QW_COMPONENTS.get(path)
+        if path.startswith('/airquality/v1/current/'):
+            policy = (3600, 'indexes')
+        if not policy or ',' in str((params or {}).get('location', '')):
+            return await self._request_qw(session, host, key, path, params)
+        ttl, field = policy
+        args = tuple(sorted((params or {}).items()))
+        bucket = None
+        if field == 'daily':
+            loc = self.locs_by_id.get((params or {}).get('location'), {})
+            zone = _local_tz()
+            if loc.get('tz'):
+                with contextlib.suppress(ValueError, ZoneInfoNotFoundError):
+                    zone = ZoneInfo(loc['tz'])
+            bucket = dt.datetime.now(zone).date()
+        cache = self.components
+        now = time.monotonic()
+        paths = ('/v7/weather/7d', path) if path == '/v7/weather/3d' else (path,)
+        for candidate in paths:
+            hit = cache.get((host, candidate, args))
+            if hit and hit[0] > now and hit[1] == bucket:
+                return hit[2]
+        data = await self._request_qw(session, host, key, path, params)
+        if data.get(field):
+            if field == 'hourly':
+                # Carry-forward on network failure is limited from the original fetch.
+                data = {**data, '_hourly_at': int(time.time())}
+            ck = (host, path, args)
+            if len(cache) >= 96 and ck not in cache:
+                cache.pop(next(iter(cache)))
+            cache[ck] = (now + ttl, bucket, data)
+        return data
+
+    async def _request_qw(self, session, host, key, path, params):
         await qweather_jwt_fast()
         hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude：配了 JWT 就用 JWT
         if not hdrs:
             raise ConnectionError('weather credentials missing')
         core_path = path in ('/geo/v2/city/lookup', '/v7/weather/now', '/v7/weather/3d')
         for attempt in (0, 1):
+            if path != '/v7/ocean/tide':  # separately billed, user-opened tide tool
+                await _qw_reserve(path)
             async with session.get(f'https://{host}{path}', params=params or {}, headers=hdrs,
                                    timeout=aiohttp.ClientTimeout(total=10, sock_connect=5), allow_redirects=False) as r:
                 if used_jwt and attempt == 0 and r.status in (401, 403):
@@ -2177,6 +2251,7 @@ class Weather:
                 return bi_hits, 'builtin', 'error'
         try:
             for attempt in (0, 1):
+                await _qw_reserve('/geo/v2/city/lookup')
                 async with session.get(
                     f'https://{host}/geo/v2/city/lookup',
                     params={'location': q, 'number': 12, 'lang': 'zh'},
@@ -2290,7 +2365,11 @@ class Weather:
             sig_before = self.cred_sig
             key = self._request_key(city)
             try:
-                fetched_data = await self._fetch(session, city=city)
+                token = _QW_HOME.set(city == get_config_city())
+                try:
+                    fetched_data = await self._fetch(session, city=city)
+                finally:
+                    _QW_HOME.reset(token)
                 self._sync_creds()
                 if self._request_key(city) != key or get_config_city() != city:
                     self.loc = None
@@ -2371,7 +2450,11 @@ class Weather:
             sig_before = self.cred_sig
             key = self._request_key(target)
             try:
-                base, det = await self._fetch_detail(session, city=target)
+                token = _QW_HOME.set(is_home)
+                try:
+                    base, det = await self._fetch_detail(session, city=target)
+                finally:
+                    _QW_HOME.reset(token)
                 self._sync_creds()
                 if self._request_key(target) != key or self.detail_map.get(target) is not slot:
                     return _WEATHER_UNAVAILABLE, 0
@@ -3011,7 +3094,7 @@ class Weather:
                 'dew': s(n.get('dew'), 5),
             },
             'hourly': hourly,
-            'hourly_at': ts if hourly else 0,
+            'hourly_at': h24_r.get('_hourly_at', ts) if hourly else 0,
             'daily': daily7,
             'air': air_detail,
             'indices': indices,
@@ -6642,6 +6725,7 @@ def make_app(inbox=None, countdowns=None):
         weather.last_force = 0.0
         weather.cred_sig = None
         # Keep the previous city IDs for _sync_creds to detect same-name moves.
+        weather.components = {}
         weather._invalidate_seq += 1
         weather._sync_creds()
         for slot in weather.detail_map.values():
@@ -8869,24 +8953,24 @@ def make_app(inbox=None, countdowns=None):
 
             async def _weather_warm_loop():
                 await asyncio.sleep(0.4)
+                maintenance = True
                 while True:
                     with contextlib.suppress(Exception):
                         if _ts_plugins is None or _ts_plugins.is_plugin_enabled('weather'):
                             cfg_w = load_config()
+                            # Only warm home. Secondary cities load when the page opens or on voice request.
                             await weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])
-                            for ec in (cfg_w.get('extra_cities') or [])[:2]:
-                                if _city_ready(weather.detail_map.get(ec), time.monotonic(), dt.datetime.now(_local_tz()).hour):
-                                    continue
-                                await asyncio.sleep(1.5)
-                                await weather.get_detail_with_seq(app_[SESSION], city=ec)
-                    with contextlib.suppress(Exception):
-                        _retry_transcripts()
-                    with contextlib.suppress(Exception):
-                        for _reap_fn in toolbox_reapers:
-                            _reap_fn()
-                        if app_loop[0] is not None:
-                            app_loop[0].run_in_executor(_IO_POOL, _sweep_stale_home_tmp)
-                    await asyncio.sleep(600.0)
+                    # Check the 15-minute weather TTL every 5 minutes. Keep other work at 10 minutes.
+                    if maintenance:
+                        with contextlib.suppress(Exception):
+                            _retry_transcripts()
+                        with contextlib.suppress(Exception):
+                            for _reap_fn in toolbox_reapers:
+                                _reap_fn()
+                            if app_loop[0] is not None:
+                                app_loop[0].run_in_executor(_IO_POOL, _sweep_stale_home_tmp)
+                    maintenance = not maintenance
+                    await asyncio.sleep(300.0)
             weather_warm_task = asyncio.create_task(_weather_warm_loop())
         try:
             yield

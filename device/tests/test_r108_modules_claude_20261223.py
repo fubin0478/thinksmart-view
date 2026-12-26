@@ -304,13 +304,11 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(H._om_iaqi(35, bps), 50)
         self.assertEqual(H._om_iaqi(0, bps), 0)
 
-    def test_the_usual_cities_are_fetched_ahead_only_when_it_helps(self):
-        ready = H._city_ready
-        self.assertFalse(ready(None, 9000, 12))
-        self.assertFalse(ready({'data': {'ok': True}, 'fetched': None}, 9000, 3))          # the key was changed
-        self.assertTrue(ready({'data': {'ok': True}, 'fetched': 8000}, 9000, 12))
-        self.assertFalse(ready({'data': {'ok': True}, 'fetched': 7000}, 9000, 12))
-        self.assertTrue(ready({'data': {'ok': True}, 'fetched': 0}, 9000, 3))               # at night: when the page is opened
+    def test_only_home_is_warmed_in_the_background(self):
+        loop = HOME_PY.read_text().split('async def _weather_warm_loop():', 1)[1].split('weather_warm_task =', 1)[0]
+        self.assertIn("weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])", loop)
+        self.assertNotIn('extra_cities', loop)
+        self.assertNotIn('force=True', loop)
 
 
 class WeatherServiceTests(unittest.IsolatedAsyncioTestCase):
