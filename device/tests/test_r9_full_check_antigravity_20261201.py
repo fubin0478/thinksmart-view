@@ -15,7 +15,7 @@ Hermetic, zero-audio, zero-display-wake, zero-live-state-mutation suite covering
    Client Wi-Fi UI hidden-SSID/IP-refresh/64-hex PSK fixes, Intercom alarm AbortController & select guard,
    and tools/sync_device.py FORBIDDEN_RESTART_UNITS / systemd unit restart / symlink guards.
 5. Admin _backup_import_ep set_wan_enabled fix, _merge_keep_secrets YAML None-mapping secret preservation,
-   tts_preview HTTP 200 non-audio error rejection, and qweather /v7/weather/now JWT->API-key fallback.
+   tts_preview HTTP 200 non-audio error rejection, and qweather forecast:current JWT->API-key fallback.
 6. Tutor chunked /kiosk/tts (>200 chars) & HTTP 200 non-audio rejection, and chunked /kiosk/asr (>10s PCM).
 7. Home QWeather HTTP 200 code 401/403 fallback & JWT-only optional-endpoint 403 non-lockout,
    and QQMusic seek / resume / jump / next / prev _sleep_op_seq advancement.
@@ -722,10 +722,10 @@ class Round9FullCheckTests(unittest.TestCase):
                         calls_seen.append((url, dict(headers or {})))
                         is_jwt = "Authorization" in (headers or {})
                         if "/geo/v2/city/lookup" in url:
-                            return _FakeResp(200, {"code": "200", "location": [{"id": "101010100", "name": "测试城"}]})
+                            return _FakeResp(200, {"code": "200", "location": [{"id": "101010100", "name": "测试城", "lat": "39.9", "lon": "116.4"}]})
                         if is_jwt:
                             return _FakeResp(403, {"code": "403"})
-                        return _FakeResp(200, {"code": "200", "now": {"text": "晴", "temp": "22", "humidity": "45"}})
+                        return _FakeResp(200, {"temperature": {"value": 22}, "condition": {"text": "晴"}, "humidity": 0.45})
 
                 fake_adm = object.__new__(adm.Admin)
                 fake_adm.sess = _FakeSess()
@@ -882,7 +882,7 @@ class Round9FullCheckTests(unittest.TestCase):
                             return _FakeResp(403, {"code": "403"})
                         if "Authorization" in (headers or {}):
                             return _FakeResp(200, {"code": "401"})
-                        return _FakeResp(200, {"code": "200", "now": {"temp": "20"}})
+                        return _FakeResp(200, {"temperature": {"value": 20}})
 
                 async def _run_weather():
                     w = hm.Weather()
@@ -896,7 +896,7 @@ class Round9FullCheckTests(unittest.TestCase):
                     seen_hdrs.clear()
                     with mock.patch.object(hm, "qweather_jwt", return_value="jwt-tok"), \
                          mock.patch.object(hm, "qweather_headers", return_value=({"Authorization": "Bearer jwt-tok"}, True)):
-                        res_ok = await w._get(_FakeSess(), "api.qweather.com", "fallback-key", "/v7/weather/now")
+                        res_ok = await w._get(_FakeSess(), "api.qweather.com", "fallback-key", "forecast:current", {"location": "116.40,39.90"})
                     self.assertEqual(res_ok["now"]["temp"], "20")
                     self.assertEqual(len(seen_hdrs), 2)
                     self.assertIn("X-QW-Api-Key", seen_hdrs[1][1])

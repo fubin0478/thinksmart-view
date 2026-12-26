@@ -251,7 +251,7 @@ def check_qweather_jwt(host, kid, sub, iss):
     if r.returncode != 0 or len(r.stdout) != 64:
         raise RuntimeError('设备上签名失败')
     token = signing + '.' + b64url(r.stdout)
-    req = urllib.request.Request(f'https://{host}/v7/weather/now?location=101010100',
+    req = urllib.request.Request(f'https://{host}/weather/v1/current/39.90/116.40?lang=zh&localTime=true',
                                  headers={'Authorization': f'Bearer {token}', 'Accept-Encoding': 'identity'})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -264,9 +264,10 @@ def check_qweather_jwt(host, kid, sub, iss):
     except OSError:
         pass
     d = json.loads(raw.decode('utf-8'))
-    if str(d.get('code')) != '200':
-        raise RuntimeError(f"和风返回 code {d.get('code')}")
-    return (d.get('now') or {}).get('temp')
+    temp = (d.get('temperature') or {}).get('value')
+    if not isinstance(temp, (float, int)):
+        raise RuntimeError('和风实况未返回温度')
+    return round(temp)
 
 
 def main():

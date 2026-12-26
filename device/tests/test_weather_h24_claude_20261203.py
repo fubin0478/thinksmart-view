@@ -1,6 +1,6 @@
 #!/opt/thinksmart-addons/venv/bin/python
 """Claude 2026-12-03：主页天气详情的「24 小时逐时预报」。
-12-03 14:00 和风的 /v7/weather/24h 有一次没取到，原来代码把空列表当成功缓存 15 分钟，天气页一直写「正在加载」。
+12-03 14:00 和风的 forecast:hourly 有一次没取到，原来代码把空列表当成功缓存 15 分钟，天气页一直写「正在加载」。
 现在：① 当场再取一次；② 还是没有就沿用同一城市上次的那份（最初取到不超过 3 小时，去掉已过去的整点）；
 ③ 这种缺了逐小时的详情只缓存 5 分钟；④ 天气页不再一直写「正在加载」。
 不连外网、不碰在跑的服务：和风接口换成假函数，配置都是假的。HOME_PY / HOME_HTML 可以指向待装的副本。"""
@@ -42,14 +42,14 @@ class FakeQWeather:
         if path == '/geo/v2/city/lookup':
             return {'code': '200', 'location': [{'id': '101080101', 'name': '测试城', 'adm1': '测试省', 'adm2': '测试城',
                                                  'lat': '40.84', 'lon': '111.75'}]}
-        if path == '/v7/weather/now':
+        if path == 'forecast:current':
             return {'code': '200', 'now': {'temp': '3', 'feelsLike': '0', 'text': '晴', 'icon': '100', 'humidity': '30',
                                            'windDir': '北风', 'windScale': '3', 'obsTime': '2026-12-03T16:00+08:00'}}
-        if path in ('/v7/weather/7d', '/v7/weather/3d'):
+        if path in ('forecast:daily7', 'forecast:daily3'):
             return {'code': '200', 'daily': [{'fxDate': f'2026-12-{3 + i:02d}', 'tempMax': '5', 'tempMin': '-8', 'textDay': '晴',
                                               'iconDay': '100', 'textNight': '晴', 'iconNight': '150', 'sunrise': '07:40',
                                               'sunset': '16:55'} for i in range(7)]}
-        if path == '/v7/weather/24h':
+        if path == 'forecast:hourly':
             if self.fail_24h > 0:
                 self.fail_24h -= 1
                 raise ConnectionError('weather HTTP 502')
@@ -123,7 +123,7 @@ class WeatherH24Tests(unittest.TestCase):
             # 只失败一次：当场补取成功，照常缓存 15 分钟
             fake.calls.clear(); fake.fail_24h = 1
             d2, _ = await w.get_detail_with_seq(None, force=True, city='测试城')
-            self.assertEqual(fake.calls.count('/v7/weather/24h'), 2, '24h 失败要马上再取一次')
+            self.assertEqual(fake.calls.count('forecast:hourly'), 2, '24h 失败要马上再取一次')
             self.assertEqual(len(d2['hourly']), 24)
             self.assertEqual(slot['ttl'], m.WEATHER_TTL)
 
@@ -131,7 +131,7 @@ class WeatherH24Tests(unittest.TestCase):
             slot['last_force'] = 0.0
             fake.calls.clear(); fake.fail_24h = 2
             d3, s3 = await w.get_detail_with_seq(None, force=True, city='测试城')
-            self.assertEqual(fake.calls.count('/v7/weather/24h'), 2)
+            self.assertEqual(fake.calls.count('forecast:hourly'), 2)
             drop = d3['updated'] // 3600 - d2['updated'] // 3600   # 一般是 0；正好跨整点时是 1
             self.assertEqual([h['time'] for h in d3['hourly']], [h['time'] for h in d2['hourly']][drop:], '沿用上一份逐小时预报')
             self.assertEqual(d3['hourly_at'], d2['hourly_at'])
@@ -144,7 +144,7 @@ class WeatherH24Tests(unittest.TestCase):
             # 过了 5 分钟（缓存时间往前拨），再请求就重新取，这次取到了
             slot['fetched'] -= m.WEATHER_H24_RETRY + 1
             d5, s5 = await w.get_detail_with_seq(None, city='测试城')
-            self.assertIn('/v7/weather/24h', fake.calls)
+            self.assertIn('forecast:hourly', fake.calls)
             self.assertGreater(s5, s4)
             self.assertEqual(len(d5['hourly']), 24)
             self.assertEqual(d5['hourly_at'], d5['updated'])

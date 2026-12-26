@@ -304,9 +304,10 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(H._om_iaqi(35, bps), 50)
         self.assertEqual(H._om_iaqi(0, bps), 0)
 
-    def test_only_home_is_warmed_in_the_background(self):
+    def test_background_warms_home_details_and_lightweight_outlook(self):
         loop = HOME_PY.read_text().split('async def _weather_warm_loop():', 1)[1].split('weather_warm_task =', 1)[0]
         self.assertIn("weather.get_detail_with_seq(app_[SESSION], city=cfg_w['city'])", loop)
+        self.assertIn('await weather.refresh_outlook(app_[SESSION])', loop)
         self.assertNotIn('extra_cities', loop)
         self.assertNotIn('force=True', loop)
 

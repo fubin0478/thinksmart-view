@@ -340,9 +340,9 @@ class Server(AioHTTPTestCase or unittest.TestCase):
             await asyncio.sleep(0)
             h0 = int(time.time()) // 3600 * 3600
             iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone(dt.timedelta(hours=9))).isoformat(timespec='minutes')
-            return {'/v7/weather/now': {'now': {'temp': '6', 'feelsLike': '3', 'icon': '151', 'text': '多云', 'humidity': '97'}},
-                    '/v7/weather/24h': {'hourly': [{'fxTime': iso(h0 + 3600 * (k + 1)), 'temp': str(7 + k), 'icon': '100', 'text': '晴'} for k in range(24)] + [{'fxTime': 'x'}]},
-                    '/v7/weather/3d': {'daily': [{'fxDate': '2026-12-11', 'tempMin': '-9', 'tempMax': '14'}, {'fxDate': '2026-12-12', 'tempMin': '', 'tempMax': '1'}]}}[path]
+            return {'forecast:current': {'now': {'temp': '6', 'feelsLike': '3', 'icon': '151', 'text': '多云', 'humidity': '97'}},
+                    'forecast:hourly': {'hourly': [{'fxTime': iso(h0 + 3600 * (k + 1)), 'temp': str(7 + k), 'icon': '100', 'text': '晴'} for k in range(24)] + [{'fxTime': 'x'}]},
+                    'forecast:daily3': {'daily': [{'fxDate': '2026-12-11', 'tempMin': '-9', 'tempMax': '14'}, {'fxDate': '2026-12-12', 'tempMin': '', 'tempMax': '1'}]}}[path]
 
         async def fake_home(_self, _sess, force=False, city=None):
             case.home_calls += 1
@@ -429,7 +429,7 @@ class Server(AioHTTPTestCase or unittest.TestCase):
             await self.set_cities(*tzs[i:i + 16])
             j = await (await self.client.get(self.URL, headers=self.HDR)).json()
             self.assertEqual(set(j['items']), set(tzs[i:i + 16]))
-            got = {tuple(map(float, reversed(p['location'].split(',')))) for path, p in self.calls if path.endswith('/now')}
+            got = {tuple(map(float, reversed(p['location'].split(',')))) for path, p in self.calls if path == 'forecast:current'}
             for tz in tzs[i:i + 16]:
                 if tz != 'Asia/Shanghai':
                     self.assertTrue(any(abs(a - ll[tz][0]) < .6 and abs(b - ll[tz][1]) < .7 for a, b in got), f'{tz} 查天气的地方和页面上的不是一处')

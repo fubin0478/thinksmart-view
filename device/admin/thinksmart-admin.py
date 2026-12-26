@@ -9990,9 +9990,17 @@ class Admin:
                             raise ApiError(f"城市查询失败（HTTP {r1.status} / code={g_raw.get('code')}），请检查 API Host 与凭据", 502)
                     if not loc_id:
                         raise ApiError(f"城市查询失败（HTTP {last_status} / code={last_code}），请检查 API Host 与凭据", 502)
+                    try:
+                        lat, lon = float(loc['lat']), float(loc['lon'])
+                    except (KeyError, TypeError, ValueError):
+                        raise ApiError('城市坐标不可用', 502) from None
+                    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                        raise ApiError('城市坐标不可用', 502)
+                    endpoint = f'/weather/v1/current/{lat:.2f}/{lon:.2f}'
+                    params = {'lang': 'zh', 'localTime': 'true'}
                     async with self.sess.get(
-                        f'{base_u}/v7/weather/now',
-                        params={'location': loc_id},
+                        f'{base_u}{endpoint}',
+                        params=params,
                         headers=hdrs,
                         timeout=aiohttp.ClientTimeout(total=12, sock_connect=5),
                         allow_redirects=False,
@@ -10000,8 +10008,11 @@ class Admin:
                         w_raw = json.loads((await read_resp_bounded(r2, 131072)).decode('utf-8'))
                         ms = round((time.monotonic() - t0) * 1000)
                         w_code = str(w_raw.get('code'))
-                        if r2.status == 200 and w_code == '200':
-                            nw = w_raw.get('now') or {}
+                        if r2.status == 200 and isinstance(w_raw.get('temperature'), dict):
+                            humidity = w_raw.get('humidity')
+                            nw = {'temp': round(float(w_raw['temperature']['value'])),
+                                  'text': (w_raw.get('condition') or {}).get('text', ''),
+                                  'humidity': round(100 * humidity) if isinstance(humidity, (float, int)) else ''}
                             break
                         if idx + 1 < len(auth_candidates) and (r2.status in (401, 403) or w_code in ('401', '403')):
                             loc_id = ''

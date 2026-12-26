@@ -858,8 +858,10 @@ class Round7FullStackRegressionTests(unittest.TestCase):
                     def get(self, url, params=None, headers=None, **_kw):
                         seen_headers.append(dict(headers or {}))
                         if "/geo/v2/city/lookup" in url:
-                            return _FakeResp({"code": "200", "location": [{"id": "101010100", "name": "北京"}]})
-                        return _FakeResp({"code": "200", "now": {"text": "晴", "temp": "18", "humidity": "35"}})
+                            return _FakeResp({"code": "200", "location": [{"id": "101010100", "name": "北京", "lat": "39.90", "lon": "116.40"}]})
+                        if "/weather/v1/current/39.90/116.40" in url:
+                            return _FakeResp({"temperature": {"value": 9.1}, "humidity": 0.52, "condition": {"text": "多云"}})
+                        raise AssertionError("unexpected weather route")
 
                 async def _noop_verify(_u, _lbl):
                     return None
@@ -884,6 +886,8 @@ class Round7FullStackRegressionTests(unittest.TestCase):
                 self.assertTrue(body.get("ok"), body)
                 self.assertEqual(len(seen_headers), 2)
                 self.assertTrue(seen_headers[0].get("Authorization", "").startswith("Bearer "))
+
+                self.assertIn("多云 9°C · 湿度 52%", body["message"])
 
         # 3) sbin & repo-only script checks
         self.assertIn("prev_jwt = json.load(ef)", PATHS["set_fo_sbin"].read_text("utf-8"))

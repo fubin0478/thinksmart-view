@@ -528,7 +528,7 @@ class R127HomeServerIntegrationTests(AioHTTPTestCase):
                     }
                 if path == '/v7/astronomy/sun':
                     raise ConnectionError('sun down')
-                if path == '/v7/weather/now':
+                if path == 'forecast:current':
                     raise ConnectionError('wx down')
                 if path == '/v7/astronomy/moon':
                     return {'code': '200', 'moonPhase': [{'name': '满月', 'illumination': '150', 'value': '1.8'}]}
@@ -549,7 +549,7 @@ class R127HomeServerIntegrationTests(AioHTTPTestCase):
             # Astronomical sunrise/sunset fallback filled even though /v7/astronomy/sun failed
             self.assertRegex(j['sunrise'], r'^\d\d:\d\d$')
             self.assertRegex(j['sunset'], r'^\d\d:\d\d$')
-            # Open-Meteo coastal weather fallback filled even though /v7/weather/now failed
+            # Open-Meteo coastal weather fallback filled even though forecast:current failed
             self.assertIsNotNone(j['weather'])
             self.assertEqual(j['weather']['temp'], '14')
             # Moon illumination/value clamped to [0..100] and [0..1]

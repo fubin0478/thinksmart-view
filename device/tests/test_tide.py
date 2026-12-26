@@ -299,7 +299,7 @@ class TideApiTests(AioHTTPTestCase):
             if path == '/v7/astronomy/moon':
                 return {'code': '200', 'moonrise': f'{today_iso}T08:10+08:00', 'moonset': f'{today_iso}T20:25+08:00',
                         'moonPhase': [{'name': '满月', 'illumination': '98', 'value': '0.50'}]}
-            if path == '/v7/weather/now':
+            if path == 'forecast:current':
                 return {'code': '200', 'now': {'temp': '9', 'text': '晴', 'windDir': '西北风', 'windScale': '3', 'windSpeed': '16', 'pressure': '1021', 'humidity': '55'}}
             if path == '/geo/v2/poi/lookup':
                 return {'code': '200', 'poi': [{'id': 'P2951', 'name': '大连老虎滩', 'adm1': '辽宁', 'adm2': '大连', 'lat': '38.87', 'lon': '121.68'}]}

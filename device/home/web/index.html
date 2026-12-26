@@ -744,6 +744,14 @@ body.enter .dock > * { animation-delay: .06s; }
 .wp-sec-h { display: flex; align-items: center; gap: 10px; height: 28px; flex: none; min-width: 0; }
 .wp-sec-h > b { font-size: 20px; font-weight: 700; white-space: nowrap; flex: none; }
 .wp-hint { margin-left: auto; font-size: 16px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-rain { flex: none; min-height: 36px; padding: 0 14px; border-radius: 18px; color: var(--sv); background: var(--ctl); font-size: 17px; font-weight: 600; }
+.wp-rain[hidden] { display: none; }
+.wp-rain-bars { display: flex; align-items: end; height: 156px; gap: 5px; background: repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 25%); }
+.wp-rain-bars i { flex: 1; background: var(--sv); border-radius: 6px 6px 2px 2px; min-height: 3px; }
+.wp-rain-bars i.past { opacity: .25; }
+.wp-rain-axis { display: flex; justify-content: space-between; margin: 10px 0 20px; font-size: 18px; color: var(--t2); }
+.wp-rain-lead { font-size: 30px; margin: 20px 0 6px; font-weight: 650; }
+.wp-rain-note { font-size: 18px; color: var(--t2); line-height: 1.6; }
 .wp-hero { height: 274px; flex: none; padding: 16px 22px 16px; }
 .wp-now { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 96px; }
 .wp-now-l { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -2945,7 +2953,7 @@ html.tskb-open .mpage .ms-foot { padding: 8px; }
     </div>
     <div class="wp-col">
       <section class="wp-card wp-hcard" aria-label="24小时预报">
-        <div class="wp-sec-h"><b>24 小时逐时预报</b><span class="wp-hint num" id="wpH24Sub">左右滑动查看 24 小时</span></div>
+        <div class="wp-sec-h"><b>24 小时逐时预报</b><span class="wp-hint num" id="wpH24Sub">左右滑动查看 24 小时</span><button id="wpRain" class="wp-rain" hidden></button></div>
         <div class="wp-hscroll" id="wpHourly"><div class="wp-htrack" id="wpHTrack"></div></div>
       </section>
       <section class="wp-card wp-dcard" aria-label="未来7天预报">
@@ -3848,18 +3856,22 @@ function renderWpCityTabs() {
   if (!box) return;
   const hc = homeCityName();
   const list = (wpCurCity && !wpCities.includes(wpCurCity)) ? [...wpCities, wpCurCity] : wpCities;
-  const sig = list.map(c => {
+  const tabTemp = c => {
     const hit = weatherCityMap.get(c);
-    const t = (hit && hit.data && hit.data.now && hit.data.now.temp != null) ? hit.data.now.temp
-      : (c === hc && lastWeatherBase && lastWeatherBase.now && lastWeatherBase.now.temp != null ? lastWeatherBase.now.temp : '');
+    const detail = hit && hit.data;
+    const preview = lastWeatherBase && lastWeatherBase.previews && lastWeatherBase.previews[c];
+    if (preview && (!detail || preview.updated > detail.updated)) return preview.temp;
+    const src = detail || (c === hc && lastWeatherBase);
+    return src && src.now && src.now.temp != null ? src.now.temp : '';
+  };
+  const sig = list.map(c => {
+    const t = tabTemp(c);
     return `${c === wpCurCity ? '*' : ''}${c}:${t}`;
   }).join('|');
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.innerHTML = list.map(c => {
-    const hit = weatherCityMap.get(c);
-    const t = (hit && hit.data && hit.data.now && hit.data.now.temp != null && hit.data.now.temp !== '') ? hit.data.now.temp
-      : (c === hc && lastWeatherBase && lastWeatherBase.now && lastWeatherBase.now.temp != null && lastWeatherBase.now.temp !== '' ? lastWeatherBase.now.temp : '');
+    const t = tabTemp(c);
     const on = c === wpCurCity;
     return `<button class="wp-ctab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-city="${esc(c)}"><span>${esc(c)}</span>${t !== '' ? `<em class="num">${esc(t)}°</em>` : ''}</button>`;
   }).join('');
@@ -3996,7 +4008,7 @@ function openWeatherPage(dayIdx = 0, city = '') {
   renderWeatherPage();
   if (!curWpDetail()) setText($('wpReg'), '正在读取 ' + wpCurCity + ' 实时气象…');
   const hit = weatherCityMap.get(wpCurCity);
-  if (!hit || elapsedSince(hit.at) > 300) loadWeatherDetail(false, wpCurCity);
+  if (!hit || elapsedSince(hit.at) > 300 || Date.now() / 1000 - hit.data.updated >= 900) loadWeatherDetail(false, wpCurCity);
   setTimeout(prefetchOtherWpCities, 1800);
   if (!$('modal').classList.contains('show') && !wp.contains(document.activeElement)) wp.focus({ preventScroll: true });
 }
@@ -4037,6 +4049,8 @@ function fetchCityDetail(city, force = false) {
   return p;
 }
 async function prefetchOtherWpCities() {
+  // QWeather supplies hourly tab temperatures. Only load details for the selected city.
+  if (!lastWeatherBase || lastWeatherBase.source !== 'open_meteo') return;
   for (const c of wpCities) {
     if (!wpOpen()) break;
     if (c === wpCurCity) continue;
@@ -4052,6 +4066,7 @@ function selectWpCity(city) {
   if (!city) return;
   if (city === wpCurCity) { $('wpHourly').scrollLeft = 0; return; }
   wpCurCity = city;
+  $('wpRain').hidden = true;
   wpDayIdx = 0;
   wpRefSeq++;
   weatherDetailBusy = false;
@@ -4061,7 +4076,7 @@ function selectWpCity(city) {
   const hit = weatherCityMap.get(city);
   if (hit && hit.data) {
     renderWeatherPage();
-    if (elapsedSince(hit.at) > 600) loadWeatherDetail(false, city);
+    if (elapsedSince(hit.at) > 600 || Date.now() / 1000 - hit.data.updated >= 900) loadWeatherDetail(false, city);
   } else if (city === homeCityName() && lastWeatherBase) {
     renderWeatherPage();
     loadWeatherDetail(false, city);
@@ -4126,9 +4141,37 @@ function uvDesc(uv, idxs) {
   if (uv != null && uv !== '') return `${uv}${hit && hit.category ? ' · ' + hit.category : ''}`;
   return hit && hit.category ? hit.category : '--';
 }
+function renderRain(d) {
+  const btn = $('wpRain'), rain = d && d.rain;
+  btn.hidden = true;
+  btn.onclick = null;
+  if (wpCurCity !== homeCityName() || !rain || rain.city !== wpCurCity || wxOld(rain.updated)) return;
+  const pts = rain.points, now = Date.now() / 1000;
+  if (!Array.isArray(pts) || pts.length !== 24 || pts[23].ts + 300 <= now) return;
+  const fmt = new Intl.DateTimeFormat('zh-CN', { timeZone: d.tz || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const at = ts => fmt.format(new Date(ts * 1000));
+  const wet = pts.filter(p => p.ts + 300 > now && p.mm > 0);
+  const first = wet[0], end = pts[23].ts + 300;
+  const kind = first && first.type === 'snow' ? '降雪' : '降雨';
+  const label = first ? (first.ts <= now ? '当前有' + kind : at(first.ts) + ' 起有' + kind) : '预计无降水';
+  btn.hidden = false;
+  setText(btn, '2 小时 · ' + label + '  ›');
+  btn.onclick = () => {
+    if (wxOld(rain.updated)) { btn.hidden = true; loadWeatherDetail(false, wpCurCity); return; }
+    const peak = Math.max(0, ...wet.map(p => p.mm)), scale = Math.max(.5, ...pts.map(p => p.mm));
+    const bars = pts.map(p => `<i class="${p.ts+300<=now ? 'past' : ''}" style="height:${100*p.mm/scale}%" title="${at(p.ts)} · ${p.mm} mm"></i>`).join('');
+    const axis = [0,6,12,18,24].map(i => `<span>${at(pts[0].ts + i*300)}</span>`).join('');
+    openModal(`<h3>${esc(wpCurCity)} · 分钟级降水${closeBtn}</h3>
+      <div class="wp-rain-lead">${first ? label : at(end) + ' 前预计无降水'}</div>
+      <div class="wp-rain-note">${at(rain.updated)} 发布 · 每柱为 5 分钟累计降水量，单位毫米</div>
+      <div class="wp-rain-bars">${bars}</div><div class="wp-rain-axis num">${axis}</div>
+      <div class="wp-rain-note">${wet.length ? '预计到 ' + at(end) + ' 累计 ' + wet.reduce((n,p) => n+p.mm,0).toFixed(2) + ' 毫米，5 分钟峰值 ' + peak.toFixed(2) + ' 毫米' : '临近预报会随天气变化，请留意最新预报。'}</div>`, true);
+  };
+}
 function renderWeatherPage() {
   renderWpCityTabs();
   const d = curWpDetail();
+  renderRain(d);
   updateWpRefLabel();
   if (!d || !d.ok) return;
   const n = d.now || {};

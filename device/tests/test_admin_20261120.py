@@ -1659,10 +1659,10 @@ class SettingsConsoleTests(Base):
             'choices': [{'message': {'content': '', 'reasoning_content': 'OK'}}]
         }))
         up.router.add_get('/geo/v2/city/lookup', lambda _r: web.json_response({
-            'code': '200', 'location': [{'id': '101210101', 'name': '杭州'}]
+            'code': '200', 'location': [{'id': '101210101', 'name': '杭州', 'lat': '30.25', 'lon': '120.16'}]
         }))
-        up.router.add_get('/v7/weather/now', lambda _r: web.json_response({
-            'code': '200', 'now': {'text': '晴', 'temp': '16', 'humidity': '30'}
+        up.router.add_get('/weather/v1/current/30.25/120.16', lambda _r: web.json_response({
+            'temperature': {'value': 16}, 'condition': {'text': '晴'}, 'humidity': 0.3
         }))
         up.router.add_post('/anthropic/v1/messages', lambda _r: web.json_response({
             'content': [

@@ -94,26 +94,19 @@ class _FakeOpenMeteoSession:
                     'location': [{'id': '101010100', 'name': '北京', 'adm1': '北京市', 'adm2': '北京',
                                   'country': '中国', 'tz': 'Asia/Shanghai', 'lat': '39.90', 'lon': '116.40'}],
                 })
-            if '/v7/weather/now' in url:
-                return _FakeResp({
-                    'code': '200',
-                    'now': {'temp': '6', 'feelsLike': '4', 'text': '晴', 'icon': '100', 'humidity': '35',
-                            'windDir': '北风', 'windScale': '2', 'obsTime': '2026-12-17T13:00+08:00'},
-                })
-            if '/v7/weather/3d' in url or '/v7/weather/7d' in url:
-                return _FakeResp({
-                    'code': '200',
-                    'daily': [{'fxDate': f'2026-12-{17 + i:02d}', 'tempMax': '8', 'tempMin': '-2',
-                               'textDay': '晴', 'iconDay': '100', 'textNight': '晴', 'iconNight': '150',
-                               'sunrise': '07:31', 'sunset': '16:52'} for i in range(7)],
-                })
-            if '/v7/weather/24h' in url:
-                return _FakeResp({
-                    'code': '200',
-                    'hourly': [{'fxTime': f'2026-12-17T{(13 + i) % 24:02d}:00+08:00', 'temp': '5',
-                                'icon': '100', 'text': '晴', 'pop': '0', 'windDir': '北风', 'windScale': '2'}
-                               for i in range(24)],
-                })
+            point = {'temperature': {'value': 6}, 'feelsLike': {'value': 4}, 'humidity': 0.35,
+                     'condition': {'text': '晴', 'code': '100'}, 'wind': {'direction': {'degree': 0}, 'scale': 2}}
+            if '/weather/v1/current/' in url:
+                return _FakeResp(dict(point, validTime='2026-12-17T13:00+08:00'))
+            if '/weather/v1/daily/' in url:
+                return _FakeResp({'days': [
+                    {'forecastStartTime': f'2026-12-{17 + i:02d}T00:00+08:00', 'temperatureMax': {'value': 8},
+                     'temperatureMin': {'value': -2}, 'daytime': point, 'nighttime': point,
+                     'astro': {'sunrise': '2026-12-17T07:31+08:00', 'sunset': '2026-12-17T16:52+08:00'}}
+                    for i in range(7)]})
+            if '/weather/v1/hourly/' in url:
+                return _FakeResp({'hours': [dict(point, forecastTime=f'2026-12-17T{(13+i)%24:02d}:00+08:00')
+                                            for i in range(24)]})
             return _FakeResp({'code': '200', 'daily': [], 'alerts': []})
 
         if 'geocoding-api.open-meteo.com/v1/get' in url:
