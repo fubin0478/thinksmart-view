@@ -297,6 +297,21 @@ class HintFile(unittest.TestCase):
             self.assertEqual(current['seq'], old['seq'])
             self.assertNotIn('blank_seq', current)
 
+    def test_actions_are_ordered_across_clock_changes_and_restart(self):
+        with mock.patch.object(self.dev.time, 'time_ns', side_effect=[100, 100, 33, 22]):
+            self.s.blank_now()
+            a = self.hint()['blank_seq']
+            self.s.poke('page')
+            b = self.hint()['seq']
+            fresh = self.dev.Screen()
+            fresh.preview_screensaver('classic')
+            c = self.hint()['saver_preview_seq']
+            fresh.blank_now()
+            d = self.hint()['blank_seq']
+        self.assertTrue(a < b < c < d, (a, b, c, d))
+        fresh.brightness(80)
+        self.assertEqual((self.hint()['seq'], self.hint()['blank_seq'], self.hint()['saver_preview_seq']), (b, d, c))
+
     def test_02_a_failed_hold_can_be_sent_again(self):
         s = self.s
         with mock.patch.object(pathlib.Path, 'replace', side_effect=OSError('disk full')), self.assertLogs(self.dev.log, 'WARNING'):

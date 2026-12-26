@@ -212,28 +212,27 @@ class Screen:
                         ext_saver_keep_seq = cur['saver_keep_seq']
         except (OSError, ValueError, TypeError):
             pass
+        # Several atomic renames can collapse into one watcher notification.
+        # Keep *different* actions ordered, even after a clock correction or
+        # client restart. Passive writes must not generate an action.
+        if activity or blank or saver_preview or saver_keep:
+            previous = max(*before, ext_seq or 0, ext_blank_seq or 0,
+                           ext_saver_preview_seq or 0, ext_saver_keep_seq or 0)
+            stamp = max(previous + 1, time.time_ns())
         if activity:
-            self._seq = max(self._seq + 1, time.time_ns(), (ext_seq + 1) if ext_seq is not None else 0)
+            self._seq = stamp
         elif ext_seq is not None:
             self._seq = ext_seq
         if blank:
-            self._blank_seq = max(self._blank_seq + 1, time.time_ns(), (ext_blank_seq + 1) if ext_blank_seq is not None else 0)
+            self._blank_seq = stamp
         elif ext_blank_seq is not None:
             self._blank_seq = max(self._blank_seq, ext_blank_seq)
         if saver_preview:
-            self.saver_preview_seq = max(
-                self.saver_preview_seq + 1,
-                time.time_ns(),
-                (ext_saver_preview_seq + 1) if ext_saver_preview_seq is not None else 0,
-            )
+            self.saver_preview_seq = stamp
         elif ext_saver_preview_seq is not None:
             self.saver_preview_seq = max(self.saver_preview_seq, ext_saver_preview_seq)
         if saver_keep:
-            self.saver_keep_seq = max(
-                self.saver_keep_seq + 1,
-                time.time_ns(),
-                (ext_saver_keep_seq + 1) if ext_saver_keep_seq is not None else 0,
-            )
+            self.saver_keep_seq = stamp
         elif ext_saver_keep_seq is not None:
             self.saver_keep_seq = max(self.saver_keep_seq, ext_saver_keep_seq)
         ext_hold = self.overlay_active

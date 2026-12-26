@@ -56,7 +56,7 @@ class LocalRules(unittest.TestCase):
 
 
 class DeviceLoop(unittest.TestCase):
-    def simulate(self, start, events, *, init=3100, previous=None, lost=0, **overrides):
+    def simulate(self, start, events, *, init=3100, previous=None, lost=0, mono=1000.0, **overrides):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             m, bl = rig._isolated_blanker(Path(tmp), init_bl=init)
             hint = dict(seq=1, hold=False, brightness=70, idle=180, idle_window=NIGHT, wake_at_end=True,
@@ -97,10 +97,15 @@ class DeviceLoop(unittest.TestCase):
                         # One transient sysfs error. The next tick can write again.
                         original = _m.set_brightness.side_effect
 
-                        def fail_once(value):
-                            _m.set_brightness.side_effect = original
+                        remaining = int(action.get('sysfs_error', 1)) if isinstance(action, dict) else 1
+
+                        def fail_write(value):
+                            nonlocal remaining
+                            remaining -= 1
+                            if not remaining:
+                                _m.set_brightness.side_effect = original
                             return False
-                        _m.set_brightness.side_effect = fail_once
+                        _m.set_brightness.side_effect = fail_write
                     if action == 'external':
                         _bl[0] = 10
                     if action == 'call':
@@ -116,11 +121,12 @@ class DeviceLoop(unittest.TestCase):
             steps = []
             for i, item in enumerate(events):
                 dt, action = item if isinstance(item, tuple) else (item, None)
-                steps.append((wall + dt, 1000.0 + dt, event(i, action)))
+                steps.append((wall + dt, mono + dt, event(i, action)))
             with mock.patch.object(m, 'notify_screen_phase', side_effect=push):
-                pauses = rig._drive(m, bl, wall, 1000.0, steps, als_readings=lambda: 0.01)
+                pauses = rig._drive(m, bl, wall, mono, steps, als_readings=lambda: 0.01)
             snap()
             self.transitions, self.pauses, self.snapshots = changes, pauses, record
+            self.final_state = json.loads(path.read_text())
             return [r[0] for r in record]
 
     def test_saver_never_adds_to_off_delay(self):
@@ -283,6 +289,103 @@ class DeviceLoop(unittest.TestCase):
         self.assertEqual(self.snapshots[2][2], False)
         self.assertGreater(self.snapshots[2][1], 10)
         self.assertEqual(self.transitions[:2], ['blank','awake'])
+
+    def test_restart_keeps_original_idle_deadlines(self):
+        # Feed the next instance the tmpfs record from the previous run.
+        self.simulate((6, 20), [0, 180])
+        saved = self.final_state
+        seq = self.simulate((6, 29), [0, 60, 61], init=0, previous=saved, mono=1540)
+        self.assertEqual(seq, ['blank', 'saver', 'saver'])
+        self.assertEqual(self.transitions, ['saver'])
+        self.simulate((13, 0), [0, 120], idle_window=None)
+        saved = self.final_state
+        self.assertEqual(saved['phase'], 'saver')
+        # 165 seconds have elapsed on the same monotonic clock.
+        seq = self.simulate((13, 2), [0, 14, 15], init=1400, previous=saved, idle_window=None, mono=1165)
+        self.assertEqual(seq, ['saver', 'saver', 'blank'])
+        self.assertEqual(self.transitions, ['saver', 'blank'])
+        self.assertEqual(self.snapshots[0][1], 1400)
+
+    def test_restart_after_swipe_keeps_saver_until_the_new_idle_deadline(self):
+        self.simulate((12, 0), [0, 120, (130, {'saver_keep_seq': 3})], idle_window=None)
+        seq = self.simulate((12, 3), [0, 100, 129, 130], init=1400, previous=self.final_state,
+                            mono=1180, idle_window=None, saver_keep_seq=3)
+        self.assertEqual(seq, ['saver', 'saver', 'saver', 'blank'])
+
+    def test_restart_drops_stale_saver_and_does_not_replay_preview(self):
+        self.simulate((13, 0), [0, 120], idle_window=None)
+        saved = self.final_state
+        for change in ({'activity_seq': 8}, {'idle_since': 1800}, {'idle_since': False},
+                       {'preview': True}, {'idle_since': -100}):
+            seq = self.simulate((13, 2), [0, 5], init=1400, previous={**saved, **change},
+                                idle_window=None, mono=1165)
+            self.assertEqual(seq, ['awake', 'awake'])
+            self.assertEqual(self.transitions, ['awake'])
+        self.assertEqual(self.simulate((13, 2), [0, 14, 15], init=1400, previous=saved,
+                         idle_window=None, mono=1165, saver_after=0), ['awake', 'awake', 'blank'])
+
+    def test_coalesced_commands_only_apply_the_latest(self):
+        # The watcher may see only the last rename. Do not briefly wake a
+        # dark panel on the way to preview, or replay on a settings edit.
+        for newest, expected in [('seq', 'awake'), ('blank_seq', 'blank'), ('saver_preview_seq', 'saver')]:
+            for older in ('seq', 'blank_seq', 'saver_preview_seq'):
+                if newest == older:
+                    continue
+                with self.subTest(newest=newest, older=older):
+                    self.simulate((6, 20), [0, 180, (190, {older: 21, newest: 22}),
+                                  (191, {'brightness': 76}), 192], saver_after=0)
+                    self.assertEqual(self.snapshots[-1][0], expected)
+                    self.assertFalse(self.snapshots[-1][2])
+                    self.assertEqual(self.transitions, ['blank'] + ([] if expected == 'blank' else [expected]))
+
+    def test_manual_request_at_deadline_does_not_become_a_morning_wake(self):
+        for errors in (1, 2, 3, 4):
+            with self.subTest(errors=errors):
+                self.simulate((6, 20), [0, (180, {'blank_seq': 7, 'sysfs_error': errors}),
+                                       181, 183, 187, 600], saver_after=0)
+                self.assertEqual(self.snapshots[-1], ('blank', 0, False))
+                self.assertEqual(self.transitions, ['blank'])
+
+    def test_power_off_failure_never_replays_over_new_activity(self):
+        failure = {'blank_seq': 7, 'sysfs_error': 2}
+        self.simulate((6, 20), [0, (180, failure), (180.5, 'touch'), 182, 360, 361, 600], saver_after=0)
+        self.assertEqual(self.snapshots[1:5], [self.snapshots[0]] * 4)
+        self.assertEqual(self.snapshots[5], ('blank', 0, True))
+        self.assertEqual(self.snapshots[-1][0], 'awake')
+        self.assertEqual(self.simulate((12, 0), [0, (20, failure), 21, 23, 300], saver_after=0),
+                         ['awake'] * 5)
+        self.assertEqual(self.simulate((6, 20), [0, (180, failure), (181, {'idle': 0}), 185, 600],
+                                       saver_after=0), ['awake'] * 5)
+
+    def test_auto_blank_failure_backs_off_and_stops_at_end_of_window(self):
+        self.simulate((6, 20), [0, (180, {'sysfs_error': 2}), 180.5, 181, 182, 183, 600], saver_after=0)
+        self.assertEqual(self.snapshots[4][0], 'awake')
+        self.assertEqual(self.snapshots[5], ('blank', 0, True))
+        self.assertEqual(self.simulate((6, 26), [0, (239.5, 'fail_light'), 240, 241], saver_after=0),
+                         ['awake'] * 4)
+
+    def test_interactive_wake_retries_without_replaying_after_manual_off(self):
+        self.simulate((6, 20), [0, 180, (185, {'seq': 22, 'sysfs_error': True}), 186,
+                               (187, {'blank_seq': 23}), 190, 600], saver_after=0)
+        self.assertEqual(self.snapshots[3][0], 'awake')
+        self.assertEqual(self.snapshots[-1], ('blank', 0, False))
+        self.assertEqual(self.transitions, ['blank', 'awake', 'blank'])
+
+    def test_live_alarm_hold_retries_without_a_second_wake_command(self):
+        for attempt in ({'seq': 12, 'sysfs_error': 3}, {}):
+            # A failed hint file write is retried with the hold, not a new seq.
+            alarm = dict(attempt, client_hold=True, hold=True, why='alarm')
+            seq = self.simulate((23, 40), [0, 180, (181, alarm), 182, 185, 190, 240,
+                                (250, {'client_hold': False, 'hold': False}), 429, 430], saver_after=0)
+            self.assertEqual(seq[-5:], ['awake'] * 4 + ['blank'])
+            self.assertEqual(self.snapshots[5][2], False)
+            self.assertGreater(self.snapshots[5][1], 10)
+
+    def test_preview_rejected_during_sunrise_corrects_the_page(self):
+        # The client sends an optimistic preview to the page.
+        self.simulate((6, 20), [0, (1, 'sunrise'), (3, {'saver_preview_seq': 21}), 11, 140], saver_after=0)
+        self.assertEqual(self.transitions, ['awake'])
+        self.assertTrue(all(s[0] == 'awake' for s in self.snapshots))
 
     def test_adjust_brightness_then_return_to_original(self):
         self.simulate((12, 0), [0, 120, (125, {'saver_level': 45}), (135, {'saver_level':'system'}),
