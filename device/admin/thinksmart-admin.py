@@ -4222,14 +4222,8 @@ class Admin:
             if style == 'photo':
                 _require_photos_plugin()
             try:
-                with contextlib.suppress(Exception):
-                    async with self.sess.post(
-                        f'{CLIENT_API}/api/screensaver/wake',
-                        headers={'Host': '127.0.0.1:8090'},
-                        timeout=aiohttp.ClientTimeout(total=2.0),
-                    ):
-                        pass
-                    await asyncio.sleep(0.12)
+                # Preview can light the panel directly at the saver level.
+                # A separate wake would flash the home screen before validation.
                 async with self.sess.post(
                     f'{CLIENT_API}/api/screensaver/preview',
                     json={'style': style},

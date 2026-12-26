@@ -85,6 +85,14 @@ class DeviceLoop(unittest.TestCase):
                         hint.update(action)
                     if not step or isinstance(action, dict):
                         m.HINT_PATH.write_text(json.dumps(hint))
+                    if action == 'fail_light':
+                        # One transient sysfs error. The next tick can write again.
+                        original = _m.set_brightness.side_effect
+
+                        def fail_once(value):
+                            _m.set_brightness.side_effect = original
+                            return False
+                        _m.set_brightness.side_effect = fail_once
                     if action == 'external':
                         _bl[0] = 10
                     if action == 'call':
@@ -213,6 +221,27 @@ class DeviceLoop(unittest.TestCase):
     def test_no_premature_resume_if_wake_rule_is_corrupt(self):
         self.assertEqual(self.simulate((6, 20), [0, 180, (185, {'idle_window': [2000, 390]}), 200]),
                          ['awake', 'blank', 'blank', 'blank'])
+
+    def test_wake_failure_preserves_scheduled_blank_for_retry(self):
+        for wait, phase in [(0, 'awake'), (120, 'saver')]:
+            with self.subTest(wait=wait):
+                seq = self.simulate((6, 20), [0, 180, (600, 'fail_light'), 601, 610], saver_after=wait)
+                self.assertEqual(self.snapshots[2], ('blank', 0, True))
+                self.assertEqual(seq, ['awake', 'blank', 'blank', phase, phase])
+                self.assertEqual(self.transitions, ['blank', phase])
+                self.assertGreater(self.snapshots[-1][1], 10)
+
+    def test_manual_off_cancels_scheduled_retry(self):
+        seq = self.simulate((6, 20), [0, 180, (600, 'fail_light'), (601, {'blank_seq': 1}), 620])
+        self.assertEqual(seq, ['awake', 'blank', 'blank', 'blank', 'blank'])
+        self.assertEqual(self.snapshots[-1], ('blank', 0, False))
+        self.assertEqual(self.transitions, ['blank'])
+
+    def test_old_call_snapshot_does_not_replay_wake_on_restart(self):
+        for scheduled in (True, False):
+            seq = self.simulate((6, 25), [0, 20, 300], init=0, hold=True, client_hold=False,
+                                previous=dict(phase='blank', scheduled=scheduled))
+            self.assertEqual(seq, ['blank', 'blank', 'saver' if scheduled else 'blank'])
 
     def test_adjust_brightness_then_return_to_original(self):
         self.simulate((12, 0), [0, 120, (125, {'saver_level': 45}), (135, {'saver_level':'system'}),

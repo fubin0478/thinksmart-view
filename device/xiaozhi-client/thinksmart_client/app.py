@@ -3180,6 +3180,8 @@ class Client:
             # the blanker ignores the request while a conversation holds the screen; without this the saver
             # jumped up by itself once the conversation was over
             raise ValueError('正在和小智对话，说完再预览')
+        if getattr(self.screen, 'overlay_active', False) is True:
+            raise ValueError('通话或投屏中，结束后再预览屏保')
         if style is not None:
             if not isinstance(style, str) or style not in SCREENSAVER_STYLES:
                 raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {style!r}')
@@ -3212,17 +3214,19 @@ class Client:
         return payload
 
     async def wake_screensaver(self):
+        if self.screen.poke('page') is False:
+            raise OSError('暂时无法唤醒屏幕，请重试')
         self.screen_phase = 'awake'
         self.screen_night = False
         self._preview_style = None
         self._screen_preview = False
-        self.screen.poke('page')
         self._invalidate_display_cache()
         self.events.publish('screen', {'phase': 'awake', 'reason': 'ui'})
         return {'phase': 'awake'}
 
     async def keep_screensaver(self):
-        self.screen.keep_screensaver()
+        if self.screen.keep_screensaver() is False:
+            raise OSError('暂时无法保持屏保，请重试')
         return {'phase': self.screen_phase}
 
     async def set_screensaver_hold(self, hold, why=''):

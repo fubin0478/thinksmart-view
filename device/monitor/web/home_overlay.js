@@ -4462,6 +4462,46 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     clearTimeout(svPillT);
     svPillT = setTimeout(() => { svPillT = 0; svPill.classList.remove('show'); }, 1500);
   }
+  let svSwipeSaving = false, svSwipeNext = null;
+  async function svSaveSwipe(style, savedStyle) {
+    // Render every swipe immediately. During a write only the most recent
+    // choice needs saving, and an older response must never win.
+    svSwipeNext = { style, id: ++svSwipeSeq };
+    svSwipePendingUntil = Date.now() + 1800;
+    if (svSwipeSaving) return;
+    svSwipeSaving = true;
+    try {
+      while (svSwipeNext) {
+        const item = svSwipeNext;
+        svSwipeNext = null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          const reply = await fetch('/api/screensaver', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ style: item.style }),
+            signal: controller.signal,
+          });
+          if (!reply.ok) throw new Error('screensaver style not saved');
+          savedStyle = item.style;
+        } catch (_) {
+          if (item.id === svSwipeSeq && svSwipePendingUntil && saverShown &&
+              svPhase === 'saver' && svStyleOverride === item.style) {
+            svStyleOverride = savedStyle;
+            svRenderClock(true);
+            svScheduleTick();
+            svShowPill('样式未保存，请重试');
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+    } finally {
+      svSwipeSaving = false;
+      if (svSwipePendingUntil) svSwipePendingUntil = Date.now() + 250;
+    }
+  }
   async function svSyncHold() {
     if (svHoldPending || svHoldRetry || svHoldWanted === svHoldConfirmed) return;
     const wanted = svHoldWanted, hold = wanted === true;
@@ -4664,7 +4704,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         svHoldConfirmed = window.__tsUi.status.screen_saver_suspended ? 'photo' : serverHold;
       }
       if ((d.reason === 'style' || d.reason === 'clock_tick') && svPhase === 'awake' && Date.now() < svLocalWakeUntil) return;
-      if (d.reason === 'style' && svSwipePendingUntil && Date.now() < svSwipePendingUntil && svStyleOverride && d.style !== svStyleOverride) return;
+      if (d.reason === 'style' && svSwipePendingUntil && (svSwipeSaving || Date.now() < svSwipePendingUntil) &&
+          svStyleOverride && d.style !== svStyleOverride) return;
+      if (ph !== 'saver') svSwipePendingUntil = 0;
       const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
       if (byTouch) svSwallowUntil = Math.max(svSwallowUntil, Date.now() + 450);
       if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
@@ -4759,21 +4801,15 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       if (svPhase !== 'blank' && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
         const step = dx > 0 ? 1 : -1;
         const avail = svAvailStyles();
-        const curIdx = Math.max(0, avail.indexOf(svStyleNow()));
+        if (!cur.keepSent) fetch('/api/screensaver/keep', { method: 'POST' }).catch(() => {});
+        const previous = svStyleNow();
+        const curIdx = Math.max(0, avail.indexOf(previous));
         const nextStyle = avail[(curIdx + step + avail.length) % avail.length];
         svStyleOverride = nextStyle;
-        const mySwipe = ++svSwipeSeq;
-        svSwipePendingUntil = Date.now() + 1800;
         svRenderClock(true);
         svScheduleTick();
         svShowPill(SV_LABELS[nextStyle]);
-        fetch('/api/screensaver', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ style: nextStyle }),
-        }).then(() => {}, () => {}).then(() => {
-          if (mySwipe === svSwipeSeq && svSwipePendingUntil) svSwipePendingUntil = Date.now() + 250;
-        });
+        svSaveSwipe(nextStyle, previous);
         return;
       }
       wakeScreensaverUi();

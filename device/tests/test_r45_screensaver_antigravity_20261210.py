@@ -1424,10 +1424,30 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     r_org = await cli.post('/api/screensaver', json={'style': 'flip'}, headers={'Origin': 'https://evil.example'})
                     self.assertEqual(r_org.status, 403)
 
+                    for overlay in ('intercom-call-active', 'uxplay-mirroring-active'):
+                        marker = td_p / overlay
+                        marker.touch()
+                        try:
+                            before = cli_dev.HINT_PATH.read_bytes()
+                            blocked = await cli.post('/api/screensaver/preview', json={'style': 'flip'})
+                            self.assertEqual(blocked.status, 400)
+                            self.assertEqual(fc.screen_phase, 'awake')
+                            self.assertEqual(cli_dev.HINT_PATH.read_bytes(), before)
+                        finally:
+                            marker.unlink()
+
                     r_prev = await cli.post('/api/screensaver/preview', json={'style': 'flip'})
                     self.assertEqual(r_prev.status, 200)
                     self.assertEqual(fc.screen_phase, 'saver')
                     self.assertEqual(fc._preview_style, 'flip')
+                    with mock.patch.object(fc.screen, '_write', return_value=False):
+                        before = len(fc.events.published)
+                        for action in ('wake', 'keep'):
+                            reply = await cli.post('/api/screensaver/' + action)
+                            self.assertEqual(reply.status, 503)
+                        self.assertEqual(fc.screen_phase, 'saver')
+                        self.assertEqual(fc.screen.saver_preview_style, 'flip')
+                        self.assertEqual(len(fc.events.published), before)
                     await cli.post('/api/screensaver', json={'brightness': 35})
                     self.assertEqual(json.loads(cli_dev.HINT_PATH.read_text())['saver_preview_style'], 'flip')
 
@@ -1666,7 +1686,9 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
             ['classic', '大时钟'],
             ['black', '纯黑'],
         ])
-        self.assertEqual(res['ring']['posts'], ['flip', 'photo', 'black', 'classic', 'black'])
+        # All five gestures above run in one JS task, before the first
+        # response. The async HoldPage tests also check the final commit.
+        self.assertEqual(res['ring']['posts'], ['flip'])
         self.assertEqual(res['races'], {
             'afterStaleSwipe': 'photo',
             'duringFadeHasPhotos': True,

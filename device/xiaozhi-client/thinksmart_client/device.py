@@ -77,16 +77,14 @@ class Screen:
             self.held = True
             self.why = 'talk'
             self.saver_preview_style = ''
-            self._write(activity=True)
+            self._publish_rules(activity=True)
 
     def release(self, activity=True):
         if self.held is not False:
             self.held = False
             if activity:
                 self.saver_preview_style = ''
-                self._write(activity=True)
-            else:
-                self._publish_rules()
+            self._publish_rules(activity=activity)
 
     def alarm(self, on):
         """An alarm rings: light the screen (it may be blank) and keep it on; when it stops, blank after
@@ -94,32 +92,36 @@ class Screen:
         if self.ringing != on:
             self.ringing = on
             self.why = 'alarm'
-            self._write(activity=True)
+            self._publish_rules(activity=True)
 
     def poke(self, why='talk'):
         """Wake the screen now (a wake word, a report); it blanks after the user's screen-off."""
+        before = self.why, self.saver_preview_style
         self.why = why
         self.saver_preview_style = ''
-        self._write(activity=True)
+        if self._write(activity=True):
+            return True
+        self.why, self.saver_preview_style = before
+        return False
 
     def dim(self, on):
         if self.dimmed != on:
             self.dimmed = on
-            self._write(activity=False)
+            self._publish_rules()
 
     def brightness(self, level, force=False):
         if force or self.level != level:
             self.level = level
-            self._write(activity=False)
+            self._publish_rules()
 
     @property
     def sync_pending(self):
         return self._sync_retry is not None
 
-    def _publish_rules(self, delay=1):
-        # Settings are durable before we publish them. Retry only the latest
-        # passive state, never replay a preview, an immediate blank or a wake.
-        if self._write(activity=False) or self.sync_pending:
+    def _publish_rules(self, delay=1, *, activity=False, blank=False):
+        # Retry the latest settings and holds. A failed alarm stop or hangup
+        # must not keep the panel lit. Never repeat a one-shot blank or wake.
+        if self._write(activity=activity, blank=blank) or self.sync_pending:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -163,7 +165,7 @@ class Screen:
         return False
 
     def keep_screensaver(self):
-        self._write(activity=False, saver_keep=True)
+        return self._write(activity=False, saver_keep=True)
 
     def set_ui_hold(self, on, why=''):
         """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
@@ -180,7 +182,15 @@ class Screen:
     def blank_now(self):
         """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
         self.held = False
-        self._write(activity=False, blank=True)
+        self._publish_rules(blank=True)
+
+    @property
+    def overlay_active(self):
+        try:
+            return ((HINT_PATH.parent / 'uxplay-mirroring-active').exists()
+                    or (HINT_PATH.parent / 'intercom-call-active').exists())
+        except OSError:
+            return False
 
     def _write(self, activity, blank=False, saver_preview=False, saver_keep=False):
         before = self._seq, self._blank_seq, self.saver_preview_seq, self.saver_keep_seq
@@ -226,13 +236,7 @@ class Screen:
             )
         elif ext_saver_keep_seq is not None:
             self.saver_keep_seq = max(self.saver_keep_seq, ext_saver_keep_seq)
-        try:
-            ext_hold = (
-                (HINT_PATH.parent / 'uxplay-mirroring-active').exists()
-                or (HINT_PATH.parent / 'intercom-call-active').exists()
-            )
-        except OSError:
-            ext_hold = False
+        ext_hold = self.overlay_active
         hint = {'hold': bool(self.held or self.ringing or ext_hold), 'ui_hold': bool(self.ui_hold), 'dim': self.dimmed,
                 'client_hold': bool(self.held or self.ringing), 'saver_suspended': self.saver_suspended,
                 'seq': self._seq, 'brightness': self.level, 'idle': self.idle,

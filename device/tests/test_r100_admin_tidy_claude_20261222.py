@@ -354,6 +354,7 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
             self.assertEqual(r.status, status, f'{style} {await r.text()}')
             sent = [b for p, b in self.posts if p == '/api/screensaver/preview']
             self.assertEqual(sent, [{'style': style}] if status == 200 else [])
+            self.assertNotIn('/api/screensaver/wake', [path for path, _ in self.posts])
 
     async def test_one_restart_button_restarts_both(self):
         calls, st = [], {'state': 'idle', 'hub': 200}

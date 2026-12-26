@@ -863,13 +863,19 @@ def make_app(client: Client, display_ctl=None):
     async def screensaver_wake(request):
         if not _local_origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
-        res = await client.wake_screensaver()
+        try:
+            res = await client.wake_screensaver()
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
         return web.json_response({'ok': True, **res})
 
     async def screensaver_keep(request):
         if not _local_origin_ok(request):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
-        res = await client.keep_screensaver()
+        try:
+            res = await client.keep_screensaver()
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
         return web.json_response({'ok': True, **res})
 
     async def screensaver_hold(request):

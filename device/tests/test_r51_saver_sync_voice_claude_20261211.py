@@ -68,7 +68,10 @@ def harness():
         ("class AbortController { constructor() { this.signal = {}; } abort() {} }",
          "class AbortController { constructor() { this.signal = { on: [] }; } abort() { this.signal.on.forEach(f => f()); } }"),
         ("return Promise.resolve({ ok: true }); };",
-         "if (!o.reply || u !== '/api/screensaver/hold') return Promise.resolve({ ok: true });\n"
+         "if (u === '/api/screensaver' && o.swipes) { const answer = o.swipes.shift();\n"
+         "      if (answer === 'later') return new Promise(yes => late.push(() => yes({ok:true})));\n"
+         "      return Promise.resolve({ok:answer === 'ok'}); }\n"
+         "    if (!o.reply || u !== '/api/screensaver/hold') return Promise.resolve({ ok: true });\n"
          "    sentAt.push(T - T0); const want = o.reply.length > 1 ? o.reply.shift() : o.reply[0];\n"
          "    if (want === 'none') return new Promise((_, no) => q.signal.on.push(() => no(new Error('aborted'))));\n"
          "    if (want === 'down') return Promise.reject(new Error('connection refused'));\n"
@@ -143,6 +146,28 @@ var __out = '';
       awake: st('awake', 'flip', false, { style: 'flip' }),
     };
   }
+  {
+    const right = s => { s.down(200,300); s.move(300,300); s.up(330,300); };
+    const saved = s => s.posts.filter(r => r[0] === '/api/screensaver').map(r => r[1].style);
+    const a = make({ swipes:['error'] }); a.phase('saver');
+    right(a); await tick();
+    out.failed = [a.look().style, a.look().shown, a.els.tsSvPill.textContent];
+    const b = make({ swipes:['later','ok'] }); b.phase('saver');
+    right(b); right(b); right(b);
+    out.pending = [saved(b), b.look().style];
+    b.late.shift()(); await tick();
+    out.settled = [saved(b), b.look().style];
+    const c = make({ swipes:['later','error'] }); c.phase('saver');
+    right(c); right(c); c.late.shift()(); await tick();
+    out.rollback = c.look().style;
+    const d = make({ swipes:['error'] }); d.phase('saver');
+    right(d); d.phase('blank'); await tick();
+    out.late = d.look().shown && !d.look().dim;
+    const e = make({ swipes:['ok','ok','ok','ok','ok'] }); e.phase('saver');
+    for (let i = 0; i < 4; ++i) { right(e); await tick(); }
+    e.down(330,300); e.up(200,300); await tick();
+    out.separate = [saved(e), e.posts.filter(p => p[0] === '/api/screensaver/keep').length];
+  }
   __out = JSON.stringify(out);
 })().catch(e => { __out = 'JSERROR ' + e + '\n' + (e && e.stack); });
 """
@@ -161,6 +186,15 @@ class HoldPage(unittest.TestCase):
 
     def test_01_once_each(self):
         self.assertEqual(self.r['once'], [[True], [True, False], [True, False, True]])
+
+    def test_swipes_keep_the_last_choice_and_rollback_failed_saves(self):
+        self.assertEqual(self.r['failed'][:2], ['classic', True])
+        self.assertIn('未保存', self.r['failed'][2])
+        self.assertEqual(self.r['pending'], [['flip'], 'black'])
+        self.assertEqual(self.r['settled'], [['flip', 'black'], 'black'])
+        self.assertEqual(self.r['rollback'], 'flip')
+        self.assertFalse(self.r['late'])
+        self.assertEqual(self.r['separate'], [['flip', 'photo', 'black', 'classic', 'black'], 5])
 
     def test_photo_only_pauses_the_saver(self):
         self.assertEqual(self.r['photo'], [{'hold': False, 'why': 'photo'}, {'hold': False}])
@@ -241,6 +275,27 @@ class HintFile(unittest.TestCase):
         self.assertNotIn('blank_seq', hint)
         self.assertNotIn('saver_keep_seq', hint)
         self.assertEqual(hint['seq'], before['seq'])
+
+    def test_release_failure_retries_only_the_current_hold_state(self):
+        s = self.s
+        for start, stop in ((s.hold, s.release), (lambda: s.alarm(True), lambda: s.alarm(False)),
+                            (s.hold, s.blank_now)):
+            start()
+            old = self.hint()
+            self.assertTrue(old['client_hold'])
+            loop = mock.Mock()
+            with mock.patch.object(asyncio, 'get_running_loop', return_value=loop), \
+                    mock.patch.object(pathlib.Path, 'replace', side_effect=OSError('tmpfs busy')), \
+                    self.assertLogs(self.dev.log, 'WARNING'):
+                stop()
+            self.assertTrue(s.sync_pending)
+            loop.call_later.assert_called_once()
+            loop.call_later.call_args.args[1]()
+            current = self.hint()
+            self.assertFalse(s.sync_pending)
+            self.assertFalse(current['client_hold'])
+            self.assertEqual(current['seq'], old['seq'])
+            self.assertNotIn('blank_seq', current)
 
     def test_02_a_failed_hold_can_be_sent_again(self):
         s = self.s
