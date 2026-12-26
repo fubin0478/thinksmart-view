@@ -3406,19 +3406,15 @@ for (const t of ['pointerdown', 'input']) document.addEventListener(t, () => {
   lastTouchAt = performance.now();
   if (back) syncSaverHold();
 }, { capture: true, passive: true });
-const pfNightNow = () => { const d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m >= 1380 || m < 390; };      // 23:00–6:30，和夜里不进屏保的时段一样
 function syncSaverHold() {
   const tx = typeof timerNow === 'function' && timerNow();
   const focus = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'run' && (!!focusNow() || !!(tx && tx.t.phase === 'running') || attended());
   const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
   const museOpen = typeof mpMuseOpen === 'function' && mpMuseOpen();
   const muse = museOpen && (musePttActive || museSendBusy || museDictating || (typeof isMuseCallActive === 'function' && isMuseCallActive()) || (attended() && (museQrOpen || !!($('museTextInp') && document.activeElement === $('museTextInp')))));
-  // 单独打开电子相框期间全天候暂停屏保，关闭相框或切离主页后自动恢复
+  // 全屏相框保持自己的画面，息屏仍由系统统一管理。老版本叠层仍可识别主题标记。
   const photo = typeof pfOpen === 'function' && pfOpen();
-  const photoHeld = visible && !document.hidden && photo && !(pfSettings.night_off && pfNightNow());      // r141：后台可以选「夜里让屏幕休息」，默认不选
-  // 2026-12-17 Claude r84: 画报主题停在桌面上（不在夜里 0:00–6:30）时不盖屏保画面（画报自己就是），
-  // 但和相框不同：只是「软暂停」，屏保时间到了照常调暗、到熄屏时间照常熄屏，不让屏幕整天亮着
-  // 2026-12-17 Claude r85: 小伙伴主题停在桌面上也一样（球球自己就是），用同一个软暂停
+  const photoHeld = visible && !document.hidden && photo;
   const gallery = visible && !document.hidden && !photo && !marketFrame && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()) || (typeof tsSpectrumHoldsSaver === 'function' && tsSpectrumHoldsSaver()));
   const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${muse ? 1 : 0}|${photoHeld ? 1 : 0}|${museOpen ? 1 : 0}|${gallery ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
@@ -6830,11 +6826,11 @@ function renderSleepBits() {
     if (fresh && visible && !(tpOpen() && $('tpage').dataset.view === 'night')) openTimerPage('night');
   }
 }
-/* night view: black, dim clock; screen off 1 minute after opening and 20 s after wake/tap (12 s when controls hidden); wake shows controls */
-let ntOffT = 0, ntWatchT = 0, ntLastOffAt = -1e9, ntCtlOn = false, ntWakeCtlUntil = 0, ntBlanked = false, ntVolT1 = 0, ntVolT2 = 0, ntMoreBusy = false, ntStopBusy = false, spWakeBusy = false;
+/* The night page only hides its controls. The system owns both idle timers. */
+let ntOffT = 0, ntWatchT = 0, ntCtlOn = false, ntWakeCtlUntil = 0, ntBlanked = false, ntVolT1 = 0, ntVolT2 = 0, ntMoreBusy = false, ntStopBusy = false, spWakeBusy = false;
 function stopNtVolRep() { clearTimeout(ntVolT1); clearInterval(ntVolT2); ntVolT1 = 0; ntVolT2 = 0; }
 function ntDisarm() { clearTimeout(ntOffT); ntOffT = 0; clearInterval(ntWatchT); ntWatchT = 0; ntWakeCtlUntil = 0; stopNtVolRep(); }
-function ntArmOff(ms) { clearTimeout(ntOffT); ntOffT = setTimeout(ntScreenOff, ms); }
+function ntArmOff(ms) { clearTimeout(ntOffT); ntOffT = setTimeout(ntHideControls, ms); }
 function ntShowCtl(on) { ntCtlOn = !!on; toggleCls($('tpNight'), 'ctl', ntCtlOn); }
 function ntOnScreenWake() {
   if (!tpOpen() || $('tpage').dataset.view !== 'night') return;
@@ -6875,22 +6871,17 @@ function syncNightWatch() {
     if (!ntWatchT) ntWatchT = setInterval(() => {
       if (!visible || document.hidden || ntBlanked || !tpOpen() || $('tpage').dataset.view !== 'night') { clearInterval(ntWatchT); ntWatchT = 0; return; }
       renderNight();
-      if (!ntOffT && monoNow() - ntLastOffAt > 15000) ntArmOff(ntCtlOn ? 20000 : 12000);
+      if (!ntOffT && ntCtlOn) ntArmOff(20000);
       if (ntDimSent === null) syncNightDim();
     }, 4000);
   } else if (ntWatchT) { clearInterval(ntWatchT); ntWatchT = 0; }
 }
-async function ntScreenOff() {
+function ntHideControls() {
   ntOffT = 0;
   if (ntBlanked || monoNow() < ntWakeCtlUntil) return;
   if (!tpOpen() || $('tpage').dataset.view !== 'night' || !visible || document.hidden || (st && st.music && st.music.sunrise_wake)) return;
   if ($('modal').classList.contains('show')) { ntArmOff(10000); return; }
   ntShowCtl(false);
-  ntLastOffAt = monoNow();
-  try {
-    const j = await api('/api/home/sleepmode', { action: 'screen_off' });
-    if (j && j.ok) { ntBlanked = true; ntDisarm(); }
-  } catch (e) {}
 }
 function renderNight() {
   const ss = sleepNow(), sl = st && st.music && st.music.sleep;
@@ -12421,7 +12412,7 @@ post({ ready: true });
 })();
 /* ---------- Digital Photo Frame Gallery ---------- */
 let pfRev = 0, pfCmdSeq = null, pfPhotos = [], pfAlbums = [], pfSlides = [], pfIdx = 0, pfShownItems = [];
-let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true, night_off: false };
+let pfSettings = { interval: 15, order: 'shuffle', fit_mode: 'collage', active_album: '', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
 let pfPaused = false, pfTimer = 0, pfClockT = 0, pfCtlT = 0, pfActiveSlot = 0, pfRenderGen = 0, pfLoadGen = 0;
 let pfLoading = false, pfFetching = false, pfLoadStartedAt = 0, pfLastAdvanceAt = 0, pfMetaPollT = 0, pfLoadRetryT = 0;
 let pfNeedRelayout = false, pfFailedCurrent = false, pfMutating = 0, pfResetStagePtr = null;

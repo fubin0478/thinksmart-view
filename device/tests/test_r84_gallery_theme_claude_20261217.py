@@ -165,7 +165,7 @@ class GalleryHomePageTests(unittest.TestCase):
         self.assertIn("(typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver())", self.html)
         self.assertIn('post({ saverHold: { focus, night, muse, photo: photoHeld, museOpen, gallery } });', self.html)
         ov = OVERLAY_JS.read_text(encoding='utf-8')
-        self.assertIn("const homeSoftHold = homeVisNow && !!svHold.gallery && svStyleNow() !== 'market';", ov)
+        self.assertIn("cfg.scheduled === undefined && !!svHold.gallery", ov)
         self.assertIn('busyOrBlocked || homeHold || homeSoftHold ||', ov)
         m = re.search(r'^\s*svHoldWanted = (.*);$', ov, re.M)
         self.assertIsNotNone(m)
@@ -281,7 +281,7 @@ class GallerySaverSimTests(unittest.TestCase):
         self.assertTrue(g['blank'] and g['dim'], '到了熄屏时间照常熄屏')
         self.assertTrue(g['after'], '换回经典桌面 / 进了夜里，屏保照常')
         self.assertTrue(g['sub'], '开着别的页面时照常进屏保')
-        self.assertEqual(g['photo'], {'saver': False, 'holds': [True]})
+        self.assertEqual(g['photo'], {'saver': False, 'holds': []})
 
 
 class GalleryAdminStoreTests(unittest.TestCase):

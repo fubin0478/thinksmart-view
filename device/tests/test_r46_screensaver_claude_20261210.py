@@ -583,16 +583,15 @@ class Blanker(unittest.TestCase):
         self.assertEqual(msgs, [])
         self.assertEqual([t for t, p in calls if p][0], 121.5)
 
-    def test_03_only_the_black_style_goes_black(self):
-        """6：总开关打开以后，大时钟、翻页时钟是亮着的屏保；「纯黑」样式才是到点直接熄屏。"""
+    def test_03_all_savers_keep_the_panel_on(self):
         steps = ((1, 0), (61.5, 0), (61.8, 0))
         for style in ('classic', 'flip'):
             m, _calls, bl, msgs = self.run_case(saver_after=60, style=style, steps=steps)
             self.assertEqual(msgs, [('saver', 'idle')], style)
             self.assertGreater(bl, m.BLANK_BRIGHTNESS, style)
         m, _calls, bl, msgs = self.run_case(saver_after=60, style='black', steps=steps)
-        self.assertEqual(msgs, [('blank', 'black_saver')])
-        self.assertLessEqual(bl, m.BLANK_BRIGHTNESS)
+        self.assertEqual(msgs, [('saver', 'idle')])
+        self.assertEqual(bl, m.MANUAL_MIN)
 
 
 class Client(unittest.TestCase):
@@ -630,14 +629,15 @@ class Client(unittest.TestCase):
             me = object.__new__(app.Client)
             me.screensaver = {'enabled': True, 'minutes': 3, 'style': style, 'night_skip': True}
             me.screen_off = {'enabled': True, 'minutes': 5}
+            me._idle_lock = asyncio.Lock()
             me.screen_phase, me.screen_night, me.state = 'awake', False, 'idle'
             me.set_state = lambda *_a, **_k: None
             me.events = types.SimpleNamespace(publish=lambda *_a: None)
-            me.screen = types.SimpleNamespace(set_screensaver=lambda after, night, idle_seconds=None, style=None: told.append((after, style)))
+            me.screen = types.SimpleNamespace(set_screensaver=lambda after, rule, style: told.append((after, style)))
             with mock.patch.object(app.config, 'save', side_effect=lambda **k: saved.append(dict(k['screensaver']))):
                 for on in (False, True):
                     got = asyncio.run(app.Client.set_screensaver(me, enabled=on))
-                    self.assertEqual(got, {'enabled': on, 'minutes': 3, 'style': style, 'night_skip': True})
+                    self.assertEqual(got, app.normalize_screensaver({'enabled': on, 'minutes': 3, 'style': style}))
             self.assertEqual([x['style'] for x in saved], [style, style])
             self.assertEqual(told, [(0, style), (180, style)])
 

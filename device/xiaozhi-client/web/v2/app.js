@@ -558,11 +558,77 @@ $('orientSeg').addEventListener('click', e => {
 });
 addEventListener('ts-ui-sync', renderBright);
 
-/* ---- settings: screensaver (two-stage with screen-off) ----
-   svSwitch is the main switch: it only sends `enabled`. The look (大时钟 / 翻页时钟 / 纯黑) is svStyleSeg's alone. */
+/* Screen power and saver have separate rules, both relative to the last input. */
+const idlePeriod = s => s.scheduled ? s.start + ' 至 ' + (s.end < s.start ? '次日 ' : '') + s.end : '全天';
+function closeIdleEditor(p) {
+  $(p+'Editor').hidden = true;
+  $(p+'Edit').setAttribute('aria-expanded', 'false');
+}
+function renderIdleWindow(p, s) {
+  const sw = $(p+'Schedule');
+  sw.setAttribute('aria-checked', String(s.scheduled));
+  sw.disabled = !s.enabled;
+  $(p+'ScheduleRow').classList.toggle('off', !s.enabled);
+  $(p+'ScheduleNote').textContent = !s.enabled ? '已停用，保留时段设置' : s.scheduled ? '按设备当地时间生效' : '全天生效';
+  $(p+'Window').hidden = !s.enabled || !s.scheduled;
+  if ($(p+'Window').hidden) closeIdleEditor(p);
+  $(p+'Start').textContent = s.start;
+  $(p+'End').textContent = (s.end < s.start ? '次日 ' : '') + s.end;
+}
+function bindIdleWindow(p, get, save) {
+  const box = $(p+'Editor');
+  $(p+'Schedule').addEventListener('click', () => save({ scheduled: !get().scheduled }));
+  $(p+'Edit').addEventListener('click', () => {
+    if (!box.hidden) return closeIdleEditor(p);
+    closeIdleEditor(p === 'sv' ? 'off' : 'sv');
+    const s = get(), digits = (s.start + ':' + s.end).split(':').map(Number);
+    const cols = ['开始时', '开始分', '结束时', '结束分'].map((name, i) =>
+      '<div><span>'+name+'</span><button type="button" data-i="'+i+'" data-step="1" aria-label="增加'+name+'">＋</button>'+
+      '<b></b><button type="button" data-i="'+i+'" data-step="-1" aria-label="减少'+name+'">−</button></div>');
+    cols.splice(2, 0, '<span>至</span>');
+    box.innerHTML = '<div class="idle-numbers">'+cols.join('')+'</div><div class="idle-actions"><small aria-live="polite"></small>'+
+      '<button type="button" class="bt">取消</button><button type="button" class="bt solid">保存时段</button></div>';
+    const [cancel, ok] = box.querySelectorAll('.idle-actions button');
+    const values = () => ({start: pad(digits[0])+':'+pad(digits[1]), end: pad(digits[2])+':'+pad(digits[3])});
+    function refresh() {
+      box.querySelectorAll('b').forEach((b,i)=>{ b.textContent = pad(digits[i]); });
+      const { start, end } = values();
+      ok.disabled = start === end;
+      box.querySelector('small').textContent = ok.disabled ? '开始和结束不能相同' : (end < start ? '次日结束' : '当天结束');
+    }
+    for (const b of box.querySelectorAll('[data-step]')) {
+      const i = Number(b.dataset.i), size = i % 2 ? 60 : 24;
+      const step = () => { digits[i] = (digits[i]+Number(b.dataset.step)+size)%size; refresh(); };
+      let repeat, repeated = false;
+      const stop = () => clearTimeout(repeat);
+      b.onpointerdown = e => {
+        repeated = false;
+        b.setPointerCapture(e.pointerId);
+        const more = () => {
+          if (box.hidden || !b.isConnected || !b.hasPointerCapture(e.pointerId)) return;
+          repeated = true; step(); repeat = setTimeout(more, 115);
+        };
+        repeat = setTimeout(more, 480);
+      };
+      b.onpointerup = b.onlostpointercapture = b.onpointercancel = stop;
+      b.onclick = e => { if (!repeated || !e.detail) step(); };
+    }
+    cancel.onclick = () => closeIdleEditor(p);
+    ok.onclick = () => { if (!ok.disabled) { save(values()); closeIdleEditor(p); } };
+    refresh();
+    box.hidden = false;
+    $(p+'Edit').setAttribute('aria-expanded','true');
+    box.scrollIntoView({block:'nearest'});
+  });
+}
+const saverLevel = value => {
+  $('svLevel').value = value;
+  setBarPos($('svLevel'),value);
+  $('svLevelVal').textContent = value + '%';
+};
 const svEdit = {};
 function svSetting() {
-  return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
+  return Object.assign({ enabled: true, minutes: 2, style: 'flip', scheduled:false, start:'06:30', end:'23:00', brightness_mode:'style', brightness:20 }, ui.status.screensaver || {}, svEdit);
 }
 let _lastSvSig = '';
 // 屏保样式总是两行：看得见几个就平分成两行。一行最多竖屏 4 个、横屏 6 个，再加样式才会有第三行，名字不会挤在一起
@@ -578,22 +644,29 @@ const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() 
 function renderScreensaver() {
   const s = svSetting();
   const photosOn = svPhotosOn(), museOn = svMuseOn(), effStyle = svStyleNow(s);
-  const sig = `${s.enabled?1:0}|${s.minutes}|${effStyle}|${s.night_skip?1:0}|${photosOn?1:0}|${museOn?1:0}`;
+  const sig = JSON.stringify([s,effStyle,photosOn,museOn]);
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
   $('svStyleRow').classList.toggle('off', !s.enabled);
   $('svMinutesRow').classList.toggle('off', !s.enabled);
   $('svMinutes').classList.toggle('off', !s.enabled);
-  $('svNightRow').classList.toggle('off', !s.enabled);
+  $('svLightRow').classList.toggle('off', !s.enabled);
   $('svPreviewBtn').disabled = !s.enabled;
   for (const b of $('svStyleSeg').children) b.classList.toggle('on', b.dataset.svStyle === effStyle);
   for (const b of $('svMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
-  $('svNightSwitch').disabled = !s.enabled;
-  $('svNote').textContent = s.enabled
-    ? (effStyle === 'muse' ? `${s.minutes} 分钟后显示任务和留言，息屏时隐藏` : effStyle === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${effStyle === 'classic' ? '大时钟' : (effStyle === 'photo' ? '电子相框' : effStyle === 'market' ? '行情看板' : '翻页时钟')}`)
-    : '已关闭，无操作将按下方设置直接熄屏';
+  renderIdleWindow('sv',s);
+  for (const b of $('svLightMode').children) {
+    b.classList.toggle('on',b.dataset.mode === s.brightness_mode);
+    b.disabled = !s.enabled;
+  }
+  $('svLevelBar').hidden = s.brightness_mode !== 'custom';
+  $('svLevel').disabled = !s.enabled;
+  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟、Muse 和纯黑用最低亮度，相框和行情跟随系统' :
+    s.brightness_mode === 'system' ? '与桌面保持一致' : '只在屏保期间使用，不改变桌面亮度';
+  saverLevel(s.brightness);
+  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',muse:'Muse 桌面',market:'行情看板',photo:'电子相框'}[effStyle];
+  $('svNote').textContent = s.enabled ? idlePeriod(s) + ' · 空闲 '+s.minutes+' 分钟后显示'+label : '已关闭，保留样式和时间';
 }
 let svSaveQueue = null, svSaveProm = null;
 function sendScreensaver(changes) {
@@ -614,7 +687,7 @@ function sendScreensaver(changes) {
             body: JSON.stringify(batch),
           })).json();
           if (r.ok === false) toast(r.error || '没保存上', 'error');
-          else if (r.screensaver && !svSaveQueue) ui.status.screensaver = r.screensaver;
+          else if (r.screensaver) ui.status.screensaver = r.screensaver;
         } catch (e) {
           toast('没保存上：客户端没有响应', 'error');
         }
@@ -629,7 +702,10 @@ function sendScreensaver(changes) {
   return svSaveProm;
 }
 $('svSwitch').addEventListener('click', () => sendScreensaver({ enabled: !svSetting().enabled }));
-$('svNightSwitch').addEventListener('click', () => sendScreensaver({ night_skip: !svSetting().night_skip }));
+bindIdleWindow('sv', svSetting, sendScreensaver);
+for (const b of $('svLightMode').children) b.addEventListener('click', () => sendScreensaver({brightness_mode:b.dataset.mode}));
+bindSmartSlider($('svLevel'), saverLevel, brightness => sendScreensaver({brightness}));
+$('svLevel').addEventListener('change', e => sendScreensaver({brightness:Number(e.target.value)}));
 $('svStyleSeg').addEventListener('click', e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-sv-style]');
   if (!b || b.hidden || !svSetting().enabled) return;
@@ -669,25 +745,28 @@ $('svPreviewBtn').addEventListener('click', async () => {
 /* ---- settings: auto screen-off (the client hints the system's screen blanker) ---- */
 const offEdit = {};   // a change on its way
 function offSetting() {
-  return Object.assign({ enabled: true, minutes: 5 }, ui.status.screen_off || {}, offEdit);
+  return Object.assign({ enabled: true, minutes: 5, scheduled:false, start:'23:00', end:'06:30', wake_at_end:true }, ui.status.screen_off || {}, offEdit);
 }
 let _lastOffSig = '';
 function renderScreenOff() {
   const s = offSetting();
   const sv = svSetting();
-  const svOn = !!sv.enabled;
-  const svBlack = svOn && sv.style === 'black';
-  const sig = `${s.enabled?1:0}|${s.minutes}|${svOn?1:0}|${svBlack?1:0}`;
+  const sig = JSON.stringify([s,sv]);
   if (sig === _lastOffSig) return;
   _lastOffSig = sig;
   $('offSwitch').setAttribute('aria-checked', String(s.enabled));
-  $('offMinutes').classList.toggle('off', !s.enabled);
-  for (const b of $('offMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('offNote').textContent = svBlack
-    ? '当前为纯黑屏保，进入屏保即同步熄屏（无亮光）'
-    : svOn
-      ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动进一步压暗熄屏` : '屏保保持当前亮度，开启后可进一步压暗熄屏')
-      : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
+  $('offMinutesRow').classList.toggle('off', !s.enabled);
+  for (const b of $('offMinutes').children) {
+    b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
+    b.disabled = !s.enabled;
+  }
+  renderIdleWindow('off',s);
+  $('offWakeRow').hidden = !s.enabled || !s.scheduled;
+  $('offWake').setAttribute('aria-checked', String(s.wake_at_end));
+  $('offNote').textContent = s.enabled ? idlePeriod(s)+' · 空闲 '+s.minutes+' 分钟后息屏' : '已关闭，空闲时保持亮屏';
+  $('idleSummary').textContent = sv.enabled && s.enabled ?
+    '屏保和息屏都从最后一次操作开始计时。时段重叠时，达到息屏时间就直接息屏。' :
+    '屏保和息屏可单独使用。息屏后轻触屏幕即可唤醒，音乐继续播放。';
 }
 let offSaveQueue = null, offSaveProm = null;
 function sendScreenOff(changes) {
@@ -704,6 +783,7 @@ function sendScreenOff(changes) {
           const r = await (await fetch('/api/screen-off', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                             body: JSON.stringify(batch) })).json();
           if (r.ok === false) toast(r.error || '没保存上', 'error');
+          else if (r.screen_off) ui.status.screen_off = r.screen_off;
         } catch (e) {
           toast('没保存上：客户端没有响应', 'error');
         }
@@ -716,6 +796,8 @@ function sendScreenOff(changes) {
   })();
   return offSaveProm;
 }
+bindIdleWindow('off', offSetting, sendScreenOff);
+$('offWake').addEventListener('click', () => sendScreenOff({wake_at_end: !offSetting().wake_at_end}));
 $('offSwitch').addEventListener('click', () => sendScreenOff({ enabled: !offSetting().enabled }));
 for (const b of $('offMinutes').children) b.addEventListener('click', () => sendScreenOff({ minutes: Number(b.dataset.m) }));
 
@@ -940,6 +1022,8 @@ function showSection(name) {
   if (!activeNav) return;
   if (name !== 'chat') cancelMicHold();
   setSection = name;
+  closeIdleEditor('sv');
+  closeIdleEditor('off');
   stopSheetScroll(true);
   blurSheetInput();
   for (const b of $('setNav').children) b.classList.toggle('on', b === activeNav);

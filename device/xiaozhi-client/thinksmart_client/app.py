@@ -51,7 +51,7 @@ import numpy as np
 
 from . import alarms, assistant, bridge, bt, config, mcp, muse_api, muse_proactive, muse_voice, wake_asr, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
-from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
+from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, current_screen_phase, normalize_screen_off, normalize_screensaver, stored_rule
 from .hub import Hub
 from .kws import Kws, model_supports_en_phones
 from .opus import Decoder, Encoder
@@ -325,7 +325,7 @@ class Client:
     screen_off = {'enabled': False, 'minutes': 5}
     screen_phase = 'awake'
     screen_night = False
-    screensaver = {'enabled': False, 'after_sec': 180, 'style': 'flip', 'night_off': True}
+    screensaver = {'enabled': False, 'minutes': 2, 'style': 'flip'}
     _preview_style = None
     _screen_preview = False
     _silent_close = False
@@ -479,20 +479,12 @@ class Client:
             log.warning('invalid brightness %r, using 100', level)
             level = 100
         self.screen.level = max(0, min(100, int(level)))
-        try:
-            self.screen_off = normalize_screen_off(cfg.get('screen_off'))
-        except ValueError:
-            log.warning('invalid screen_off %r, using the default', cfg.get('screen_off'))
-            self.screen_off = normalize_screen_off(None)
-        try:
-            self.screensaver = normalize_screensaver(cfg.get('screensaver'))
-        except ValueError:
-            log.warning('invalid screensaver %r, using the default', cfg.get('screensaver'))
-            self.screensaver = normalize_screensaver(None)
-        self.screen.saver_after = self._saver_after_seconds()
-        self.screen.saver_night_skip = bool(self.screensaver['enabled'] and self.screensaver['night_skip'])
-        self.screen.saver_style = Client._effective_saver_style(self.screensaver['style'])
-        self.screen.idle = self._screen_off_seconds()   # written by start()'s release()
+        self._idle_lock = asyncio.Lock()
+        self.screen_off = stored_rule(normalize_screen_off, cfg.get('screen_off'))
+        self.screensaver = stored_rule(normalize_screensaver, cfg.get('screensaver'))
+        self.screen.set_screensaver(self._saver_after_seconds(), self.screensaver,
+                                    Client._effective_saver_style(self.screensaver['style']), publish=False)
+        self.screen.blank_after(self._screen_off_seconds(), self.screen_off, publish=False)
         self.hub_seen = 0.0           # monotonic: last answer from the hub's HTTP side (health check)
         self.keys = Keys(on_step=self.volume_step, on_mic=self._on_mic)
         self.volume = None            # the device volume 0-100 (keys, voice, the page), as last read or set
@@ -3103,20 +3095,16 @@ class Client:
         return self.screensaver['minutes'] * 60 if self.screensaver['enabled'] else 0
 
     def _screen_off_seconds(self):
-        if not self.screen_off['enabled']:
-            return 0
-        if self.screensaver['enabled']:
-            return (self.screensaver['minutes'] + self.screen_off['minutes']) * 60
-        return self.screen_off['minutes'] * 60
+        return self.screen_off['minutes'] * 60 if self.screen_off['enabled'] else 0
 
     async def set_screen_off(self, **changes):
-        """Page: enabled and/or minutes (one of device.SCREEN_OFF_MINUTES); raises ValueError."""
-        self.screen_off = normalize_screen_off(self.screen_off, changes)
-        await asyncio.to_thread(lambda: config.save(screen_off=self.screen_off))
-        self.screen.blank_after(self._screen_off_seconds())
-        log.info('screen-off: %s', self.screen_off)
-        self.set_state(self.state)
-        return self.screen_off
+        async with self._idle_lock:
+            rule = normalize_screen_off(self.screen_off, changes)
+            await asyncio.to_thread(config.save, screen_off=rule)
+            self.screen_off = rule
+            self.screen.blank_after(self._screen_off_seconds(), rule)
+            self.set_state(self.state)
+            return rule
 
     @staticmethod
     def _effective_saver_style(style: str) -> str:
@@ -3133,7 +3121,10 @@ class Client:
         return style
 
     async def set_screensaver(self, **changes):
-        """Page: enabled, minutes, style, night_skip; raises ValueError."""
+        async with self._idle_lock:
+            return await Client._save_screensaver(self, changes)
+
+    async def _save_screensaver(self, changes):
         if changes.get('style') == 'market' and Client._effective_saver_style('market') != 'market':
             raise ValueError('请先启用金融行情插件')
         if changes.get('style') == 'muse' and Client._effective_saver_style('muse') != 'muse':
@@ -3147,15 +3138,11 @@ class Client:
                 raise
             except Exception:
                 pass
-        self.screensaver = normalize_screensaver(self.screensaver, changes)
-        await asyncio.to_thread(lambda: config.save(screensaver=self.screensaver))
-        eff_style = getattr(self, '_effective_saver_style', Client._effective_saver_style)(self.screensaver['style'])
-        self.screen.set_screensaver(
-            self._saver_after_seconds(),
-            bool(self.screensaver['enabled'] and self.screensaver['night_skip']),
-            idle_seconds=self._screen_off_seconds(),
-            style=eff_style,
-        )
+        rule = normalize_screensaver(self.screensaver, changes)
+        await asyncio.to_thread(config.save, screensaver=rule)
+        self.screensaver = rule
+        eff_style = Client._effective_saver_style(rule['style'])
+        self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style)
         if not self.screensaver['enabled'] and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'
             self.screen_night = False
@@ -3165,7 +3152,7 @@ class Client:
             self.events.publish('screen', {'phase': 'awake', 'reason': 'disabled'})
         elif self.screen_phase == 'saver' and 'style' in changes:
             self._preview_style = eff_style
-            self.screen.keep_screensaver()
+            # A swipe has its own /keep signal. An edit from the web is not activity.
             self.set_state(self.state)
             ev_payload = {'phase': 'saver', 'night': bool(self.screen_night), 'style': eff_style, 'reason': 'style'}
             if getattr(self, '_screen_preview', False):
@@ -3272,6 +3259,10 @@ class Client:
                 raise
             self._phase_sock = sock
             self.loop.add_reader(sock.fileno(), self._on_phase_dgram)
+            # No periodic clock ticks while the backlight is fully off. Read once
+            # after binding so we cannot miss a transition on client restart.
+            self.screen_phase = current_screen_phase(sock_path)
+            self.screen_night = self.screen_phase != 'awake' and self._in_saver_night()
         except OSError as e:
             log.warning('screen phase socket unavailable: %s', e)
 
@@ -4469,12 +4460,7 @@ class Client:
             stale_muse = muse_off and getattr(self.screen, 'saver_preview_style', '') == 'muse'
             stale_photo_preview = (not eff.get('photos', True)) and getattr(self.screen, 'saver_preview_style', '') == 'photo'
             if getattr(self.screen, 'saver_style', None) != want_sty or stale_photo_preview or stale_muse or stale_market:
-                self.screen.set_screensaver(
-                    self._saver_after_seconds(),
-                    bool(self.screensaver.get('enabled') and self.screensaver.get('night_skip')),
-                    idle_seconds=self._screen_off_seconds(),
-                    style=want_sty,
-                )
+                self.screen.set_screensaver(self._saver_after_seconds(), self.screensaver, want_sty)
             current_style = getattr(self, '_preview_style', None) or configured
             hidden = (current_style == 'muse' and muse_off) or (current_style == 'photo' and not eff.get('photos', True))
             hidden = hidden or (current_style == 'market' and market_off)

@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import socket
 import stat
 import threading
@@ -16,6 +17,84 @@ BACKLIGHT_PATH = Path('/sys/class/backlight/backlight/brightness')
 MINIMUM, MAXIMUM = 1400, 4095
 PREVIEW_SOCKET = Path('/run/user/1000/thinksmart-display.sock')
 PREVIEW_TTL = 2.0
+
+
+SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)
+SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
+SCREENSAVER_STYLES = ('classic', 'flip', 'photo', 'market', 'muse', 'black')
+SCREEN_OFF_DEFAULT = dict(enabled=True, minutes=5, scheduled=False, start='23:00', end='06:30', wake_at_end=True)
+SAVER_DEFAULT = dict(enabled=True, minutes=2, style='flip', scheduled=False, start='06:30', end='23:00',
+                     brightness_mode='style', brightness=20)
+
+
+def _idle_setting(defaults, minutes, setting, changes):
+    """Validate an entire rule after applying a partial edit. Old rules remain all-day."""
+    out = defaults.copy()
+    for src in (setting, changes):
+        if src is None:
+            continue
+        if not isinstance(src, dict):
+            raise ValueError('请提供有效的屏幕设置')
+        out.update((key, val) for key, val in src.items() if key in defaults)
+    for key, default in defaults.items():
+        if type(out[key]) is not type(default):
+            raise ValueError('设置格式有误，请重新选择')
+    if out['minutes'] not in minutes:
+        raise ValueError('请选择有效的空闲时间')
+    if not all(re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', out[k]) for k in ('start', 'end')):
+        raise ValueError('请用 24 小时制填写开始和结束时间')
+    if out['start'] == out['end']:
+        raise ValueError('开始和结束不能相同，全天生效请关闭指定时段')
+    return out
+
+
+def normalize_screen_off(setting, changes=None):
+    return _idle_setting(SCREEN_OFF_DEFAULT, SCREEN_OFF_MINUTES, setting, changes)
+
+
+def normalize_screensaver(setting, changes=None):
+    # Accept old clients' night_skip flag as a no-op. A saver never owns screen power.
+    out = _idle_setting(SAVER_DEFAULT, SCREENSAVER_MINUTES, setting, changes)
+    if changes and 'night_skip' in changes and type(changes['night_skip']) is not bool:
+        raise ValueError('night_skip must be a bool')
+    if out['style'] not in SCREENSAVER_STYLES:
+        raise ValueError('请选择有效的屏保样式')
+    if out['brightness_mode'] not in ('style', 'system', 'custom') or not 0 <= out['brightness'] <= 100:
+        raise ValueError('请检查屏保亮度设置')
+    return out
+
+
+def stored_rule(normalize, raw):
+    """Recover old preferences without accidentally turning on a disabled or damaged timer."""
+    try:
+        return normalize(raw)
+    except ValueError:
+        safe = normalize(None)
+        if isinstance(raw, dict):
+            for key in safe:
+                if key in raw:
+                    try:
+                        safe = normalize(safe, {key: raw[key]})
+                    except ValueError:
+                        pass
+        safe['enabled'] = False
+        return safe
+
+
+def idle_window(rule):
+    if not rule.get('scheduled'):
+        return None
+    return [int(rule[k][:2]) * 60 + int(rule[k][3:]) for k in ('start', 'end')]
+
+
+def in_idle_window(window, minute):
+    """Local wall clock, start inclusive, end exclusive. Invalid hints never fire."""
+    if window is None:
+        return True
+    if not isinstance(window, (list, tuple)) or len(window) != 2 or not all(type(v) is int and 0 <= v < 1440 for v in window):
+        return False
+    start, end = window
+    return start <= minute < end if start <= end else minute >= start or minute < end
 
 
 def valid_level(level):
@@ -187,7 +266,8 @@ class DisplayControl:
             raw = self._read_backlight_int()
             if raw > 10:
                 phase_d = read_json(self.hint.parent / 'thinksmart-screen-phase.json')
-                if phase_d.get('phase') == 'saver' and phase_d.get('fixed_min') is True and raw <= MINIMUM + 60:
+                if phase_d.get('phase') == 'saver' and (phase_d.get('custom_level') is True or
+                        (phase_d.get('fixed_min') is True and raw <= MINIMUM + 60)):
                     if is_auto:
                         ub_val = None
                         try:

@@ -1756,7 +1756,14 @@ INTENT_PLUGINS = (
     {'id': 'change_role', 'label': '换角色'},
 )
 INTENT_PLUGIN_IDS = {p['id'] for p in INTENT_PLUGINS}
-SCREEN_OFF_MINUTES_SET = (1, 3, 5, 10, 30)
+# Offline settings, backup restore and the live client use the same wall-clock rules.
+_kiosk_dir = str(Path(__file__).resolve().parents[1] / 'kiosk')
+if os.path.isdir(_kiosk_dir) and _kiosk_dir not in sys.path:
+    sys.path.append(_kiosk_dir)
+from thinksmart_display import normalize_screen_off, normalize_screensaver, stored_rule
+
+_IDLE_RULES = {'screen_off': (normalize_screen_off, '/api/screen-off'),
+               'screensaver': (normalize_screensaver, '/api/screensaver')}
 ALARM_TONES = (
     {'id': 'coffee', 'label': '咖啡时光'},
     {'id': 'morning', 'label': '晨曦'},
@@ -3962,11 +3969,7 @@ class Admin:
                         style = 'flip'
                 except Exception:
                     pass
-            return {
-                'enabled': bool(sv_cfg.get('enabled', True)),
-                'minutes': int(sv_cfg.get('minutes') or 3),
-                'style': style,
-            }
+            return {**stored_rule(normalize_screensaver, sv_cfg), 'style': style}
         return {}
 
     async def get_photos(self, _request):
@@ -6108,10 +6111,6 @@ class Admin:
                 'sessions': self.auth.count(),
             }
 
-            sc_off_raw = ccfg.get('screen_off') if isinstance(ccfg.get('screen_off'), dict) else {}
-            sc_mins = int(sc_off_raw.get('minutes') or 5) if str(sc_off_raw.get('minutes') or '').isdigit() else 5
-            if sc_mins not in SCREEN_OFF_MINUTES_SET:
-                sc_mins = 5
             slp_raw = ccfg.get('sleep') if isinstance(ccfg.get('sleep'), dict) else {}
             atone = str(ccfg.get('alarm_tone') or 'coffee')
             if atone not in ALARM_TONE_IDS:
@@ -6149,10 +6148,7 @@ class Admin:
                 'alarm_volume': _int_or(ccfg.get('alarm_volume'), 70, 0, 100),
                 'alarm_tone': atone,
                 'alarm_tones': list(ALARM_TONES),
-                'screen_off': {
-                    'enabled': bool(sc_off_raw.get('enabled', True)),
-                    'minutes': sc_mins,
-                },
+                **{key: stored_rule(normalize, ccfg.get(key)) for key, (normalize, _) in _IDLE_RULES.items()},
                 'sleep': {
                     'enabled': bool(slp_raw.get('enabled', False)),
                     'start': str(slp_raw.get('start') or '22:00'),
@@ -6493,12 +6489,10 @@ class Admin:
                                                 'missed_count': len(al_obj.get('missed') or []) if isinstance(al_obj.get('missed'), list) else 0,
                                                 'ringing': bool(al_obj.get('ringing')),
                                             }
-                                        so = st_obj.get('screen_off') if isinstance(st_obj.get('screen_off'), dict) else cj.get('screen_off')
-                                        if isinstance(so, dict):
-                                            snap['device']['screen_off'] = {
-                                                'enabled': bool(so.get('enabled', True)),
-                                                'minutes': int(so.get('minutes') or 5) if int(so.get('minutes') or 5) in SCREEN_OFF_MINUTES_SET else 5,
-                                            }
+                                        for key, (normalize, _) in _IDLE_RULES.items():
+                                            rule = st_obj.get(key, cj.get(key))
+                                            if isinstance(rule, dict):
+                                                snap['device'][key] = stored_rule(normalize, rule)
                                         if isinstance(cj.get('bluetooth'), dict):
                                             bt_o = cj['bluetooth']
                                             snap['device']['bluetooth'] = bool(bt_o.get('enabled', True))
@@ -9502,19 +9496,34 @@ class Admin:
         atone = str(d.get('alarm_tone') or 'coffee').strip()
         if atone not in ALARM_TONE_IDS:
             raise ApiError('不支持这个闹钟铃声')
-        so_in = d.get('screen_off') if isinstance(d.get('screen_off'), dict) else {}
-        try:
-            so_min = int(so_in.get('minutes') or 5)
-        except (TypeError, ValueError):
-            so_min = 5
-        if so_min not in SCREEN_OFF_MINUTES_SET:
-            raise ApiError('自动息屏时长请选择 1 / 3 / 5 / 10 / 30 分钟')
-        screen_off_val = {'enabled': bool(so_in.get('enabled', True)), 'minutes': so_min}
+        prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
+        if not isinstance(prev_cc, dict):
+            prev_cc = {}
+        rules, pending = {}, {}
+        for key, (normalize, path) in _IDLE_RULES.items():
+            if key not in d:
+                continue
+            if not isinstance(d[key], dict):
+                raise ApiError('屏幕设置格式不正确')
+            base = stored_rule(normalize, prev_cc.get(key))
+            changes = {k: v for k, v in d[key].items() if k in base}
+            if not changes:
+                continue
+            try:
+                rule = normalize(base, changes)
+            except ValueError as exc:
+                raise ApiError(str(exc))
+            if key == 'screensaver' and changes.get('style') == base['style']:
+                changes.pop('style')
+            if changes:
+                rules[path] = (key, changes)
+                # Fallback for an offline client. Preserve fields absent from an older page.
+                old = prev_cc.get(key)
+                pending[key] = {**old, **changes} if isinstance(old, dict) else rule
 
         bt_en = bool(d.get('bluetooth', True))
         has_ap = 'airplay' in d and isinstance(d.get('airplay'), bool)
 
-        prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
         prev_bt = bool(prev_cc.get('bluetooth', True)) if isinstance(prev_cc, dict) else True
         prev_ap = prev_cc.get('airplay') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('airplay'), bool) else None
         ap_en = bool(d['airplay']) if has_ap else (prev_ap if isinstance(prev_ap, bool) else True)
@@ -9531,21 +9540,33 @@ class Admin:
             cli_steps.append(('/api/volume', {'volume': vol}, 2.5))
         if avol is not None:
             cli_steps.append(('/api/alarm-volume', {'volume': avol}, 2.5))
-        cli_steps.extend([
-            ('/api/alarm-tone', {'tone': atone}, 2.5),
-            ('/api/screen-off', screen_off_val, 2.5),
-        ])
-        if bt_en != prev_bt or d.get('force_bluetooth'):
+        if 'alarm_tone' in d:
+            cli_steps.append(('/api/alarm-tone', {'tone': atone}, 2.5))
+        cli_steps.extend((path, changes, 3.0) for path, (_, changes) in rules.items())
+        if ('bluetooth' in d and bt_en != prev_bt) or d.get('force_bluetooth'):
             cli_steps.append(('/api/bluetooth', {'enabled': bt_en}, 5.0))
 
         for path_s, body_s, t_sec in cli_steps:
-            with contextlib.suppress(Exception):
+            try:
                 async with self.sess.post(
                     CLIENT_API + path_s,
                     json=body_s,
                     timeout=aiohttp.ClientTimeout(total=t_sec),
                 ) as resp:
-                    await resp.read()
+                    raw = await read_resp_bounded(resp, 16384)
+                    if path_s in rules:
+                        key, _ = rules[path_s]
+                        result = json.loads(raw)
+                        if resp.status != 200 or result.get('ok') is False:
+                            raise ApiError(result.get('error') or '屏幕设置未保存')
+                        if isinstance(result.get(key), dict):
+                            # Client has persisted the merge under its own lock. Do not
+                            # overwrite a subsequent touch-screen edit from the browser.
+                            pending.pop(key, None)
+            except ApiError:
+                raise
+            except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError):
+                pass
 
         # 2026-12-19 Claude：以前只要配置里还没有 airplay（或和勾选不同）就照勾选去开关 AirPlay，
         # 而勾选框跟的是「此刻是否在运行」，改铃声、息屏时顺手一保存就可能把 AirPlay 关掉并写进配置。
@@ -9577,11 +9598,11 @@ class Admin:
         # 3) Persist after HTTP handlers finish so offline mode & mock tests stay consistent without file races
         def _write():
             with self.cfg_lock:
-                patch = {
-                    'alarm_tone': atone,
-                    'screen_off': screen_off_val,
-                    'bluetooth': bt_en,
-                }
+                patch = dict(pending)
+                if 'alarm_tone' in d:
+                    patch['alarm_tone'] = atone
+                if 'bluetooth' in d:
+                    patch['bluetooth'] = bt_en
                 if ap_persist:
                     patch['airplay'] = ap_en
                     patch['airplay_pref_v'] = 2
@@ -9598,6 +9619,8 @@ class Admin:
             if not snap['device']['auto_brightness'] and isinstance(ack_disp.get('level'), (int, float)):
                 snap['device']['brightness'] = max(0, min(100, int(ack_disp['level'])))
         warns = []
+        if pending:
+            warns.append('设备端未确认，屏幕设置将在客户端重启后生效')
         if disp_warn:
             warns.append(f'自动亮度：{disp_warn}')
         if ap_warn:
@@ -11954,11 +11977,9 @@ async def _backup_import_ep(self, request):
                     cli_sync.append(('/api/alarm-volume', {'volume': max(0, min(100, int(cc['alarm_volume'])))}, 2.0))
                 if isinstance(cc.get('alarm_tone'), str) and cc['alarm_tone'].strip() in ALARM_TONE_IDS:
                     cli_sync.append(('/api/alarm-tone', {'tone': cc['alarm_tone'].strip()}, 2.0))
-                if isinstance(cc.get('screen_off'), dict):
-                    so_d = cc['screen_off']
-                    so_m = int(so_d.get('minutes') or 5) if isinstance(so_d.get('minutes'), (int, float)) and not isinstance(so_d.get('minutes'), bool) else 5
-                    if so_m in SCREEN_OFF_MINUTES_SET:
-                        cli_sync.append(('/api/screen-off', {'enabled': bool(so_d.get('enabled', True)), 'minutes': so_m}, 2.0))
+                for key, (normalize, path) in _IDLE_RULES.items():
+                    if isinstance(cc.get(key), dict):
+                        cli_sync.append((path, stored_rule(normalize, cc[key]), 2.0))
                 if isinstance(cc.get('bluetooth'), bool):
                     cli_sync.append(('/api/bluetooth', {'enabled': cc['bluetooth']}, 4.0))
                 if isinstance(cc.get('airplay'), bool) and cc.get('airplay_pref_v') == 2:

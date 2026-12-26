@@ -204,7 +204,7 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual(calls[0], (False, False))   # startup awake
             self.assertIn((True, True), calls)           # delayed pause after paint grace
 
-    def test_02_night_skip_hours_and_dark_room_lux_and_preview_exception(self):
+    def test_02_legacy_night_skip_and_dark_lux_cannot_switch_off(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -232,8 +232,8 @@ class TestBlankerScreensaver(unittest.TestCase):
                 steps = [
                     (night_wall + 1, base_mono + 1, write_night_hint),
                     (night_wall + 122, base_mono + 122, idle),          # skips Stage 1 directly to blank(night=True)
-                    (night_wall + 130, base_mono + 130, trigger_preview),  # wakes + opens preview in night
-                    (night_wall + 132, base_mono + 132, idle),          # preview must stay in saver even at 23:30!
+                    (night_wall + 130, base_mono + 130, trigger_preview),
+                    (night_wall + 132, base_mono + 132, idle),
                 ]
                 _drive(m, bl, night_wall, base_mono, steps)
                 msgs = self._recv_all(rx)
@@ -241,13 +241,13 @@ class TestBlankerScreensaver(unittest.TestCase):
                 rx.close()
 
             self.assertEqual([(x['phase'], x['night'], x['reason']) for x in msgs], [
-                ('blank', True, 'night_skip'),
+                ('saver', True, 'idle'),
                 ('awake', False, 'Voice client'),
                 ('saver', True, 'preview'),
             ])
             self.assertGreater(bl[0], m.BLANK_BRIGHTNESS)
 
-        # Daytime dark-room detection: lux < 0.15 for >= 90s transitions saver -> blank automatically
+        # A dark room may affect brightness, never power.
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -264,12 +264,12 @@ class TestBlankerScreensaver(unittest.TestCase):
                     }), encoding='utf-8')
                     return False
 
-                # Note: with idle=0 (daytime desktop clock mode), night_skip still blanks when lights turn off!
+                # Disabled auto-off stays disabled even with an old night_skip hint.
                 steps = [
                     (day_wall + 1, base_mono + 1, write_hint),      # read_als=10.0 -> bright room
                     (day_wall + 62, base_mono + 62, idle),          # read_als=10.0 -> enter_saver
-                    (day_wall + 66, base_mono + 66, idle),          # read_als=0.05 -> dark_since = +66
-                    (day_wall + 157, base_mono + 157, idle),        # read_als=0.05 -> +91s dark -> blank!
+                    (day_wall + 66, base_mono + 66, idle),
+                    (day_wall + 157, base_mono + 157, idle),
                 ]
                 _drive(m, bl, day_wall, base_mono, steps, als_readings=[10.0, 10.0, 0.05, 0.05])
                 msgs = self._recv_all(rx)
@@ -278,9 +278,8 @@ class TestBlankerScreensaver(unittest.TestCase):
 
             self.assertEqual([(x['phase'], x['night'], x['reason']) for x in msgs], [
                 ('saver', False, 'idle'),
-                ('blank', True, 'night_skip'),
             ])
-            self.assertEqual(bl[0], m.BLANK_BRIGHTNESS)
+            self.assertGreater(bl[0], m.BLANK_BRIGHTNESS)
 
     def test_03_touchscreen_defer_and_saver_keep_seq(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
@@ -576,7 +575,7 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual(preview_bl[0], bright_expected)
             self.assertEqual(preview_bl[1], bright_expected)
 
-    def test_08_dark_since_clears_when_lights_return_on_wake_and_monotonic_seq(self):
+    def test_08_dark_room_does_not_override_idle_and_monotonic_seq(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -610,13 +609,13 @@ class TestBlankerScreensaver(unittest.TestCase):
 
                 steps = [
                     (day_wall + 1, base_mono + 1, write_cfg),           # preview_seq=50 -> preview
-                    (day_wall + 5, base_mono + 5, go_dark),             # dark_since = +5
-                    (day_wall + 96, base_mono + 96, idle),              # +91s dark -> preview exempt from auto night_skip
-                    (day_wall + 100, base_mono + 100, wake_lights_on),  # lights return -> clears dark_since; seq 40 < 50 must not re-preview!
+                    (day_wall + 5, base_mono + 5, go_dark),
+                    (day_wall + 96, base_mono + 96, idle),
+                    (day_wall + 100, base_mono + 100, wake_lights_on),
                     (day_wall + 162, base_mono + 162, idle),            # -> saver (not blank!)
-                    (day_wall + 166, base_mono + 166, go_dark),         # new dark_since = +166
-                    (day_wall + 196, base_mono + 196, idle),            # only +30s dark -> still in saver, NOT blank!
-                    (day_wall + 258, base_mono + 258, idle),            # +92s dark -> now blank!
+                    (day_wall + 166, base_mono + 166, go_dark),
+                    (day_wall + 196, base_mono + 196, idle),
+                    (day_wall + 258, base_mono + 258, idle),
                 ]
                 _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: cur_lux[0])
                 msgs = self._recv_all(rx)
@@ -627,7 +626,6 @@ class TestBlankerScreensaver(unittest.TestCase):
                 ('saver', 'preview'),
                 ('awake', 'Voice client'),
                 ('saver', 'idle'),
-                ('blank', 'night_skip'),
             ])
 
         # External blank notifies PHASE_SOCKET and honors BLANK_PAINT_GRACE_SEC before pausing WebKit
@@ -709,8 +707,8 @@ class TestBlankerScreensaver(unittest.TestCase):
             ])
             self.assertLess(bl[0], m.manual_brightness(80))
 
-    def test_10_black_style_auto_blanks_on_idle_preview_and_swipe(self):
-        # 1) Idle with saver_style='black' (even idle=0, night_skip=False) immediately enters PHYSICAL_BLANK_BRIGHTNESS (0) and skips minute pulses
+    def test_10_black_style_does_not_cut_power_on_idle_preview_or_swipe(self):
+
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -741,8 +739,8 @@ class TestBlankerScreensaver(unittest.TestCase):
 
                 steps = [
                     (day_wall + 1, base_mono + 1, snap(write_black)),
-                    (day_wall + 62, base_mono + 62, snap(idle)),    # -> immediate blank(black_saver, physical=True -> 0)
-                    (day_wall + 130, base_mono + 130, snap(idle)),  # crosses minute boundary: still 0 & paused
+                    (day_wall + 62, base_mono + 62, snap(idle)),
+                    (day_wall + 130, base_mono + 130, snap(idle)),
                     (day_wall + 200, base_mono + 200, snap(idle)),
                 ]
                 calls = _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: 10.0)
@@ -750,12 +748,11 @@ class TestBlankerScreensaver(unittest.TestCase):
             finally:
                 rx.close()
 
-            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'black_saver')])
-            self.assertEqual(bl_snap[2], m.PHYSICAL_BLANK_BRIGHTNESS)
-            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
-            self.assertEqual(calls, [(False, False), (True, True)], calls)
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'idle')])
+            self.assertEqual(bl_snap[2], m.MANUAL_MIN)
+            self.assertEqual(bl[0], m.MANUAL_MIN)
+            self.assertEqual(calls, [(False, False)], calls)
 
-        # 2) Preview with saver_preview_style='black' enters ('blank', 'preview') at PHYSICAL_BLANK_BRIGHTNESS (0), ignores trailing release inside grace, wakes after grace
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -788,10 +785,11 @@ class TestBlankerScreensaver(unittest.TestCase):
                     return wrapped
 
                 steps = [
-                    (day_wall + 1, base_mono + 1, snap(trigger_black_preview)),  # enters blank('preview') at 0 immediately
-                    (day_wall + 1.2, base_mono + 1.2, snap(touch_only)),         # +0.2s release inside grace: stays 0
+                    (day_wall + 1, base_mono + 1, snap(trigger_black_preview)),
+                    (day_wall + 1.2, base_mono + 1.2, snap(touch_only)),
                     (day_wall + 1.8, base_mono + 1.8, snap(idle)),
-                    (day_wall + 2.2, base_mono + 2.2, snap(touch_only)),         # +1.2s outside grace: wakes
+                    (day_wall + 2.2, base_mono + 2.2, snap(touch_only)),
+                    (day_wall + 3, base_mono + 3, snap(idle)),   # touch defer elapsed
                 ]
                 _drive(m, bl, day_wall, base_mono, steps)
                 msgs = self._recv_all(rx)
@@ -799,14 +797,13 @@ class TestBlankerScreensaver(unittest.TestCase):
                 rx.close()
 
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [
-                ('blank', 'preview'),
-                ('awake', 'Input detected'),
+                ('saver', 'preview'),
+                ('awake', 'Touch detected'),
             ])
-            self.assertEqual(bl_snap[1], m.PHYSICAL_BLANK_BRIGHTNESS)
-            self.assertEqual(bl_snap[2], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl_snap[1], m.MANUAL_MIN)
+            self.assertEqual(bl_snap[2], m.MANUAL_MIN)
             self.assertEqual(bl[0], m.manual_brightness(80))
 
-        # 3) Swiping flip -> black in saver cancels if swiped away within 2s, else auto-blanks to PHYSICAL_BLANK_BRIGHTNESS (0) after 2s
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -837,13 +834,13 @@ class TestBlankerScreensaver(unittest.TestCase):
 
                 steps = [
                     (day_wall + 1, base_mono + 1, snap(hint_with('flip'))),
-                    (day_wall + 62, base_mono + 62, snap(idle)),                    # -> saver('flip') at MANUAL_MIN
-                    (day_wall + 65, base_mono + 65, snap(hint_with('black', 1))),   # swipe to black -> MANUAL_MIN, timer=2s
-                    (day_wall + 66, base_mono + 66, snap(hint_with('photo', 2))),   # [3] saw black MANUAL_MIN; swipe away within 2s cancels blank
-                    (day_wall + 70, base_mono + 70, snap(idle)),                    # [4] photo follows system (> MANUAL_MIN), still in saver!
-                    (day_wall + 71, base_mono + 71, snap(hint_with('black', 3))),   # swipe back to black
-                    (day_wall + 73.5, base_mono + 73.5, snap(idle)),                # >= 2.0s on black -> enter_blank('black_saver', physical=True)
-                    (day_wall + 74, base_mono + 74, snap(idle)),                    # [7] confirmed PHYSICAL_BLANK_BRIGHTNESS (0)
+                    (day_wall + 62, base_mono + 62, snap(idle)),
+                    (day_wall + 65, base_mono + 65, snap(hint_with('black', 1))),
+                    (day_wall + 66, base_mono + 66, snap(hint_with('photo', 2))),
+                    (day_wall + 70, base_mono + 70, snap(idle)),
+                    (day_wall + 71, base_mono + 71, snap(hint_with('black', 3))),
+                    (day_wall + 73.5, base_mono + 73.5, snap(idle)),
+                    (day_wall + 74, base_mono + 74, snap(idle)),
                 ]
                 _drive(m, bl, day_wall, base_mono, steps, als_readings=lambda: 10.0)
                 msgs = self._recv_all(rx)
@@ -852,14 +849,12 @@ class TestBlankerScreensaver(unittest.TestCase):
 
             self.assertEqual([(x['phase'], x['reason']) for x in msgs], [
                 ('saver', 'idle'),
-                ('blank', 'black_saver'),
             ])
             self.assertEqual(bl_snap[3], m.MANUAL_MIN)
             self.assertGreater(bl_snap[4], m.MANUAL_MIN)
-            self.assertEqual(bl_snap[7], m.PHYSICAL_BLANK_BRIGHTNESS)
-            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl_snap[7], m.MANUAL_MIN)
+            self.assertEqual(bl[0], m.MANUAL_MIN)
 
-        # 4) Night hours / night_skip=True with saver_style='black' STILL enters physical 0; voice blank_seq stays at BLANK_BRIGHTNESS (10)
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=2200)
@@ -886,8 +881,8 @@ class TestBlankerScreensaver(unittest.TestCase):
             finally:
                 rx.close()
 
-            self.assertEqual([(x['phase'], x['night'], x['reason']) for x in msgs], [('blank', True, 'black_saver')])
-            self.assertEqual(bl[0], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual([(x['phase'], x['night'], x['reason']) for x in msgs], [('saver', True, 'idle')])
+            self.assertEqual(bl[0], m.MANUAL_MIN)
 
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
@@ -1101,7 +1096,6 @@ class TestBlankerScreensaver(unittest.TestCase):
             bl_p.write_text('1400\n', encoding='utf-8')
             self.assertEqual(ctl.snapshot()['level'], 0)
 
-        # 2) sv_preview_req while blanked=True: black drops 10 -> 0 directly (no wake flash); classic unblanks into saver(1400)
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=10)
@@ -1142,9 +1136,9 @@ class TestBlankerScreensaver(unittest.TestCase):
                     return wrapped
 
                 steps = [
-                    (day_wall + 1, base_mono + 1, snap(preview_black)),     # starts blanked at 10 -> drops to 0!
-                    (day_wall + 2, base_mono + 2, snap(preview_classic)),   # [1] saw 0 -> unblanks & enters saver('classic', 1400)
-                    (day_wall + 3, base_mono + 3, snap(idle)),              # [2] saw 1400
+                    (day_wall + 1, base_mono + 1, snap(preview_black)),
+                    (day_wall + 2, base_mono + 2, snap(preview_classic)),
+                    (day_wall + 3, base_mono + 3, snap(idle)),
                 ]
                 _drive(m, bl, day_wall, base_mono, steps)
                 msgs = self._recv_all(rx)
@@ -1152,12 +1146,11 @@ class TestBlankerScreensaver(unittest.TestCase):
             finally:
                 rx.close()
 
-            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('blank', 'preview'), ('saver', 'preview')])
-            self.assertEqual(bl_hist[1], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview'), ('saver', 'preview')])
+            self.assertEqual(bl_hist[1], m.MANUAL_MIN)
             self.assertEqual(bl_hist[2], m.MANUAL_MIN)
             self.assertEqual(ph_state, {'phase': 'saver', 'style': 'classic', 'fixed_min': True})
 
-        # 3) sv_keep_req extends black_blank_at, and ui_hold during preview does NOT block black_blank_at
         with tempfile.TemporaryDirectory(dir='/tmp') as td:
             td_p = pathlib.Path(td)
             m, bl = _isolated_blanker(td_p, init_bl=3200)
@@ -1189,19 +1182,19 @@ class TestBlankerScreensaver(unittest.TestCase):
                     (day_wall + 1, base_mono + 1, snap(hint_state(saver_preview_style='flip', saver_preview_seq=10))),
                     (day_wall + 2, base_mono + 2, snap(hint_state(saver_style='black', saver_preview_style='', saver_preview_seq=10, saver_keep_seq=1))),
                     (day_wall + 3.6, base_mono + 3.6, snap(hint_state(saver_style='black', saver_preview_style='', saver_preview_seq=10, saver_keep_seq=2))),
-                    (day_wall + 4.3, base_mono + 4.3, snap(idle)),   # past original +4.0, extended to +5.6 -> STILL 1400!
-                    (day_wall + 5.8, base_mono + 5.8, snap(idle)),   # past extended +5.6 -> blanks to 0 with reason='preview' despite ui_hold=True!
-                    (day_wall + 6.0, base_mono + 6.0, snap(idle)),   # [5] saw 0
+                    (day_wall + 4.3, base_mono + 4.3, snap(idle)),
+                    (day_wall + 5.8, base_mono + 5.8, snap(idle)),
+                    (day_wall + 6.0, base_mono + 6.0, snap(idle)),
                 ]
                 _drive(m, bl, day_wall, base_mono, steps)
                 msgs = self._recv_all(rx)
             finally:
                 rx.close()
 
-            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview'), ('blank', 'preview')])
+            self.assertEqual([(x['phase'], x['reason']) for x in msgs], [('saver', 'preview')])
             self.assertEqual(bl_hist[3], m.MANUAL_MIN)
             self.assertEqual(bl_hist[4], m.MANUAL_MIN)
-            self.assertEqual(bl_hist[5], m.PHYSICAL_BLANK_BRIGHTNESS)
+            self.assertEqual(bl_hist[5], m.MANUAL_MIN)
 
 
 class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
@@ -1209,14 +1202,15 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
         dev_mod = _load_mod('ts_r45_dev', _resolve('/opt/thinksmart/client/current/thinksmart_client/device.py', 'device/xiaozhi-client/thinksmart_client/device.py'))
         cfg_mod = _load_mod('ts_r45_cfg', _resolve('/opt/thinksmart/client/current/thinksmart_client/config.py', 'device/xiaozhi-client/thinksmart_client/config.py'))
 
-        self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True})
+        self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip'})
+        defaults = dict(scheduled=False, start='06:30', end='23:00', brightness_mode='style', brightness=20)
         self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'market', 'muse', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
-        self.assertEqual(s, {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
+        self.assertEqual(s, {**defaults, 'enabled': True, 'minutes': 5, 'style': 'classic'})
         s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})
-        self.assertEqual(s_ph, {'enabled': True, 'minutes': 2, 'style': 'photo', 'night_skip': True})
+        self.assertEqual(s_ph, {**defaults, 'enabled': True, 'minutes': 2, 'style': 'photo'})
         s_blk = dev_mod.normalize_screensaver(None, {'style': 'black'})
-        self.assertEqual(s_blk, {'enabled': True, 'minutes': 2, 'style': 'black', 'night_skip': True})
+        self.assertEqual(s_blk, {**defaults, 'enabled': True, 'minutes': 2, 'style': 'black'})
 
         for bad in (
             {'enabled': 'yes'},
@@ -1234,14 +1228,16 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
             dev_mod.HINT_PATH = td_p / 'thinksmart-screen.json'
             try:
                 sc = dev_mod.Screen()
-                sc.set_screensaver(120, True, idle_seconds=420, style='black')
+                sc.blank_after(420, {})
+                sc.set_screensaver(120, s_blk, 'black')
                 seq_before = sc._seq
                 sc.set_ui_hold(True)
                 sc.preview_screensaver('black')
                 sc.keep_screensaver()
                 data = json.loads(dev_mod.HINT_PATH.read_text('utf-8'))
                 self.assertEqual(data['saver_after'], 120)
-                self.assertIs(data['saver_night_skip'], True)
+                self.assertNotIn('saver_night_skip', data)
+                self.assertIsNone(data['saver_window'])
                 self.assertEqual(data['saver_style'], 'black')
                 self.assertEqual(data['saver_preview_style'], 'black')
                 self.assertIs(data['ui_hold'], True)
@@ -1284,6 +1280,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                 _saver_after_seconds = cli_app.Client._saver_after_seconds
                 _screen_off_seconds = cli_app.Client._screen_off_seconds
                 set_screensaver = cli_app.Client.set_screensaver
+                set_screen_off = cli_app.Client.set_screen_off
                 _in_saver_night = staticmethod(lambda: False)
                 preview_screensaver = cli_app.Client.preview_screensaver
                 wake_screensaver = cli_app.Client.wake_screensaver
@@ -1296,6 +1293,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
 
                 def __init__(self):
                     self.loop = asyncio.get_running_loop()
+                    self._idle_lock = asyncio.Lock()
                     self.cfg = dict(cli_cfg.DEFAULTS)
                     self.cfg['port'] = 8090
                     self.display = None
@@ -1352,7 +1350,14 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
 
             try:
                 fc = _FakeClient()
+                phase_file = fc._phase_sock_path.with_suffix('.json')
+                phase_file.write_text('{"phase":"blank","scheduled":true}')
                 fc._open_phase_socket()
+                self.assertEqual(fc.screen_phase, 'blank')
+                fc._close_phase_socket()
+                phase_file.unlink()
+                fc._open_phase_socket()
+                self.assertEqual(fc.screen_phase, 'awake')
                 st_sock = os.lstat(fc._phase_sock_path)
                 self.assertEqual(st_sock.st_mode & 0o777, 0o600)
 
@@ -1364,8 +1369,26 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     r1 = await cli.post('/api/screensaver', json={'style': 'classic', 'minutes': 5, 'night_skip': False})
                     j1 = await r1.json()
                     self.assertEqual(r1.status, 200)
-                    self.assertEqual(j1['screensaver'], {'enabled': True, 'minutes': 5, 'style': 'classic', 'night_skip': False})
-                    self.assertEqual(fc._screen_off_seconds(), 600)  # 5 + 5 = 10 min
+                    self.assertEqual(j1['screensaver'], cli_dev.normalize_screensaver({'minutes': 5, 'style': 'classic'}))
+                    self.assertEqual(fc._screen_off_seconds(), 300)
+                    r = await cli.post('/api/screen-off', json={'scheduled': True, 'start': '22:25', 'end': '06:40',
+                                                                'wake_at_end': False, 'minutes': 3})
+                    self.assertEqual(r.status, 200)
+                    before = cli_dev.HINT_PATH.read_bytes()
+                    self.assertEqual(json.loads(before)['idle_window'], [1345, 400])
+                    for field in ({'enabled': 1}, {'start': '24:00'}, {'end': '22:25'}, {'minutes': False}, {'wake_at_end': 1}):
+                        self.assertEqual((await cli.post('/api/screen-off', json=field)).status, 400)
+                    self.assertEqual(cli_dev.HINT_PATH.read_bytes(), before)
+                    r = await cli.post('/api/screensaver', json={'scheduled': True, 'start': '06:40', 'end': '22:25',
+                                                                 'brightness_mode': 'custom', 'brightness': 0})
+                    self.assertEqual(r.status, 200)
+                    state = json.loads(cli_dev.HINT_PATH.read_text())
+                    self.assertEqual((state['saver_window'], state['saver_level'], state['idle']), ([400, 1345], 0, 180))
+                    self.assertFalse(state['wake_at_end'])
+                    self.assertEqual(state['seq'], json.loads(before)['seq'])
+                    self.assertEqual((await cli.post('/api/screen-off', json={'minutes': 5})).status, 200)
+                    self.assertEqual(saved_cfg['screen_off']['start'], '22:25')
+                    self.assertEqual(saved_cfg['screensaver']['brightness'], 0)
 
                     r_bad = await cli.post('/api/screensaver', json={'style': 'invalid'})
                     self.assertEqual(r_bad.status, 400)
@@ -1418,7 +1441,9 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(fc.events.published[-1], ('screen', {
                         'phase': 'saver', 'night': True, 'style': 'black', 'reason': 'style', 'preview': True,
                     }))
+                    before_keep = fc.screen.saver_keep_seq
                     await cli.post('/api/screensaver', json={'enabled': True, 'style': 'classic'})
+                    self.assertEqual(fc.screen.saver_keep_seq, before_keep)
 
                     r_hold = await cli.post('/api/screensaver/hold', json={'hold': True})
                     self.assertEqual(r_hold.status, 200)
@@ -1517,13 +1542,13 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         v2_js = _resolve('/opt/thinksmart/client/current/web/v2/app.js', 'device/xiaozhi-client/web/v2/app.js').read_text('utf-8')
         home_html = _resolve('/usr/local/share/thinksmart-home/index.html', 'device/home/web/index.html').read_text('utf-8')
 
-        for must_id in ('svSwitch', 'svStyleSeg', 'svPreviewBtn', 'svMinutes', 'svNightSwitch', 'offSwitch', 'offMinutes'):
+        for must_id in ('svSwitch', 'svStyleSeg', 'svPreviewBtn', 'svMinutes', 'svSchedule', 'offSwitch', 'offMinutes', 'offSchedule', 'offWake', 'svLevel'):
             self.assertIn(f'id="{must_id}"', v2_html)
         self.assertIn('data-sv-style="classic"', v2_html)
         self.assertIn('data-sv-style="flip"', v2_html)
         self.assertIn('data-sv-style="black">纯黑</button>', v2_html)
-        self.assertIn('纯黑屏保并同步熄屏', v2_js)
-        self.assertIn('进入屏保即同步熄屏', v2_js)
+        self.assertNotIn('svNightSwitch', v2_html + v2_js)
+        self.assertIn('纯黑只显示黑色画面', v2_html)
         self.assertIn('html.ts-portrait #svStyleSeg', v2_css)      # 样式按两行排（r118），横竖屏各有列数
         self.assertIn('svStyleGrid()', v2_js)
         self.assertIn("'/api/screensaver'", v2_js)

@@ -183,6 +183,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     add_tree("admin", DEV_DIR / "admin/web", "/usr/local/share/thinksmart-admin", "root")
 
     # 10. kiosk
+    consumers = {"thinksmart_display.py": ("client", "admin"), "idle-blanker.py": ("client",)}
     for fn, mode in (
         ("thinksmart-kiosk.py", 0o755),
         ("thinksmart-kiosk-app", 0o755),
@@ -193,7 +194,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         ("thinksmart_spectrum.py", 0o644),
         ("diagnose-wake.sh", 0o755),
     ):
-        add_file("kiosk", DEV_DIR / "kiosk" / fn, f"/usr/local/bin/{fn}", "root", mode)
+        add_file("kiosk", DEV_DIR / "kiosk" / fn, f"/usr/local/bin/{fn}", "root", mode, required_by=consumers.get(fn, ()))
     add_tree("kiosk", DEV_DIR / "kiosk/web", "/usr/local/share/thinksmart-kiosk", "root")
     # preloaded into Weston by thinksmart-kiosk-session
     add_file("kiosk", DEV_DIR / "prebuilt/arm64/libweston_frametime.so", "/usr/local/lib/libweston_frametime.so", "root", 0o755)
@@ -1383,7 +1384,7 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_muse_family.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_library.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {{'client'}},
-    '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor'}},
+    '/usr/local/bin/thinksmart_display.py': {{'client', 'home', 'study', 'monitor', 'admin'}},
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_market.py': {{'home'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},

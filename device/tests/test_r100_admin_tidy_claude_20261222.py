@@ -287,6 +287,33 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
         self.assertEqual([p for p, _ in self.posts], ['/api/alarm-tone', '/api/screen-off'])
         self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), {**CLIENT, 'alarm_tone': 'marimba'})
 
+    async def test_independent_idle_forms_preserve_each_other_and_legacy_values(self):
+        sv = dict(enabled=False, minutes=2, style='muse', night_skip=True)
+        A.CLIENT_CFG.write_text(json.dumps({**CLIENT, 'screensaver': sv}))
+        night = dict(scheduled=True, start='23:16', end='06:40', wake_at_end=False)
+        result = await self.save('device', {'screen_off': night})
+        self.assertEqual(self.posts, [('/api/screen-off', night)])
+        self.assertEqual(result['device']['screen_off'], {**CLIENT['screen_off'], **night})
+        self.assertEqual(json.loads(A.CLIENT_CFG.read_text())['screensaver'], sv)
+        day = dict(brightness=0, brightness_mode='custom', start='06:40', end='23:16', scheduled=True)
+        result = await self.save('device', {'screensaver': day})
+        self.assertEqual(self.posts[-1], ('/api/screensaver', day))
+        self.assertEqual(result['device']['screensaver']['brightness'], 0)
+        self.assertFalse(result['device']['screensaver']['enabled'])
+        await self.save('device', {'screen_off': {'minutes': 3}})
+        data = json.loads(A.CLIENT_CFG.read_text())
+        self.assertEqual(data['screensaver'], {**sv, **day})
+        self.assertEqual(data['screen_off'], dict(**night, enabled=False, minutes=3))
+        self.assertEqual(data['alarm_tone'], CLIENT['alarm_tone'])
+        self.assertEqual(data['bluetooth'], CLIENT['bluetooth'])
+        sent = self.posts.copy()
+        for bad in ({'screensaver': {'brightness': -1}}, {'screen_off': {'start': '24:00'}},
+                    {'screen_off': {'end': '23:16'}}, {'screen_off': {'minutes': True}},
+                    {'screen_off': {'minutes': 10}, 'screensaver': {'scheduled': 'false'}}):
+            await self.save('device', bad, status=400)
+        self.assertEqual(self.posts, sent)
+        self.assertEqual(json.loads(A.CLIENT_CFG.read_text()), data)
+
     async def test_music_cache_size_is_left_to_the_music_service(self):
         await self.save('extra', {'action': 'qq_quality', 'quality_level': 'hq', 'play_mode': 'shuffle', 'radio_audio_mode': 'voice', 'wake': False, 'wake_time': '07:10'})
         sent = dict(self.posts)

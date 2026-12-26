@@ -1071,9 +1071,11 @@ class NothingForgottenKeepsItLit(unittest.TestCase):
 
     def test_the_photo_frame_at_night(self):
         off = "open = 'photo'; pfSettings.night_off = true;"
-        for at, want in (('12, 0', True), ('22, 59', True), ('23, 0', False), ('3, 0', False), ('6, 29', False), ('6, 30', True)):
-            self.assertEqual(self.held(off, 1, at)[0], want, at)
-        self.assertEqual(self.held("open = 'photo';", 1, '3, 0')[0], True)       # not chosen: it stays lit, as always
+        for at in ('12, 0', '22, 59', '23, 0', '3, 0', '6, 29', '6, 30'):
+            self.assertTrue(self.held(off, 1, at)[0], at)  # picture only, no hard hold
+        overlay = OVERLAY_JS.read_text()
+        self.assertNotIn('svHold.photo', re.search(r'const homeHold = (.*);', overlay)[1])
+        self.assertIn('!!svHold.photo', re.search(r'const homeSoftHold = (.*)', overlay)[1])
 
     def test_the_setting(self):
         ph = script(SYS_BIN / 'thinksmart_photos.py', 'ts_r141_photos')
@@ -1083,8 +1085,8 @@ class NothingForgottenKeepsItLit(unittest.TestCase):
             self.assertIs(ph.update_settings({'night_off': True}, Path(td))['settings']['night_off'], True)
             self.assertIs(ph.update_settings({'interval': 30}, Path(td))['settings']['night_off'], True)
         page = ADMIN_PAGE.read_text('utf-8')
-        self.assertIn("$('pfCfgNight').checked = cfg.night_off === true;", page)
-        self.assertIn("night_off: !!$('pfCfgNight')?.checked,", page)
+        self.assertNotIn('pfCfgNight', page)
+        self.assertIn('devScreenOffSchedule', page)
 
     def test_the_page_says_which_one(self):
         s = OVERLAY_JS.read_text('utf-8')

@@ -13,6 +13,7 @@ import logging
 import os
 import stat
 import struct
+import sys
 import time
 from pathlib import Path
 
@@ -20,9 +21,11 @@ log = logging.getLogger(__name__)
 
 HINT_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen.json'
 PHASE_SOCKET = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen-phase.sock'
-SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)   # the settings page's choices; 5 by default (config.py)
-SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
-SCREENSAVER_STYLES = ('classic', 'flip', 'photo', 'market', 'muse', 'black')
+for _disp_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[2] / 'kiosk')):
+    if os.path.isdir(_disp_dir) and _disp_dir not in sys.path:
+        sys.path.append(_disp_dir)
+from thinksmart_display import (SCREEN_OFF_MINUTES, SCREENSAVER_MINUTES, SCREENSAVER_STYLES,
+                                idle_window, normalize_screen_off, normalize_screensaver, read_json, stored_rule)
 # the blanker's MANUAL_MIN (0%), MAX_BRIGHTNESS (100%) and DIM_BRIGHTNESS (sleep hours) on the 0-100 scale
 
 EV_KEY, EV_SW = 0x01, 0x05
@@ -33,33 +36,9 @@ EVENT = struct.Struct('qqHHi')   # struct input_event on 64-bit: timeval, type, 
 EVIOCGSW = (2 << 30) | (8 << 16) | (ord('E') << 8) | 0x1b
 
 
-def normalize_screen_off(setting, changes=None):
-    """A complete, valid screen-off setting: {'enabled': bool, 'minutes': one of SCREEN_OFF_MINUTES}.
-    Raises ValueError for other minutes."""
-    s = {'enabled': True, 'minutes': 5}
-    s.update({k: v for k, v in (setting or {}).items() if k in s})
-    s.update({k: v for k, v in (changes or {}).items() if k in s and v is not None})
-    s['enabled'] = bool(s['enabled'])
-    if isinstance(s['minutes'], bool) or s['minutes'] not in SCREEN_OFF_MINUTES:
-        raise ValueError(f'minutes must be one of {SCREEN_OFF_MINUTES}, got {s["minutes"]!r}')
-    s['minutes'] = int(s['minutes'])
-    return s
-
-
-def normalize_screensaver(setting, changes=None):
-    """A complete, valid screensaver setting: {'enabled': bool, 'minutes': int, 'style': str, 'night_skip': bool}."""
-    s = {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True}
-    s.update({k: v for k, v in (setting or {}).items() if k in s})
-    s.update({k: v for k, v in (changes or {}).items() if k in s and v is not None})
-    if not isinstance(s['enabled'], bool):
-        raise ValueError('enabled must be a bool')
-    if not isinstance(s['night_skip'], bool):
-        raise ValueError('night_skip must be a bool')
-    if isinstance(s['minutes'], bool) or not isinstance(s['minutes'], int) or s['minutes'] not in SCREENSAVER_MINUTES:
-        raise ValueError(f'minutes must be one of {SCREENSAVER_MINUTES}, got {s["minutes"]!r}')
-    if not isinstance(s['style'], str) or s['style'] not in SCREENSAVER_STYLES:
-        raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {s["style"]!r}')
-    return s
+def current_screen_phase(socket_path):
+    phase = read_json(Path(socket_path).with_suffix('.json')).get('phase')
+    return phase if phase in ('blank', 'saver') else 'awake'
 
 
 class Screen:
@@ -75,7 +54,9 @@ class Screen:
         self.level = 100             # the user's 0-100
         self.idle = 300              # the user's screen-off in seconds, 0: never
         self.saver_after = 0         # seconds before entering screensaver, 0: off
-        self.saver_night_skip = False
+        self.idle_window = self.saver_window = None
+        self.wake_at_end = False
+        self.saver_level = 'style'
         self.saver_style = 'flip'
         self.saver_preview_style = ''
         self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
@@ -123,29 +104,21 @@ class Screen:
             self.level = level
             self._write(activity=False)
 
-    def blank_after(self, seconds):
-        if self.idle != seconds:
-            self.idle = seconds
+    def blank_after(self, seconds, rule, *, publish=True):
+        self.idle = seconds
+        self.idle_window = idle_window(rule)
+        self.wake_at_end = bool(self.idle_window and rule.get('wake_at_end', True))
+        if publish:
             self._write(activity=False)
 
-    def set_screensaver(self, after_seconds, night_skip, idle_seconds=None, style=None):
-        changed = False
-        if self.saver_after != after_seconds:
-            self.saver_after = after_seconds
-            changed = True
-        if self.saver_night_skip != bool(night_skip):
-            self.saver_night_skip = bool(night_skip)
-            changed = True
-        if style is not None and isinstance(style, str) and style in SCREENSAVER_STYLES and self.saver_style != style:
-            self.saver_style = style
-            changed = True
-        if self.saver_preview_style:
-            self.saver_preview_style = ''
-            changed = True
-        if idle_seconds is not None and self.idle != idle_seconds:
-            self.idle = idle_seconds
-            changed = True
-        if changed:
+    def set_screensaver(self, after_seconds, rule, style, *, publish=True):
+        self.saver_after = after_seconds
+        self.saver_style = style
+        self.saver_window = idle_window(rule)
+        mode = rule.get('brightness_mode', 'style')
+        self.saver_level = rule['brightness'] if mode == 'custom' else mode
+        self.saver_preview_style = ''
+        if publish:
             self._write(activity=False)
 
     def preview_screensaver(self, style=None):
@@ -233,7 +206,8 @@ class Screen:
             ext_hold = False
         hint = {'hold': bool(self.held or self.ringing or ext_hold), 'ui_hold': bool(self.ui_hold), 'dim': self.dimmed,
                 'seq': self._seq, 'brightness': self.level, 'idle': self.idle,
-                'saver_after': self.saver_after, 'saver_night_skip': self.saver_night_skip,
+                'idle_window': self.idle_window, 'wake_at_end': self.wake_at_end,
+                'saver_after': self.saver_after, 'saver_window': self.saver_window, 'saver_level': self.saver_level,
                 'saver_style': self.saver_style}
         if self.why:
             hint['why'] = self.why

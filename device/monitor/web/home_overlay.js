@@ -3519,7 +3519,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
 
   const svCfg = () => {
     const raw = window.__tsUi?.status?.screensaver;
-    return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip', night_skip: true };
+    return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip' };
   };
   const SV_STYLES = ['classic', 'flip', 'photo', 'market', 'muse', 'black'];
   const svAvailStyles = () => SV_STYLES.filter(s => (s!=='market'||window.__tsPlugins?.market===true) && (s!=='photo'||pluginOn('photos')) && (s!=='muse'||(pluginOn('muse')&&(svCfg().style==='muse'||svStyleOverride==='muse'))));
@@ -4495,17 +4495,20 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
     const homeVisNow = homeOk && !subOpen && !(typeof sheetOpen === 'function' && sheetOpen());
     const homeNight = homeVisNow && !!svHold.night;
-    const homeHold = homeVisNow && (!!svHold.focus || !!svHold.muse || !!svHold.photo);
-    // 2026-12-17 Claude r84: 画报主题停在桌面上时只是不盖屏保画面（软暂停）；不进 svHoldWanted，屏幕照常调暗、熄屏
-    const homeSoftHold = homeVisNow && !!svHold.gallery && svStyleNow() !== 'market';
+    const homeHold = homeVisNow && (!!svHold.focus || !!svHold.muse);
+    // A full-screen frame owns its picture, not the backlight. Only old clients
+    // relied on certain themes replacing the selected saver.
+    const homeSoftHold = homeVisNow && (!!svHold.photo ||
+      (cfg.scheduled === undefined && !!svHold.gallery && svStyleNow() !== 'market'));
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
-    svHoldWhy = !homeHold ? 'page' : svHold.photo ? 'photo' : svHold.focus ? 'focus' : 'muse';
+    svHoldWhy = !homeHold ? 'page' : svHold.focus ? 'focus' : 'muse';
     svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
-      if ((cfg.enabled || svIsPreview) && !busyOrBlocked) { want = true; blankDim = true; }
+      // Legacy dim-clock surfaces need a clock. A powered-off panel only needs the wake shield.
+      if (cfg.scheduled === undefined && (cfg.enabled || svIsPreview) && !busyOrBlocked) { want = true; blankDim = true; }
     } else if (svPhase === 'saver') {
       if ((cfg.enabled || svStyleOverride || svIsPreview) && !saverBlocked) { want = true; blankDim = false; }
     }
@@ -4564,7 +4567,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       if (typeof triggerOrientPoll === 'function') triggerOrientPoll(null);
       if (typeof pollServerBadge === 'function') pollServerBadge();
     } else if (prevPhase === 'blank') {
-      if (homeOk && svPhase === 'awake') {
+      if (homeOk) {
         try { frame.contentWindow?.postMessage({ ts: 'home', screenWake: true }, HOME); } catch (e) {}
       }
       if (typeof triggerOrientPoll === 'function') triggerOrientPoll(200);
@@ -4697,7 +4700,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   if (initSt && ['awake', 'saver', 'blank'].includes(initSt.screen_phase)) {
     svPhase = initSt.screen_phase;
     svNight = !!initSt.screen_night;
-    svIsPreview = svPhase !== 'awake' && !!initSt.screen_preview;       // 预览「纯黑」时是 blank
+    svIsPreview = svPhase !== 'awake' && !!initSt.screen_preview;
     svStyleOverride = svIsPreview && SV_STYLES.includes(initSt.screen_style) ? initSt.screen_style : '';
     syncScreensaver();
   }

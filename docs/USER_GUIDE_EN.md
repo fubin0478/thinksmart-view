@@ -112,15 +112,19 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 
 Up to six screensaver styles are available, depending on which plugins are enabled.
 
-- **大时钟** (large clock) and **翻页时钟** (flip clock): brightness fixed at 0%
-- **电子相框** (photo frame): follows the system brightness
+- **大时钟** (large clock) and **翻页时钟** (flip clock) default to the lowest visible brightness.
+- **电子相框** (photo frame) follows system brightness by default.
 - **[行情看板](#financial-markets)** shows your watchlist and can rotate through the charts. Each round ends with the market overview.
 - **[Muse 桌面](#muse-desktop-screensaver)** (Muse desktop): tasks and a family note
-- **纯黑** (pure black): switches the backlight off completely
+- **纯黑** (pure black) displays a black picture with the backlight on.
 
-For a darker screensaver, turn on **自动熄屏** (automatic screen-off) to dim it further at the set time. Turning off **屏保总开关** (screensaver on/off) stops the screensaver and keeps the style you chose.
+Go to **设置 → 显示** (Settings → Display) on the device or **设置 → 屏幕与声音** (Settings → Screen and sound) in the web admin. The screensaver and automatic screen-off each have their own switch, idle delay and optional schedule. With scheduling off, an enabled rule applies all day. Turning a rule off preserves your selections. Screensaver brightness can use the style default, follow the system or use a custom level.
 
-If the screen lights up at night, open **设置 → 屏幕与声音 → 亮屏记录** (Settings → Screen and sound → Screen record) in the web admin. It names what turned the screen on: someone walking up, an alarm, a message or Muse. The full-screen photo frame keeps the screen on. To let it go dark at night, turn on **夜里让屏幕休息** (let the screen rest at night) in the photo frame's display settings.
+Both timers start at the last interaction. When both rules apply, a two-minute screensaver and a three-minute screen-off show the saver at minute two and turn off the backlight at minute three. If both are due together, the display goes straight to sleep. Music keeps playing.
+
+To keep the screen lit by day, schedule automatic screen-off for **23:00 to 06:30**. With a three-minute delay, the screen turns off at 23:00 if already idle for three minutes, or at 23:02 if last used at 22:59. Enable **时段结束时亮屏** to restore the display in the morning, directly to the screensaver if due. A screen you turned off manually stays off.
+
+The full-screen photo frame follows the automatic screen-off rule. To see what woke the screen, open **设置 → 屏幕与声音 → 亮屏记录** (Settings → Screen and sound → Screen record) in the web admin.
 
 ## Financial markets
 
@@ -386,7 +390,7 @@ Enable the Muse plugin and screensaver, then choose **设置 → 显示 → 屏�
 
 - **Time and tasks**: the clock and lake scene follow local time. The display shows available weather, the pinned or earliest task with up to three unfinished items, upcoming tasks, and one household note. Tap to exit, then edit lists in **Muse → 家庭助手**. Without tasks or a note, the clock takes center stage
 - **Let Muse manage it**: ask Muse on the phone to pin a checklist or “Leave a note on the Muse desktop for six hours saying dinner is at six.” A new note replaces the previous one. It holds up to 48 characters and stays for 24 hours unless you ask for 1 to 168 hours. To clear it, ask Muse to remove the desktop note
-- **Privacy and permissions**: only share content suitable for everyone near the screen. The display refreshes local data about once per minute while visible. Home read is required. Inbox counts require storage read and exclude file content. Posting a note also requires home write and card permissions. Notes do not wake the display. Screen-off hides the panel and night skip still applies. Disabling Muse falls back to the flip clock
+- **Privacy and permissions**: only share content suitable for everyone near the screen. The display refreshes local data about once per minute while visible. Home read is required. Inbox counts require storage read and exclude file content. Posting a note also requires home write and card permissions. Notes do not wake the display. The panel follows the screensaver schedule and stays hidden while the screen is off. Disabling Muse falls back to the flip clock
 
 <details>
 <summary>For developers</summary>

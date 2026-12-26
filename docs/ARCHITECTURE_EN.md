@@ -103,7 +103,8 @@ flowchart LR
 
 ### Display and screensaver
 
-- The pure black style sets the backlight driver (WLED) to 0; it does not just show a black picture
+- The client and web admin validate both rules in `thinksmart_display.py`. The blanker checks each schedule in local time and measures idle time with a monotonic clock. Showing the screensaver leaves the screen-off deadline unchanged. Screen-off wins ties.
+- The pure black style draws a black picture. Automatic screen-off sets the backlight driver (WLED) to zero. Only a scheduled screen-off can trigger an automatic wake at the end of its window.
 - When a tap closes the screensaver, an invisible layer catches the touch, and `tapguard.js` drops the extra click that the browser sends
 - The screensaver stays away during focus sessions, QR code screens and tutoring
 - Text is at least 15 px everywhere, with clear contrast in light and dark mode

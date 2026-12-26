@@ -666,6 +666,14 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
 .chips.inline { margin-top: 0; }
 /* 开关行：左边一句话，右边开关 */
 .sw-list { margin-top: 8px; }
+.idle-window { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px),1fr)); gap: 12px; margin: 5px 0 10px; }
+.idle-window label { min-width: 0; color: var(--muted); font-size: 13px; }
+.idle-window .inp { display: block; width: 100%; min-width: 0; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.idle-card .sw-row { flex-wrap: wrap; }
+.idle-card .sw-row > .sel { min-width: 0; max-width: 64%; }
+.idle-card .card-hd h2 { flex: 1; }
+.idle-card .lead { font-variant-numeric: tabular-nums; margin-bottom: 0; }
+
 .sw-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 0; font-size: 15px; line-height: 1.4; color: var(--text); cursor: pointer; }
 .sw-row + .sw-row { border-top: 1px solid var(--line); }
 .sw-row > span, .sw-row > label { flex: 1; min-width: 0; cursor: pointer; }
@@ -2291,7 +2299,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             </div>
             <div class="sub-sec pf-saver">
               <h3>屏保</h3>
-              <p class="lead">大屏没人用时放什么。到了自动息屏的时间，屏幕还是会变暗。</p>
+              <p class="lead">空闲时间和生效时段可前往「屏幕与声音」调整。</p>
               <div class="inp-row">
                 <select class="sel" id="pfSaverSel" aria-label="屏保样式"></select>
                 <button class="btn" type="button" id="btnPfPreviewSaver">在大屏上看看</button>
@@ -2333,7 +2341,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
               <label class="sw-row"><span>显示天气</span><input class="sw" type="checkbox" id="pfCfgWx"></label>
               <label class="sw-row"><span>显示照片说明和拍摄日期<small>往年今天拍的，会标「那年今日」</small></span><input class="sw" type="checkbox" id="pfCfgCap"></label>
               <label class="sw-row"><span>照片慢慢推近、拉远</span><input class="sw" type="checkbox" id="pfCfgKb"></label>
-              <label class="sw-row" data-find="相框夜里 相框一直亮"><span>夜里让屏幕休息<small>相框开着时屏幕会一直亮。打开这个，23:00 到 6:30 没人碰就熄屏，碰一下接着放</small></span><input class="sw" type="checkbox" id="pfCfgNight"></label>
+              <p class="lead">全屏播放相框时，按「屏幕与声音」中的自动息屏设置休息。</p>
             </div>
           </div>
           <div class="save-bar dirty" id="pfSaveBar" role="status" hidden>
@@ -3526,21 +3534,51 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
                 <div class="sw-list">
                   <label class="sw-row" data-find="自动亮度"><span>按周围光线自动调亮度</span><input class="sw" type="checkbox" id="devAutoBri" checked></label>
-                  <div class="sw-row" data-find="熄屏 关屏 锁屏 黑屏 待机 省电 常亮 一直亮着 半夜 亮屏">
-                    <label for="devScreenOffEn">没人用时自动息屏</label>
-                    <select class="sel" id="devScreenOffMin" aria-label="多久后息屏">
-                      <option value="1">1 分钟后</option>
-                      <option value="3">3 分钟后</option>
-                      <option value="5" selected>5 分钟后</option>
-                      <option value="10">10 分钟后</option>
-                      <option value="30">30 分钟后</option>
-                    </select>
-                    <input class="sw" type="checkbox" id="devScreenOffEn" checked>
-                  </div>
                 </div>
                 <div class="act-bar">
                   <button class="btn sm tint" type="button" id="btnWakeScreen" hidden><svg class="i s"><use href="#i-bolt"/></svg>点亮屏幕</button>
                 </div>
+              </div>
+
+              <div class="card idle-card" id="devSaverCard" data-find="屏保 样式 待机 显示 时钟 相框 亮度 夜间">
+                <div class="card-hd"><h2><label for="devSaverEn">屏保</label></h2><input class="sw" id="devSaverEn" type="checkbox"></div>
+                <p class="lead" id="devSaverSummary"></p>
+                <div class="sw-list" id="devSaverOptions">
+                  <div class="sw-row"><label for="devSaverStyle">屏保样式</label>
+                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="market">行情看板</option><option value="black">纯黑</option></select>
+                  </div>
+                  <div class="sw-row"><label for="devSaverMin">空闲后显示</label>
+                    <select class="sel" id="devSaverMin"><option value="1">1 分钟</option><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option></select>
+                  </div>
+                  <div class="sw-row"><label for="devSaverLight">屏保亮度</label>
+                    <select class="sel" id="devSaverLight"><option value="style">样式默认</option><option value="system">跟随系统</option><option value="custom">自定义</option></select>
+                  </div>
+                  <div class="rng-row" id="devSaverLevelRow" hidden>
+                    <input type="range" id="devSaverLevel" min="0" max="100" value="20" aria-label="自定义屏保亮度"><span class="rng-val" id="devSaverLevelText"></span>
+                  </div>
+                  <label class="sw-row"><span>指定时段<small>按设备当地时间，关闭后全天生效</small></span><input class="sw" id="devSaverSchedule" type="checkbox" aria-label="屏保指定时段"></label>
+                  <div class="idle-window" id="devSaverWindow" hidden>
+                    <label>开始<input class="inp" type="time" id="devSaverStart" aria-label="屏保开始时间"></label>
+                    <label><span id="devSaverEndLabel">结束</span><input class="inp" type="time" id="devSaverEnd" aria-label="屏保结束时间"></label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card idle-card" id="devScreenOffCard" data-find="熄屏 息屏 关屏 黑屏 待机 指定时段 夜间 省电 常亮 半夜 亮屏">
+                <div class="card-hd"><h2><label for="devScreenOffEn">自动息屏</label></h2><input class="sw" id="devScreenOffEn" type="checkbox"></div>
+                <p class="lead" id="devScreenOffSummary"></p>
+                <div class="sw-list" id="devScreenOffOptions">
+                  <div class="sw-row"><label for="devScreenOffMin">空闲后息屏</label>
+                    <select class="sel" id="devScreenOffMin"><option value="1">1 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option><option value="30">30 分钟</option></select>
+                  </div>
+                  <label class="sw-row"><span>指定时段<small>按设备当地时间，关闭后全天生效</small></span><input class="sw" id="devScreenOffSchedule" type="checkbox" aria-label="自动息屏指定时段"></label>
+                  <div class="idle-window" id="devScreenOffWindow" hidden>
+                    <label>开始<input class="inp" type="time" id="devScreenOffStart" aria-label="自动息屏开始时间"></label>
+                    <label><span id="devScreenOffEndLabel">结束</span><input class="inp" type="time" id="devScreenOffEnd" aria-label="自动息屏结束时间"></label>
+                  </div>
+                  <label class="sw-row" id="devScreenOffWakeRow" hidden><span>时段结束时亮屏<small>手动关屏后保持关闭</small></span><input class="sw" id="devScreenOffWake" type="checkbox"></label>
+                </div>
+                <p class="lead">两项都从最后一次操作开始计时。时段重叠时，达到息屏时间就直接息屏。播放音乐不受影响。</p>
               </div>
 
               <details class="card trash" id="devLitFold" data-find="半夜亮屏 自己亮 谁点亮的 为什么亮 一直不熄屏">
@@ -6403,7 +6441,7 @@ const FIND_WORDS = {
   'cfg-study': '坐姿 专注 摄像头 看图 孩子',
   'cfg-tutor': '作业 题目 拍题 摄像头 难题',
   'cfg-monitor': '哪吒 Nezha Uptime Kuma 探针 掉线',
-  'cfg-screen': '亮度 自动亮度 音量 静音 声音 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
+  'cfg-screen': '亮度 自动亮度 音量 静音 声音 屏保 自动息屏 指定时段 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
   'cfg-features': '插件 模块 关闭功能 打开功能 隐藏',
   'cfg-clash': 'VPN Clash Mihomo 梯子 翻墙 节点 订阅 规则 分流 测速 网速 科学上网',
   'cfg-update': '升级 新版本 关于 OTA GitHub 组件 安装 卸载 退回',
@@ -8114,9 +8152,8 @@ function renderSettings(j, keep) {
   const atones = dv.alarm_tones || [{ id: 'coffee', label: '咖啡时光' }];
   $('devAlarmTone').innerHTML = atones.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
   $('devAlarmTone').value = dv.alarm_tone || 'coffee';
-  const so = dv.screen_off || {};
-  $('devScreenOffEn').checked = so.enabled !== false;
-  $('devScreenOffMin').value = String(so.minutes || 5);
+  fillIdleForm('devScreenOff', dv.screen_off || {});
+  fillIdleForm('devSaver', dv.screensaver || {});
   $('devBtEn').checked = dv.bluetooth !== false;
   $('devAirplayEn').checked = dv.airplay !== false;
   $('devAirplayEn').disabled = (dv.airplay_detail || {}).available === false;
@@ -8585,12 +8622,71 @@ const buildStudyPayload = () => ({
   auto_off_hours: numOr('stAutoOff', 3),
   interval: Number($('stInterval').value) || 90,
 });
+// Keep the initial control values so an unrelated save never replays old screen settings.
+const idleInitial = {};
+function readIdleForm(p) {
+  const rule = {enabled: $(p+'En').checked, minutes: Number($(p+'Min').value), scheduled: $(p+'Schedule').checked,
+    start: $(p+'Start').value, end: $(p+'End').value};
+  if (p === 'devSaver') Object.assign(rule, {style: $('devSaverStyle').value, brightness_mode: $('devSaverLight').value,
+    brightness: Number($('devSaverLevel').value)});
+  else rule.wake_at_end = $('devScreenOffWake').checked;
+  return rule;
+}
+function syncIdleForm(p) {
+  const s = readIdleForm(p), sv = p === 'devSaver';
+  $(p+'Options').hidden = !s.enabled;
+  $(p+'Window').hidden = !s.scheduled;
+  $(p+'EndLabel').textContent = s.end < s.start ? '结束（次日）' : '结束';
+  if (sv) {
+    $('devSaverLevelRow').hidden = s.brightness_mode !== 'custom';
+    $('devSaverLevelText').textContent = s.brightness+'%';
+  } else $('devScreenOffWakeRow').hidden = !s.scheduled;
+  const period = !s.scheduled ? '全天' : s.start+' 至 '+(s.end<s.start?'次日 ':'')+s.end;
+  const invalid = s.enabled && s.scheduled && (!s.start || !s.end || s.start===s.end);
+  const desc = $(p+'Summary');
+  desc.classList.toggle('bad',invalid);
+  desc.textContent = invalid ? '请填写两个不同的时间' : !s.enabled ? (sv ? '已关闭，保留样式和时间' : '已关闭，空闲时保持亮屏') :
+    period+' · 空闲 '+s.minutes+' 分钟后'+(sv ? '显示屏保' : '息屏')+(sv && s.style==='black' ? '。纯黑只显示黑色画面' : '');
+}
+function fillIdleForm(p,s) {
+  const sv = p==='devSaver';
+  $(p+'En').checked = s.enabled !== false;
+  $(p+'Min').value = String(s.minutes || (sv ? 2 : 5));
+  $(p+'Schedule').checked = s.scheduled === true;
+  $(p+'Start').value = s.start || (sv?'06:30':'23:00');
+  $(p+'End').value = s.end || (sv?'23:00':'06:30');
+  if (sv) {
+    $('devSaverStyle').value = s.style || 'flip';
+    for (const option of $('devSaverStyle').options) {
+      const plugin = {photo:'photos',muse:'muse',market:'market'}[option.value];
+      option.disabled = !!plugin && !adminPluginOn(plugin);
+      option.hidden = option.disabled && !option.selected;
+    }
+    $('devSaverLight').value = s.brightness_mode || 'style';
+    $('devSaverLevel').value = s.brightness ?? 20;
+  } else $('devScreenOffWake').checked = s.wake_at_end !== false;
+  idleInitial[p] = readIdleForm(p);
+  syncIdleForm(p);
+}
+for (const p of ['devSaver','devScreenOff']) {
+  for (const evt of ['input','change']) $(p+'Card').addEventListener(evt, () => syncIdleForm(p));
+}
+function idleEdits(p) {
+  const s = readIdleForm(p);
+  if (!s.start || !s.end || s.start===s.end) {
+    if (s.enabled && s.scheduled) throw new Error((p==='devSaver'?'屏保':'息屏')+'的开始和结束时间必须完整且不同');
+    delete s.start; delete s.end;
+  }
+  return Object.fromEntries(Object.entries(s).filter(([k,v])=>v!==idleInitial[p]?.[k]));
+}
 function buildDevicePayload() {
   const out = {   // 亮度和音量一拖就生效，不在这里再存一遍
     alarm_tone: $('devAlarmTone').value,
-    screen_off: { enabled: $('devScreenOffEn').checked, minutes: Number($('devScreenOffMin').value) || 5 },
     bluetooth: $('devBtEn').checked,
   };
+  const so = idleEdits('devScreenOff'), sv = idleEdits('devSaver');
+  if (Object.keys(so).length) out.screen_off = so;
+  if (Object.keys(sv).length) out.screensaver = sv;
   const ap = $('devAirplayEn');
   if (!ap.disabled) {
     out.airplay = ap.checked;
@@ -9375,7 +9471,7 @@ const LIT_BY = {
   start: '大屏刚启动', touch: '有人碰了屏幕', key: '按了机身上的键', near: '有人走近', motion: '屏幕晃了一下', slider: '调了亮度',
   talk: '和小智说话', alarm: '闹钟响了', timer: '计时器', message: '来了留言或提醒', sunrise: '温柔叫醒', study: '陪学、讲题或专注',
   call: '对讲', airplay: '投屏', muse: 'Muse', remote: '遥控器', admin: '后台网页', order: '说「打开屏幕」或在后台点亮',
-  page: '大屏上的页面', outside: '别的程序',
+  page: '大屏上的页面', outside: '别的程序', schedule: '显示时段切换',
 };
 const LIT_KEPT = {
   photo: '电子相框开着', focus: '专注或计时的页面开着', muse: 'Muse 页面在用', talk: '小智的对话还没结束', alarm: '闹钟一直在响',
@@ -14783,7 +14879,6 @@ function pfRenderCfg() {
   $('pfCfgWx').checked = cfg.show_weather !== false;
   $('pfCfgCap').checked = cfg.show_caption !== false;
   $('pfCfgKb').checked = cfg.ken_burns !== false;
-  $('pfCfgNight').checked = cfg.night_off === true;
 }
 function pfPickFit(mode) {
   document.querySelectorAll('#pfFitGrid [data-pffit]').forEach(b => {
@@ -15295,7 +15390,6 @@ $('btnPfSaveCfg')?.addEventListener('click', async e => {
         show_weather: !!$('pfCfgWx')?.checked,
         show_caption: !!$('pfCfgCap')?.checked,
         ken_burns: !!$('pfCfgKb')?.checked,
-        night_off: !!$('pfCfgNight')?.checked,
       },
     });
     _pfDisplayDirty = false;

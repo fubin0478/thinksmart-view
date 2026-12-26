@@ -767,12 +767,15 @@ const ctx = vm.createContext({{
 vm.runInContext(slice + '; this.getState = () => ({{ ntBlanked, ntOffT, ntWatchT, ntCtlOn, ntWakeCtlUntil }}); this.setBlank = v => {{ ntBlanked = v; }};', ctx);
 
 (async () => {{
-  // 1. Arm watch & screen_off -> ntScreenOff() must set ntBlanked=true and disarm timers
+  // The night view hides controls. Only the system's screenBlank event stops updates.
   ctx.syncNightWatch();
   if (!ctx.getState().ntWatchT) throw new Error('ntWatchT should be armed while awake');
-  await ctx.ntScreenOff();
+  ctx.ntShowCtl(true);
+  ctx.ntHideControls();
   let s = ctx.getState();
-  if (!s.ntBlanked || s.ntOffT !== 0 || s.ntWatchT !== 0) throw new Error('ntScreenOff did not disarm: ' + JSON.stringify(s));
+  if (s.ntBlanked || s.ntCtlOn || apiCalls.some(([, b])=>b.action==='screen_off')) throw new Error('power override');
+  ctx.setBlank(true);
+  ctx.ntDisarm();
   // 2. While blanked, syncNightWatch() MUST NOT re-arm ntWatchT (prevents clock_pulse re-blank!)
   ctx.syncNightWatch();
   if (ctx.getState().ntWatchT !== 0) throw new Error('ntWatchT re-armed while blanked!');
@@ -782,10 +785,10 @@ vm.runInContext(slice + '; this.getState = () => ({{ ntBlanked, ntOffT, ntWatchT
   if (s.ntBlanked || !s.ntCtlOn || s.ntOffT === 0 || s.ntWakeCtlUntil !== nowMs + 1800) {{
     throw new Error('ntOnScreenWake state mismatch: ' + JSON.stringify(s));
   }}
-  // 4. Calling ntScreenOff() inside wake guard window MUST refuse to blank
+  // 4. Calling ntHideControls() inside wake guard window MUST refuse to blank
   const beforeCalls = apiCalls.length;
-  await ctx.ntScreenOff();
-  if (apiCalls.length !== beforeCalls) throw new Error('ntScreenOff blanked during wake guard!');
+  await ctx.ntHideControls();
+  if (apiCalls.length !== beforeCalls) throw new Error('controls timer bypassed the wake guard');
 
   // 5. Verify timerLapOrAdd treats rem <= 0.2 as wasDone (300s, not 60s)
   if (!html.includes("const wasDone = x.t.phase === 'done' || (!x.isSw && x.t.phase === 'running' && x.rem <= 0.2);")) {{

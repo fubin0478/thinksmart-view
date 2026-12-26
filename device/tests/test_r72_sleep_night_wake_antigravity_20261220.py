@@ -47,7 +47,7 @@ class SleepNightWakeTests(unittest.TestCase):
         )
         self.assertIsNotNone(m, 'blank->awake transition block missing in home_overlay.js')
         block = m.group(1)
-        self.assertIn("svPhase === 'awake'", block)
+        self.assertIn("if (homeOk)", block)  # wake may also go directly to the saver
         self.assertIn("screenWake: true", block)
 
     def test_03_home_night_view_reveals_controls_and_guards_wake_tap(self):
