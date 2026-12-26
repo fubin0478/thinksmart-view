@@ -140,6 +140,24 @@ class DeviceLoop(unittest.TestCase):
             seq = self.simulate((6, 25), [0, 299, 300], init=0, previous=dict(phase='blank', scheduled=ours))
             self.assertEqual(seq, ['blank', 'blank', 'saver' if ours else 'blank'])
 
+    def test_legacy_blank_and_manual_power_off_do_not_pulse_or_auto_wake(self):
+        for init, event in ((10, None), (3000, {'blank_seq': 12}), (3000, 'external')):
+            seq = self.simulate((6, 28), [0, (1, event), 61, 120, (130, 'touch')], init=init,
+                                previous=dict(phase='blank') if init == 10 else None)
+            self.assertEqual(seq[1:], ['blank', 'blank', 'blank', 'awake'])
+            self.assertEqual(self.snapshots[1:4], [('blank', 0, False)] * 3)
+            self.assertNotIn((False, True), self.pauses)
+
+    def test_2330_window_for_three_displays(self):
+        night = idle_window(normalize_screen_off(None, dict(scheduled=True, start='23:30', end='06:30')))
+        self.assertEqual(night, [1410, 390])
+        # Saver disabled, long daytime idle, night wake by touch and an exact 3 minute timeout.
+        phases = self.simulate((23, 0), [0, 1799, 1800, (1900, 'touch'), 2079, 2080, 26999, 27000, 43200],
+                               saver_after=0, idle_window=night)
+        self.assertEqual(phases, ['awake','awake','blank','awake','awake','blank','blank','awake','awake'])
+        self.assertEqual(self.simulate((23, 29), [0, 60, 179, 180], saver_after=0, idle_window=night),
+                         ['awake','awake','awake','blank'])
+
     def test_day_dark_and_disabled_off(self):
         for style in ('black', 'classic', 'flip', 'market', 'muse', 'photo'):
             self.assertEqual(self.simulate((12, 0), [0, 120, 2000], saver_style=style), ['awake','saver','saver'])

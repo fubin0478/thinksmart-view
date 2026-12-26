@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Input-idle screen blanker + ALS auto-brightness for CD-18781Y.
-- Blanks after IDLE_TIMEOUT seconds of no input (writes brightness=BLANK_BRIGHTNESS)
+- Evaluates screen-off and screensaver independently against local time and last input.
 - Suspends WebKitWebProcess CPU rendering while the screen is blanked (dropping idle CPU
   from ~90% to ~0%) and immediately resumes it on any wake event (touch, motion, proximity,
   voice wake word, AirPlay mirroring, Intercom video call, or service shutdown).
@@ -1205,7 +1205,7 @@ def _run_loop(fds, preview=None):
                     write_screen_phase_state("blank", saver_style)
                 cur_bbl = get_brightness() if blanked else None
                 if not (blanked and (cur_bbl is None or cur_bbl <= BLANK_BRIGHTNESS)):
-                    enter_blank("Voice client requested immediate screen-off", night=bool(night_hold or in_saver_night()), reason="voice")
+                    enter_blank("Voice client requested immediate screen-off", night=bool(night_hold or in_saver_night()), reason="voice", physical=new_rules)
 
         # The separate brightness panel can change mode without touching voice hints.
         auto_mode = automatic_for({'brightness': client_level}, mode_data)
@@ -1424,6 +1424,11 @@ def _run_loop(fds, preview=None):
                 write_screen_phase_state("blank", saver_style)
 
         if blanked and not overlay_active:
+            # An upgrade or an external blank can leave the old dim clock at 10.
+            # Retire its clock pulses without reclassifying a manual blank as scheduled.
+            if (new_rules and brightness is not None and PHYSICAL_BLANK_BRIGHTNESS < brightness <= BLANK_BRIGHTNESS
+                    and not hold and sunrise is None):
+                physical_blank = set_brightness(PHYSICAL_BLANK_BRIGHTNESS)
             cur_min = int(time.time() // 60)
             recycle_on = kiosk_recycle_active()
             if recycle_on:
