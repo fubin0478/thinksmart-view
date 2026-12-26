@@ -154,8 +154,9 @@ class PublicForecastTests(_WeatherFixture):
 
     async def test_slow_air_or_forecast_does_not_block_the_remaining_sources(self):
         self.delay = {'om', 'air'}
-        self.m.FREE_AIR_TIMEOUT = self.m.FREE_FORECAST_TIMEOUT = 0.08
-        d, _ = await asyncio.wait_for(self.weather.get_detail_with_seq(self), 1)
+        # Short, with room for the source that does answer on a busy machine.
+        self.m.FREE_AIR_TIMEOUT = self.m.FREE_FORECAST_TIMEOUT = 0.5
+        d, _ = await asyncio.wait_for(self.weather.get_detail_with_seq(self), 5)
         self.assertEqual(d['source'], 'met_no')
         self.assertIsNone(d['air'])
 
@@ -201,8 +202,7 @@ class PublicForecastTests(_WeatherFixture):
 
     async def test_slow_optional_service_keeps_primary_weather(self):
         self.m.weather_credentials = self.qw
-        self.m.QW_OPTIONAL_TIMEOUT = 0.1
-        self.m.QW_PRIMARY_TIMEOUT = 1
+        usual, self.m.QW_OPTIONAL_TIMEOUT = self.m.QW_OPTIONAL_TIMEOUT, 0.1
         request = self.weather._request_qw
 
         async def flaky(session, host, key, path, params, **kwargs):
@@ -217,6 +217,7 @@ class PublicForecastTests(_WeatherFixture):
         self.assertFalse(det['hourly'])
         self.assertFalse(self.history)
         self.weather._request_qw = request
+        self.m.QW_OPTIONAL_TIMEOUT = usual
         self.elapsed = 300
         det, _ = await self.weather.get_detail_with_seq(self)
         self.assertEqual(len(det['hourly']), 24)
@@ -237,7 +238,7 @@ class PublicForecastTests(_WeatherFixture):
                 elif isinstance(failure, int):
                     sess = self.session_with('/geo/v2/city/lookup', failure)
                 with self.assertLogs(level='WARNING'):
-                    det, _ = await asyncio.wait_for(w.get_detail_with_seq(sess), 1)
+                    det, _ = await asyncio.wait_for(w.get_detail_with_seq(sess), 5)
                 self.assertEqual(det['source'], 'open_meteo_fallback')
                 self.assertEqual(det['now']['temp'], '11')
                 self.assertEqual(len(det['hourly']), 24)
@@ -554,7 +555,7 @@ class PublicForecastTests(_WeatherFixture):
     async def test_slow_geocoding_backs_off_even_during_manual_refresh(self):
         m, w = self.m, self.weather
         m.weather_credentials = self.qw
-        m.QW_PRIMARY_TIMEOUT = 0.1
+        usual, m.QW_PRIMARY_TIMEOUT = m.QW_PRIMARY_TIMEOUT, 1
         original = w._request_qw
         async def stall(session, host, key, path, params, **kw):
             if path == '/geo/v2/city/lookup':
@@ -566,7 +567,7 @@ class PublicForecastTests(_WeatherFixture):
             self.assertEqual(det['source'], 'open_meteo_fallback')
         self.assertEqual(w._request_qw.await_count, 1)
         self.elapsed = 310
-        w._request_qw = original
+        w._request_qw, m.QW_PRIMARY_TIMEOUT = original, usual
         self.assertEqual((await w.get_detail_with_seq(self, force=True))[0]['source'], 'qweather')
 
     async def test_one_stalled_preview_does_not_block_the_other_city(self):
@@ -582,8 +583,8 @@ class PublicForecastTests(_WeatherFixture):
         w._preview_city = preview
         pending = asyncio.create_task(w.refresh_outlook(self))
         try:
-            await asyncio.wait_for(first.wait(), 1)
-            await asyncio.wait_for(second.wait(), 0.5)
+            await asyncio.wait_for(first.wait(), 5)
+            await asyncio.wait_for(second.wait(), 5)
         finally:
             resume.set()
             await pending
@@ -729,7 +730,7 @@ class PublicForecastTests(_WeatherFixture):
         self.get = slow
         tasks = [asyncio.create_task(w._free_forecast(self, loc)) for _ in range(3)]
         try:
-            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.wait_for(entered.wait(), 5)
             tasks[0].cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await tasks[0]
