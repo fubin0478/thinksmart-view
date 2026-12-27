@@ -1716,8 +1716,8 @@ def register_hook_routes(
         if popup and not saved:
             return web.json_response({'ok': False, 'error': '卡片未保存，请检查本机空间'}, status=503)
         show_popup = bool(saved and interactive and (not is_silent or card.get('silent_popup')))
-        if saved and interactive and not is_silent:
-            # One selectable card on screen at a time: close older pending cards.
+        if saved and interactive and not is_silent and card.get('actions'):
+            # One selectable card on screen at a time: close older selectable cards.
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(muse_api.supersede_pending_cards, str(saved.get('id') or ''))
         if show_popup:

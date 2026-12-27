@@ -573,7 +573,8 @@ def supersede_pending_cards(new_id: str, path: Path | None = None, *, window_s: 
                     card = it.get('card')
                     if not isinstance(card, dict) or card.get('action_taken'):
                         continue
-                    if not (card.get('actions') or card.get('popup') or card.get('attachment')):
+                    acts = card.get('actions')
+                    if not (isinstance(acts, list) and acts):
                         continue
                     at = it.get('at')
                     if isinstance(at, (int, float)) and now - int(at) > window_s:

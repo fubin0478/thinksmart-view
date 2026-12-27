@@ -328,7 +328,13 @@ class PhoneCards(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.tasks)
         report, = self.requests
         self.assertIn('我去野餐', report['message'])
-        self.assertEqual(self.api.read_inbox()[-1]['text'], '我去野餐')
+        inbox_txt = self.api.read_inbox()[-1]['text']
+        self.assertIn('【卡片点选】', inbox_txt)
+        self.assertIn(f"card_id={data['id']}", inbox_txt)
+        self.assertIn('题目：周日', inbox_txt)
+        self.assertIn('题干：一起去**野餐**？', inbox_txt)
+        self.assertIn('所选：去（action_id=yes）', inbox_txt)
+        self.assertIn('回传：我去野餐', inbox_txt)
         self.assertEqual(await self.pending(), [])
 
     async def test_files_and_quiet_hours(self):
