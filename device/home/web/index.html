@@ -2437,6 +2437,8 @@ body.paused .mpage *, body.paused .mpage *::before, .mpage:not(.show) *, .mpage:
 .ms-cact-btn.primary { background: var(--accent, #2f7d6e); color: #fff; }
 .ms-cact-btn.danger { background: #c9473a; color: #fff; }
 .ms-cact-btn:disabled { opacity: .55; }
+.ms-cact-btn.picked { background: var(--accent, #2f7d6e); color: #fff; opacity: 1; box-shadow: 0 0 0 3px rgba(47,125,110,.35); }
+.ms-cact-btn.picked::after { content: ' ✓'; }
 .ms-card-done { margin-top: 8px; padding: 8px 14px; border-radius: 12px; background: var(--ctl); color: var(--t2); font-size: 16px; line-height: 22px; display: inline-flex; align-items: center; gap: 6px; }
 .ms-card-done.err { color: #e26d5c; }
 .ms-replay { position: relative; height: 36px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--ctl); color: var(--t2); font-size: 15px; line-height: 20px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -11230,7 +11232,7 @@ function renderMuseListItemHtml(it, vIdx, stMap) {
       cActsHtml = `<div class="ms-card-done${okCls}">${at.ok === false ? '✕' : '✓'} ${esc(at.label || '已处理')}${at.message ? ' · ' + esc(at.message) : ''}</div>`;
     } else if (Array.isArray(card.actions) && card.actions.length && it.id) {
       const cardBusy = museBusyCards.has(String(it.id));
-      cActsHtml = `<div class="ms-card-acts">` + card.actions.map(a => {
+      cActsHtml = `<div class="ms-card-acts" data-count="${card.actions.length}">` + card.actions.map(a => {
         const stCls = a.style === 'primary' ? ' primary' : (a.style === 'danger' ? ' danger' : '');
         return `<button class="ms-cact-btn${stCls}" type="button" data-muse-card-act="${esc(a.id || '')}" data-muse-card-id="${esc(it.id)}"${cardBusy ? ' disabled' : ''}>${esc(a.label || a.id || '确认')}</button>`;
       }).join('') + `</div>`;
@@ -12004,12 +12006,14 @@ $('museList').onclick = async e => {
     const wrap = cactBtn.closest('.ms-card-acts');
     const btns = wrap ? Array.from(wrap.querySelectorAll('button')) : [cactBtn];
     btns.forEach(b => { b.disabled = true; });
+    cactBtn.classList.add('picked');
     if (cid) museBusyCards.add(String(cid));
     try {
       const r = await museApi('/api/home/muse/card/action', { card_id: cid, action_id: aid }, 32000);
       toast((r && r.message) || '已执行');
       await loadMuseStatus(true, false);
     } catch (err) {
+      cactBtn.classList.remove('picked');
       btns.forEach(b => { b.disabled = false; });
       if (!handleMuseDisabledErr(err)) toast(err.message || '执行失败', 'error');
       loadMuseStatus(true, false);

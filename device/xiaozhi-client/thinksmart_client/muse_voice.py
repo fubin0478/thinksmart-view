@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from array import array
 import asyncio
+from collections import deque
 import contextlib
 import hmac
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -41,6 +43,7 @@ VOICE_SAMPLE_RATE = 24000
 OUT_SAMPLE_RATE = 48000
 VOICE_FRAME_SAMPLES = 960       # 40 ms @ 24 kHz
 VOICE_FRAME_BYTES = 1920        # 960 * 2 bytes (PCM16LE mono)
+MIC_VOICE_RMS = 0.01            # mic block RMS above this counts as the child speaking
 
 FRAME_HDR = struct.Struct('!BI')
 FRAME_MIC = 0x01
@@ -232,6 +235,10 @@ class MuseVoiceManager:
         self._working = False
         self._active_resp_id = ''
         self._last_spk_at = 0.0
+        self._last_voice_at = 0.0
+        self._interject_q: deque[str] = deque()
+        self._interject_task: asyncio.Task | None = None
+        self._interject_playing = False
         self._ctl_started = False
         self._stopping = False
         self._server: asyncio.AbstractServer | None = None
@@ -334,6 +341,8 @@ class MuseVoiceManager:
             'user_live_text': self._user_live_text,
             'error': err,
             'reason': self._reason,
+            'interject_pending': len(self._interject_q),
+            'interject_playing': bool(self._interject_playing),
         }
 
     def _cancel_drain(self) -> None:
@@ -347,8 +356,24 @@ class MuseVoiceManager:
                 with contextlib.suppress(asyncio.QueueEmpty):
                     self._mic_q.get_nowait()
 
+    @staticmethod
+    def _mic_block_rms(block) -> float:
+        try:
+            if np is not None:
+                arr = np.asarray(block, dtype=np.float32).reshape(-1)
+                if arr.size == 0:
+                    return 0.0
+                return float(np.sqrt(np.mean(arr * arr)))
+            vals = [float(x) for x in block]
+            if not vals:
+                return 0.0
+            return math.sqrt(sum(v * v for v in vals) / len(vals))
+        except Exception:
+            return 0.0
+
     def on_mic_block(self, block) -> None:
-        if not self.active or self._stopping or self._state == 'connecting' or self._uplink_paused:
+        if (not self.active or self._stopping or self._state == 'connecting' or self._uplink_paused
+                or self._interject_playing):
             return
         loop = self._loop
         if loop is None or loop.is_closed():
@@ -363,6 +388,7 @@ class MuseVoiceManager:
             or self._stopping
             or self._state == 'connecting'
             or self._uplink_paused
+            or self._interject_playing
             or self._conv is None
             or self._mic_q is None
         ):
@@ -377,6 +403,8 @@ class MuseVoiceManager:
                     frames.append(silence)
             else:
                 self._mute_blk_acc = 0
+                if self._mic_block_rms(block) >= MIC_VOICE_RMS:
+                    self._last_voice_at = time.monotonic()
                 frames = self._conv.feed_mic_16k(block)
         except Exception:
             log.debug('muse_voice mic resample failed', exc_info=True)
@@ -608,6 +636,9 @@ class MuseVoiceManager:
             self._error = ''
             self._error_at = 0.0
             self._reason = ''
+            self._interject_playing = False
+            self._interject_q.clear()
+            self._interject_task = None
             self._committed_resps.clear()
             self._committed_user_items.clear()
             if hasattr(c, '_muse_live_stt'):
@@ -716,6 +747,96 @@ class MuseVoiceManager:
             if self._state in ('speaking', 'thinking'):
                 self._set_client_state('listening')
             return 200, {'ok': True, 'voice_call': self.snapshot()}
+
+    async def speak_interject(self, text: str) -> bool:
+        """Speak a short line into the active call (card-action / report replies).
+
+        Queued and spoken at the next natural pause: call in listening state, downlink drained and
+        the child quiet for ~0.35 s. If Muse is mid-answer, that response is interrupted first
+        (barge_in). The microphone is muted to Muse while the clip plays so our own voice is not
+        taken as the child speaking.
+        """
+        if not self.active or self._stopping or self._state == 'connecting':
+            return False
+        spoken = muse_api.clean_for_tts(str(text or ''), max_chars=muse_api.MAX_SPEAK_CHARS)
+        if not spoken:
+            return False
+        q = self._interject_q
+        while len(q) >= 4:
+            q.popleft()
+        q.append(spoken)
+        if self._interject_task is None or self._interject_task.done():
+            self._interject_task = asyncio.create_task(self._interject_loop(self._call_gen))
+        log.info('muse call interject queued (%d chars, pending=%d)', len(spoken), len(q))
+        return True
+
+    async def _wait_interject_slot(self, gen: int, *, max_wait: float = 20.0) -> bool:
+        player = getattr(getattr(self.client, 'audio', None), 'player', None)
+        buffered_fn = getattr(player, 'buffered', None)
+        started = time.monotonic()
+        interrupted = False
+        while gen == self._call_gen and self.active and not self._stopping:
+            now = time.monotonic()
+            state = self._state
+            buf = float(buffered_fn() or 0.0) if callable(buffered_fn) else 0.0
+            quiet = now - self._last_voice_at
+            if state == 'listening' and not self._working and buf <= 0.05 and quiet >= 0.35:
+                return True
+            if state in ('speaking', 'thinking') and not interrupted and now - started >= 0.6:
+                with contextlib.suppress(Exception):
+                    await self.barge_in()
+                interrupted = True
+                continue
+            if now - started >= max_wait:
+                return state == 'listening' and not self._working
+            await asyncio.sleep(0.05)
+        return False
+
+    async def _interject_loop(self, gen: int) -> None:
+        client = self.client
+        player = getattr(getattr(client, 'audio', None), 'player', None)
+        try:
+            while gen == self._call_gen and self.active and not self._stopping and self._interject_q:
+                if player is None or not callable(getattr(player, 'push', None)):
+                    return
+                if not await self._wait_interject_slot(gen):
+                    return
+                text = self._interject_q.popleft()
+                speech_fn = getattr(client, '_speech', None)
+                clip_fn = getattr(client, '_clip_sound', None)
+                clips = []
+                try:
+                    raw = await speech_fn(text) if callable(speech_fn) else None
+                    if raw and callable(clip_fn):
+                        clips = await asyncio.to_thread(clip_fn, raw)
+                except Exception as exc:
+                    log.warning('muse call interject tts failed: %s', exc)
+                    clips = []
+                if not clips or np is None:
+                    continue
+                stereo = np.concatenate(clips)
+                if len(stereo) == 0:
+                    continue
+                self._interject_playing = True
+                self._drain_mic_q()
+                self._last_voice_at = time.monotonic()
+                self._last_spk_at = self._last_voice_at
+                dur = len(stereo) / float(OUT_SAMPLE_RATE)
+                try:
+                    player.push(stereo)
+                    end = time.monotonic() + max(0.4, dur) + 0.15
+                    while time.monotonic() < end and gen == self._call_gen and self.active and not self._stopping:
+                        self._last_voice_at = time.monotonic()
+                        await asyncio.sleep(0.05)
+                finally:
+                    self._interject_playing = False
+                log.info('muse call interject spoken (%.1fs, pending=%d)', dur, len(self._interject_q))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning('muse call interject failed: %s', exc)
+        finally:
+            self._interject_playing = False
 
     async def _watch_connect(self, gen: int) -> None:
         conn_ev = self._worker_connected
@@ -1145,6 +1266,9 @@ class MuseVoiceManager:
                 self._muted = False
                 self._uplink_paused = False
                 self._stopping = False
+                self._interject_playing = False
+                self._interject_q.clear()
+                self._interject_task = None
                 return 200, {'ok': True, 'stopped': True, 'voice_call': self.snapshot()}
 
             self._stopping = True
@@ -1168,6 +1292,12 @@ class MuseVoiceManager:
                 self._session_task = None
 
                 self._call_gen += 1
+                cur_it = asyncio.current_task()
+                if self._interject_task is not None and not self._interject_task.done() and self._interject_task is not cur_it:
+                    self._interject_task.cancel()
+                self._interject_task = None
+                self._interject_playing = False
+                self._interject_q.clear()
                 pending_u = self._user_live_text.strip()
                 pending_u_id = self._active_user_item_id
                 self._user_live_text = ''

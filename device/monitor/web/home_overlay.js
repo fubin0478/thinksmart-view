@@ -161,6 +161,10 @@
   #tsMuseActCard .tma-btn{flex:1;min-height:54px;padding:8px 14px;border-radius:16px;font-weight:700;background:var(--mc-in);overflow-wrap:anywhere}
   #tsMuseActCard .tma-btn.primary{background:var(--mu,#37cca2);color:var(--solid-ink,#081d17)}
   #tsMuseActCard .tma-btn.danger{background:var(--bad-soft,#3a1d20);color:var(--bad-ink,#ffb3b3)}
+  #tsMuseActCard .tma-btn.picked{outline:3px solid var(--mc-ac);outline-offset:-3px;background:var(--mc-soft);color:var(--mc-ac)}
+  #tsMuseActCard .tma-btn.picked:after{content:" ✓";font-weight:700}
+  #tsMuseActCard .tma-done{flex:1;min-height:54px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:16px;font-weight:700;background:var(--mc-soft);color:var(--mc-ac);padding:8px 14px;text-align:center}
+  #tsMuseActCard .tma-done.err{background:var(--bad-soft,#3a1d20);color:var(--bad-ink,#ffb3b3)}
   #tsMuseActCard.folded{width:min(494px,calc(100vw - 40px));border-radius:34px;padding:8px 10px}
   #tsMuseActCard.folded .tma-main,#tsMuseActCard.folded .tma-acts,#tsMuseActCard.folded .tma-tag,#tsMuseActCard.folded [data-tma-open]{display:none}
   #tsMuseActCard.folded .tma-caption{display:block}
@@ -1065,9 +1069,8 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       if (museBlocked() || !pending.length) { hideMuseActCard(); return; }
       if (museActBusy) return;
       // Do not swap buttons under a finger when the next phone message arrives.
-      const mc = pending.find(m => m.id === museActShownId) || pending[0];
-      const count = pending.length > 1 ? `下一个 · ${pending.length}` : '';
-      if (museActShownId === mc.id) { museActEl.querySelector('.tma-count').textContent = count; return; }
+      const mc = pending[0];
+      if (museActShownId === mc.id) return;
       hideMuseActCard();
       museActShownId = mc.id;
       const c = mc.card, a = c.attachment, actions = Array.isArray(c.actions) ? c.actions.slice(0, 3) : [];
@@ -1166,6 +1169,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       }
       museActBusy = true;
       museActEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      btn.classList.add('picked');
+      btn.setAttribute('aria-pressed', 'true');
+      const pickedLabel = btn.textContent || '';
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       const to = ctrl ? setTimeout(() => ctrl.abort(), 30000) : 0;
       try {
@@ -1179,15 +1185,22 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         if (typeof window.toast === 'function') window.toast((j && (j.message || j.error)) || (r.ok ? '已执行' : '执行失败'), r.ok && !(j && j.ok === false) ? '' : 'error');
         const shouldDismiss = r.ok || !!(j && (j.already_handled || j.card_missing)) || (r.status === 409 && j && j.retryable === false);
         if (shouldDismiss) {
+          const at = j && j.action_taken;
+          const okDone = r.ok && !(at && at.ok === false);
+          const acts = museActEl.querySelector('.tma-acts');
+          if (acts) acts.innerHTML = `<div class="tma-done${okDone ? '' : ' err'}">${okDone ? '✓' : '✕'} 已选择：${escHtml(pickedLabel)}</div>`;
+          await new Promise(res => setTimeout(res, 650));
           forgetMuseCard(cid);
           inboxEtag = '';
           triggerInboxPoll();
         } else if (j && j.retryable === false) {
           museActEl.querySelectorAll('button').forEach(b => { b.disabled = (b === btn); });
         } else {
+          btn.classList.remove('picked');
           museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
         }
       } catch (err) {
+        btn.classList.remove('picked');
         museActEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
         if (typeof window.toast === 'function') window.toast('执行失败，请重试', 'error');
       } finally {

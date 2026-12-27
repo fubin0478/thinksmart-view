@@ -1716,6 +1716,10 @@ def register_hook_routes(
         if popup and not saved:
             return web.json_response({'ok': False, 'error': '卡片未保存，请检查本机空间'}, status=503)
         show_popup = bool(saved and interactive and (not is_silent or card.get('silent_popup')))
+        if saved and interactive and not is_silent:
+            # One selectable card on screen at a time: close older pending cards.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(muse_api.supersede_pending_cards, str(saved.get('id') or ''))
         if show_popup:
             with contextlib.suppress(Exception):
                 client.events.publish('muse_card', {'id': saved.get('id', '')})
@@ -4835,10 +4839,19 @@ async def execute_card_action(
 
         if not act.get('dismiss_only'):
             reply_txt = str(act.get('reply') or '').strip()
-            if not reply_txt:
-                reply_txt = f'用户已在大屏情报卡片「{card.get("title", "")}」点击按钮「{label}」，结果：{exec_msg}'
-            elif isinstance(ops_spec, dict) and ops_spec.get('kind'):
-                reply_txt = f'{reply_txt}（本机已执行：{exec_msg}）'
+            if isinstance(ops_spec, dict) and ops_spec.get('kind'):
+                reply_txt = f'{reply_txt}（本机已执行：{exec_msg}）' if reply_txt else f'结果：{exec_msg}'
+            title_s = ' '.join(str(card.get('title') or '').split())[:40]
+            body_s = ' '.join(str(card.get('body') or '').split())[:90]
+            parts = [f'【卡片点选】card_id={cid}']
+            if title_s:
+                parts.append(f'题目：{title_s}')
+            if body_s and body_s != title_s:
+                parts.append(f'题干：{body_s}')
+            parts.append(f'所选：{label}（action_id={aid}）')
+            if reply_txt and reply_txt != label:
+                parts.append(f'回传：{reply_txt[:80]}')
+            reply_txt = '｜'.join(parts)
 
             async def _relay_to_muse():
                 reporter = getattr(client, '_muse_proactive', None)

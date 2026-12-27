@@ -548,6 +548,63 @@ def mark_inbox_card_action(
             return None
 
 
+def supersede_pending_cards(new_id: str, path: Path | None = None, *, window_s: int = 600) -> int:
+    """Close older un-answered interactive cards when a new card is shown (one card on screen at a time)."""
+    nid = str(new_id or '').strip()
+    if not nid:
+        return 0
+    p = path or inbox_path()
+    now = int(time.time())
+    changed = 0
+    with _INBOX_LOCK:
+        try:
+            if not p.parent.is_dir() or os.path.islink(p.parent) or os.path.islink(p):
+                return 0
+            lfd = _open_inbox_lock(p.parent)
+            if lfd is None:
+                return 0
+            try:
+                fcntl.flock(lfd, fcntl.LOCK_EX)
+                items = _read_inbox_unlocked(p, strict_os=True)
+                for idx in range(len(items)):
+                    it = items[idx]
+                    if str(it.get('id') or '') == nid:
+                        continue
+                    card = it.get('card')
+                    if not isinstance(card, dict) or card.get('action_taken'):
+                        continue
+                    if not (card.get('actions') or card.get('popup') or card.get('attachment')):
+                        continue
+                    at = it.get('at')
+                    if isinstance(at, (int, float)) and now - int(at) > window_s:
+                        continue
+                    card2 = dict(card)
+                    card2['action_taken'] = {
+                        'id': '__superseded__',
+                        'label': '已关闭',
+                        'ok': True,
+                        'at': now,
+                        'message': '新卡片已替换',
+                        'superseded': True,
+                        'superseded_by': nid,
+                    }
+                    it2 = dict(it)
+                    it2['card'] = card2
+                    items[idx] = it2
+                    changed += 1
+                if changed:
+                    _write_inbox_items(items, p)
+                return changed
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lfd, fcntl.LOCK_UN)
+                with contextlib.suppress(OSError):
+                    os.close(lfd)
+        except OSError as exc:
+            log.warning('unable to supersede muse cards: %s', exc)
+            return 0
+
+
 def sock_path() -> str:
     return (os.environ.get('THINKSMART_MUSE_SOCK') or DEFAULT_SOCK_PATH).strip() or DEFAULT_SOCK_PATH
 
@@ -1032,13 +1089,36 @@ def _speak_nonblocking(client, text: str, tag: str, prefix: str = '') -> None:
     allowed_body = max(24, MAX_SPEAK_CHARS - len(prefix))
     body = clean_for_tts(text, max_chars=allowed_body)
     spoken = f'{prefix}{body}'[:MAX_SPEAK_CHARS] if body else ''
-    if spoken and callable(getattr(client, 'say_internal', None)):
+    if not spoken:
+        return
+    mv = getattr(client, 'muse_voice', None)
+    if mv is not None and bool(getattr(mv, 'active', False)) and callable(getattr(mv, 'speak_interject', None)):
+        _track_speak_task(_invoke_interject(mv, spoken))
+        return
+    if callable(getattr(client, 'say_internal', None)):
         _track_speak_task(_invoke_say(client, spoken, tag))
 
 
 async def _invoke_say(client, spoken: str, tag: str):
     res = await client.say_internal(spoken, tag=tag)
     return res
+
+
+async def _invoke_interject(mv, spoken: str):
+    res = await mv.speak_interject(spoken)
+    return res
+
+
+async def _interject_or_drop(client, text: str) -> None:
+    """Speak text into the active Muse voice call (no-op when no call is active)."""
+    mv = getattr(client, 'muse_voice', None)
+    if mv is None or not bool(getattr(mv, 'active', False)) or not callable(getattr(mv, 'speak_interject', None)):
+        return
+    spoken = clean_for_tts(text, max_chars=MAX_SPEAK_CHARS)
+    if not spoken:
+        return
+    with contextlib.suppress(Exception):
+        await mv.speak_interject(spoken)
 
 
 def _client_busy_for_speak(client) -> bool:
@@ -1077,6 +1157,7 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
     }
     msg_ref = str(baseline.get('_msg_ref') or ack.get('message_id') or '')
     seed_reply = str(baseline.get('reply') or '').strip()
+    interject_only = bool(baseline.get('_interject_only'))
 
     req: dict[str, object] = {'op': 'subscribe_chat'}
     if session_id:
@@ -1258,6 +1339,8 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
     is_silent = bool(dnd.get('silent'))
 
     if is_failed and not cur_txt:
+        if interject_only:
+            return
         fail_txt = err_msg or ('Muse 后台任务已取消。' if terminal_status in ('cancelled', 'canceled') else 'Muse 后台任务执行失败，请稍后重试。')
         entry_err: dict[str, object] = {
             'role': 'muse',
@@ -1276,6 +1359,10 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
     if cur_txt or terminal_status == 'completed':
         done_txt = cur_txt or seed_reply or 'Muse 云端任务已完成。'
         failed_out = (terminal_status in _FAILED_STATUSES) or (stream_error and not done_msgs)
+        if interject_only:
+            if not failed_out:
+                await _interject_or_drop(client, done_txt)
+            return
         entry_ok: dict[str, object] = {
             'role': 'muse',
             'text': done_txt,
@@ -1291,6 +1378,8 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
             _speak_nonblocking(client, done_txt, 'muse_done', prefix=prefix)
         return
 
+    if interject_only:
+        return
     timeout_txt = 'Muse 云端任务等待超时，请稍后到手机 Muse App 查看结果。'
     await asyncio.to_thread(upsert_inbox_reply, {
         'role': 'muse',
@@ -1398,6 +1487,15 @@ async def push_report(
             'text': clean,
             'category': category,
         }
+        mv = getattr(client, 'muse_voice', None)
+        if mv is not None and bool(getattr(mv, 'active', False)):
+            # While a Muse voice call is live the side-chat reply is not spoken by itself:
+            # watch it and speak it into the call as soon as it arrives.
+            watch_base = dict(resp)
+            watch_base['_msg_ref'] = msg_id
+            watch_base['_interject_only'] = True
+            _spawn_watcher(client, sock_p, watch_base)
+            log.info('muse push_report call-interject watch category=%s', category)
         if log_inbox:
             await asyncio.to_thread(append_inbox, {
                 'role': 'user',
