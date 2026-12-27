@@ -88,6 +88,24 @@ def _muse_ops():
 
 log = logging.getLogger(__name__)
 
+_CONVERSE_THREAD_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
+
+
+def _default_voice_thread_id(client) -> str:
+    """Device default side-thread id for ALL voice-call entry points.
+
+    Read from config.json `muse_converse_thread_id` (same key hook_converse uses).
+    Empty / invalid -> '' (caller passes None -> primary chat).
+    """
+    raw = str(((getattr(client, 'cfg', None) or {}).get('muse_converse_thread_id')) or '').strip()
+    if not raw:
+        return ''
+    if _CONVERSE_THREAD_ID_RE.fullmatch(raw):
+        return raw
+    log.warning('ignoring invalid muse_converse_thread_id in client config')
+    return ''
+
+
 DEFAULT_HOME_URL = 'http://127.0.0.1:8095'
 DEFAULT_QQMUSIC_URL = 'http://127.0.0.1:8091'
 DEFAULT_MONITOR_URL = 'http://127.0.0.1:8092'
@@ -3323,7 +3341,7 @@ def register_hook_routes(
                     await asyncio.sleep(0.25)
                     if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
                         return
-                    await mv.start()
+                    await mv.start(thread_id=(_default_voice_thread_id(client) or None))
             bcast_task = asyncio.create_task(_run_bcast_and_optional_listen())
             say_tasks.add(bcast_task)
             bcast_task.add_done_callback(say_tasks.discard)
@@ -4076,7 +4094,7 @@ def register_hook_routes(
             if mv is None:
                 return web.json_response({'ok': False, 'error': 'Muse 语音通道未就绪'}, status=503)
             if act == 'start_voice':
-                st_v, vj = await mv.start()
+                st_v, vj = await mv.start(thread_id=(_default_voice_thread_id(client) or None))
                 await asyncio.to_thread(ops.append_audit, 'mic', 'muse_voice', 'start_voice', st_v == 200, str(vj.get('error') or 'started'), '')
                 return web.json_response(vj, status=st_v)
             await mv.stop(reason='muse_cmd')
@@ -4096,6 +4114,19 @@ def register_hook_routes(
         b = body or {}
         raw_open = str(b.get('opening') or b.get('text') or '').strip()
         who = str(b.get('who') or '').strip()[:16]
+        thread_id = ''
+        raw_tid = b.get('thread_id')
+        if raw_tid is not None and raw_tid != '':
+            if not isinstance(raw_tid, str) or not _CONVERSE_THREAD_ID_RE.fullmatch(raw_tid.strip()):
+                return web.json_response({'ok': False, 'error': 'thread_id 须为 1-128 位字母、数字、下划线或短横线'}, status=400)
+            thread_id = raw_tid.strip()
+        if not thread_id:
+            bound_tid = str(((getattr(client, 'cfg', None) or {}).get('muse_converse_thread_id')) or '').strip()
+            if bound_tid:
+                if _CONVERSE_THREAD_ID_RE.fullmatch(bound_tid):
+                    thread_id = bound_tid
+                else:
+                    log.warning('ignoring invalid muse_converse_thread_id in client config')
         urgent, u_err = _opt_bool_strict(b, 'urgent', False)
         if u_err:
             return web.json_response({'ok': False, 'error': u_err}, status=400)
@@ -4176,7 +4207,7 @@ def register_hook_routes(
                     await asyncio.sleep(0.25)
                     if (callable(blk_fn) and blk_fn()) or getattr(client, 'ring', None):
                         return
-                    st_v, vj = await mv.start()
+                    st_v, vj = await mv.start(thread_id=thread_id or None)
                     if st_v != 200:
                         log.warning('muse converse voice.start failed: %s %s', st_v, vj)
 
@@ -4188,6 +4219,8 @@ def register_hook_routes(
             'started': True,
             'auto_listen': auto_listen,
             'spoken': bool(tts_text),
+            'thread_id': thread_id,
+            'thread_bound': bool(thread_id),
             'message': '已向家里开口播报并自动进入 Muse 双向语音聆听，家人可直接语音回复' if (tts_text and auto_listen) else ('已直接开启 Muse 双向语音通话' if auto_listen else '已播报开场白'),
         })
 

@@ -118,6 +118,22 @@ _NOISE_PREFIX_RE = re.compile(r'^(?:音乐控制[:：]\s*\{|远程调节设备�
 _NOISE_JSON_RE = re.compile(r'^\s*\{[\s\S]*"(?:ok|track|media_mid|mid|cover)"\s*:')
 
 
+def _default_chat_session_id(client) -> str:
+    """Device default Muse side-chat session id (reuses muse_hook_handlers._default_voice_thread_id)."""
+    try:
+        from .muse_hook_handlers import _default_voice_thread_id
+        return _default_voice_thread_id(client)
+    except Exception:
+        log.warning('muse_hook_handlers unavailable; reading muse_converse_thread_id directly', exc_info=True)
+    raw = str(((getattr(client, 'cfg', None) or {}).get('muse_converse_thread_id')) or '').strip()
+    if not raw:
+        return ''
+    if _SESSION_ID_RE.fullmatch(raw):
+        return raw
+    log.warning('ignoring invalid muse_converse_thread_id in client config')
+    return ''
+
+
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
     raw = os.environ.get(name)
     if not raw:
@@ -1376,8 +1392,13 @@ async def push_report(
             wire = f'【家里大屏快捷传话】{clean}（请直接转告主人，无需调用设备播报）'
         else:
             wire = f'【联想设备主动汇报】{clean}（设备自动同步，仅转告主人即可，无需调用设备播报）'
+        req: dict[str, object] = {'message': wire}
+        sid = _default_chat_session_id(client)
+        if sid:
+            req['session_id'] = sid
+        log.info('muse push_report category=%s source=%s session_id=%s', category, source, sid or '-')
         try:
-            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, {'message': wire}, 8.0)
+            resp = await asyncio.to_thread(_unix_ndjson_request, sock_p, req, 8.0)
         except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):
             invalidate_probe_cache()
             return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
@@ -1437,11 +1458,16 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                 if not _is_sock_file(Path(sock_p)):
                     return 503, {'ok': False, 'error': 'Muse 服务未连接，请先在管理后台完成绑定与蓝牙配对'}
                 wait_s = _env_int('THINKSMART_MUSE_SCREEN_WAIT_SEC', 12, 1, 60)
+                req: dict[str, object] = {'message': clean, 'wait': wait_s}
+                sid = _default_chat_session_id(client)
+                if sid:
+                    req['session_id'] = sid
+                log.info('muse send_message session_id=%s', sid or '-')
                 try:
                     resp = await asyncio.to_thread(
                         _unix_ndjson_request,
                         sock_p,
-                        {'message': clean, 'wait': wait_s},
+                        req,
                         float(wait_s) + 6.0,
                     )
                 except (FileNotFoundError, ConnectionRefusedError, BrokenPipeError):

@@ -888,6 +888,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                 call = VoiceCall(
                     session,
                     device_id=node_id,
+                    thread_id=(str(getattr(args, "thread_id", "") or "").strip() or None),
                     half_duplex=False,
                     mic_threshold=mic_threshold,
                     idle_timeout=float(args.idle_timeout),
@@ -926,7 +927,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     raise ConnectionError(f"voice call ended before ready ({reason})")
 
                 if not hangup_ev.is_set() and cur_state[0] == "connecting":
-                    _emit_state("listening", session_id=call.session_id or "")
+                    _emit_state("listening", session_id=call.session_id or "", thread_id=call.thread_id or "")
 
                 hang_task = asyncio.create_task(hangup_ev.wait())
                 done, pending = await asyncio.wait(
@@ -1044,6 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--idle-timeout", type=float, default=75.0)
     ap.add_argument("--overall-timeout", type=float, default=3600.0)
     ap.add_argument("--mic-threshold", type=int, default=_default_mic_threshold(), help="Mic RMS noise gate (0..4000)")
+    ap.add_argument("--thread-id", default="", help="Muse thread id to route this voice call into a side thread (empty: primary chat)")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")

@@ -224,6 +224,7 @@ class MuseVoiceManager:
         self._error = ''
         self._error_at = 0.0
         self._reason = ''
+        self._thread_id = ''
         self._call_gen = 0
 
         self._token = ''
@@ -334,6 +335,7 @@ class MuseVoiceManager:
             'user_live_text': self._user_live_text,
             'error': err,
             'reason': self._reason,
+            'thread_id': getattr(self, '_thread_id', ''),
         }
 
     def _cancel_drain(self) -> None:
@@ -510,7 +512,8 @@ class MuseVoiceManager:
         self._barge_suppress_until = 0.0
         self._mute_blk_acc = 0
 
-    async def start(self) -> tuple[int, dict]:
+    async def start(self, thread_id: str | None = None) -> tuple[int, dict]:
+        tid = str(thread_id or '').strip() or None
         async with self._get_op_lock():
             if not plugins.is_plugin_enabled('muse'):
                 return 409, {'ok': False, 'error': 'Muse 插件未开启，请先在「设置 → 插件」中开启', 'disabled': True}
@@ -608,6 +611,7 @@ class MuseVoiceManager:
             self._error = ''
             self._error_at = 0.0
             self._reason = ''
+            self._thread_id = tid or ''
             self._committed_resps.clear()
             self._committed_user_items.clear()
             if hasattr(c, '_muse_live_stt'):
@@ -650,7 +654,7 @@ class MuseVoiceManager:
                 resp = await asyncio.to_thread(
                     muse_api._unix_ndjson_request,
                     ctl_p,
-                    {'cmd': 'voice-start', 'body': {'sock': str(sock_p), 'token': self._token}},
+                    {'cmd': 'voice-start', 'body': {'sock': str(sock_p), 'token': self._token, **({'thread_id': tid} if tid else {})}},
                     20.0,
                 )
             except (OSError, ValueError, TimeoutError) as exc:

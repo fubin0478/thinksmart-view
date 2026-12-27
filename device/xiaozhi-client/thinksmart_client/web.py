@@ -1513,7 +1513,8 @@ def make_app(client: Client, display_ctl=None):
         mv = getattr(client, 'muse_voice', None)
         if mv is None:
             return web.json_response({'ok': False, 'error': 'Muse 语音通话组件未就绪'}, status=503, headers={'Cache-Control': 'no-store'})
-        status, data = await mv.start()
+        tid = muse_hook_handlers._default_voice_thread_id(client)
+        status, data = await mv.start(thread_id=tid or None)
         return web.json_response(data, status=status, headers={'Cache-Control': 'no-store'})
 
     async def muse_call_stop(request):
