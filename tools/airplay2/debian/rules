@@ -1,0 +1,26 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+%:
+	dh $@
+
+override_dh_auto_configure:
+	cd nqptp && autoreconf -fi && ./configure
+	cd shairport-sync && autoreconf -fi && ./configure --sysconfdir=/etc \
+	    --with-pulseaudio --with-avahi --with-ssl=openssl --with-airplay-2 \
+	    --with-soxr --with-dbus-interface --with-mpris-interface --with-metadata
+
+override_dh_auto_build:
+	$(MAKE) -C nqptp
+	$(MAKE) -C shairport-sync
+
+override_dh_auto_test:
+	nqptp/nqptp -V 2>&1 | grep -E 'smi[0-9]+' > clock.version
+	shairport-sync/shairport-sync -V 2>&1 | grep -i 'AirPlay2.*avahi.*pulseaudio' > receiver.version
+	test "$$(grep -oE 'smi[0-9]+' clock.version)" = "$$(grep -oE 'smi[0-9]+' receiver.version)"
+
+override_dh_auto_install:
+	install -Dm755 -t debian/thinksmart-airplay2/usr/lib/thinksmart-airplay2 nqptp/nqptp shairport-sync/shairport-sync
+	install -Dm644 -t debian/thinksmart-airplay2/usr/share/doc/thinksmart-airplay2 *.tar.gz
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

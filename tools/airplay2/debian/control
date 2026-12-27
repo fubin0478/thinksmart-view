@@ -1,0 +1,17 @@
+Source: thinksmart-airplay2
+Section: sound
+Priority: optional
+Maintainer: ThinkSmart View contributors <noreply@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), pkg-config, libpopt-dev, libconfig-dev,
+ libavahi-client-dev, libssl-dev, libsoxr-dev, libplist-dev, libsodium-dev,
+ uuid-dev, libgcrypt20-dev, xxd, libplist-utils, libavutil-dev, libavcodec-dev,
+ libavformat-dev, libpulse-dev, libglib2.0-dev
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: thinksmart-airplay2
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, avahi-daemon, procps, systemd
+Description: Optional audio-only receiver for ThinkSmart View
+ Paired Shairport Sync and NQPTP for the existing AirPlay supervisor.
+ No standalone Shairport service or system audio configuration is installed.

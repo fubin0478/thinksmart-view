@@ -87,7 +87,7 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
 </p>
 
 - **显示** (Display): brightness, light or dark mode, orientation, screensaver and automatic screen-off
-- **声音** (Sound): volume, Bluetooth speaker and AirPlay
+- **声音** (Sound): volume, Bluetooth speaker and AirPlay. See the optional [AirPlay 2 audio-only receiver](AIRPLAY_SPEAKER.md).
 - **网络** (Network): join Wi-Fi, change DNS or set a proxy. Test before saving; a wrong setting is undone automatically. The address and QR code of the web admin are at the bottom
 - **小智, 对话** (Voice assistant, Conversation): LLM, wake words, sensitivity, voices and follow-up questions
 - **天气** (Weather): search cities in Pinyin or Chinese, with up to 8 favorites

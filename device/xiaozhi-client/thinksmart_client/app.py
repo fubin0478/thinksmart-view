@@ -3758,6 +3758,16 @@ class Client:
             self.events.publish('airplay', st)
         return st
 
+    async def set_speaker_mode(self, want):
+        from . import net_ctl
+        async with self.airplay_lock:
+            self._airplay_gen = getattr(self, '_airplay_gen', 0) + 1
+            st = await asyncio.to_thread(net_ctl.switch_speaker_sync, want)
+            self._airplay_gen += 1
+            self.airplay_state = st
+            self.events.publish('airplay', st)
+            return st
+
     async def set_airplay(self, enabled: bool):
         from . import net_ctl
         lock = getattr(self, 'airplay_lock', None)

@@ -1,0 +1,5 @@
+This local package builds unmodified releases from
+https://github.com/mikebrady/shairport-sync and https://github.com/mikebrady/nqptp.
+Both original source archives, including per-file copyright and licensing
+terms (Shairport Sync LICENSES and NQPTP LICENSE), are installed here.
+The packaging files are part of the ThinkSmart View repository.

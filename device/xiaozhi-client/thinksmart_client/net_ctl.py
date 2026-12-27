@@ -571,6 +571,69 @@ def airplay_display_name() -> str:
     return 'ThinkSmart'
 
 
+SPEAKER_DIR = '/usr/lib/thinksmart-airplay2'
+
+
+def speaker_mode():
+    from . import config
+    try:
+        return not config.PATH.is_symlink() and json.loads(
+            config.PATH.read_text(encoding='utf8')).get('airplay_speaker') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _receiver_running(speaker, env):
+    # Only count the receiver spawned by this supervisor, never another user service.
+    pid = subprocess.run(['systemctl', '--user', 'show', '-p', 'MainPID', '--value', AIRPLAY_UNIT],
+                         capture_output=True, text=True, timeout=2, env=env).stdout.strip()
+    if not pid.isdigit() or int(pid) <= 1:
+        return False
+    return subprocess.run(['pgrep', '-P', pid, '-x', 'shairport-sync' if speaker else 'uxplay'],
+                          capture_output=True, timeout=2).returncode == 0
+
+
+def switch_speaker_sync(want):
+    from . import config
+    old = speaker_mode()
+    st = airplay_status_sync(True)
+    if old == want:
+        return st
+    if want and not st['speaker_available']:
+        return dict(st, ok=False, error='请先安装 thinksmart-airplay2 组件')
+    if not st['ok'] or st['streaming'] or st['mirroring']:
+        return dict(st, ok=False, error='请先结束隔空播放或投屏再切换')
+    rt, env = _user_bus_env()
+    if os.path.exists(os.path.join(rt, 'intercom-call-active')):
+        return dict(st, ok=False, error='请先结束通话')
+
+    def apply(value):
+        config.save(_merge=lambda current: {'airplay_speaker': value})
+        if st['running'] or st.get('enabled'):
+            subprocess.run(['systemctl', '--user', 'restart', AIRPLAY_UNIT],
+                           check=True, timeout=12, capture_output=True, env=env)
+            deadline = time.monotonic() + 6
+            for _ in range(25):
+                if _receiver_running(value, env):
+                    time.sleep(.5)
+                    if _receiver_running(value, env):
+                        return
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(.2)
+            raise OSError('receiver unavailable')
+
+    try:
+        apply(want)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        try:
+            apply(old)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return dict(airplay_status_sync(True), ok=False, error='恢复未确认，请检查 AirPlay 服务和组件')
+        return dict(airplay_status_sync(True), ok=False, error='音箱模式切换失败，已恢复')
+    return airplay_status_sync(True)
+
+
 def airplay_status_sync(force: bool = False) -> dict:
     rt, env = _user_bus_env()
     can_cache = subprocess.run is _ORIG_SUBPROCESS_RUN
@@ -633,6 +696,9 @@ def airplay_status_sync(force: bool = False) -> dict:
         'mirroring': active and mirroring,
         'streaming': active and streaming,
         'name': airplay_display_name(),
+        'speaker_only': speaker_mode(),
+        'speaker_available': all(os.access(os.path.join(SPEAKER_DIR, name), os.X_OK)
+                                 for name in ('shairport-sync', 'nqptp')),
     }
 
 

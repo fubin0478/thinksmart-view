@@ -1151,6 +1151,11 @@ def make_app(client: Client, display_ctl=None):
             client.screen.poke('airplay')
             client.events.publish('toast', {'kind': 'info', 'text': '已换成适合 Mac 的画面，请在 Mac 上再选一次这块屏幕'})
             return web.json_response({'ok': True}, headers={'Cache-Control': 'no-store'})
+        if 'speaker_only' in body:
+            if type(body['speaker_only']) is not bool or 'enabled' in body:
+                return web.json_response({'ok': False, 'error': '音箱模式参数无效'}, status=400)
+            st = await client.set_speaker_mode(body['speaker_only'])
+            return web.json_response(st, status=200 if st.get('ok') else 409)
         if 'enabled' not in body or not isinstance(body.get('enabled'), bool):
             return web.json_response({'ok': False, 'error': '参数需要布尔值 enabled'}, status=400)
         st = await client.set_airplay(body['enabled'])

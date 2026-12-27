@@ -1746,12 +1746,18 @@ function renderAirplay() {
   const on = !!(ap.available && ap.enabled);
   swEl.setAttribute('aria-checked', String(on));
   swEl.disabled = !ap.available || airplayBusy;
+  const speaker = $('speakerSwitch');
+  speaker.disabled = (!ap.speaker_available && !ap.speaker_only) || airplayBusy || ap.mirroring || ap.streaming;
+  $('speakerNote').textContent = ap.speaker_available ? '只接收音频，关闭屏幕镜像' : '需安装 thinksmart-airplay2 组件';
+  speaker.setAttribute('aria-checked', String(!!ap.speaker_only));
   const devName = ap.name || 'ThinkSmart';
   if (!ap.available) noteEl.textContent = '未检测到投屏组件（uxplay）';
+  else if (!on && ap.speaker_only) noteEl.textContent = '已关闭 · 打开 AirPlay 后仅接收音频';
   else if (!on) noteEl.textContent = '已关闭 · 打开后苹果设备可无线投屏画面或隔空播放音频';
   else if (ap.running === false) noteEl.textContent = '已开启 · 投屏服务正在启动…';
   else if (ap.mirroring) noteEl.textContent = `正在投屏画面 · 设备名「${devName}」`;
   else if (ap.streaming) noteEl.textContent = `正在隔空播放音频 · 设备名「${devName}」`;
+  else if (ap.speaker_only) noteEl.textContent = `在音乐播放卡片中点隔空播放，选择「${devName}」`;
   else noteEl.textContent = `已开启 · iPhone / iPad 控制中心点「屏幕镜像」选「${devName}」即可连接`;
 }
 async function pollAirplay() {
@@ -1768,6 +1774,23 @@ async function pollAirplay() {
     }
   } catch (e) {}
 }
+$('speakerSwitch').addEventListener('click', async () => {
+  if (airplayBusy || !ui.airplay) return;
+  airplayBusy = true;
+  airplayEtag = '';
+  renderAirplay();
+  let error = '';
+  try {
+    const r = await postJson('/api/airplay', {speaker_only: !ui.airplay.speaker_only});
+    if (r?.ok) ui.airplay = r;
+    else error = r?.error || '模式切换失败';
+  } catch { error = '切换未确认，请刷新后重试'; }
+  finally {
+    airplayBusy = false;
+    renderAirplay();
+    if (error) $('airplayNote').textContent = error;
+  }
+});
 $('airplaySwitch').addEventListener('click', async () => {
   if (airplayBusy || !ui.airplay) return;
   airplayEtag = '';

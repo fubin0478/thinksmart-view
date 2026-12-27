@@ -22,6 +22,7 @@ import signal
 import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1149,6 +1150,75 @@ def single_cmd(standard: list[str], auto_hevc: bool) -> list[str]:
     return cmd
 
 
+SPEAKER_ROOT = Path("/usr/lib/thinksmart-airplay2")
+
+
+def speaker_config(marker: Path) -> str:
+    # The path is consumed by a shell hook. Never interpolate the device name.
+    if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(marker)):
+        raise ValueError("Invalid runtime directory")
+    return (
+        'general = { output_backend = "pulseaudio"; volume_range_db = 45; '
+        'mdns_backend = "avahi"; dbus_service_bus = "session"; mpris_service_bus = "session"; };\n'
+        'sessioncontrol = { wait_for_completion = "yes"; '
+        f'run_this_before_play_begins = "/usr/bin/touch {marker}"; '
+        f'run_this_after_play_ends = "/usr/bin/rm -f {marker}"; }};\n')
+
+
+def speaker_ready() -> bool:
+    if not all(os.access(SPEAKER_ROOT / binary, os.X_OK) for binary in ("nqptp", "shairport-sync")):
+        return False
+    try:
+        return subprocess.run(["systemctl", "is-active", "--quiet", "thinksmart-airplay2.service"],
+                              timeout=3, capture_output=True).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def run_speaker() -> int:
+    """Keep audio-only intent across upgrades. Never advertise a mirror on failure."""
+    env = dict(os.environ, PULSE_SERVER=f"unix:{RUNTIME_DIR}/pulse/native")
+    stopped = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stopped.set())
+    with tempfile.TemporaryDirectory(dir=RUNTIME_DIR) as tmp:
+        marker = Path(tmp) / "playing"
+        conf = Path(tmp) / "speaker.conf"
+        conf.write_text(speaker_config(marker))
+        while not stopped.is_set():
+            if INTERCOM_FLAG_PATH.exists():
+                stopped.wait(1)
+                continue
+            if not speaker_ready():
+                log("Audio-only receiver waiting for thinksmart-airplay2")
+                stopped.wait(30)
+                continue
+            ensure_discovery()
+            marker.unlink(missing_ok=True)
+            _yield_flag_path().unlink(missing_ok=True)
+            proc = subprocess.Popen([str(SPEAKER_ROOT / "shairport-sync"), "-c", str(conf),
+                                     "-a", get_airplay_name()], env=env)
+            active = False
+            try:
+                while not stopped.wait(0.4) and not INTERCOM_FLAG_PATH.exists():
+                    if proc.poll() is not None:
+                        return 1
+                    if _yield_flag_path().exists():
+                        _yield_flag_path().unlink(missing_ok=True)
+                        if active:
+                            break
+                    playing = marker.exists()
+                    if playing != active:
+                        active = playing
+                        set_audio_active(active)
+                        if active:
+                            pause_conflicting_media()
+            finally:
+                stop_proc(proc)
+                set_audio_active(False)
+    return 0
+
+
 def main() -> int:
     # Startup failsafe & multi-core IRQ/RPS/Weston tuning
     if MIRROR_FLAG_PATH.exists() or MIRROR_FLAG_PATH.is_symlink():
@@ -1157,6 +1227,9 @@ def main() -> int:
     set_audio_active(False)
     set_webkit_paused(False)
     request_hardware_turbo(False)
+
+    if _read_client_cfg().get("airplay_speaker") is True:
+        return run_speaker()
 
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = str(RUNTIME_DIR)

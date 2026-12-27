@@ -3627,7 +3627,8 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                   <h2>投屏和蓝牙</h2>
                 </div>
                 <div class="sw-list">
-                  <label class="sw-row" data-find="投影 镜像 苹果 iPhone"><span>AirPlay 投屏<small>苹果手机、电脑投画面或放歌</small></span><input class="sw" type="checkbox" id="devAirplayEn" checked></label>
+                  <label class="sw-row" data-find="投影 镜像 苹果 iPhone"><span>AirPlay<small>接收苹果设备的画面或音乐</small></span><input class="sw" type="checkbox" id="devAirplayEn" checked></label>
+                  <label class="sw-row" data-find="音频 音乐 隔空播放 镜像"><span>仅作 AirPlay 音箱<small id="devSpeakerNote">只接收音频，关闭屏幕镜像</small></span><input class="sw" type="checkbox" id="devSpeakerOnly"></label>
                   <label class="sw-row" data-find="连蓝牙 连手机 手机放歌"><span>蓝牙音箱<small>手机连上后从大屏放声音</small></span><input class="sw" type="checkbox" id="devBtEn" checked></label>
                 </div>
                 <div class="lead" id="devAirplayNote"></div>
@@ -8159,13 +8160,17 @@ function renderSettings(j, keep) {
   $('devBtEn').checked = dv.bluetooth !== false;
   $('devAirplayEn').checked = dv.airplay !== false;
   $('devAirplayEn').disabled = (dv.airplay_detail || {}).available === false;
+  $('devSpeakerOnly').checked = !!(dv.airplay_detail || {}).speaker_only;
   initialDeviceControls = readDeviceControls();
   }
   const apd = dv.airplay_detail || {}, apNm = apd.name || 'ThinkSmart';
+  $('devSpeakerNote').textContent = apd.speaker_available ? '只接收音频，关闭屏幕镜像' : '需安装 thinksmart-airplay2 组件';
+  $('devSpeakerOnly').disabled = (!apd.speaker_available && !apd.speaker_only) || apd.streaming || apd.mirroring;
   $('devAirplayNote').textContent = apd.available === false ? '这台大屏上没有投屏组件。'
     : dv.airplay === false ? ''
     : apd.running === false ? '投屏正在启动…'
     : apd.mirroring || apd.streaming ? `正在投到「${apNm}」。`
+    : apd.speaker_only ? `在音乐播放卡片中点隔空播放，选择「${apNm}」。`
     : `苹果设备在控制中心里选「${apNm}」就能投。`;
   const btd = dv.bluetooth_detail || {};
   renderAdminTz(dv.timezone || null);
@@ -8704,7 +8709,7 @@ function idleEdits(p) {
 }
 let initialDeviceControls = null;
 function readDeviceControls() {
-  return {alarm_tone: $('devAlarmTone').value, bluetooth: $('devBtEn').checked, airplay: $('devAirplayEn').checked};
+  return {alarm_tone: $('devAlarmTone').value, bluetooth: $('devBtEn').checked, airplay: $('devAirplayEn').checked, speaker_only: $('devSpeakerOnly').checked};
 }
 function buildDevicePayload() {
   // Screen and sound share a save button. Keep the baseline from when the
@@ -8715,6 +8720,7 @@ function buildDevicePayload() {
   const so = idleEdits('devScreenOff'), sv = idleEdits('devSaver');
   if (Object.keys(so).length) out.screen_off = so;
   if (Object.keys(sv).length) out.screensaver = sv;
+  if (!$('devSpeakerOnly').disabled && now.speaker_only !== initial.speaker_only) out.speaker_only = now.speaker_only;
   const ap = $('devAirplayEn');
   if (!ap.disabled && now.airplay !== initial.airplay) {
     out.airplay = ap.checked;

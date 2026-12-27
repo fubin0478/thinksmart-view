@@ -1,0 +1,11 @@
+thinksmart-airplay2 (5.9+1.2.9-2) noble; urgency=medium
+
+  * Validate the shared memory interface and guard active receivers on upgrade.
+
+ -- ThinkSmart View contributors <noreply@users.noreply.github.com>  Sun, 27 Dec 2026 13:00:00 +0000
+
+thinksmart-airplay2 (5.9+1.2.9-1) noble; urgency=medium
+
+  * Pair Shairport Sync 5.9 with NQPTP 1.2.9 for audio-only mode.
+
+ -- ThinkSmart View contributors <noreply@users.noreply.github.com>  Sun, 27 Dec 2026 12:00:00 +0000

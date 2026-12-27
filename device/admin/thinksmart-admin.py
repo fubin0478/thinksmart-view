@@ -6591,6 +6591,8 @@ class Admin:
                                                 'running': bool(ap_o.get('running', ap_en_live)),
                                                 'mirroring': bool(ap_o.get('mirroring')),
                                                 'streaming': bool(ap_o.get('streaming')),
+                                                'speaker_only': bool(ap_o.get('speaker_only')),
+                                                'speaker_available': bool(ap_o.get('speaker_available')),
                                                 'name': str(ap_o.get('name') or 'ThinkSmart')[:40],
                                             }
                                             if ap_o.get('mirroring'):
@@ -9645,6 +9647,20 @@ class Admin:
         # 2026-12-19 Claude：以前只要配置里还没有 airplay（或和勾选不同）就照勾选去开关 AirPlay，
         # 而勾选框跟的是「此刻是否在运行」，改铃声、息屏时顺手一保存就可能把 AirPlay 关掉并写进配置。
         # 现在只有用户真的改了这个勾选（页面带 force_airplay）才去切换和保存。
+        if 'speaker_only' in d:
+            if type(d['speaker_only']) is not bool:
+                raise ApiError('音箱模式参数无效')
+            try:
+                async with self.sess.post(CLIENT_API + '/api/airplay',
+                                          json={'speaker_only': d['speaker_only']},
+                                          timeout=aiohttp.ClientTimeout(total=25)) as resp:
+                    result_ap = json.loads(await read_resp_bounded(resp, 8192))
+                    if not isinstance(result_ap, dict):
+                        raise ApiError('音箱模式未确认，请刷新后重试')
+                    if resp.status != 200 or not result_ap.get('ok'):
+                        raise ApiError(result_ap.get('error') or '音箱模式切换失败')
+            except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError) as exc:
+                raise ApiError('音箱模式未确认，请刷新后重试') from exc
         ap_changed = has_ap and bool(d.get('force_airplay'))
         ap_persist = ap_changed
         ap_warn = ''

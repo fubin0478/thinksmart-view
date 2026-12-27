@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+case "$1" in
+install|upgrade)
+    if [ -d /run/systemd/system ]; then
+        if systemctl is-active --quiet nqptp.service || systemctl is-active --quiet thinksmart-nqptp.service || systemctl is-active --quiet shairport-sync.service; then
+            echo 'Stop the standalone AirPlay receiver and clock services first.' >&2
+            exit 1
+        fi
+    fi
+    # /proc/PID/exe may be inaccessible across UIDs even for a package script.
+    if grep -qsx shairport-sync /proc/[0-9]*/comm; then
+        echo 'Switch off AirPlay before upgrading the receiver.' >&2
+        exit 1
+    fi
+    if [ -n "$(find /run/user -maxdepth 2 -name uxplay-audio-active -print -quit 2>/dev/null)" ]; then
+        echo 'Stop AirPlay playback before installing or upgrading.' >&2
+        exit 1
+    fi
+    ;;
+esac
+#DEBHELPER#
