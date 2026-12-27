@@ -1579,6 +1579,8 @@ def _install_venv_atomic(venv_dir: Path, proxy_url: str, progress_cb=None, *, re
             print(f"thinksmart-muse-ctl sdk verify failed: {_redact_secrets(raw_chk)[-2000:]}", file=sys.stderr)
             err = _extract_pkg_error(raw_chk, f"exit {r_chk.returncode}")
             return False, f"SDK 自检失败: {err}"
+        if not _patch_sdk_voice_call(staging):
+            print("thinksmart-muse-ctl: SDK voice_call.py hold patch skipped (signature changed)", file=sys.stderr)
         _drop_pip(staging)
 
         bin_dir = staging / "bin"
@@ -1781,6 +1783,51 @@ def cmd_install_start(body: dict | None = None) -> tuple[int, dict]:
     st = cmd_status()
     st["note"] = "已启动 Muse SDK 后台自动安装，请稍候 1～2 分钟"
     return 0, st
+
+
+def _patch_sdk_voice_call(venv_dir: Path) -> bool:
+    """Give the installed musegadget VoiceCall a configurable quiet-mic hold (mic_hold_seconds).
+
+    The SDK hard-codes 0.4 s before a quiet microphone is zeroed for the provider VAD, which cuts
+    off a thinking pause in mid-sentence. The patch is idempotent and best-effort: a mismatching
+    SDK just keeps the default behaviour (returns False).
+    """
+    try:
+        cands = sorted(venv_dir.glob("lib/python*/site-packages/musegadget/voice_call.py"))
+    except OSError:
+        return False
+    if not cands:
+        return False
+    target = cands[0]
+    if target.is_symlink():
+        return False
+    try:
+        src = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if "mic_hold_seconds" in src:
+        return True
+    new = src.replace(
+        "                 screen: bool = False, collect_mic_stats: bool = False) -> None:",
+        "                 screen: bool = False, collect_mic_stats: bool = False,\n"
+        "                 mic_hold_seconds: float | None = None) -> None:", 1)
+    new = new.replace(
+        "        self.half_duplex, self.mic_threshold = half_duplex, mic_threshold\n",
+        "        self.half_duplex, self.mic_threshold = half_duplex, mic_threshold\n"
+        "        # patched (thinksmart): quiet-mic hold before frames are zeroed for provider VAD\n"
+        "        self.mic_hold_seconds = 0.4 if mic_hold_seconds is None else max(0.0, float(mic_hold_seconds))\n", 1)
+    new = new.replace(
+        "            muted = eof or (below_threshold and now - last_speech > 0.4)",
+        "            _hold_s = getattr(self, \"mic_hold_seconds\", 0.4)\n"
+        "            muted = eof or (below_threshold and now - last_speech > _hold_s)", 1)
+    if new == src or "_hold_s = getattr" not in new or "mic_hold_seconds: float | None = None" not in new:
+        return False
+    try:
+        compile(new, str(target), "exec")
+        _atomic_write_text(target, new, mode=0o644)
+    except Exception:
+        return False
+    return True
 
 
 def cmd_install_worker(proxy_url: str = "", force: bool = False) -> int:

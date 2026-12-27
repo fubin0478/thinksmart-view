@@ -90,6 +90,33 @@ def _default_mic_threshold() -> int:
     return DEFAULT_MIC_THRESHOLD
 
 
+VOICE_CONF = Path("/etc/thinksmart-muse-voice.conf")
+DEFAULT_MIC_HOLD_SEC = 0.9
+
+
+def _default_mic_hold_sec() -> float:
+    """Quiet-mic hold (seconds) before frames are zeroed for the provider VAD (SDK default 0.4)."""
+    raw = os.environ.get("THINKSMART_MUSE_VOICE_HOLD_SEC", "")
+    if str(raw).strip():
+        try:
+            return max(0.0, min(5.0, float(str(raw).strip())))
+        except ValueError:
+            pass
+    try:
+        p = VOICE_CONF
+        if p.is_file() and not p.is_symlink():
+            for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                ln = ln.split("#", 1)[0].strip()
+                if "=" not in ln:
+                    continue
+                k, v = [x.strip() for x in ln.split("=", 1)]
+                if k == "MIC_HOLD_SEC":
+                    return max(0.0, min(5.0, float(v)))
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_MIC_HOLD_SEC
+
+
 def _load_vm_lease(cache_path: Path, expected_owner: object) -> dict | None:
     try:
         if cache_path.parent.is_symlink() or cache_path.is_symlink():
@@ -666,6 +693,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
     cache_path = Path(args.auth_file).parent / "vm-lease.json"
     cache_enabled = ("THINKSMART_MUSE_STATE_DIR" not in os.environ) or ("THINKSMART_MUSE_RUN_DIR" in os.environ)
     mic_threshold = max(0, min(4000, int(args.mic_threshold)))
+    mic_hold_sec = _default_mic_hold_sec()
 
     try:
         tls.client_context()
@@ -890,6 +918,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     device_id=node_id,
                     half_duplex=False,
                     mic_threshold=mic_threshold,
+                    mic_hold_seconds=mic_hold_sec,
                     idle_timeout=float(args.idle_timeout),
                     overall_timeout=float(args.overall_timeout),
                     cleanup_timeout=3.5,
@@ -897,6 +926,7 @@ async def _run_worker(args: argparse.Namespace) -> int:
                     on_event=_on_voice_event,
                 )
                 active_call[0] = call
+                log.info("voice call mic hold=%.2fs threshold=%d", mic_hold_sec, mic_threshold)
                 output = _SocketVoiceOutput(tx)
                 attempt_call_task = asyncio.create_task(call.run(_pcm_source(), output, realtime_input=True))
                 call_task = attempt_call_task
