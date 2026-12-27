@@ -712,9 +712,11 @@ class Client:
                     lv_labels_cb = assistant.local_verify_labels(self.cfg)
                     need_rec_cb = bool(self.cfg.get('wake_verify')) or (
                         bool(lv_labels_cb)
-                        and hasattr(kws, 'has_local_verifier')
                         and any(assistant.label_of(w) in lv_labels_cb for w in eff_w_cb)
-                        and kws.has_local_verifier()
+                        and (
+                            any(self._asr_ready(assistant.label_of(w)) for w in eff_w_cb)
+                            or (hasattr(kws, 'has_local_verifier') and kws.has_local_verifier())
+                        )
                     )
                     kws.set_keep_recent(need_rec_cb)
                     kws.set_gain(self.cfg['kws_gain_db'])
@@ -748,8 +750,10 @@ class Client:
                 self.verifier is not None
                 or (
                     hit in assistant.local_verify_labels(self.cfg)
-                    and hasattr(kws, 'has_local_verifier')
-                    and kws.has_local_verifier()
+                    and (
+                        self._asr_ready(hit)
+                        or (hasattr(kws, 'has_local_verifier') and kws.has_local_verifier())
+                    )
                 )
             )
             audio = kws.recent() if need_rec else None
@@ -1289,8 +1293,19 @@ class Client:
         return frozenset(assistant.label_of(w) for w in words)
 
     def _local_strict_level(self) -> int:
-        """How sure the second look has to be: 2 防误醒, 1 默认, 0 高灵敏."""
-        return assistant.wake_strictness(getattr(self, 'cfg', None))
+        """How sure the second look has to be: 2 防误醒, 1 默认, 0 高灵敏.
+
+        config.json `wake_local_strict` (0-2) overrides the sensitivity preset when set."""
+        cfg = getattr(self, 'cfg', None) or {}
+        raw = cfg.get('wake_local_strict')
+        if raw is not None:
+            try:
+                lv = int(raw)
+            except (TypeError, ValueError):
+                lv = None
+            if lv is not None:
+                return 0 if lv < 0 else (2 if lv > 2 else lv)
+        return assistant.wake_strictness(cfg)
 
     async def _second_look(self, kws_obj, label, audio, hit_meta, backlog):
         """r111: check a wake word hit on this device -> (the word that was said, or ''; why; the sound).
@@ -1731,7 +1746,11 @@ class Client:
                     self.set_state('idle')
             return
         self.heard = False
-        self.deadline = time.monotonic() + max(WAKE_LISTEN, self.cfg['follow_up_seconds'])
+        try:
+            wl = float(self.cfg.get('wake_listen_seconds', WAKE_LISTEN))
+        except (TypeError, ValueError):
+            wl = float(WAKE_LISTEN)
+        self.deadline = time.monotonic() + max(3.0, min(30.0, wl))
 
     async def start_listening(self, mode):
         self._blank_after_reply = False

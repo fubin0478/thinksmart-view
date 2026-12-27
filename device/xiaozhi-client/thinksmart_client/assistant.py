@@ -106,7 +106,15 @@ def local_verify_labels(cfg) -> frozenset[str]:
         return frozenset()
     if mode == 'muse':
         return frozenset({MUSE_DEFAULT_LABEL})
-    return frozenset(LOCAL_CHECK_LABELS)
+    labels = set()
+    for w in (cfg or {}).get('wake_words') or []:
+        lb = label_of(w) if isinstance(w, str) else ''
+        if lb:
+            labels.add(lb)
+    if (cfg or {}).get('muse_wake_enabled'):
+        lb = label_of((cfg or {}).get('muse_wake_word') or MUSE_DEFAULT_WAKE_WORD) or MUSE_DEFAULT_LABEL
+        labels.add(lb)
+    return frozenset(labels) if labels else frozenset(LOCAL_CHECK_LABELS)
 
 
 def effective_wake_words(cfg, *, muse_allowed=True):

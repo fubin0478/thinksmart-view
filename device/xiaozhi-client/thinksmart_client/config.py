@@ -46,7 +46,8 @@ DEFAULTS = {
     # whether the wake word is really there, '' trusts the wake word model. Off for now: the hub
     # takes 2-2.5 s here, which delays the answer to "小麦小麦今天天气怎么样" said in one go by ~4 s
     'wake_verify': '',
-    'wake_local_verify': True,  # local offline zipformer second-pass check for 你好小智 / 你好缪斯
+    'wake_local_verify': True,  # local offline second-pass check for every active wake word
+    'wake_listen_seconds': 8,   # seconds to start talking after the wake word (first utterance)
     'follow_up_seconds': 10,   # after a reply: keep listening this long for a follow-up (0: don't)
     'wake_sound': 'zai',       # what a wake answers with: 'zai' (the chime and 在), 'chime', 'off'
     'port': 8090,
@@ -129,6 +130,7 @@ def load():
         ('kws_threshold', (0.10, 0.60, 2)),
         ('kws_paths', (4, 16, 0)),
         ('kws_gain_db', (0, 24, 0)),
+        ('wake_listen_seconds', (3, 30, 0)),
         ('follow_up_seconds', (0, 30, 0)),
     ):
         raw_n = cfg.get(nk)
@@ -143,6 +145,17 @@ def load():
             val_n = float(DEFAULTS[nk])
         val_n = max(float(nlo), min(float(nhi), val_n))
         cfg[nk] = round(val_n, ndigits) if ndigits else int(round(val_n))
+    # Optional override of how sure the second look has to be (0 高灵敏, 1 默认, 2 防误醒); absent: follow the
+    # sensitivity setting (wake_strictness).
+    if cfg.get('wake_local_strict') is not None:
+        try:
+            lv = int(round(float(cfg['wake_local_strict'])))
+        except (TypeError, ValueError):
+            lv = None
+        if lv is None:
+            cfg.pop('wake_local_strict', None)
+        else:
+            cfg['wake_local_strict'] = max(0, min(2, lv))
     if not isinstance(cfg.get('device_id'), str) or not cfg['device_id']:
         cfg['device_id'], changed = _mac() or uuid.uuid4().hex[:12], True
     if not isinstance(cfg.get('client_id'), str) or not cfg['client_id']:

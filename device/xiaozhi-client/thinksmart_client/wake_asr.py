@@ -305,6 +305,55 @@ def _once_is_enough(why, strict) -> bool:
     return strict <= 0 or why != 'asr_far_misi'          # 你好迷思 / 米斯: seldom 缪斯, more often what it says
 
 
+def judge_generic(text, label):
+    """(wake?, why) for any custom wake phrase (你好小黑 / 你好无限 / 你好豆包 ...).
+
+    The trigger window is transcribed by the offline recogniser and its toneless pinyin syllables are
+    compared with the label's syllables: a greeting (你好 / 您好 / 哈喽) and the last syllable of the
+    name must sound right (same initial or same final), and at most one syllable in between may be
+    off. A truncated name (everything but the last syllable heard) is accepted when the rest is clean.
+    """
+    lbl = re.sub(r'\s+', '', str(label or ''))
+    want = []
+    for ch in lbl:
+        py = wake_verify.pinyin(ch)
+        if py and py[0]:
+            want.append(py[0])
+    toks = _tokens(text)
+    heard = [p for _t, p in toks if p]
+    n = len(want)
+    if n < 2 or not heard:
+        return False, 'asr_generic_empty'
+    if len(heard) < n - 1:
+        return False, 'asr_generic_short'
+    strict_first = 2 if lbl[:2] in ('你好', '您好', '哈喽', '嗨呀') else 1
+
+    def _cost(window):
+        cost = 0.0
+        for k in range(len(window)):
+            d = wake_verify._distance(window[k], want[k])
+            if k < strict_first and d > 0.5:
+                return None
+            cost += d
+        return cost
+
+    best = None
+    for start in range(0, max(1, len(heard) - n + 1)):
+        window = heard[start:start + n]
+        if len(window) == n:
+            if wake_verify._distance(window[-1], want[-1]) > 0.5:
+                continue
+            c = _cost(window)
+            if c is not None and (best is None or c < best):
+                best = c
+        elif len(window) == n - 1:
+            c = _cost(window)
+            if c is not None and c <= 0.5 and (best is None or c + 0.5 < best):
+                best = c + 0.5
+    if best is not None and best <= 1.0:
+        return True, 'asr_generic_ok'
+    return False, 'asr_generic_other'
+
 class AsrVerifier:
     """Loads the recogniser once in the background; look() is thread safe (one decode at a time)."""
 
@@ -355,7 +404,7 @@ class AsrVerifier:
         return self._rec is not None
 
     def supports(self, label) -> bool:
-        return label in (MUSE_LABEL, XIAOZHI_LABEL)
+        return bool(str(label or '').strip())
 
     def transcribe(self, audio, hit_meta=None) -> str:
         rec = self._rec
@@ -376,15 +425,19 @@ class AsrVerifier:
     def _which(self, text, label, words, strict):
         """(the word the text says, why), or ('', why it is not the one the wake word model reported)."""
         first = ''
+        known = (XIAOZHI_LABEL, MUSE_LABEL)
         for word in (label, MUSE_LABEL if label == XIAOZHI_LABEL else XIAOZHI_LABEL):
-            if word != label and word not in words:
+            # a custom wake word (你好小黑 ...) is checked on its own: there is no sibling word to confuse it with
+            if word != label and (word not in words or label not in known):
                 continue
             if word == MUSE_LABEL:
                 ok, why = judge_muse(text)
-            else:
+            elif word == XIAOZHI_LABEL:
                 if self._xz is None:
                     self._xz = wake_verify.Matcher(['n ǐ h ǎo x iǎo zh ì @你好小智'])
                 ok, why = judge_xiaozhi(text, self._xz, sure=strict >= 2)
+            else:
+                ok, why = judge_generic(text, word)
             # the word the model did not report counts when it is said plainly (高灵敏: always)
             if ok and (word == label or strict <= 0 or not why.startswith(_BLURRED_WHY)):
                 return word, why
