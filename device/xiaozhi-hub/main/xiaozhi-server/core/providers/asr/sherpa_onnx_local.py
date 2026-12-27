@@ -14,6 +14,7 @@ from core.providers.asr.base import ASRProviderBase
 
 import numpy as np
 import sherpa_onnx
+from core.utils.retained_heap import idle_trim
 
 # [xiaozhi-hub] modelscope 改为用到时才导入（只有自动下载 SenseVoice 模型时需要）
 
@@ -235,6 +236,13 @@ class ASRProvider(ASRProviderBase):
     def requires_file(self) -> bool:
         return False
 
+    def _decode_samples(self, samples, sample_rate):
+        with idle_trim.decoding():
+            stream = self.model.create_stream()
+            stream.accept_waveform(sample_rate, samples)
+            self.model.decode_stream(stream)
+            return stream.result.text
+
     def recognize_pcm(self, pcm: bytes) -> str:
         """[xiaozhi-hub] 直接识别一段 16kHz 单声道 16 位 PCM，只返回文字（不纠错、不进对话）。
         给本机设备接口 /kiosk/asr 用；模型所有连接共用，每次新建 stream，可以在线程池里并发调用。"""
@@ -243,10 +251,7 @@ class ASRProvider(ASRProviderBase):
             return ""
         samples = np.frombuffer(aligned, dtype="<i2").astype(np.float32)
         samples *= np.float32(1.0 / 32768.0)
-        s = self.model.create_stream()
-        s.accept_waveform(16000, samples)
-        self.model.decode_stream(s)
-        return s.result.text
+        return self._decode_samples(samples, 16000)
 
     async def speech_to_text(
         self, opus_data: List[bytes], session_id: str, artifacts=None
@@ -270,10 +275,7 @@ class ASRProvider(ASRProviderBase):
                     sample_rate = 16000
                 if len(samples) == 0:
                     return ""
-                s = self.model.create_stream()
-                s.accept_waveform(sample_rate, samples)
-                self.model.decode_stream(s)
-                return s.result.text
+                return self._decode_samples(samples, sample_rate)
 
             # [xiaozhi-hub] 放到线程里读取并解码：长句要好几秒，期间主事件循环（其他连接、后台接口）不被卡住
             text = await asyncio.to_thread(_decode_sync)

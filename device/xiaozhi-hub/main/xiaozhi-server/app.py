@@ -68,6 +68,11 @@ def _init_native_hub_runtime() -> None:
                     pass
     except Exception:
         pass
+    if os.environ.get("THINKSMART_IDLE_TRIM", "1") == "0":
+        _legacy_boot_trim()
+
+
+def _legacy_boot_trim():
     try:
         _t = threading.Timer(18.0, _trim_hub_heap)
         _t.daemon = True
@@ -134,6 +139,9 @@ async def main():
     await gc_manager.start()
 
     ws_server = WebSocketServer(config)
+    if os.environ.get("THINKSMART_IDLE_TRIM", "1") != "0":
+        from core.utils.retained_heap import idle_trim
+        idle_trim.start(_trim_hub_heap)
     ws_task = asyncio.create_task(ws_server.start())
     http_server = SimpleHttpServer(config)
     http_server.ws_server = ws_server
