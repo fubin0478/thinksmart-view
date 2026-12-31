@@ -34,6 +34,8 @@ _NEGATIVE_COVER_TTL = 300.0
 _CACHE_ENTRY_MAX = 8
 _STAR_CACHE_TTL = 20.0
 _PL_CACHE_TTL = 45.0
+_TRACK_PAGE_SIZE = 200
+_ALL_TRACKS_LIMIT = 1000
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 _LOSSLESS_FORMATS = frozenset({'FLAC', 'WAV', 'ALAC', 'APE', 'AIFF', 'DSF', 'DFF', 'WV'})
 _SESSION_GONE = frozenset({99999, 120001, 401, 403})
@@ -495,6 +497,7 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
     name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
     builtin = [
         {'id': 'fnmusic:random', 'name': f'{name} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'random'},
+        {'id': 'fnmusic:all', 'name': f'{name} · 全部歌曲', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'all'},
         {'id': 'fnmusic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'starred'},
         {'id': 'fnmusic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'albums'},
     ]
@@ -607,6 +610,41 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
         if pid in ('newest', 'recent'):
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 120, 'sort': 'createdAt,desc'}, timeout=timeout)
             return _track_list(data, name), None
+        if pid == 'all':
+            deadline = time.monotonic() + max(3.0, float(timeout or 6.0))
+            tracks: list[dict] = []
+            seen: set[str] = set()
+            max_pages = (_ALL_TRACKS_LIMIT + _TRACK_PAGE_SIZE - 1) // _TRACK_PAGE_SIZE
+            total = 0
+            for page in range(1, max_pages + 1):
+                rem = deadline - time.monotonic()
+                if page > 1 and rem <= 0.4:
+                    break
+                try:
+                    data = _api(
+                        sub, 'GET', '/track/list',
+                        params={'page': page, 'size': _TRACK_PAGE_SIZE},
+                        timeout=max(0.5, min(float(timeout or 6.0), rem)),
+                    )
+                except Exception:
+                    if page == 1:
+                        raise
+                    break
+                rows = _rows(data)
+                if page == 1 and isinstance(data, dict):
+                    total = _num_int(data.get('total'))
+                for tr in _track_list(rows, name):
+                    mid = tr.get('mid') or ''
+                    if mid and mid not in seen:
+                        seen.add(mid)
+                        tracks.append(tr)
+                        if len(tracks) >= _ALL_TRACKS_LIMIT:
+                            return tracks, None
+                if not rows or len(rows) < _TRACK_PAGE_SIZE:
+                    break
+                if total > 0 and page * _TRACK_PAGE_SIZE >= total:
+                    break
+            return tracks, None
         if pid == 'random':
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 200}, timeout=timeout)
             tracks = _track_list(data, name)
