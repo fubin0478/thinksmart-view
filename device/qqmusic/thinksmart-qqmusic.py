@@ -12619,17 +12619,24 @@ def make_app(ctrl_pool=None) -> web.Application:
         body = await _json_body(req)
         pid = str(body.get('id', ''))
         loop = asyncio.get_running_loop()
+        total = 0
         if pid.startswith(('subsonic:', 'fnmusic:', 'smb:')):
             src_id = pid.split(':', 1)[0]
             src_cfg = subsonic._extract_sub_dict(await loop.run_in_executor(ctrl_pool, load_config), source=src_id)
             tracks, nas_err = await loop.run_in_executor(nas_io, subsonic.get_playlist_tracks_checked, src_cfg, pid)
             if nas_err:
                 return web.json_response({'ok': False, 'tracks': [], 'error': nas_err}, status=502)
+            total = subsonic.playlist_total(src_cfg, pid, source=src_id)
         else:
             tracks, why = await loop.run_in_executor(None, _qq_checked, qq_playlist_tracks, pid)
             if why and not tracks:
                 return web.json_response({'ok': False, 'tracks': [], 'error': why}, status=502)
-        return web.json_response({'ok': True, 'tracks': tracks, **({'max': _PL_LIMIT} if len(tracks) >= _PL_LIMIT else {})})
+        return web.json_response({
+            'ok': True,
+            'tracks': tracks,
+            **({'total': total} if total > len(tracks) else {}),
+            **({'max': _PL_LIMIT} if len(tracks) >= _PL_LIMIT else {}),
+        })
 
     async def fav_api(req):
         # 2026-11-12: 我喜欢 for one song. GET ?mid= -> {liked: true|false|null}; POST {mid, on}

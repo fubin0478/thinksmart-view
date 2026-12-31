@@ -223,7 +223,8 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   const al = subAlbumsCacheBySrc[src].list.find(a => a.pl_id === key), sp = (myNasPlaylists[src] || []).find(x => x.id === key);
   let title = random ? '随便听听' : star ? '我喜欢' : al ? al.name : sp ? cleanName(sp.name) : name;
   if (title.startsWith(name + ' · ')) title = title.slice(name.length + 3);
-  const by = al ? [al.artist, al.year].filter(Boolean).join(' · ') : '', sub = n => [by, `${n} 首`].filter(Boolean).join(' · ');
+  const by = al ? [al.artist, al.year].filter(Boolean).join(' · ') : '';
+  const sub = (n, total = 0) => [by, random && total > n ? `随机 ${n} 首 · 共 ${total} 首` : `${n} 首`].filter(Boolean).join(' · ');
   const n0 = al ? al.song_count : sp && !random ? sp.count : null, subEl = document.getElementById('libSub');
   srcOpen('library', { name: title, sub: n0 ? sub(n0) : by || '读取中…', art: random ? SRC_ART.dice() : star ? SRC_ART.heart() : '', cover: (al || sp || {}).cover });
   document.getElementById('btnLibRefresh').hidden = !random;
@@ -232,7 +233,7 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   const here = () => reqSeq === libReqSeq && libNasNow() === src && libNasViewBySrc[src] === key;
   if (cached) {
     libTracks = cached.tracks;
-    subEl.textContent = sub(libTracks.length);
+    subEl.textContent = sub(libTracks.length, cached.total || 0);
     renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
     if (monoNow() - cached.at <= 180000) return;
   } else if (force !== 'keep' || !box.firstChild) {
@@ -242,12 +243,12 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   try {
     const res = await api('/api/music/playlist/tracks', { id: key }, 12000);
     if (res && res.ok === false) throw new Error(res.error || '');
-    const tracks = res.tracks || [], nextSig = tracksSig(tracks);
-    plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
+    const tracks = res.tracks || [], total = Number(res.total) || 0, nextSig = tracksSig(tracks);
+    plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow(), total });
     while (plTracksCache.size > 10) plTracksCache.delete(plTracksCache.keys().next().value);
     if (!here()) return;
     libTracks = tracks;
-    subEl.textContent = sub(tracks.length);
+    subEl.textContent = sub(tracks.length, total);
     if (!cached || nextSig !== cached.sig || !box.querySelector('.song-row')) renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
   } catch (e) {
     if (!cached && here() && (force !== 'keep' || !box.querySelector('.song-row'))) setListEmpty(box, `<div class="list-empty">${esc(nasErrText(e, name))}</div>`);

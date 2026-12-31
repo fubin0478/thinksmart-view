@@ -917,6 +917,21 @@ def get_playlist_tracks_checked(cfg: object, pl_id: str, timeout: float = 6.0, *
         return [], _redact_err_text(exc) or 'NAS 曲库读取失败'
 
 
+def playlist_total(cfg: object, pl_id: str, *, source: str | None = None) -> int:
+    """Known total track count for a sampled virtual playlist (0 if unknown)."""
+    pid_s = str(pl_id or '').strip()
+    eff_source = source
+    if eff_source is None and pid_s.startswith(('fnmusic:', 'smb:')):
+        eff_source = pid_s.split(':', 1)[0]
+    sub = _extract_sub_dict(cfg, source=eff_source)
+    if not is_subsonic_active(sub):
+        return 0
+    if _protocol_of(sub) == 'fnmusic' and pid_s in ('fnmusic:random', 'random'):
+        import thinksmart_fnmusic as fnm
+        return fnm.last_track_total(sub)
+    return 0
+
+
 def get_cue_range(cfg: object, song_id: str, timeout: float = 6.0, *, source: str | None = None,
                   album_id: str = '', probe_duration=None) -> dict | None:
     """Start/duration of a track inside a whole-image CUE album (fnOS Music only)."""

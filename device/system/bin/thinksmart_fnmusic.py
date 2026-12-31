@@ -34,6 +34,10 @@ _NEGATIVE_COVER_TTL = 300.0
 _CACHE_ENTRY_MAX = 8
 _STAR_CACHE_TTL = 20.0
 _PL_CACHE_TTL = 45.0
+_TOTAL_CACHE_TTL = 1800.0
+_RANDOM_LIMIT = 80
+_TRACK_PAGE_SIZE = 200
+_RANDOM_MAX_PAGES = 5
 _RASTER_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'})
 _LOSSLESS_FORMATS = frozenset({'FLAC', 'WAV', 'ALAC', 'APE', 'AIFF', 'DSF', 'DFF', 'WV'})
 _SESSION_GONE = frozenset({99999, 120001, 401, 403})
@@ -52,6 +56,8 @@ _STAR_CACHE: dict[str, tuple[float, set[str], bool]] = {}
 _STAR_GEN = 0
 _PL_LOCK = threading.Lock()
 _PL_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_TOTAL_LOCK = threading.Lock()
+_TOTAL_CACHE: dict[str, tuple[float, int]] = {}
 _CUE_CACHE_TTL = 1800.0
 _CUE_META_TTL = 300.0
 _CUE_FALLBACK_TTL = 30.0
@@ -75,6 +81,8 @@ def clear_caches() -> None:
         _STAR_GEN += 1
     with _PL_LOCK:
         _PL_CACHE.clear()
+    with _TOTAL_LOCK:
+        _TOTAL_CACHE.clear()
     with _CUE_LOCK:
         _CUE_ALBUM_CACHE.clear()
         _CUE_PARTIAL_CACHE.clear()
@@ -461,6 +469,24 @@ def _track_list(data, server_name: str) -> list[dict]:
     return [_format_track(r, server_name) for r in _rows(data) if r.get('guid') and r.get('accessStatus') in (None, 0)]
 
 
+def _remember_track_total(sub: dict, total: int) -> None:
+    if total <= 0:
+        return
+    sig = _cfg_sig(sub)
+    with _TOTAL_LOCK:
+        _cap_put(_TOTAL_CACHE, sig, (time.monotonic(), int(total)))
+
+
+def last_track_total(sub: dict) -> int:
+    sig = _cfg_sig(sub)
+    now = time.monotonic()
+    with _TOTAL_LOCK:
+        hit = _TOTAL_CACHE.get(sig)
+        if hit and (now - hit[0]) < _TOTAL_CACHE_TTL:
+            return int(hit[1])
+    return 0
+
+
 def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
     ss = _subsonic_helpers()
     deadline = time.monotonic() + max(float(timeout or 6.0), 7.5)
@@ -470,6 +496,8 @@ def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
         t2 = max(2.0, deadline - time.monotonic())
         data = _raw_request(sub, 'GET', '/track/list', params={'page': 1, 'size': 1}, token=token, timeout=t2)
         total = _num_int(data.get('total')) if isinstance(data, dict) else 0
+        if total > 0:
+            _remember_track_total(sub, total)
         ver = f'fnOS Music · {total} 首' if total else 'fnOS Music'
         return {
             'ok': True,
@@ -608,18 +636,54 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 120, 'sort': 'createdAt,desc'}, timeout=timeout)
             return _track_list(data, name), None
         if pid == 'random':
-            data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 200}, timeout=timeout)
-            tracks = _track_list(data, name)
+            deadline = time.monotonic() + max(2.0, float(timeout or 6.0))
+            data = _api(
+                sub, 'GET', '/track/list',
+                params={'page': 1, 'size': _TRACK_PAGE_SIZE},
+                timeout=max(0.5, deadline - time.monotonic()),
+            )
+            p1_tracks = _track_list(data, name)
             total = _num_int(data.get('total')) if isinstance(data, dict) else 0
-            if total > 200:
-                rand_page = random.randint(1, (total + 199) // 200)
-                if rand_page > 1:
+            if total > 0:
+                _remember_track_total(sub, total)
+            pages = max(1, (total + _TRACK_PAGE_SIZE - 1) // _TRACK_PAGE_SIZE) if total > 0 else 1
+            if pages == 1:
+                pool = list(p1_tracks)
+            else:
+                pick_pages = (
+                    list(range(1, pages + 1))
+                    if pages <= _RANDOM_MAX_PAGES
+                    else random.sample(range(1, pages + 1), _RANDOM_MAX_PAGES)
+                )
+                pool: list[dict] = []
+                seen: set[str] = set()
+
+                def _add_rows(rows_in: list[dict]) -> None:
+                    for tr in rows_in:
+                        mid = tr.get('mid') or ''
+                        if mid and mid not in seen:
+                            seen.add(mid)
+                            pool.append(tr)
+
+                if 1 in pick_pages:
+                    _add_rows(p1_tracks)
+                for pg in pick_pages:
+                    if pg == 1:
+                        continue
+                    rem = deadline - time.monotonic()
+                    if rem <= 0.4:
+                        break
                     with contextlib.suppress(Exception):
-                        data2 = _api(sub, 'GET', '/track/list', params={'page': rand_page, 'size': 200}, timeout=timeout)
-                        sampled = _track_list(data2, name)
-                        tracks = sampled if len(sampled) >= 80 else sampled + tracks      # the last page may hold only a few
-            random.shuffle(tracks)
-            return tracks[:80], None
+                        data_p = _api(
+                            sub, 'GET', '/track/list',
+                            params={'page': pg, 'size': _TRACK_PAGE_SIZE},
+                            timeout=max(0.5, min(float(timeout or 6.0), rem)),
+                        )
+                        _add_rows(_track_list(data_p, name))
+                if len(pool) < _RANDOM_LIMIT:
+                    _add_rows(p1_tracks)
+            random.shuffle(pool)
+            return pool[:_RANDOM_LIMIT], None
         if pid.startswith('album:'):
             aid = pid[len('album:'):]
             if not ss._SONG_ID_RE.fullmatch(aid):
