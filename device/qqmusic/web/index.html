@@ -967,6 +967,21 @@ html[data-theme="light"] .lib-note.warn { background: #fff3df; color: #84510a; }
 .song-artist.problem { color: #ffc875; background: #2f2814; border: none; white-space: normal; border-radius: 14px; line-height: 22px; }
 html[data-theme="light"] .song-artist.problem { color: #84510a; background: #fff3df; }
 
+/* 2026-01-02 Claude：歌名 / 歌手第二行过长时跑马灯（主页 / 音乐页 / 全屏统一速度、间距与启动停顿） */
+.ts-mq { position: relative; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+.ts-mq > .ts-mq-size { visibility: hidden; white-space: nowrap; pointer-events: none; }
+.ts-mq > .ts-mq-view { position: absolute; overflow: hidden; pointer-events: none; }
+.ts-mq-track {
+  display: flex; align-items: baseline; gap: 48px; width: max-content; flex: none;
+  white-space: nowrap; will-change: transform;
+  animation: tsMqScroll var(--ts-mq-dur, 8s) linear 1s infinite;
+}
+.ts-mq-item { display: inline-block; flex: none; white-space: nowrap; }
+.song-name.ts-mq { display: block; -webkit-line-clamp: unset; -webkit-box-orient: initial; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.song-artist.ts-mq { display: block; text-overflow: clip; }
+@keyframes tsMqScroll { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(var(--ts-mq-shift, -100px), 0, 0); } }
+body.motion-paused .ts-mq-track { animation-play-state: paused; }
+
 /* 「我的」歌单栏：与本地曲库 / 电台统一为单行紧凑胶囊 */
 </style>
 <style id="login-warn-css">
@@ -1441,7 +1456,7 @@ const tsBubble = (() => {
       </div>
       <div class="np-meta">
         <div class="song-name" id="npTitle">未在播放</div>
-        <div class="badge-row">
+        <div class="badge-row" id="npBadges">
           <span class="song-artist" id="npArtist">点一首歌，或直接按播放键</span>
           <span class="np-state-tag" id="npStateTag"><i></i><span id="npStateTxt">待播放</span></span>
           <span class="q-badge" id="npQuality">SQ 无损</span>
@@ -1702,6 +1717,85 @@ function replayAnim(el, cls) {
     });
   }
 }
+
+/* 2026-01-02 Claude：歌名/歌手长文字跑马灯。放得下不动；放不下才复制一份无缝滚动。
+   主页和音乐页各一份同样的小工具，速度(38px/s)、间距(48px)、启动前停顿(1s)保持一致。 */
+const tsMarquee = (() => {
+  const GAP = 48, SPEED = 38;
+  const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const items = new Set();
+  const text = el => el ? (el._mqText !== undefined ? el._mqText : el.textContent) : '';
+  function plain(el, value) {
+    if (!el) return;
+    const s = String(value == null ? '' : value);
+    items.add(el);
+    if (el._mqPlain === true && el._mqText === s && !el.classList.contains('ts-mq')) return;
+    el.classList.remove('ts-mq');
+    el.textContent = s;
+    el._mqText = s;
+    el._mqPlain = true;
+    el._mqOverflow = false;
+    el._mqWidth = 0;
+  }
+  function set(el, value, force) {
+    if (!el) return;
+    const s = String(value == null ? '' : value);
+    items.add(el);
+    if (REDUCED) return plain(el, s);
+    const width = el.clientWidth;
+    if (!s) return plain(el, s);
+    if (!force && el._mqPlain === false && el._mqText === s && el._mqWidth === width) return;
+    el.classList.remove('ts-mq');
+    el.textContent = s;
+    el._mqText = s;
+    el._mqPlain = false;
+    el._mqOverflow = false;
+    el._mqWidth = width;
+    if (width <= 0) return;
+    el.classList.add('ts-mq');
+    if (el.scrollWidth <= width + 1) { el.classList.remove('ts-mq'); el._mqWidth = el.clientWidth; return; }
+    const doc = el.ownerDocument, cs = getComputedStyle(el);
+    const sizer = doc.createElement('span');
+    sizer.className = 'ts-mq-size';
+    sizer.textContent = s;
+    sizer.setAttribute('aria-hidden', 'true');
+    const view = doc.createElement('span');
+    view.className = 'ts-mq-view';
+    view.style.left = cs.paddingLeft || '0px';
+    view.style.top = cs.paddingTop || '0px';
+    view.style.right = cs.paddingRight || '0px';
+    view.style.bottom = cs.paddingBottom || '0px';
+    const track = doc.createElement('span');
+    track.className = 'ts-mq-track';
+    const a = doc.createElement('span');
+    a.className = 'ts-mq-item';
+    a.textContent = s;
+    const b = a.cloneNode(true);
+    b.setAttribute('aria-hidden', 'true');
+    track.appendChild(a);
+    track.appendChild(b);
+    view.appendChild(track);
+    el.textContent = '';
+    el.appendChild(sizer);
+    el.appendChild(view);
+    el._mqOverflow = true;
+    const tw = a.getBoundingClientRect().width || a.offsetWidth || 0;
+    const dist = tw + GAP;
+    track.style.setProperty('--ts-mq-shift', (-dist).toFixed(2) + 'px');
+    track.style.setProperty('--ts-mq-dur', Math.max(2.4, dist / SPEED).toFixed(2) + 's');
+    el._mqWidth = el.clientWidth;
+  }
+  function refreshAll() {
+    const live = [];
+    for (const el of items) {
+      if (!el || !el.isConnected || el._mqPlain === true) continue;
+      live.push(el);
+    }
+    for (const el of live) set(el, text(el), true);
+  }
+  return { set, plain, text, refreshAll };
+})();
+window.tsMarquee = tsMarquee;
 
 function parentOrigin() {
   try {
@@ -2119,6 +2213,7 @@ window.addEventListener('resize', () => {
     syncProgTrackW();
     paintProgress(progBase.el, progBase.dur);
     centerActiveLyric(true);
+    if (window.tsMarquee) window.tsMarquee.refreshAll();
   });
 }, { passive: true });
 
@@ -2167,8 +2262,12 @@ function applyPlayingUi(playing) {
   }
   lastSongPlaying = playing;
   const isLiveSt = !!(state.track && state.track.is_live && !amb);
+  // AirPlay 会话的播放/暂停由后端 DACP 反向控制手机；按钮显示真实的播放态。
+  const isAirPlaySt = !!(state.track && state.track.mid === 'airplay' && !amb);
+  const liveKeyOn = isAirPlaySt ? 'ap_on' : 'live_on';
+  const liveKeyOff = isAirPlaySt ? 'ap_paused' : 'live_paused';
   const isBufferingSt = !!(playing && state && state.buffering && !amb);
-  const npStateKey = amb ? `amb:${amb.preset || ''}:${amb.layer || ''}` : (!state.track ? 'idle' : (isBufferingSt ? 'buffering' : (playing ? (isLiveSt ? 'live_on' : 'playing') : (isLiveSt ? 'live_paused' : 'paused'))));
+  const npStateKey = amb ? `amb:${amb.preset || ''}:${amb.layer || ''}` : (!state.track ? 'idle' : (isBufferingSt ? 'buffering' : (playing ? (isLiveSt ? liveKeyOn : 'playing') : (isLiveSt ? liveKeyOff : 'paused'))));
   if (window.__lastNpStateKey !== npStateKey) {
     window.__lastNpStateKey = npStateKey;
     const stTag = document.getElementById('npStateTag');
@@ -2176,7 +2275,7 @@ function applyPlayingUi(playing) {
     if (stTag && stTxt) {
       stTag.classList.toggle('playing', activeOut && !isLiveSt);
       stTag.classList.toggle('live-on', activeOut && isLiveSt);
-      stTxt.textContent = amb ? '声景播放中' : (npStateKey === 'buffering' ? '正在缓冲…' : (npStateKey === 'live_on' ? '实时直播中' : (npStateKey === 'live_paused' ? '直播已暂停' : (npStateKey === 'playing' ? '正在播放' : (npStateKey === 'paused' ? '已暂停' : '待播放')))));
+      stTxt.textContent = amb ? '声景播放中' : (npStateKey === 'buffering' ? '正在缓冲…' : (npStateKey === 'ap_on' ? 'AirPlay 播放中' : (npStateKey === 'ap_paused' ? 'AirPlay 已暂停' : (npStateKey === 'live_on' ? '实时直播中' : (npStateKey === 'live_paused' ? '直播已暂停' : (npStateKey === 'playing' ? '正在播放' : (npStateKey === 'paused' ? '已暂停' : '待播放')))))));
     }
   }
   if (typeof syncMusicTimers === 'function') syncMusicTimers();
@@ -2304,8 +2403,9 @@ async function pollStatus(force = false, allowHidden = false) {
       if (aSig !== lastTrackSig) {
         lastTrackSig = aSig;
         document.getElementById('npArtist').classList.remove('problem');
-        document.getElementById('npTitle').textContent = st.ambient.name || '自然声景';
-        document.getElementById('npArtist').textContent = st.ambient.desc || '本机立体声采样 · 无缝循环';
+        tsMarquee.set(document.getElementById('npTitle'), st.ambient.name || '自然声景');
+        tsMarquee.set(document.getElementById('npArtist'), st.ambient.desc || '本机立体声采样 · 无缝循环');
+        document.getElementById('npBadges').classList.remove('no-artist');
         document.getElementById('npQuality').textContent = st.ambient.layer ? '48kHz 双层混音' : '48kHz 立体声';
       }
       if (lastCoverUrl !== DEFAULT_COVER) {
@@ -2315,8 +2415,10 @@ async function pollStatus(force = false, allowHidden = false) {
     } else if (st.track) {
       // 2026-11-24 Claude：U 盘拔了（文件不在了）就直说，免得按播放没反应；专辑名和歌手一样（U 盘根目录）时不重复写
       const problem = String(st.track.problem || '');
+      const isApTrack = st.track.mid === 'airplay';
       const artistText = problem ? (problem.length > 22 && st.track.is_subsonic ? `连不上「${st.track.source || 'NAS'}」，这首歌放不了` : problem)
         : st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首'
+        : isApTrack ? (st.track.artist || '')
         : st.track.artist + (st.track.album && st.track.album !== st.track.artist ? ` · ${st.track.album}` : '');
       if (problem && problem !== lastProblem && lastTrackSig) favHud(problem, false, 6000);
       lastProblem = problem;
@@ -2327,13 +2429,16 @@ async function pollStatus(force = false, allowHidden = false) {
       const qualText = st.track.quality || st.track.source || 'SQ 无损';
       const tSig = `${st.track.mid || ''}:${st.track.title || ''}:${artistText}:${qualText}`;
       if (tSig !== lastTrackSig) {
-        const titleChanged = !!lastTrackSig && document.getElementById('npTitle').textContent !== st.track.title;
+        const titleEl = document.getElementById('npTitle'), artistEl = document.getElementById('npArtist');
+        const titleChanged = !!lastTrackSig && tsMarquee.text(titleEl) !== st.track.title;
         lastTrackSig = tSig;
-        document.getElementById('npTitle').textContent = st.track.title;
-        document.getElementById('npArtist').textContent = artistText;
-        document.getElementById('npArtist').classList.toggle('problem', !!problem);
+        tsMarquee.set(titleEl, st.track.title);
+        if (problem || st.track.missing) tsMarquee.plain(artistEl, artistText);
+        else tsMarquee.set(artistEl, artistText);
+        artistEl.classList.toggle('problem', !!problem);
+        document.getElementById('npBadges').classList.toggle('no-artist', !artistText);
         document.getElementById('npQuality').textContent = qualText;
-        if (titleChanged) { replayAnim(document.getElementById('npTitle'), 'swap'); replayAnim(document.getElementById('npArtist'), 'swap'); }
+        if (titleChanged) { replayAnim(titleEl, 'swap'); replayAnim(artistEl, 'swap'); }
       }
       const cover = safeImg(st.track.cover || '');
       if (cover !== lastCoverUrl) {
@@ -2346,8 +2451,9 @@ async function pollStatus(force = false, allowHidden = false) {
       lastTrackSig = '';
       lastCoverUrl = '';
       document.getElementById('npArtist').classList.remove('problem');
-      document.getElementById('npTitle').textContent = '未在播放';
-      document.getElementById('npArtist').textContent = '点一首歌，或直接按播放键';
+      tsMarquee.plain(document.getElementById('npTitle'), '未在播放');
+      tsMarquee.plain(document.getElementById('npArtist'), '点一首歌，或直接按播放键');
+      document.getElementById('npBadges').classList.remove('no-artist');
       document.getElementById('npQuality').textContent = 'SQ 无损';
       document.getElementById('coverImg').src = DEFAULT_COVER;
     }
@@ -2355,10 +2461,12 @@ async function pollStatus(force = false, allowHidden = false) {
     applyPlayingUi(!!st.playing);
     const hasTrk = !!(st.track && !st.ambient);
     const isLiveTrk = !!(hasTrk && st.track.is_live);
+    const isAirPlayTrk = !!(hasTrk && st.track.mid === 'airplay');
     document.body.classList.toggle('live-radio', isLiveTrk);
+    document.body.classList.toggle('ap-track', isAirPlayTrk);
     const el = hasTrk ? (st.elapsed || 0) : 0;
     const dur = hasTrk ? (st.duration || 0) : 0;
-    const tt = isLiveTrk ? (st.playing ? '直播中' : '已暂停') : (dur > 0 ? fmtTime(dur) : (hasTrk ? '--:--' : '00:00'));
+    const tt = (isLiveTrk && !isAirPlayTrk) ? (st.playing ? '直播中' : '已暂停') : (dur > 0 ? fmtTime(dur) : (hasTrk ? '--:--' : '00:00'));
     if (tt !== lastTimeTotal) {
       lastTimeTotal = tt;
       document.getElementById('timeTotal').textContent = tt;
@@ -2644,9 +2752,21 @@ function renderLyrics(lines, elapsed, mid) {
     return;
   }
   if (state && state.track && state.track.is_live) {
-    const liveHead = `${state.playing ? '正在直播' : '直播已暂停'} · ${state.track.title || '网络电台'}`;
-    const liveSub = state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || wakeRadioHint();
-    const liveMid = `live:${state.track.radio_id || state.track.title || ''}:${state.playing ? 1 : 0}:${liveSub}`;
+    const isAirPlay = state.track.mid === 'airplay';
+    const liveStatus = state.playing
+      ? (state.track.live_on || (isAirPlay ? 'AirPlay 播放中' : '正在直播'))
+      : (state.track.live_off || (isAirPlay ? 'AirPlay 已暂停' : '直播已暂停'));
+    // AirPlay：有歌词时第一行跟着歌词刷新，最后一行固定显示播放状态；
+    // 没有歌词时退回稳定歌名。歌名/歌手在顶部标题区，不在这里重复。
+    const liveLyric = isAirPlay && state.track.title_is_lyric && state.track.lyric
+      ? String(state.track.lyric) : '';
+    const liveHead = isAirPlay
+      ? (liveLyric || state.track.desc || state.track.artist || '来自手机的音乐')
+      : `${liveStatus} · ${state.track.title || '网络电台'}`;
+    const liveSub = isAirPlay
+      ? liveStatus
+      : (state.track.desc || (lines && lines[1] && lines[1].text) || state.track.artist || wakeRadioHint());
+    const liveMid = `live:${isAirPlay ? 'airplay' : (state.track.radio_id || state.track.title || '')}:${state.playing ? 1 : 0}:${liveHead}:${liveSub}`;
     if (renderedMid !== liveMid) {
       renderedLrcCount = 2;
       renderedMid = liveMid;
@@ -2905,17 +3025,19 @@ function clearPendingSeek() {
 function previewTrackOptimistic(t, idx) {
   if (!t) return;
   lastProgKey = '';
-  const artistText = (t.artist || '') + (t.album && t.album !== t.artist ? ` · ${t.album}` : '');   // 2026-11-24 Claude：「U盘 · U盘」只写一次
-  document.getElementById('npTitle').textContent = t.title || '加载中…';
+  const isAp = t.mid === 'airplay';
+  const artistText = isAp ? (t.artist || '') : (t.artist || '') + (t.album && t.album !== t.artist ? ` · ${t.album}` : '');   // 2026-11-24 Claude：「U盘 · U盘」只写一次
+  tsMarquee.set(document.getElementById('npTitle'), t.title || '加载中…');
   const npArt = document.getElementById('npArtist');
   npArt.classList.remove('problem');
-  npArt.textContent = artistText;
+  if (t.problem || t.missing) tsMarquee.plain(npArt, artistText); else tsMarquee.set(npArt, artistText);
+  document.getElementById('npBadges').classList.toggle('no-artist', !artistText);
   document.getElementById('npQuality').textContent = t.quality || (t.is_live ? '在线直播' : (t.is_netease ? '网易云音乐' : 'SQ 无损'));
   const pCov = safeImg(t.cover || t.thumb || '');
   lastCoverUrl = pCov;
   document.getElementById('coverImg').src = pCov || DEFAULT_COVER;
   const dur = (typeof t.duration === 'number' && isFinite(t.duration) && t.duration > 0) ? t.duration : 0;
-  const tt = t.is_live ? '直播中' : (dur > 0 ? fmtTime(dur) : '--:--');
+  const tt = (t.is_live && t.mid !== 'airplay') ? '直播中' : (dur > 0 ? fmtTime(dur) : '--:--');
   lastTimeTotal = tt;
   document.getElementById('timeTotal').textContent = tt;
   progBase = { el: 0, dur, at: monoNow(), playing: false };
@@ -2923,6 +3045,7 @@ function previewTrackOptimistic(t, idx) {
   state.elapsed = 0;
   state.duration = dur;
   document.body.classList.toggle('live-radio', !!t.is_live);
+  document.body.classList.toggle('ap-track', isAp);
   state.lyrics = [];
   renderLyrics([], 0, '__optimistic__');
   favMid = '';
@@ -3015,6 +3138,11 @@ async function jumpQueue(idx) {
 }
 
 async function ctrl(action) {
+  // AirPlay 投流中：换歌走 DACP 反向控制手机；只有播放模式没有对应指令。
+  if (state && state.track && state.track.mid === 'airplay' && action === 'mode') {
+    favHud('AirPlay 播放中，暂不支持在设备上切换播放模式', true);
+    return;
+  }
   if (action === 'mode' && ctrlBusy) return;
   const isSwitch = action === 'prev' || action === 'next' || action === 'stop';
   const op = beginCtrlOp(isSwitch, action !== 'mode');
@@ -3054,6 +3182,7 @@ async function ctrl(action) {
   try {
     const r = await api('/api/music/control', { action }, 8000, op.signal);
     if (!op.isCurrent()) return;
+    if (r && (r.airplay_released || r.airplay_hold) && r.message) favHud(r.message, true);
     if (r && r.ok === false) {
       if (action === 'mode') lastModeSig = '';
       if (r.error) favHud(r.error, false);
@@ -3087,7 +3216,7 @@ async function togglePlay() {
     } finally {
       op.done();
     }
-  } else if (state.paused || (state.queue && state.queue.length)) await ctrl('resume');
+  } else if ((state.track && state.track.mid === 'airplay') || state.paused || (state.queue && state.queue.length)) await ctrl('resume');
   else if (myPlaylistSongs && myPlaylistSongs.length) {
     await playCurrentList(myPlaylistSongs, 0);
   } else if (qqListOf('dir_201')) {
@@ -3602,6 +3731,7 @@ function syncMusicVisibility() {
   if (act) {
     srcBoot();
     progTrackW = 0;
+    if (window.tsMarquee) window.tsMarquee.refreshAll();
     armMusicMotion();
     if (typeof wakeRailClock === 'function') wakeRailClock();
     wakePollT = setTimeout(() => {

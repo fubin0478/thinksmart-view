@@ -165,7 +165,7 @@ body.no-photos .app[data-app="photos"] { display: none; }
 /* explicit line-heights + overflow only on the line box: CJK glyphs are never cut at the bottom */
 .m-title-row { display: flex; align-items: baseline; gap: 12px; min-width: 0; overflow: hidden; }
 .m-title { font-size: 32px; line-height: 44px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
-.m-artist-in { font-size: 20px; line-height: 28px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; flex-shrink: 0; }
+.m-artist-in { font-size: 20px; line-height: 28px; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; min-width: 0; flex-shrink: 0; }
 .m-artist-in:empty { display: none; }
 .m-lyrics { display: flex; flex-direction: column; justify-content: center; min-height: 68px; margin-top: 2px; contain: layout paint; }
 .m-lyric { font-size: 26px; line-height: 38px; font-weight: 700; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3035,6 +3035,24 @@ body.motion-paused .tsb-i > svg, body.motion-paused .tsb-i.swap > :is(svg, i) { 
   .tsb-i { transition: opacity .12s linear; transform: none; }
   .tsb-i.swap > :is(svg, i) { animation: none; }
 }
+/* AirPlay 歌词行：固定字号/行高，避免逐行歌词长短不一导致忽大忽小 */
+.m-title.lyric-live {
+  font-size: 26px;
+  line-height: 38px;
+  color: var(--mu);
+}
+/* 2026-01-02 Claude：歌名 / 歌手第二行过长时跑马灯（与音乐页、全屏统一速度、间距与启动停顿） */
+.ts-mq { position: relative; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+.ts-mq > .ts-mq-size { visibility: hidden; white-space: nowrap; pointer-events: none; }
+.ts-mq > .ts-mq-view { position: absolute; overflow: hidden; pointer-events: none; }
+.ts-mq-track {
+  display: flex; align-items: baseline; gap: 48px; width: max-content; flex: none;
+  white-space: nowrap; will-change: transform;
+  animation: tsMqScroll var(--ts-mq-dur, 8s) linear 1s infinite;
+}
+.ts-mq-item { display: inline-block; flex: none; white-space: nowrap; }
+@keyframes tsMqScroll { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(var(--ts-mq-shift, -100px), 0, 0); } }
+body.motion-paused .ts-mq-track { animation-play-state: paused; }
 </style>
 <script>
 /* tsBubble('已保存')，或 tsBubble(文字, { kind, ms, act: '撤销', fn, id })。kind 不写就按文字认：ok 成了、bad 没成、info 说明、busy 正在做、love / unlove 收藏；
@@ -3257,6 +3275,83 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const pad = n => String(n).padStart(2, '0');
 const fmtMS = s => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
 const setText = (el, v) => { v = String(v == null ? '' : v); if (el && el.textContent !== v) el.textContent = v; };
+/* 2026-01-02 Claude：歌名/歌手长文字跑马灯。放得下不动；放不下才复制一份无缝滚动。
+   与音乐页同一套速度(38px/s)、间距(48px)、启动前停顿(1s)。 */
+const tsMarquee = (() => {
+  const GAP = 48, SPEED = 38;
+  const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const items = new Set();
+  const text = el => el ? (el._mqText !== undefined ? el._mqText : el.textContent) : '';
+  function plain(el, value) {
+    if (!el) return;
+    const s = String(value == null ? '' : value);
+    items.add(el);
+    if (el._mqPlain === true && el._mqText === s && !el.classList.contains('ts-mq')) return;
+    el.classList.remove('ts-mq');
+    el.textContent = s;
+    el._mqText = s;
+    el._mqPlain = true;
+    el._mqOverflow = false;
+    el._mqWidth = 0;
+  }
+  function set(el, value, force) {
+    if (!el) return;
+    const s = String(value == null ? '' : value);
+    items.add(el);
+    if (REDUCED) return plain(el, s);
+    const width = el.clientWidth;
+    if (!s) return plain(el, s);
+    if (!force && el._mqPlain === false && el._mqText === s && el._mqWidth === width) return;
+    el.classList.remove('ts-mq');
+    el.textContent = s;
+    el._mqText = s;
+    el._mqPlain = false;
+    el._mqOverflow = false;
+    el._mqWidth = width;
+    if (width <= 0) return;
+    el.classList.add('ts-mq');
+    if (el.scrollWidth <= width + 1) { el.classList.remove('ts-mq'); el._mqWidth = el.clientWidth; return; }
+    const doc = el.ownerDocument, cs = getComputedStyle(el);
+    const sizer = doc.createElement('span');
+    sizer.className = 'ts-mq-size';
+    sizer.textContent = s;
+    sizer.setAttribute('aria-hidden', 'true');
+    const view = doc.createElement('span');
+    view.className = 'ts-mq-view';
+    view.style.left = cs.paddingLeft || '0px';
+    view.style.top = cs.paddingTop || '0px';
+    view.style.right = cs.paddingRight || '0px';
+    view.style.bottom = cs.paddingBottom || '0px';
+    const track = doc.createElement('span');
+    track.className = 'ts-mq-track';
+    const a = doc.createElement('span');
+    a.className = 'ts-mq-item';
+    a.textContent = s;
+    const b = a.cloneNode(true);
+    b.setAttribute('aria-hidden', 'true');
+    track.appendChild(a);
+    track.appendChild(b);
+    view.appendChild(track);
+    el.textContent = '';
+    el.appendChild(sizer);
+    el.appendChild(view);
+    el._mqOverflow = true;
+    const tw = a.getBoundingClientRect().width || a.offsetWidth || 0;
+    const dist = tw + GAP;
+    track.style.setProperty('--ts-mq-shift', (-dist).toFixed(2) + 'px');
+    track.style.setProperty('--ts-mq-dur', Math.max(2.4, dist / SPEED).toFixed(2) + 's');
+    el._mqWidth = el.clientWidth;
+  }
+  function refreshAll() {
+    const live = [];
+    for (const el of items) {
+      if (!el || !el.isConnected || el._mqPlain === true) continue;
+      live.push(el);
+    }
+    for (const el of live) set(el, text(el), true);
+  }
+  return { set, plain, text, refreshAll };
+})();
 const setDisp = (el, v) => { if (el && el.style.display !== v) el.style.display = v; };
 const setAttr = (el, k, v) => { v = String(v == null ? '' : v); if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
 
@@ -5225,6 +5320,7 @@ window.addEventListener('resize', () => {
   if (mSeekDrag) cancelHomeScrub();
   mBarW = 0;
   if (mBase && classicMusicVisible()) drawProg();
+  tsMarquee.refreshAll();
 });
 function liveMusicSec() {
   if (!mBase) return 0;
@@ -5291,8 +5387,11 @@ function paintHomeLyric(overrideSec = null) {
   if (t.is_live) {
     el.classList.remove('hint', 'amb');
     el.style.fontSize = '';
-    const l1 = m && m.playing ? '正在直播' : '直播已暂停';
-    const l2 = t.desc || (homeLyrics[1] && homeLyrics[1][1]) || (primaryWakeLabel ? `实时广播伴听 · 可喊“${primaryWakeLabel}”随时换台` : '实时广播伴听 · 可用语音换台');
+    const isAirPlay = t.mid === 'airplay';
+    const liveStatus = m && m.playing ? (t.live_on || '正在直播') : (t.live_off || '直播已暂停');
+    // AirPlay：第一行显示专辑/中性说明，最后一行显示播放状态（格式信息不再展示）。
+    const l1 = isAirPlay ? (t.desc || t.artist || '来自手机的音乐') : liveStatus;
+    const l2 = isAirPlay ? liveStatus : (t.desc || (homeLyrics[1] && homeLyrics[1][1]) || (primaryWakeLabel ? `实时广播伴听 · 可喊“${primaryWakeLabel}”随时换台` : '实时广播伴听 · 可用语音换台'));
     setText(el2, l2);
     if (el.textContent !== l1) {
       const had = !!lastLrcText && overrideSec === null && mBase && mBase.playing;
@@ -5371,6 +5470,17 @@ function isCreditLyric(txt, sec, title) {
 }
 async function ensureHomeLyrics(m) {
   const t = m && m.track;
+  // AirPlay 的歌词随元数据快照直接放在 track.lyric 里，不再请求本地歌词接口。
+  if (t && t.mid === 'airplay') {
+    if (lastLrcFetchKey) {
+      lrcFetchSeq++;
+      lastLrcFetchKey = '';
+      homeLyrics = [];
+      lastLrcText = '';
+    }
+    syncLrcTimer();
+    return;
+  }
   const key = t && !t.missing && !m.ambient ? JSON.stringify([homeTrackKey(m), m.lyrics_seq || 0]) : '';
   if (key === lastLrcFetchKey) return;
   // 切歌或清空队列后，上一首正在返回的歌词不再有效。
@@ -5442,18 +5552,35 @@ function renderMusic(m) {
   const pMeta = amb ? ambMeta(amb.preset) : null;
   const lMeta = (amb && amb.layer) ? ambMeta(amb.layer) : null;
   const title = amb ? `${(pMeta && pMeta.name) || amb.primary_name || amb.name || '自然声景'}${lMeta ? ' + ' + lMeta.short : ''}` : (t ? (t.title || '未知歌曲') : '还没有在听歌');
+  // AirPlay 歌词源（QQ音乐/网易云把歌词写进 Title）：第 1 行显示当前歌词，
+  // 第 2 行固定显示「歌手 · 歌名」。稳定标题/歌手不变，就不会被歌词带着闪。
+  const isAP = !!(t && t.mid === 'airplay');
+  const lyricMode = !!(isAP && t.title_is_lyric && t.lyric);
+  const titleText = lyricMode ? String(t.lyric) : title;
+  let artistInline = amb ? (ambNote ? '声景 · 简易版' : '声景') : t && t.problem ? '放不了' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude；r107 原因写在歌词那两行
+  if (lyricMode) artistInline = [t.artist, t.title].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
   const key = homeTrackKey(m);
   const trackChanged = key !== lastTrackKey;
-  setText($('mTitle'), title);
-  const artistInline = amb ? (ambNote ? '声景 · 简易版' : '声景') : t && t.problem ? '放不了' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude；r107 原因写在歌词那两行
-  setText($('mArtist'), artistInline);
+  const firstPaint = lastTrackKey === null;
+  const titleEl = $('mTitle'), artistEl = $('mArtist');
+  const prevTitleText = tsMarquee.text(titleEl);
+  const prevArtistText = tsMarquee.text(artistEl);
+  if (lyricMode) tsMarquee.plain(titleEl, titleText);
+  else tsMarquee.set(titleEl, titleText);
+  toggleCls(titleEl, 'lyric-live', lyricMode);
+  if (artistInline && t && !t.problem && !t.missing && !amb) tsMarquee.set(artistEl, artistInline);
+  else tsMarquee.plain(artistEl, artistInline);
   if (trackChanged) {
-    if (lastTrackKey !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }
+    if (!firstPaint) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }
     lastTrackKey = key;
     // 同名曲目也要放弃上一首尚未提交的拖动和本地预览进度。
     if (mSeekDrag) cancelHomeScrub();
     mSeekQueued = null;
     mSeekHoldUntil = 0;
+  } else if (!firstPaint) {
+    // 每一行只在自身文字变化时做一次淡入，互不牵连。
+    if (prevTitleText !== titleText) replay($('mTitle'), 'swap');
+    if (artistInline && prevArtistText !== artistInline) replay($('mArtist'), 'swap');
   }
   toggleCls($('mPrev'), 'off', !t && !amb); toggleCls($('mNext'), 'off', !t && !amb);
   const showProg = !!(t && !amb && !t.is_live && !t.missing);
@@ -5704,6 +5831,12 @@ function setMusicPlayingUi(next) {
   refreshHomeThemes();
 }
 async function musicAct(action) {
+  // AirPlay 投流中：换歌走 DACP 反向控制手机；只有播放模式没有对应指令。
+  if (st && st.music && st.music.track && st.music.track.mid === 'airplay'
+      && action === 'mode') {
+    toast('AirPlay 播放中，暂不支持在设备上切换播放模式');
+    return;
+  }
   invalidateStateEtag();
   if (st && st.music && st.music.ambient) {
     if (action === 'toggle') {
@@ -5723,8 +5856,10 @@ async function musicAct(action) {
       return;
     }
   }
-  const prevPlay = mBase ? mBase.playing : null;
-  const reqAction = (action === 'toggle' && mBase) ? (prevPlay ? 'pause' : 'resume') : action;
+  // AirPlay 没有进度条，mBase 可能是上一首本地歌残留；暂停/继续要以会话状态为准。
+  const apTrack = !!(st && st.music && st.music.track && st.music.track.mid === 'airplay');
+  const prevPlay = apTrack ? !!(st && st.music && st.music.playing) : (mBase ? mBase.playing : null);
+  const reqAction = (action === 'toggle' && (apTrack || mBase)) ? (prevPlay ? 'pause' : 'resume') : action;
   if (action === 'toggle' && mBase) setMusicPlayingUi(!prevPlay);
   try {
     const j = await api('/api/home/music', { action: reqAction });
@@ -5734,7 +5869,7 @@ async function musicAct(action) {
       return;
     }
     if (!j || !j.ok) throw new Error((j && j.message) || 'music');
-    if (action === 'mode' && j.message) toast(j.message);
+    if ((action === 'mode' || j.airplay_released || j.airplay_hold) && j.message) toast(j.message);
     setTimeout(poll, 80);
   } catch (e) { if (prevPlay !== null && action === 'toggle') setMusicPlayingUi(prevPlay); toast((e && e.message && e.message !== 'music') ? e.message : '音乐服务暂时不可用', 'error'); }
 }

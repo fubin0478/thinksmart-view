@@ -217,8 +217,11 @@ P.open(); r.again = [H.attrs['data-full'], currentTab];""", True)
 const bare = o => { state = { playing: true, queue: [], index: 0, ...o }; P.sync(); return ['data-bare' in H.attrs, $id('fpFrom').textContent]; };
 P.open();
 r.all = [bare({ track: { mid: 'q' } }), bare({ track: null }), bare({ track: { is_live: true, url: 'x' } }), bare({ track: { radio_id: 'r', title: 'x' }, queue: songs(5, 'e') }), bare({ track: { mid: 'x' }, ambient: { name: '雨声' } }),
-  bare({ track: { is_subsonic: true, mid: 's' } }), bare({ track: { mid: 'ne:1' }, queue: songs(2, 'n'), index: 1 })];""", True)
-        self.assertEqual(got['all'], [[False, 'QQ音乐'], [True, ''], [True, '电台'], [True, '电台 · 第 1 / 5 集'], [True, '自然声'], [False, '柜子'], [False, '网易云 · 第 2 / 2 首']])
+  bare({ track: { is_subsonic: true, mid: 's' } }), bare({ track: { mid: 'ne:1' }, queue: songs(2, 'n'), index: 1 }),
+  bare({ track: { mid: 'airplay', is_live: true, title: '晴天' }, queue: songs(3, 'a') }),
+  bare({ track: { mid: 'airplay', is_live: true, title: '晴天', title_is_lyric: true, lyric: '故事的小黄花' } })];""", True)
+        self.assertEqual(got['all'], [[False, 'QQ音乐'], [True, ''], [True, '电台'], [True, '电台 · 第 1 / 5 集'], [True, '自然声'], [False, '柜子'], [False, '网易云 · 第 2 / 2 首'], [True, ''], [False, '']],
+                         'AirPlay 不是电台：来源留空；有歌词时不走 data-bare')
 
     def test_the_sound_stream(self):
         got = self.js(PLAYING + """

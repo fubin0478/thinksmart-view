@@ -12,7 +12,10 @@ ThinkSmart View Unified AirPlay (Audio + High-FPS Screen Mirroring + Auto-Rotate
 """
 
 from __future__ import annotations
+import contextlib
 import hashlib
+import http.client
+import http.server
 import json
 import math
 import os
@@ -44,17 +47,473 @@ def log(msg: str) -> None:
     print(f"[thinksmart-airplay] {msg}", flush=True)
 
 
+_AIRPLAY_NOW_PATH = RUNTIME_DIR / "airplay-now.json"
+_AIRPLAY_META_PATH = RUNTIME_DIR / "airplay-meta.txt"
+_AIRPLAY_COVER_PATH = RUNTIME_DIR / "airplay-cover.jpg"
+_META_LOCK = threading.Lock()
+_META_GEN = 0
+_LRC_RE = re.compile(r"^\s*\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]")
+# 有些源会把“作词：X / 作曲：X / 滚动歌词贡献者：X”也当成 Title 逐条发来，
+# 这些不是歌名也不是歌词，只用来辅助识别歌手，不能占标题行。
+_CREDIT_TITLE_RE = re.compile(
+    r"^\s*(?:作词|作曲|编曲|词|曲|制作人|监制|出品|发行|录音|混音|母带|"
+    r"和声|吉他|贝斯|鼓|弦乐|钢琴|滚动歌词贡献者|歌词贡献者|翻译|OP|SP)"
+    r"\s*[:：]", re.I)
+_CREDIT_NAME_RE = re.compile(
+    r"^\s*(?:作词|作曲|编曲|词|曲|制作人|演唱)\s*[:：]\s*(.+)$", re.I)
+_ARTIST_SPLIT_RE = re.compile(r"\s*[／/]\s*|\s+[·•・]\s+")
+# UxPlay 只是原样转发 DMAP。QQ音乐/网易云会把歌词写进 Title，把“歌手/歌名”
+# 写进 Artist；这里把稳定曲目信息和动态歌词分开，避免 UI 把每行歌词当换歌。
+_AIRPLAY_MEDIA = {
+    "title": "",
+    "artist": "",
+    "album": "",
+    "genre": "",
+    "format": "",
+    "lyric": "",
+    "title_is_lyric": False,
+    "raw_title": "",
+    "raw_artist": "",
+    "artist_song": "",
+    "artist_base": "",
+    "first_title": "",
+    "credit_names": [],
+    "confirmed_title": False,
+    "track_epoch": 0,
+    "track_changed_at": 0.0,
+    "title_times": [],
+    "last_title_at": 0.0,
+    "at": 0.0,
+}
+
+# 2026-01-02 Claude：元数据文件 / 进度换曲监控。
+# UxPlay 的 -md 文件在新曲没有可用元数据时会变成空 / "no data"，进度行也会给出
+# 新曲的总时长；靠这两处兜底清掉上一首残留的标题、歌手、歌词和封面。
+_META_WATCH = {
+    "file_raw": None,
+    "blank_since": 0.0,
+    "cleared_blank": False,
+    "pending_meta_reset": False,
+    "activity_seq": 0,
+    "activity_at": 0.0,
+    "boundary_pending_at": 0.0,
+    "boundary_seq": 0,
+    "last_elapsed": None,
+    "last_duration": None,
+    "last_progress_at": 0.0,
+    "progress_identity": None,
+}
+
+
+def _meta_watch_reset_locked() -> None:
+    _META_WATCH.update({
+        "file_raw": None,
+        "blank_since": 0.0,
+        "cleared_blank": False,
+        "pending_meta_reset": False,
+        "activity_seq": 0,
+        "activity_at": 0.0,
+        "boundary_pending_at": 0.0,
+        "boundary_seq": 0,
+        "last_elapsed": None,
+        "last_duration": None,
+        "last_progress_at": 0.0,
+        "progress_identity": None,
+    })
+
+
+def _media_reset_locked() -> None:
+    global _META_GEN
+    _META_GEN += 1
+    _AIRPLAY_MEDIA.update({
+        "title": "", "artist": "", "album": "", "genre": "",
+        "format": "", "lyric": "", "title_is_lyric": False,
+        "raw_title": "", "raw_artist": "", "artist_song": "",
+        "artist_base": "", "first_title": "",
+        "credit_names": [], "confirmed_title": False, "track_epoch": 0,
+        "track_changed_at": 0.0, "title_times": [], "last_title_at": 0.0,
+        "at": 0.0,
+    })
+
+
+def _reset_airplay_meta() -> None:
+    with _META_LOCK:
+        _media_reset_locked()
+        _meta_watch_reset_locked()
+
+
+def _artist_parts(raw: str, media: dict):
+    """从 Artist 里拆出「歌手」和「歌名」。
+
+    QQ音乐常用 `歌手/歌名`，另一些源用 `歌名 · 歌手`。分隔符本身不可靠，
+    所以优先用专辑/标题/歌词/词曲作者名去比对；都比不上再按「歌手在前」猜，
+    等 Title 到了会重新解析纠正。拆不出来就原样返回，避免 AC/DC 被截成 AC。
+    """
+    raw = raw.strip()
+    parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(raw) if p.strip()]
+    if len(parts) < 2:
+        return raw[:120], "", raw[:120]
+
+    def key(x):
+        return str(x or "").strip().casefold()
+
+    known_song = {key(x) for x in (
+        media.get("album"), media.get("title"),
+        media.get("first_title"), media.get("lyric")) if x}
+    known_credit = {key(x) for x in (media.get("credit_names") or [])
+                    if str(x or "").strip()}
+    song_idxs = [i for i, p in enumerate(parts) if key(p) in known_song]
+    if len(song_idxs) == 1:
+        song = parts[song_idxs[0]]
+        artist = " / ".join(p for i, p in enumerate(parts) if i != song_idxs[0])
+        return artist[:120], song[:120], artist[:120]
+    credit_idxs = [i for i, p in enumerate(parts) if key(p) in known_credit]
+    if len(credit_idxs) == 1:
+        artist = parts[credit_idxs[0]]
+        song = " / ".join(p for i, p in enumerate(parts) if i != credit_idxs[0])
+        return artist[:120], song[:120], artist[:120]
+    if len(parts) == 2 and re.search(r"\s+[·•・]\s+", raw):
+        # 实测网易云这类源用「歌名 · 歌手」；斜杠源（QQ）是「歌手/歌名」，
+        # 默认不猜，等专辑/标题到了再解析。
+        return parts[1][:120], parts[0][:120], parts[1][:120]
+    if len(parts) == 2:
+        left, right = parts
+        # QQ音乐 AirPlay 常见 `歌手/歌名 (电影《…》主题曲)`；去掉歌名后的括注。
+        # 只有中文、带多词或带括注时才按斜杠拆，避免把 AC/DC 这类乐队名拆开。
+        clean = re.sub(r"\s*[（(].*?[)）]\s*$", "", right).strip() or right
+        has_cjk = bool(re.search(r"[㐀-鿿]", raw))
+        multiword = bool(re.search(r"\S\s+\S", left) or re.search(r"\S\s+\S", right))
+        if has_cjk or multiword or clean != right:
+            return left[:120], clean[:120], left[:120]
+    return raw[:120], "", parts[0][:120]
+
+
+def _media_parse_artist_locked() -> None:
+    media = _AIRPLAY_MEDIA
+    display, song, base = _artist_parts(media["raw_artist"], media)
+    media["artist"] = display
+    media["artist_song"] = song
+    media["artist_base"] = base
+    if song:
+        if not media["title"] or media["title_is_lyric"]:
+            media["title"] = song
+            media["confirmed_title"] = True
+
+
+def _media_new_track_locked(now: float, reason: str, force: bool = False) -> bool:
+    """换歌时清掉上一首的曲目信息。
+
+    同一首歌的字段可能分几行接连到达（Album/Artist/Title），普通调用用 3 秒防抖
+    避免重复重置；但 Artist 里的歌手/歌名或专辑换成了另一首时由调用方 force=True，
+    即使两首歌切得很快（不到 3 秒）也必须清掉上一首残留的标题和歌词。
+    """
+    media = _AIRPLAY_MEDIA
+    if (not force and media["track_epoch"] > 0
+            and now - float(media["track_changed_at"] or 0.0) < 3.0):
+        return False
+    media["track_epoch"] += 1
+    media["track_changed_at"] = now
+    media["title"] = ""
+    media["lyric"] = ""
+    media["title_is_lyric"] = False
+    media["first_title"] = ""
+    media["credit_names"] = []
+    media["confirmed_title"] = False
+    media["title_times"] = []
+    media["last_title_at"] = 0.0
+    media["raw_title"] = ""
+    media["raw_artist"] = ""
+    media["artist"] = ""
+    media["artist_song"] = ""
+    media["artist_base"] = ""
+    if reason == "artist":
+        media["album"] = ""
+        media["genre"] = ""
+    return True
+
+
+def _media_title_locked(value: str, now: float) -> None:
+    media = _AIRPLAY_MEDIA
+    value = value.strip()[:200]
+    if not value:
+        return
+    media["raw_title"] = value
+    credit = _CREDIT_NAME_RE.match(value)
+    if _CREDIT_TITLE_RE.match(value):
+        if credit:
+            name = credit.group(1).strip()[:60]
+            if name and name not in media["credit_names"]:
+                media["credit_names"] = (media["credit_names"] + [name])[-8:]
+        media["at"] = now
+        return
+    if value == media["lyric"]:
+        return
+    times = [t for t in media["title_times"] if now - t <= 20.0]
+    rapid = len(times) >= 2          # 20 秒内第 3 次变化
+    lrc = bool(_LRC_RE.match(value))
+    if not media["title"] and not media["title_is_lyric"] and not lrc:
+        media["first_title"] = value   # 换歌后第一条 Title 通常就是歌名
+    # 歌手/歌名格式里，Title 正好等于歌名：这是稳定标题，不是歌词。
+    if media["artist_song"] and value == media["artist_song"]:
+        media["title"] = value
+        media["lyric"] = ""
+        media["title_is_lyric"] = False
+        media["confirmed_title"] = True
+    elif lrc or media["title_is_lyric"] or rapid or (
+            media["artist_song"] and value != media["artist_song"]):
+        media["lyric"] = value
+        media["title_is_lyric"] = True
+        # 歌词源也要有稳定标题：优先 Artist 里的歌名，其次换歌后第一条 Title。
+        if media["artist_song"]:
+            media["title"] = media["artist_song"]
+        elif media["first_title"] and media["first_title"] != value:
+            media["title"] = media["first_title"]
+        elif media["album"] and media["album"] != value:
+            media["title"] = media["album"]
+        media["confirmed_title"] = True
+    else:
+        if not media["confirmed_title"]:
+            media["first_title"] = value   # 只记本曲第一条稳定 Title
+        media["title"] = value
+        media["lyric"] = ""
+        media["title_is_lyric"] = False
+        media["confirmed_title"] = True
+    times.append(now)
+    media["title_times"] = times
+    media["last_title_at"] = now
+
+
+def _media_update_locked(field: str, value: str, now: float) -> None:
+    media = _AIRPLAY_MEDIA
+    value = str(value or "").strip()[:200]
+    if not value:
+        return
+    if field == "format":
+        media["format"] = value
+        media["at"] = now
+        return
+    if field == "genre":
+        media["genre"] = value
+        _media_parse_artist_locked()
+        media["at"] = now
+        return
+    if field == "album":
+        old = media["album"]
+        if old and value.casefold() != old.casefold():
+            _media_new_track_locked(now, "album", force=True)
+        media["album"] = value
+        _media_parse_artist_locked()
+        media["at"] = now
+        return
+    if field == "artist":
+        _display, _song, base = _artist_parts(value, media)
+        # 同专辑连播时 Album/Artist 可能不变，但 Artist 里的歌名部分
+        # 会随歌曲变化（歌手/歌名、歌名·歌手都见过）；歌名变了就是换歌。
+        if media["artist_song"] and _song and _song != media["artist_song"]:
+            _media_new_track_locked(now, "song", force=True)
+        elif media["artist_base"] and base and base != media["artist_base"]:
+            _media_new_track_locked(now, "artist", force=True)
+        media["raw_artist"] = value
+        _media_parse_artist_locked()
+        media["at"] = now
+        return
+    if field == "title":
+        _media_title_locked(value, now)
+        _media_parse_artist_locked()
+        media["at"] = now
+        return
+
+
+def _write_airplay_now_locked(now: float) -> None:
+    media = _AIRPLAY_MEDIA
+    if not any(media[k] for k in
+               ("title", "artist", "album", "genre", "format", "lyric")):
+        return
+    try:
+        import json as _json
+        payload = {
+            "title": media["title"],
+            "artist": media["artist"],
+            "album": media["album"],
+            "genre": media["genre"],
+            "format": media["format"],
+            "lyric": media["lyric"],
+            "title_is_lyric": bool(media["title_is_lyric"]),
+            "raw_title": media["raw_title"],
+            "raw_artist": media["raw_artist"],
+            "at": int(now),
+        }
+        tmp = _AIRPLAY_NOW_PATH.with_name(_AIRPLAY_NOW_PATH.name + ".tmp")
+        tmp.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, _AIRPLAY_NOW_PATH)
+    except Exception:
+        pass
+
+
+def _flush_airplay_meta(value: str, field: str) -> None:
+    now = time.time()
+    with _META_LOCK:
+        if field != "format" and str(value or "").strip():
+            watch = _META_WATCH
+            if watch["pending_meta_reset"] or watch["boundary_pending_at"]:
+                # 新曲元数据刚到：先清掉上一首残留（保留音源格式），再写入这一首的字段。
+                fmt = _AIRPLAY_MEDIA.get("format", "")
+                _media_reset_locked()
+                _AIRPLAY_MEDIA["format"] = fmt
+                watch["pending_meta_reset"] = False
+                watch["boundary_pending_at"] = 0.0
+            watch["activity_seq"] += 1
+            watch["activity_at"] = now
+            watch["blank_since"] = 0.0
+            watch["cleared_blank"] = False
+        _media_update_locked(field, value, now)
+        _write_airplay_now_locked(now)
+
+
+def _airplay_meta_text_usable(text: str) -> bool:
+    for line in text.replace("\x00", "").splitlines():
+        s = line.strip()
+        if not s or s == "no data":
+            continue
+        for mk in ("Title:", "Artist:", "Album:", "Genre:"):
+            if s.startswith(mk) and s[len(mk):].strip():
+                return True
+    return False
+
+
+def _read_airplay_meta_file():
+    try:
+        raw = _read_regular_file(_AIRPLAY_META_PATH, 16384)
+    except Exception:
+        return None, True
+    return raw, not _airplay_meta_text_usable(raw)
+
+
+def _clear_airplay_track_meta(reason: str = "") -> None:
+    """当前曲目没有任何元数据：清掉上一首信息，三个页面一起回落到中性 AirPlay 状态。"""
+    with _META_LOCK:
+        _media_reset_locked()
+        # 清空后若新曲只带部分字段（例如只有歌名），下一行元数据到达时先整体重置再写入。
+        _META_WATCH["pending_meta_reset"] = True
+    _safe_unlink(_AIRPLAY_NOW_PATH)
+    _safe_unlink(_AIRPLAY_COVER_PATH)
+    if reason:
+        log(f"AirPlay track metadata cleared ({reason})")
+
+
+def _drop_placeholder_cover() -> None:
+    """UxPlay 在没有封面时写入 95 字节 1×1 PNG 占位图，不能当成封面显示。"""
+    try:
+        st = os.lstat(_AIRPLAY_COVER_PATH)
+        if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 256:
+            _safe_unlink(_AIRPLAY_COVER_PATH)
+    except OSError:
+        pass
+
+
+def _note_airplay_progress(elapsed: float, duration: float) -> None:
+    """用进度里的曲目总时长/流式曲目回到开头判断换曲，给没有元数据的新曲兜底。"""
+    now = time.time()
+    with _META_LOCK:
+        watch = _META_WATCH
+        media = _AIRPLAY_MEDIA
+        prev_d = watch["last_duration"]
+        prev_e = watch["last_elapsed"]
+        prev_identity = watch.get("progress_identity")
+        boundary = False
+        if prev_d is not None:
+            if prev_d > 0 and abs(duration - prev_d) >= 1.5:
+                boundary = True
+            elif prev_d > 0 and duration <= 0:
+                boundary = True
+            elif duration <= 0 and prev_e is not None and prev_e >= 1.0 and elapsed + 1.0 <= prev_e:
+                boundary = True
+        identity = (
+            media.get("raw_artist", ""),
+            media.get("title", ""),
+            media.get("artist", ""),
+            media.get("album", ""),
+            media.get("genre", ""),
+        )
+        watch["last_duration"] = duration
+        watch["last_elapsed"] = elapsed
+        watch["last_progress_at"] = now
+        if boundary:
+            # UxPlay 常先送元数据再送进度。只有上一轮进度之后元数据真的改变了
+            # 曲目身份（新歌名/新歌手/新专辑），才算新曲信息已到，不能清掉；
+            # 上一首旧元数据恰好在换曲前 1 秒内更新，也要照常清掉。
+            meta_changed = prev_identity is not None and identity != prev_identity
+            if meta_changed:
+                watch["boundary_pending_at"] = 0.0
+            elif not watch["boundary_pending_at"]:
+                watch["boundary_pending_at"] = now
+                watch["boundary_seq"] = int(watch["activity_seq"])
+        watch["progress_identity"] = identity
+
+
+def _poll_airplay_meta_watch(active: bool) -> None:
+    if not active:
+        return
+    now = time.time()
+    raw, blank = _read_airplay_meta_file()
+    do_clear = ""
+    with _META_LOCK:
+        watch = _META_WATCH
+        if raw != watch["file_raw"]:
+            watch["file_raw"] = raw
+            if blank:
+                if not watch["blank_since"]:
+                    watch["blank_since"] = now
+                watch["cleared_blank"] = False
+            else:
+                watch["blank_since"] = 0.0
+        elif blank and not watch["blank_since"]:
+            # 刚收到过元数据行时先给 UxPlay 一点时间把 -md 文件写完，避免把旧文件内容当新空曲目。
+            if now - float(watch["activity_at"] or 0.0) >= 0.8:
+                watch["blank_since"] = now
+        if blank and watch["blank_since"] and not watch["cleared_blank"]:
+            if now - watch["blank_since"] >= 0.8:
+                watch["cleared_blank"] = True
+                watch["pending_meta_reset"] = True
+                do_clear = "metadata-blank"
+        if watch["boundary_pending_at"]:
+            if (int(watch["activity_seq"]) != int(watch["boundary_seq"])
+                    or float(watch["activity_at"] or 0.0) > float(watch["boundary_pending_at"])):
+                watch["boundary_pending_at"] = 0.0
+            elif now - float(watch["boundary_pending_at"]) >= 1.2:
+                watch["boundary_pending_at"] = 0.0
+                if not do_clear:
+                    do_clear = "track-boundary"
+    if do_clear:
+        _clear_airplay_track_meta(do_clear)
+    _drop_placeholder_cover()
+
+
 def _should_log_uxplay_line(line: str, last_meta: dict) -> bool:
     s = line.strip()
     if not s:
         return False
     if s.startswith("audio progress (min:sec):") or ("Audio Metadata" in s and s.startswith("===")):
         return False
-    for mk in ("Album:", "Artist:", "Title:"):
+    # uxplay: "start audio connection, format ALAC 44100/16/2" -> "ALAC 44.1kHz"
+    if s.startswith("start audio connection, format "):
+        try:
+            tail = s.split("format ", 1)[1].split()
+            codec = tail[0]
+            sr = int(tail[1].split("/")[0])
+            _flush_airplay_meta(f"{codec} {sr / 1000:g}kHz", "format")
+        except Exception:
+            pass
+        return True
+    if last_meta.get("_gen") != _META_GEN:
+        last_meta.clear()
+        last_meta["_gen"] = _META_GEN
+    for mk in ("Album:", "Artist:", "Title:", "Genre:"):
         if s.startswith(mk):
             if last_meta.get(mk) == s:
                 return False
             last_meta[mk] = s
+            _flush_airplay_meta(s[len(mk):].strip(), mk[:-1].lower())
             return True
     return True
 
@@ -106,8 +565,729 @@ def pause_bluetooth_media() -> None:
         pass
 
 
+AIRPLAY_SESSION_PATH = RUNTIME_DIR / "airplay-session.json"
+AIRPLAY_PLAYING_FLAG = RUNTIME_DIR / "airplay-playing"
+LOCAL_ACTIVE_FLAG = RUNTIME_DIR / "qqmusic-local-active"
+ALARM_ACTIVE_FLAG = RUNTIME_DIR / "qqmusic-alarm-active"
+DACP_PATH = RUNTIME_DIR / "uxplay.dacp"
+CONTROL_PORT = 8098
+AUDIO_PAUSE_SEC = 6.0
+END_DEBOUNCE_SEC = 2.5
+
+_focus_lock = threading.RLock()
+_focus = {
+    "phase": "idle",          # idle | audio | mirror
+    "connected": False,
+    "playing": False,
+    "paused": False,
+    "since": time.time(),
+    "last_audio": 0.0,
+    "progress_seen": False,
+    "elapsed": 0.0,
+    "duration": 0.0,
+    "volume": 100,
+    "volume_override": False,
+    "dacp_id": "",
+    "active_remote": "",
+    "remote": "",
+    "dacp_ready": False,
+    "muted": False,
+    "mute_reason": "",
+    "ducked": False,
+    "local_preempt": False,
+    "local_takeover_until": 0.0,
+    # 设备端刚发过 DACP pause/stop：手机侧约 1 秒缓冲尾音仍会推来进度行，
+    # 这段时间内保持“已暂停”，避免 UI 闪回“播放中”。
+    "command_hold_until": 0.0,
+    "end_at": 0.0,
+    "uxplay_pid": 0,
+}
+_ctl_server_started = False
+_dacp_host = {"host": "", "port": 0, "at": 0.0, "ok": False}
+_PROGRESS_RE = re.compile(
+    r"audio progress \(min:sec\):\s*(\d+):(\d+);.*?track length\s*(\d+):(\d+)"
+)
+_VOLUME_RE = re.compile(r"AirPlay volume\b.*?\bslider\s+(\d+)%")
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            try:
+                os.fchmod(fh.fileno(), 0o644)
+            except OSError:
+                pass
+            if os.getuid() == 0:
+                try:
+                    os.fchown(fh.fileno(), 1000, 1000)
+                except OSError:
+                    pass
+        os.replace(tmp, path)
+    except Exception:
+        with contextlib.suppress(Exception):
+            tmp.unlink()
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _write_session() -> None:
+    with _focus_lock:
+        snap = dict(_focus)
+        snap["at"] = time.time()
+        phase = snap["phase"]
+        connected = bool(snap["connected"])
+        playing = bool(snap["playing"]) and phase == "audio"
+        # 断线/复位有 2.5s 去抖：期间仍保持「AirPlay 占用音频」硬标志，
+        # 防止本地音乐和可能马上重连的手机短暂双声。
+        holding = bool(snap.get("end_at")) and phase == "audio"
+        if phase in ("audio", "mirror") and connected:
+            _atomic_write(_audio_flag_path(), b"1\n")
+        else:
+            _safe_unlink(_audio_flag_path())
+        if playing or holding:
+            _atomic_write(AIRPLAY_PLAYING_FLAG, b"1\n")
+        else:
+            _safe_unlink(AIRPLAY_PLAYING_FLAG)
+        try:
+            _atomic_write(
+                AIRPLAY_SESSION_PATH,
+                json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            )
+        except Exception:
+            pass
+
+
+def _focus_set(**kw) -> None:
+    with _focus_lock:
+        _focus.update(kw)
+    _write_session()
+
+
+def _focus_snapshot() -> dict:
+    with _focus_lock:
+        return dict(_focus)
+
+
+def _clear_airplay_media() -> None:
+    """会话边界清掉上一首的标题/封面，避免主页残留「幽灵 AirPlay 卡片」。"""
+    _reset_airplay_meta()
+    for p in (_AIRPLAY_NOW_PATH, RUNTIME_DIR / "airplay-meta.txt",
+              RUNTIME_DIR / "airplay-cover.jpg"):
+        _safe_unlink(p)
+
+
+def _local_state() -> dict:
+    try:
+        d = json.loads(LOCAL_ACTIVE_FLAG.read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            return {}
+        if time.time() - float(d.get("at") or 0) > 6.0:
+            return {}
+        return d
+    except Exception:
+        return {}
+
+
+def _local_playing() -> bool:
+    d = _local_state()
+    playing = bool(d.get("playing")) and not bool(d.get("paused"))
+    return (bool(d.get("ambient")) or playing) and not bool(d.get("alarm"))
+
+
+def _alarm_active() -> bool:
+    """qqmusic 心跳每 1.5s touch 一次；超过 10s 视为残留。"""
+    try:
+        return time.time() - ALARM_ACTIVE_FLAG.stat().st_mtime < 10.0
+    except Exception:
+        return False
+
+
+QQ_CTL_URL = "http://127.0.0.1:8091/api/music/control"
+
+
+def _qqmusic_control(action: str, source: str = "airplay",
+                     timeout: float = 1.5, retries: int = 2) -> bool:
+    body = json.dumps({"action": action, "source": source}).encode("utf-8")
+    for i in range(retries + 1):
+        try:
+            req = urllib.request.Request(
+                QQ_CTL_URL, data=body,
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with _NO_PROXY_OPENER.open(req, timeout=timeout) as r:
+                r.read(128)
+            return True
+        except Exception:
+            if i < retries:
+                time.sleep(0.15 + 0.15 * i)
+    return False
+
+
+def _read_dacp() -> bool:
+    """UxPlay -dacp 写出的两行：DACP-ID / Active-Remote token。"""
+    try:
+        lines = DACP_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+        dacp_id = lines[0].strip() if lines else ""
+        token = lines[1].strip() if len(lines) > 1 else ""
+        if dacp_id and token:
+            with _focus_lock:
+                changed = (_focus.get("dacp_id") != dacp_id
+                           or _focus.get("active_remote") != token)
+                _focus["dacp_id"] = dacp_id
+                _focus["active_remote"] = token
+                _focus["dacp_ready"] = True
+            if changed:
+                _dacp_host.update(host="", port=0, at=0.0, ok=False)
+                threading.Thread(target=_prefetch_dacp, daemon=True,
+                                 name="dacp-prefetch").start()
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _dacp_avahi(dacp_id: str) -> tuple[str, int]:
+    if not dacp_id:
+        return "", 0
+    try:
+        out = subprocess.run(["avahi-browse", "-rtp", "_dacp._tcp"],
+                             capture_output=True, text=True, timeout=2.5).stdout
+        fallback = ("", 0)
+        for line in out.splitlines():
+            if not line.startswith("="):
+                continue
+            parts = line.split(";")
+            if len(parts) < 9:
+                continue
+            proto, name, addr = parts[2], parts[3], parts[7]
+            try:
+                prt = int(parts[8])
+            except Exception:
+                prt = 3689
+            if dacp_id.lower() in name.lower():
+                # 同一服务常同时播 IPv4/IPv6；优先 IPv4，避免设备无 IPv6 路由。
+                if proto == "IPv4":
+                    return addr, prt
+                if not fallback[0]:
+                    fallback = (addr, prt)
+        if fallback[0]:
+            return fallback
+    except Exception:
+        pass
+    return "", 0
+
+
+def _prefetch_dacp() -> None:
+    """会话一开始就在后台解析 DACP 服务，避免第一次按键先等 mDNS。"""
+    with _focus_lock:
+        dacp_id = _focus.get("dacp_id") or ""
+    if not dacp_id:
+        return
+    host, port = _dacp_avahi(dacp_id)
+    if not host:
+        return
+    with _focus_lock:
+        if _focus.get("dacp_id") != dacp_id:
+            return
+    _dacp_host.update(host=host, port=port, at=time.monotonic(), ok=True)
+
+
+def _dacp_resolve() -> tuple[str, int]:
+    with _focus_lock:
+        dacp_id = _focus.get("dacp_id") or ""
+        remote = _focus.get("remote") or ""
+    now = time.monotonic()
+    # 只信「验证成功过的」缓存，避免把不可达的 3689 端口缓存 30 秒，
+    # 导致之后每条 DACP 指令都先超时一次、设备按键迟迟不响应。
+    if (_dacp_host.get("ok") and _dacp_host.get("host")
+            and now - float(_dacp_host.get("at") or 0) < 30.0):
+        return str(_dacp_host["host"]), int(_dacp_host.get("port") or 3689)
+    host, port = "", 3689
+    # 手机就是 AirPlay 的 Remote 地址，DACP 默认端口 3689；先试它，
+    # 免去 avahi 解析的网络抖动（失败后再走 mDNS）。
+    if remote:
+        host = remote
+    else:
+        host, port = _dacp_avahi(dacp_id)
+    return host, port
+
+
+def _dacp_request(host: str, port: int, cmd: str, token: str,
+                  dacp_id: str, timeout: float) -> bool:
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        hdr = {"Active-Remote": token}
+        if dacp_id:
+            hdr["DACP-ID"] = dacp_id
+        host_hdr = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        hdr["Host"] = f"{host_hdr}:{port}"
+        conn.request("GET", "/ctrl-int/1/" + cmd, headers=hdr)
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        return resp.status in (200, 204, 205)
+    except Exception:
+        return False
+
+
+def _dacp_command(cmd: str, timeout: float = 1.8) -> bool:
+    with _focus_lock:
+        token = _focus.get("active_remote") or ""
+        dacp_id = _focus.get("dacp_id") or ""
+    if not token:
+        if not _read_dacp():
+            return False
+        with _focus_lock:
+            token = _focus.get("active_remote") or ""
+            dacp_id = _focus.get("dacp_id") or ""
+    if not token:
+        return False
+    host, port = _dacp_resolve()
+    if host and _dacp_request(host, port, cmd, token, dacp_id, timeout):
+        _dacp_host.update(host=host, port=port, at=time.monotonic(), ok=True)
+        return True
+    # Remote 地址失败时再走一次 mDNS（手机可能只把 DACP 服务播在另一个地址）。
+    _dacp_host.update(host="", port=0, at=0.0, ok=False)
+    alt_host, alt_port = _dacp_avahi(dacp_id)
+    if alt_host and (alt_host, alt_port) != (host, port):
+        if _dacp_request(alt_host, alt_port, cmd, token, dacp_id, timeout):
+            _dacp_host.update(host=alt_host, port=alt_port,
+                              at=time.monotonic(), ok=True)
+            return True
+    return False
+
+
+def _set_local_preempt(on: bool = True) -> None:
+    _focus_set(local_preempt=bool(on))
+
+
+def _focus_airplay_start() -> None:
+    snap = _focus_snapshot()
+    fresh = not (snap["connected"] and snap["phase"] in ("audio", "mirror"))
+    resuming = bool(snap["connected"] and snap["phase"] == "audio" and snap["playing"])
+    now = time.monotonic()
+    changes = {
+        "phase": "audio", "connected": True, "playing": True, "paused": False,
+        "last_audio": now, "end_at": 0.0, "command_hold_until": 0.0,
+    }
+    if fresh:
+        master = _get_master_volume()
+        changes.update(since=time.time(), progress_seen=False, elapsed=0.0,
+                       duration=0.0,
+                       volume=(master if master is not None else 100),
+                       volume_override=False,
+                       dacp_ready=False, muted=False,
+                       mute_reason="", ducked=False, local_preempt=False,
+                       local_takeover_until=0.0, command_hold_until=0.0)
+        # 不能在这里清媒体：iOS 常先送 Title/Artist，再触发 "starting audio"，
+        # 一清就把这一首的元数据抹掉了。进程启动/会话结束处已经清过。
+        _safe_unlink(_yield_flag_path())
+        _dacp_host.update(host="", port=0, at=0.0, ok=False)
+    _focus_set(**changes)
+    _read_dacp()
+    if resuming:
+        return
+    # 新会话/手机从暂停恢复：清掉本地让位时可能留下的静音，并把音量还原
+    if not MIRROR_FLAG_PATH.exists():
+        _set_uxplay_mute(False)
+        _set_uxplay_volume(100)
+    # 闹钟优先级最高：不抢设备音频，直接暂停/静音手机
+    if _alarm_active():
+        if not _dacp_command("pause") and _set_uxplay_mute(True):
+            _focus_set(playing=False, paused=True, muted=True, mute_reason="alarm")
+        else:
+            _focus_set(playing=False, paused=True)
+        return
+    if _local_playing():
+        _set_local_preempt(True)
+        threading.Thread(target=lambda: _qqmusic_control("pause", "airplay"),
+                         daemon=True).start()
+    pause_conflicting_media()
+
+
+def _focus_airplay_progress(elapsed: float = None, duration: float = None) -> None:
+    snap = _focus_snapshot()
+    now = time.monotonic()
+    if snap["phase"] != "audio" or not snap["connected"]:
+        _focus_airplay_start()
+        snap = _focus_snapshot()
+    # 手机仍在推流、但设备端主动静音让给本地音乐（DACP 不可用时的兜底）：
+    # 进度行会一直来，绝不能因此把焦点抢回来/取消静音。
+    if snap.get("muted") and snap.get("mute_reason") in ("local", "alarm"):
+        upd = {"last_audio": now, "progress_seen": True, "end_at": 0.0}
+        if elapsed is not None:
+            upd["elapsed"] = max(0.0, float(elapsed))
+        if duration is not None:
+            upd["duration"] = max(0.0, float(duration))
+        _focus_set(**upd)
+        return
+    # 本地刚接管（DACP pause 刚发出）：给手机 3 秒安静下来，别被最后几条进度行抢回焦点。
+    if now < float(snap.get("local_takeover_until") or 0.0):
+        upd = {"last_audio": now, "end_at": 0.0}
+        if elapsed is not None:
+            upd["elapsed"] = max(0.0, float(elapsed))
+        if duration is not None:
+            upd["duration"] = max(0.0, float(duration))
+        _focus_set(**upd)
+        return
+    # 闹钟中途响起：立刻让出音频（DACP 暂停手机，失败则静音流），绝不盖住闹钟。
+    if _alarm_active():
+        if not _dacp_command("pause") and _set_uxplay_mute(True):
+            _focus_set(playing=False, paused=True, muted=True,
+                       mute_reason="alarm", last_audio=now,
+                       progress_seen=True, end_at=0.0)
+        else:
+            _focus_set(playing=False, paused=True, last_audio=now,
+                       progress_seen=True, end_at=0.0)
+        return
+    # 设备端刚发 DACP pause/stop：手机侧约 1 秒的缓冲尾音还会推来进度行。
+    # 保持“已暂停”，不要把状态闪回“播放中”；3 秒后若真的还在推流再恢复。
+    if now < float(snap.get("command_hold_until") or 0.0):
+        return
+    changes = {"last_audio": now, "playing": True, "paused": False,
+               "progress_seen": True, "end_at": 0.0}
+    if elapsed is not None:
+        changes["elapsed"] = max(0.0, float(elapsed))
+    if duration is not None:
+        changes["duration"] = max(0.0, float(duration))
+    if not snap["playing"]:
+        if not MIRROR_FLAG_PATH.exists():
+            _set_uxplay_mute(False)
+            _set_uxplay_volume(100)
+        if _local_playing():
+            _set_local_preempt(True)
+            threading.Thread(target=lambda: _qqmusic_control("pause", "airplay"),
+                             daemon=True).start()
+    _focus_set(**changes)
+
+
+def _focus_airplay_pause() -> None:
+    snap = _focus_snapshot()
+    if snap["phase"] != "audio" or not snap["playing"]:
+        return
+    _focus_set(playing=False, paused=True)
+    # 手机只是暂停、连接还在：本地音乐保持暂停，不自动恢复。
+    if _local_playing():
+        threading.Thread(target=lambda: _qqmusic_control("pause", "airplay"),
+                         daemon=True).start()
+    log("AirPlay paused -> local playback stays paused")
+
+
+def _focus_schedule_end(reason: str) -> None:
+    snap = _focus_snapshot()
+    if snap["phase"] == "idle":
+        return
+    if not snap.get("end_at"):
+        log(f"AirPlay session ending candidate ({reason})")
+    _focus_set(end_at=time.monotonic() + END_DEBOUNCE_SEC)
+
+
+def _focus_disconnect(reason: str) -> None:
+    snap = _focus_snapshot()
+    if snap["phase"] == "idle":
+        return
+    _focus_set(connected=False, end_at=time.monotonic() + END_DEBOUNCE_SEC)
+    if snap["phase"] == "audio":
+        _focus_set(playing=False, paused=True)
+
+
+def _focus_airplay_end(reason: str = "") -> None:
+    snap = _focus_snapshot()
+    if snap["phase"] == "idle" and not snap["connected"]:
+        return
+    preempt = bool(snap.get("local_preempt"))
+    try:
+        _set_uxplay_mute(False)
+        _set_uxplay_volume(100)
+    except Exception:
+        pass
+    _focus_set(phase="idle", connected=False, playing=False, paused=False,
+               last_audio=0.0, progress_seen=False, elapsed=0.0, duration=0.0,
+               volume=100, volume_override=False,
+               end_at=0.0, muted=False, mute_reason="", ducked=False,
+               local_preempt=False, local_takeover_until=0.0,
+               command_hold_until=0.0,
+               dacp_id="", active_remote="", remote="", dacp_ready=False)
+    _clear_airplay_media()
+    _dacp_host.update(host="", port=0, at=0.0, ok=False)
+    _safe_unlink(_yield_flag_path())
+    _safe_unlink(DACP_PATH)
+    if preempt:
+        log(f"AirPlay ended ({reason}) -> returning audio to local music")
+        threading.Thread(target=lambda: _qqmusic_control("resume", "airplay"),
+                         daemon=True).start()
+    else:
+        log(f"AirPlay ended ({reason})")
+
+
+def _on_client_connected() -> None:
+    snap = _focus_snapshot()
+    if snap["phase"] == "idle" and not snap["connected"]:
+        _clear_airplay_media()
+    _focus_set(connected=True, end_at=0.0)
+    _read_dacp()
+
+
+def _uxplay_lines(stream):
+    """逐字符切行，兼容 UxPlay 进度行只发 \\r 不发 \\n 的情况。
+
+    `for line in proc.stdout` 只按 \\n 切分，音频进度（\\r 结尾）会一直
+    攒在缓冲区里，导致 last_audio 长时间不更新、被误判为“已暂停”。
+    """
+    if not hasattr(stream, "read"):
+        yield from stream
+        return
+    buf = []
+    binary = False
+    while True:
+        ch = stream.read(1)
+        if ch == "" or ch == b"":
+            if buf:
+                yield b"".join(buf).decode("utf-8", "replace") if binary else "".join(buf)
+            return
+        if ch in ("\r", "\n", b"\r", b"\n"):
+            if buf:
+                yield b"".join(buf).decode("utf-8", "replace") if binary else "".join(buf)
+                buf = []
+        else:
+            binary = isinstance(ch, bytes)
+            buf.append(ch)
+
+
+def _handle_uxplay_line(line: str) -> None:
+    s = line.strip()
+    if not s:
+        return
+    if "AirPlay volume" in s:
+        m = _VOLUME_RE.search(s)
+        if m:
+            try:
+                pct = max(0, min(100, int(m.group(1))))
+            except (TypeError, ValueError):
+                return
+            # 手机滑块与设备主音量统一成同一层：不再改 UxPlay 流增益。
+            _apply_phone_volume(pct)
+        return
+    if "audio progress (min:sec)" in s:
+        m = _PROGRESS_RE.search(s)
+        if m:
+            pos = int(m.group(1)) * 60 + int(m.group(2))
+            dur = int(m.group(3)) * 60 + int(m.group(4))
+            _note_airplay_progress(pos, dur)
+            _focus_airplay_progress(pos, dur)
+        return
+    if s.startswith("Remote:"):
+        addr = s.split(":", 1)[1].strip()
+        if addr:
+            _focus_set(remote=addr)
+        return
+    if "raop_rtp starting audio" in s or "Begin streaming to GStreamer audio pipeline" in s:
+        _focus_airplay_start()
+        return
+    if s.startswith("Accepted IPv") or "Client identified" in s or "connection request" in s:
+        _on_client_connected()
+        return
+    if s.startswith("Open connections:"):
+        try:
+            n = int(s.split(":", 1)[1].strip())
+        except Exception:
+            return
+        if n == 0:
+            _focus_disconnect("open-connections-0")
+        elif n > 0:
+            _on_client_connected()
+        return
+    if (
+        "End streaming to GStreamer audio pipeline" in s
+        or "raop_rtp exiting" in s
+        or "lost connection with client" in s
+        or "ntp timeout" in s
+        or "Resetting" in s
+        or "Connection closed on socket" in s
+    ):
+        _focus_schedule_end(s[:80])
+        return
+    if "raop_rtp_mirror starting mirroring" in s or "Begin streaming to GStreamer video pipeline" in s:
+        _focus_set(phase="mirror", connected=True, playing=False, paused=False, end_at=0.0)
+        return
+    if "raop_rtp_mirror" in s and (
+        "closed" in s or "exiting" in s or "no longer true" in s
+    ):
+        _focus_schedule_end("mirror-stopped")
+        return
+    if "End streaming to GStreamer video pipeline" in s:
+        _focus_schedule_end("video-end")
+        return
+
+
+def _airplay_control(action: str, source: str = "", volume=None) -> dict:
+    if action == "status":
+        return {"ok": True, **_focus_snapshot()}
+    snap = _focus_snapshot()
+    if action == "takeover":
+        if snap["phase"] not in ("audio", "mirror"):
+            return {"ok": True, "airplay": False}
+        if snap["phase"] == "mirror":
+            if _set_uxplay_mute(True):
+                _focus_set(muted=True, mute_reason="local", playing=False, paused=True)
+                return {"ok": True, "airplay": True, "dacp": False, "fallback": "mute"}
+            return {"ok": True, "airplay": False}
+        if snap["playing"]:
+            if _dacp_command("pause"):
+                _focus_set(playing=False, paused=True, local_preempt=True,
+                           local_takeover_until=time.monotonic() + 3.0)
+                return {"ok": True, "airplay": True, "dacp": True}
+            if _set_uxplay_mute(True):
+                _focus_set(playing=False, paused=True, muted=True,
+                           mute_reason="local", local_preempt=True,
+                           local_takeover_until=time.monotonic() + 3.0)
+                return {"ok": True, "airplay": True, "dacp": False,
+                        "fallback": "mute",
+                        "message": "已静音 AirPlay（手机可能仍显示在播放）"}
+            return {"ok": False, "error": "mute", "message": "无法暂停 AirPlay"}
+        return {"ok": True, "airplay": True}
+    if action == "volume":
+        if not (snap["connected"] and snap["phase"] in ("audio", "mirror")):
+            return {"ok": False, "error": "no-session",
+                    "message": "当前没有 AirPlay 会话"}
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)):
+            return {"ok": False, "error": "bad-volume",
+                    "message": "音量参数无效"}
+        pct = max(0, min(100, int(round(float(volume)))))
+        if not _set_master_volume(pct):
+            return {"ok": False, "error": "volume", "airplay_hold": True,
+                    "message": "无法调整音量"}
+        _focus_set(volume=pct, volume_override=False)
+        return {"ok": True, "airplay": True, "volume": pct}
+    if action in ("pause", "playpause", "toggle", "play", "resume",
+                  "next", "prev", "previous", "stop"):
+        if not (snap["connected"] and snap["phase"] in ("audio", "mirror")):
+            return {"ok": False, "error": "no-session",
+                    "message": "当前没有 AirPlay 会话"}
+        cmd_map = {
+            "pause": "pause", "playpause": "playpause", "toggle": "playpause",
+            "play": "play", "resume": "play", "next": "nextitem",
+            "prev": "previtem", "previous": "previtem", "stop": "stop",
+        }
+        if not _dacp_command(cmd_map[action]):
+            return {"ok": False, "error": "dacp", "airplay_hold": True,
+                    "message": "无法控制 AirPlay，请在手机上操作"}
+        if action in ("pause", "stop"):
+            _focus_set(playing=False, paused=True,
+                       command_hold_until=time.monotonic() + 3.0)
+        else:
+            _focus_set(playing=True, paused=False, last_audio=time.monotonic(),
+                       progress_seen=True, command_hold_until=0.0)
+        return {"ok": True, "airplay": True}
+    if action in ("release", "unduck"):
+        if snap.get("muted"):
+            _set_uxplay_mute(False)
+            _focus_set(muted=False, mute_reason="")
+        _set_uxplay_volume(100)
+        return {"ok": True}
+    if action == "duck":
+        _set_uxplay_volume(25)
+        _focus_set(ducked=True)
+        return {"ok": True}
+    return {"ok": False, "error": "unknown-action"}
+
+
+class _CtlHandler(http.server.BaseHTTPRequestHandler):
+    server_version = "thinksmart-airplay-ctl/1"
+
+    def log_message(self, *args):
+        return
+
+    def _send(self, obj: dict, code: int = 200) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/status":
+            self._send({"ok": True, **_focus_snapshot()})
+        else:
+            self._send({"ok": False, "error": "not found"}, 404)
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/control":
+            self._send({"ok": False, "error": "not found"}, 404)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(n, 4096)).decode("utf-8") or "{}")
+        except Exception:
+            self._send({"ok": False, "error": "bad json"}, 400)
+            return
+        action = str(body.get("action") or "").lower().strip()
+        self._send(_airplay_control(action, str(body.get("source") or ""),
+                                    body.get("volume")))
+
+
+def _start_control_server() -> None:
+    global _ctl_server_started
+    if _ctl_server_started:
+        return
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", CONTROL_PORT), _CtlHandler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True,
+                         name="airplay-ctl").start()
+        _ctl_server_started = True
+        log(f"control server on 127.0.0.1:{CONTROL_PORT}")
+    except Exception as exc:
+        log(f"control server failed: {exc}")
+
+
+def _focus_watchdog(stop_event: threading.Event) -> None:
+    last_write = time.monotonic()
+    while not stop_event.wait(0.5):
+        snap = _focus_snapshot()
+        now = time.monotonic()
+        # 暂停时没有进度行，也要保持会话快照新鲜（客户端用 6s 过期判断）。
+        if snap["phase"] != "idle" and now - last_write > 2.0:
+            _write_session()
+            last_write = now
+        if snap["phase"] == "audio":
+            # 设备音量键 / 语音 / 手工 wpctl 改了主音量：同步回 AirPlay 会话，
+            # 音乐页和全屏页的进度条才会跟真实音量一致。
+            master = _get_master_volume()
+            if master is not None and master != snap.get("volume"):
+                _focus_set(volume=master, volume_override=False)
+                snap = _focus_snapshot()
+            # 没有元数据的新曲（如部分抖音片段）：清掉上一首残留信息与封面。
+            _poll_airplay_meta_watch(True)
+        if (snap["connected"] and snap["phase"] == "audio"
+                and snap["playing"] and snap.get("progress_seen")):
+            last = float(snap.get("last_audio") or 0.0)
+            if last and now - last > AUDIO_PAUSE_SEC:
+                _focus_airplay_pause()
+        end_at = float(snap.get("end_at") or 0.0)
+        if end_at and now >= end_at:
+            _focus_airplay_end("debounced")
+        elif snap["connected"] and snap["phase"] == "audio" and not snap.get("dacp_ready"):
+            _read_dacp()
+        if (snap.get("muted") and snap.get("mute_reason") == "alarm"
+                and not _alarm_active()):
+            _set_uxplay_mute(False)
+            _focus_set(muted=False, mute_reason="")
+
+
 def pause_conflicting_media(force: bool = False) -> None:
-    """Asynchronously pause local QQ Music, Bluetooth audio, and XiaoZhi session/alarms when AirPlay starts."""
+    """AirPlay 接管时异步暂停本地音乐/蓝牙/小智语音，但绝不打断闹钟。
+
+    闹钟由 _focus_airplay_start() 单独处理：只暂停/静音手机，不动本机闹钟。
+    """
     global _last_pause_ts
     now = time.monotonic()
     if not force and _last_pause_ts > 0.0 and now - _last_pause_ts < 2.0:
@@ -121,8 +1301,6 @@ def pause_conflicting_media(force: bool = False) -> None:
             ("http://127.0.0.1:8095/api/home/messages/play", b'{"stop":true}', {"Content-Type": "application/json", "Host": "127.0.0.1:8095"}),
             ("http://127.0.0.1:8095/api/home/voice_reply", b'{"action":"cancel"}', {"Content-Type": "application/json", "Host": "127.0.0.1:8095"}),
             ("http://127.0.0.1:8090/api/end", b"{}", {"Content-Type": "application/json"}),
-            ("http://127.0.0.1:8090/api/alarms/stop", b"{}", {"Content-Type": "application/json"}),
-            ("http://127.0.0.1:8090/api/alarm-tone", b'{"stop":true}', {"Content-Type": "application/json"}),
         ]
         if os.path.lexists("/run/systemd/units/invocation:thinksmart-tutor.service"):
             targets.insert(3, ("http://127.0.0.1:8096/api/tutor/voice_record", b'{"action":"cancel"}', {"Content-Type": "application/json", "Host": "127.0.0.1:8096"}))
@@ -161,7 +1339,119 @@ def _yield_flag_path() -> Path:
     return MIRROR_FLAG_PATH.with_name("qqmusic-yield-airplay")
 
 
+def _pulse_env() -> dict:
+    env = dict(os.environ)
+    env.setdefault('XDG_RUNTIME_DIR', str(RUNTIME_DIR))
+    env.setdefault('PULSE_SERVER', f"unix:{RUNTIME_DIR}/pulse/native")
+    return env
+
+
+def _uxplay_sink_input():
+    """找出 uxplay 那条 sink-input 的编号（靠 application.process.binary 精确匹配）。"""
+    try:
+        out = subprocess.run(['pactl', 'list', 'sink-inputs'], capture_output=True,
+                             text=True, timeout=3, env=_pulse_env()).stdout
+    except Exception:
+        return None
+    cur = None
+    for line in out.splitlines():
+        s = line.strip()
+        if s.startswith('Sink Input #'):
+            cur = s.split('#', 1)[1].split()[0].strip()
+        elif s.startswith('application.process.binary = "uxplay"') and cur:
+            return cur
+    return None
+
+
+def _set_uxplay_mute(on: bool) -> bool:
+    """只静音/取消静音 uxplay 的音频流，不动连接 —— 这样手机随时能接管。"""
+    idx = _uxplay_sink_input()
+    if not idx:
+        return False
+    try:
+        subprocess.run(['pactl', 'set-sink-input-mute', idx, '1' if on else '0'],
+                       capture_output=True, timeout=3, env=_pulse_env())
+        return True
+    except Exception:
+        return False
+
+
+def _set_uxplay_volume(pct: int) -> bool:
+    """调整 uxplay sink-input 音量（duck/unduck 用），不动连接和手机音量。"""
+    idx = _uxplay_sink_input()
+    if not idx:
+        return False
+    try:
+        pct = max(0, min(100, int(pct)))
+        subprocess.run(['pactl', 'set-sink-input-volume', idx, f'{pct}%'],
+                       capture_output=True, timeout=3, env=_pulse_env())
+        return True
+    except Exception:
+        return False
+
+
+VOLUME_CTL_URL = "http://127.0.0.1:8090/api/volume"
+_VOLUME_OUT_RE = re.compile(r"Volume:\s*([\d.]+)")
+
+
+def _get_master_volume() -> int | None:
+    """读默认输出（设备主音量）百分比；百分比是设备音量键、语音和 UI 共用的一层。"""
+    try:
+        env = _pulse_env()
+        out = subprocess.run(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'],
+                             capture_output=True, text=True, timeout=2,
+                             env=env).stdout
+        m = _VOLUME_OUT_RE.search(out)
+        if m:
+            return max(0, min(100, int(round(float(m.group(1)) * 100))))
+    except Exception:
+        pass
+    return None
+
+
+def _set_master_volume(pct: int) -> bool:
+    """设置默认输出主音量：优先走客户端音量接口（会和硬件音量状态同步），失败再直接 wpctl。"""
+    pct = max(0, min(100, int(pct)))
+    try:
+        req = urllib.request.Request(
+            VOLUME_CTL_URL,
+            data=json.dumps({"volume": pct}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with _NO_PROXY_OPENER.open(req, timeout=1.5) as r:
+            res = json.loads(r.read(512).decode("utf-8", "replace"))
+            if isinstance(res, dict) and res.get("ok") is True:
+                return True
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(
+            ['wpctl', 'set-volume', '@DEFAULT_AUDIO_SINK@', f'{pct / 100:.2f}'],
+            capture_output=True, timeout=2, env=_pulse_env(),
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _apply_phone_volume(pct: int) -> None:
+    """手机 AirPlay 滑块的音量落到设备主音量，保持单一音量层。"""
+    if _alarm_active():
+        return
+    snap = _focus_snapshot()
+    # 本机让位（本地音乐/闹钟占用出声）时手机滑块不应改到本地音乐的主音量。
+    if (snap.get("muted") and snap.get("mute_reason") in ("local", "alarm")):
+        return
+    if snap.get("local_preempt") and snap.get("phase") == "audio" and not snap.get("playing"):
+        return
+    if _get_master_volume() != pct:
+        _set_master_volume(pct)
+    _focus_set(volume=pct, volume_override=False)
+
+
 def set_audio_active(active: bool) -> None:
+    """兼容旧标志文件的写入/清理；音频焦点状态由 _write_session() 维护。"""
     afp = _audio_flag_path()
     try:
         with _screen_lock:
@@ -625,17 +1915,7 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
                 tracked_pid = proc.pid
                 proc_since = now_m
                 idle_since = 0.0
-            yfp = _yield_flag_path()
-            if yfp.exists() and not MIRROR_FLAG_PATH.exists():
-                yfp.unlink(missing_ok=True)
-                if _audio_flag_path().exists():
-                    log("QQ Music started -> yielding AirPlay audio session")
-                    if on_stop is not None:
-                        on_stop()
-                    stop_proc(proc)
-                    last_wl = time.monotonic()
-                    idle_since = 0.0
-                    continue
+            _safe_unlink(_yield_flag_path())
             if INTERCOM_FLAG_PATH.exists() and (MIRROR_FLAG_PATH.exists() or _audio_flag_path().exists()):
                 log("intercom call active -> yielding AirPlay session")
                 if on_stop is not None:
@@ -801,7 +2081,7 @@ def ask_to_connect_again() -> None:
 
 # 2026-12-19 Claude：/usr/local/bin/uxplay（1.74）缺失时会退回 apt 装的 /usr/bin/uxplay 1.68，
 # 它不认识 -srgb / -nofreeze，一启动就报未知参数退出，AirPlay 永远起不来。按 -h 列出的参数去掉不认识的。
-OPTIONAL_UXPLAY_FLAGS = {"-srgb": 1, "-nofreeze": 0, "-h265": 0, "-reset": 1, "-nohold": 0, "-taper": 0}
+OPTIONAL_UXPLAY_FLAGS = {"-srgb": 1, "-nofreeze": 0, "-h265": 0, "-reset": 1, "-nohold": 0, "-taper": 0, "-db": 1, "-md": 1, "-ca": 1, "-dacp": 1, "-p": 0}
 _uxplay_opts_cache: dict[str, frozenset[str]] = {}
 
 
@@ -930,10 +2210,17 @@ def build_cmd(h265: bool = False, for_mac: bool = False, *, mac_hd: bool = False
         ),
         "-vs", f"{sink} ts-offset={offset_ns} max-lateness=-1 qos=false enable-last-sample=false",
         "-as", "pulsesink",
+        "-md", str(RUNTIME_DIR / "airplay-meta.txt"),
+        "-ca", str(RUNTIME_DIR / "airplay-cover.jpg"),
+        "-dacp", str(DACP_PATH),
         "-taper",
+        # 把 UxPlay 内部 GStreamer 衰减压到约 0 dB（静音仍为 0），音量只由设备主音量控制，
+        # 避免手机滑块、UxPlay 增益、主音量三层相乘导致滑块与实际响度不一致。
+        "-db", "-0.001:0",
         *([] if mac_hd else ["-nohold"]),
         "-nofreeze",
-        "-reset", "9",
+        "-reset", "30",
+        "-p",
     ]
     if h265:
         cmd.append("-h265")
@@ -1012,7 +2299,7 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
     precedence. Closing the primary (including from the watchdog) also closes its peer.
     """
     if not mac_hd:
-        yield from primary.stdout
+        yield from _uxplay_lines(primary.stdout)
         return
     hd_cmd = build_cmd(mac_hd=True)
     hd = None
@@ -1066,7 +2353,7 @@ def receiver_lines(primary, env, mac_hd, primary_busy, enter_video, exit_video):
                         log("Mac HD listener exited, keeping standard AirPlay")
                         retire(15)
                         continue
-                    parts = (pending[source] + data).split(b"\n")
+                    parts = re.split(rb"[\r\n]+", pending[source] + data)
                     pending[source] = parts.pop()[-65536:]
                     for part in parts:
                         line = part.decode("utf-8", "replace").rstrip()
@@ -1157,6 +2444,16 @@ def main() -> int:
     set_audio_active(False)
     set_webkit_paused(False)
     request_hardware_turbo(False)
+    _clear_airplay_media()
+    _safe_unlink(AIRPLAY_PLAYING_FLAG)
+    _safe_unlink(DACP_PATH)
+    _focus_set(phase="idle", connected=False, playing=False, paused=False,
+               last_audio=0.0, progress_seen=False, elapsed=0.0, duration=0.0,
+               volume=100, volume_override=False,
+               end_at=0.0, muted=False, mute_reason="", ducked=False,
+               local_preempt=False, local_takeover_until=0.0,
+               command_hold_until=0.0,
+               dacp_id="", active_remote="", remote="", dacp_ready=False)
 
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = str(RUNTIME_DIR)
@@ -1169,6 +2466,9 @@ def main() -> int:
 
     shutting_down = False
     shutdown_event = threading.Event()
+    _start_control_server()
+    threading.Thread(target=_focus_watchdog, args=(shutdown_event,),
+                     daemon=True, name="airplay-focus").start()
     current_proc = None
     launch_ino = 0
     turbo_active = False
@@ -1294,6 +2594,10 @@ def main() -> int:
             peer_closed = False
             from_mac: bool | None = None
             last_meta = {}
+            _safe_unlink(DACP_PATH)
+            # 每次拉起 uxplay 都是全新的协议会话；上一个进程的残留状态不能带进来。
+            _focus_airplay_end("uxplay-launch")
+            _clear_airplay_media()
 
             assert proc.stdout is not None
             lines = receiver_lines(proc, env, mac_hd and not single, lambda: audio_active or mirror_active,
@@ -1301,6 +2605,7 @@ def main() -> int:
             try:
                 for raw_line in lines:
                     line = raw_line.rstrip()
+                    _handle_uxplay_line(line)
                     if "connection request from" not in line and _should_log_uxplay_line(line, last_meta):
                         print(line, flush=True)
                     if discovery_failed(line):
@@ -1328,9 +2633,10 @@ def main() -> int:
                     if INTERCOM_FLAG_PATH.exists() and (mirror_active or audio_active):
                         expected_restart = True
                         log("intercom call active -> yielding AirPlay session")
+                        _focus_set(local_preempt=False)
+                        _focus_airplay_end("intercom")
                         if audio_active:
                             audio_active = False
-                            set_audio_active(False)
                         if mirror_active:
                             mirror_active = False
                             exit_mirror_turbo()
@@ -1340,9 +2646,9 @@ def main() -> int:
                     if "Error communicating with the wayland server" in line or "Error communicating with wayland" in line:
                         expected_restart = True
                         log("lost the Wayland connection -> restarting uxplay")
+                        _focus_airplay_end("wayland-error")
                         if audio_active:
                             audio_active = False
-                            set_audio_active(False)
                         if mirror_active:
                             mirror_active = False
                             exit_mirror_turbo()
@@ -1352,21 +2658,19 @@ def main() -> int:
                     if _audio_start(line):
                         if INTERCOM_FLAG_PATH.exists():
                             expected_restart = True
+                            _focus_airplay_end("intercom")
                             stop_proc(proc)
                             break
-                        was_audio = audio_active
                         audio_active = True
-                        set_audio_active(True)
-                        if not was_audio and not mirror_active:
-                            pause_conflicting_media()
 
                     if audio_active and _audio_end(line):
                         audio_active = False
-                        set_audio_active(False)
+                        _focus_schedule_end(line[:80])
 
                     if _mirror_start(line):
                         if INTERCOM_FLAG_PATH.exists():
                             expected_restart = True
+                            _focus_airplay_end("intercom")
                             stop_proc(proc)
                             break
                         if not mac_hd and from_mac is not None and from_mac != mac_size:
@@ -1383,7 +2687,11 @@ def main() -> int:
                                 break
                             log(f"a phone is mirroring at the Mac's size -> {PHONE_SIZE} from the next connection on")
                         mirror_active = True
+                        if _local_playing():
+                            _set_local_preempt(True)
                         enter_mirror_turbo(proc.pid)
+                        _focus_set(phase="mirror", connected=True, playing=False,
+                                   paused=False, end_at=0.0)
 
                     elif mirror_active and _mirror_end(line):
                         peer_closed = single and _peer_closed_video(line)
@@ -1391,7 +2699,8 @@ def main() -> int:
                         expected_restart = True
                         mirror_active = False
                         audio_active = False
-                        set_audio_active(False)
+                        _focus_set(local_preempt=False)
+                        _focus_airplay_end("mirror-stopped")
                         exit_mirror_turbo()
                         stop_proc(proc)
                         break
@@ -1410,6 +2719,7 @@ def main() -> int:
                     except Exception:
                         pass
             current_proc = None
+            _focus_airplay_end("uxplay-exited")
             set_audio_active(False)
             exit_mirror_turbo()
             if not shutting_down:
@@ -1432,6 +2742,10 @@ def main() -> int:
     finally:
         if current_proc is not None:
             stop_proc(current_proc)
+        _focus_airplay_end("service-stop")
+        # 进程即将退出，daemon 线程可能来不及发 resume；同步再补一次（无令牌会被忽略）。
+        _qqmusic_control("resume", "airplay", timeout=1.0, retries=0)
+        _clear_airplay_media()
         set_audio_active(False)
         exit_mirror_turbo()
         set_webkit_paused(False)
