@@ -5933,6 +5933,151 @@ def _music_problem(t: dict) -> str:
     return text[:60]
 
 
+_AIRPLAY_FLAG = Path('/run/user/1000/uxplay-audio-active')
+_AIRPLAY_META = Path('/run/user/1000/airplay-meta.txt')
+
+
+_AIRPLAY_COVER = Path('/run/user/1000/airplay-cover.jpg')
+_AIRPLAY_COVER_CACHE = {'sig': None, 'uri': ''}
+
+
+def _airplay_cover():
+    """UxPlay 的 -ca 写出的封面 -> 400px JPEG data URI（按 mtime 缓存，失败返回空串）。
+
+    显示区是 180px（.m-art），400px 给到 2x 余量；源图典型 449x600，几乎无损。
+    """
+    try:
+        st = os.lstat(_AIRPLAY_COVER)
+        sig = (st.st_mtime_ns, st.st_size)
+        if _AIRPLAY_COVER_CACHE.get('sig') == sig:
+            return _AIRPLAY_COVER_CACHE.get('uri') or ''
+        if not (0 < st.st_size <= 4 * 1024 * 1024):
+            return ''
+        import base64
+        import io
+        from PIL import Image
+        with Image.open(_AIRPLAY_COVER) as im:
+            im = im.convert('RGB')
+            im.thumbnail((400, 400))
+            buf = io.BytesIO()
+            im.save(buf, 'JPEG', quality=85)
+        uri = 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+        _AIRPLAY_COVER_CACHE.update(sig=sig, uri=uri)
+        return uri
+    except Exception:
+        return ''
+
+
+_AIRPLAY_NOW = Path('/run/user/1000/airplay-now.json')
+_AIRPLAY_SESSION = Path('/run/user/1000/airplay-session.json')
+_LOCAL_ACTIVE = Path('/run/user/1000/qqmusic-local-active')
+
+
+def _local_audio_active():
+    """本机音乐（含环境音）真正在出声；被 AirPlay 暂停时不算。"""
+    try:
+        import json as _json
+        d = _json.loads(_LOCAL_ACTIVE.read_text(encoding='utf-8'))
+        if not isinstance(d, dict):
+            return False
+        if time.time() - float(d.get('at') or 0) > 6.0:
+            return False
+        return bool(d.get('ambient')) or (bool(d.get('playing')) and not bool(d.get('paused')))
+    except Exception:
+        return False
+
+
+def _airplay_session():
+    try:
+        import json as _json
+        d = _json.loads(_AIRPLAY_SESSION.read_text(encoding='utf-8'))
+        if not isinstance(d, dict):
+            return {}
+        if time.time() - float(d.get('at') or 0) > 6.0:
+            return {}
+        if not d.get('connected') or d.get('phase') != 'audio':
+            return {}
+        # 用户在本机点了歌/环境音、且手机已被 DACP 暂停 → 主页显示本机内容；
+        # 本机状态文件偶发残留“在播”时，不能把正在放歌的 AirPlay 顶掉。
+        if _local_audio_active() and not d.get('playing'):
+            return {}
+        return d
+    except Exception:
+        return {}
+
+
+def _airplay_now():
+    """AirPlay 音频会话期间，用会话快照 + airplay-now.json 充当「正在播放」。
+
+    playing/paused/elapsed/duration 都以 thinksmart-airplay 的会话文件为准；
+    手机只是暂停时显示「AirPlay 已暂停」，会话断开后立即让位给本地音乐。
+    """
+    sess = _airplay_session()
+    if not sess:
+        return None
+    d = {}
+    with contextlib.suppress(Exception):
+        import json as _json
+        with open(_AIRPLAY_NOW, 'r', encoding='utf-8') as fh:
+            d = _json.load(fh)
+    if not isinstance(d, dict):
+        d = {}
+    title = str(d.get('title') or '').strip()[:120]
+    artist = str(d.get('artist') or '').strip()[:120]
+    album = str(d.get('album') or '').strip()[:120]
+    genre = str(d.get('genre') or '').strip()[:120]
+    fmt = str(d.get('format') or '').strip()[:40]
+    lyric = str(d.get('lyric') or '').strip()[:200]
+    title_is_lyric = bool(d.get('title_is_lyric')) and bool(lyric)
+    shown = title or artist or 'AirPlay 音频'
+    # 标题已用歌手兜底时（抖音这类只发 Artist 的源），别在下面重复一遍歌手
+    shown_artist = artist if (artist and artist != shown) else ''
+    # 副行：专辑 > 曲风 > 中性文案；专辑与标题相同时不重复显示。
+    if album and album.casefold() != shown.casefold():
+        desc = album
+    else:
+        desc = genre or '来自手机的音乐'
+    playing = bool(sess.get('playing'))
+    paused = bool(sess.get('paused')) or not playing
+    try:
+        elapsed = max(0.0, float(sess.get('elapsed') or 0.0))
+        duration = max(0.0, float(sess.get('duration') or 0.0))
+    except (TypeError, ValueError):
+        elapsed, duration = 0.0, 0.0
+    if duration > 0:
+        elapsed = min(elapsed, duration)
+    raw_vol = sess.get('volume')
+    try:
+        volume = 100 if raw_vol is None or isinstance(raw_vol, bool) else int(round(float(raw_vol)))
+    except (TypeError, ValueError):
+        volume = 100
+    volume = max(0, min(100, volume))
+    return {
+        'playing': playing, 'paused': paused, 'elapsed': elapsed, 'duration': duration,
+        'volume': volume, 'play_mode': 'loop', 'lyrics_seq': 0, 'ambient': None,
+        'sleep': None, 'sleep_session': None, 'sleep_preview': None,
+        'sunrise_wake': False, 'boot_id': None,
+        'open_ui_seq': 0, 'open_ui_fresh': False, 'open_ui_tab': '',
+        'track': {
+            'title': shown,
+            'artist': shown_artist,
+            'mid': 'airplay',
+            'radio_id': '',
+            'desc': desc,
+            'cover': _airplay_cover(),
+            # 稳定标题 + 动态歌词分开给前端：歌词刷新时标题行不再跟着闪。
+            'lyric': lyric,
+            'title_is_lyric': title_is_lyric,
+            'format': fmt,
+            # 仍标 live：前端据此隐藏进度条（设备端还没有 DACP seek）。
+            'is_live': True,
+            'missing': False,
+            'live_on': 'AirPlay 播放中',
+            'live_off': 'AirPlay 已暂停',
+        },
+    }
+
+
 def _music_public(st):
     if not st:
         return None
@@ -7446,7 +7591,8 @@ def make_app(inbox=None, countdowns=None):
             qq_en = bool(pflags.get('qqmusic', True))
             st_en = bool(pflags.get('study', True))
             need_alarms = bool(want_client_alarms and (now_m - alarms_memo['at'] >= 4.0))
-            if state_cache['value'] is not None and now_m - state_cache['at'] < 0.8 and state_cache.get('pflags_sig') == pflags_sig:
+            airplay_now = _airplay_now()
+            if airplay_now is None and state_cache['value'] is not None and now_m - state_cache['at'] < 0.8 and state_cache.get('pflags_sig') == pflags_sig:
                 value = state_cache['value']
                 if need_alarms:
                     local_al_box = dict(alarms_etag_box)
@@ -7503,7 +7649,9 @@ def make_app(inbox=None, countdowns=None):
                     alarms_etag_box.update(local_al_box)
                     _take_alarms(al_raw)
                 sr_now = _sunrise_wake_active()
-                if music is not None and music_pub_memo['source'] is music and music_pub_memo['sr'] == sr_now:
+                if airplay_now is not None:
+                    m_val = airplay_now
+                elif music is not None and music_pub_memo['source'] is music and music_pub_memo['sr'] == sr_now:
                     m_val = music_pub_memo['val']
                 else:
                     m_val = _music_public(music)
@@ -7521,7 +7669,8 @@ def make_app(inbox=None, countdowns=None):
                 if state_gen == g:
                     music_etag_box.update(local_music_box)
                     study_etag_box.update(local_study_box)
-                    state_cache.update(at=time.monotonic(), value=value, pflags_sig=pflags_sig)
+                    if airplay_now is None:
+                        state_cache.update(at=time.monotonic(), value=value, pflags_sig=pflags_sig)
                 else:
                     fresh_ok = False
         if fresh_ok:
@@ -8100,6 +8249,8 @@ def make_app(inbox=None, countdowns=None):
             'open': empty_q,
             'play_mode': data.get('play_mode') if isinstance(data, dict) else None,
             'message': err_msg,
+            'airplay_hold': bool(data.get('airplay_hold')) if isinstance(data, dict) else False,
+            'airplay_released': bool(data.get('airplay_released')) if isinstance(data, dict) else False,
         })
 
     async def post_sleep(request):

@@ -74,6 +74,7 @@ HELP_174 = """Usage: uxplay [-n name] [-s wxh] [-p [n]] [(other options)]
 -pin[xxxx]Use a 4-digit pin code to control client access (default: no)
 -vsync [x]Mirror mode: sync audio to video using timestamps (default)
 -taper    Use a "tapered" AirPlay volume-control profile
+-db l[:h] Set minimum volume attenuation (l, default -30.0) and maximum (h, default 0.0) in dB
 -s wxh[@r]Request to client for video display resolution [refresh_rate]
           default 1920x1080[@60] (or 3840x2160[@60] with -h265 option)
 -p n      Use TCP and UDP ports n,n+1,n+2. range 1024-65535
@@ -89,8 +90,11 @@ HELP_174 = """Usage: uxplay [-n name] [-s wxh] [-p [n]] [(other options)]
 -reset n  Reset after 3n seconds client silence (default n=5, 0=never)
 -fps n    Set maximum allowed streaming framerate, default 30
 -m [mac]  Set MAC address (also Device ID);use for concurrent UxPlays
+-md file  Write AirPlay metadata (DMAP) to file
+-ca file  Write AirPlay cover art to file
+-dacp file Write DACP-ID and Active-Remote to file
 """
-HELP_168 = '\n'.join(l for l in HELP_174.splitlines() if not l.startswith(('-srgb', '-nofreeze', '-h265')))
+HELP_168 = '\n'.join(l for l in HELP_174.splitlines() if not l.startswith(('-srgb', '-nofreeze', '-h265', '-db')))
 
 
 class TestNetCtlSwitchState(unittest.TestCase):
@@ -251,11 +255,12 @@ class TestWrapperH265AndOptions(unittest.TestCase):
 
     def test_help_parsing(self):
         o174 = self.ap.parse_uxplay_help(HELP_174)
-        for flag in ('-n', '-nh', '-h265', '-srgb', '-nofreeze', '-vsync', '-s', '-pin', '-reset', '-taper', '-nohold'):
+        for flag in ('-n', '-nh', '-h265', '-srgb', '-nofreeze', '-vsync', '-s', '-pin', '-reset', '-taper', '-db', '-nohold'):
             self.assertIn(flag, o174)
         o168 = self.ap.parse_uxplay_help(HELP_168)
         self.assertNotIn('-srgb', o168)
         self.assertNotIn('-nofreeze', o168)
+        self.assertNotIn('-db', o168)
 
     def test_old_uxplay_gets_only_known_options(self):
         o168 = self.ap.parse_uxplay_help(HELP_168)
@@ -264,6 +269,8 @@ class TestWrapperH265AndOptions(unittest.TestCase):
         self.assertNotIn('-srgb', cmd)
         self.assertNotIn('-nofreeze', cmd)
         self.assertNotIn('-h265', cmd)
+        self.assertNotIn('-db', cmd)
+        self.assertNotIn('-0.001:0', cmd)
         self.assertEqual(cmd[cmd.index('-nh') + 1], '-m')
         self.assertEqual(cmd[cmd.index('-m') + 2], '-s')
 
@@ -280,8 +287,9 @@ class TestWrapperH265AndOptions(unittest.TestCase):
         self.assertIn('thread-type=frame', on[on.index('-vd') + 1])
         self.assertNotIn('-h265', off)
         self.assertIn('thread-type=slice', off[off.index('-vd') + 1])
-        for flag in ('-srgb', '-nofreeze', '-taper', '-nohold', '-reset'):
+        for flag in ('-srgb', '-nofreeze', '-taper', '-db', '-nohold', '-reset'):
             self.assertIn(flag, off)
+        self.assertEqual(off[off.index('-db') + 1], '-0.001:0')
         with mock.patch.object(self.ap, 'uxplay_supported_options', return_value=None):
             self.assertEqual(self.ap.build_cmd(False), off)
 

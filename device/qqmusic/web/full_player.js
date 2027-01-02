@@ -167,10 +167,13 @@ window.fullPlayer = (() => {
   /* ---------- 进出 ---------- */
   function words() {
     const t = state.track, n = (state.queue || []).length, src = srcOfTrack(t);
-    const from = state.ambient ? '自然声' : { '': '', qq: 'QQ音乐', ne: '网易云', radio: '电台' }[src] ?? (t.is_subsonic ? nasSourceBadge(t) : '本地');
-    put('fpFrom', [from, t && !state.ambient && n > 1 ? `第 ${(state.index || 0) + 1} / ${n} ${t.radio_id ? '集' : '首'}` : ''].filter(Boolean).join(' · '));
+    const airplay = !!(t && !state.ambient && t.mid === 'airplay');
+    const from = airplay ? '' : state.ambient ? '自然声' : { '': '', qq: 'QQ音乐', ne: '网易云', radio: '电台' }[src] ?? (t.is_subsonic ? nasSourceBadge(t) : '本地');
+    const pos = !airplay && t && !state.ambient && n > 1 ? `第 ${(state.index || 0) + 1} / ${n} ${t.radio_id ? '集' : '首'}` : '';
+    put('fpFrom', [from, pos].filter(Boolean).join(' · '));
     put('fpClock', $('railClock').textContent);
-    R.toggleAttribute('data-bare', !t || !!state.ambient || !!t.is_live || !!t.radio_id);      // 本来就没有歌词的：名字放大
+    const apLyric = !!(t && !state.ambient && t.mid === 'airplay' && t.title_is_lyric && t.lyric);
+    R.toggleAttribute('data-bare', !t || !!state.ambient || (!!t.is_live && !apLyric) || !!t.radio_id);      // 本来就没有歌词的：名字放大
   }
   let held = false;
   function sync() {      // 每次读到播放状态、露面或盖住、进出时调用
@@ -185,6 +188,7 @@ window.fullPlayer = (() => {
     syncProgTrackW();
     paintProgress(progBase.el, progBase.dur);
     centerActiveLyric(true);
+    if (window.tsMarquee) window.tsMarquee.refreshAll();
   }
   let ready = '', soon = 0;      // ready：天和倒影是照哪张封面、多大的屏、深还是浅画的
   const look = () => [$('coverImg').src, innerWidth, innerHeight, light()].join();
@@ -222,7 +226,7 @@ window.fullPlayer = (() => {
     refit();
     requestAnimationFrame(() => centerActiveLyric(true));
   }
-  const tab = () => { if (on()) R.setAttribute('data-full', currentTab === 'queue' ? 'list' : ''); };
+  const tab = () => { if (on()) { R.setAttribute('data-full', currentTab === 'queue' ? 'list' : ''); if (window.tsMarquee) window.tsMarquee.refreshAll(); } };
   $('coverImg').addEventListener('load', repaint);
   addEventListener('resize', () => { if (on()) { refit(); repaint(); } });
   new MutationObserver(repaint).observe(R, { attributes: true, attributeFilter: ['data-theme'] });

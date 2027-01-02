@@ -2,7 +2,7 @@
 """Standalone Music Touchscreen & Voice Service (:8091) for ThinkSmart View (QQ / NetEase / Local / NAS / Radio).
 See docs/CODE_MAP.md for the full route & module index."""
 from __future__ import annotations
-import asyncio, base64, concurrent.futures, contextlib, gzip, html
+import asyncio, base64, concurrent.futures, contextlib, copy, gzip, html
 import http.client as _http_client, http.cookiejar, io, ipaddress, json, logging, math, os
 import queue, random, re, secrets, select, shutil, signal, socket, ssl, stat, subprocess, threading
 try:
@@ -319,12 +319,82 @@ _SLEEP_START_TLS = threading.local()
 AIRPLAY_AUDIO_FLAG = Path('/run/user/1000/uxplay-audio-active')
 AIRPLAY_MIRROR_FLAG = Path('/run/user/1000/uxplay-mirroring-active')
 AIRPLAY_YIELD_FLAG = Path('/run/user/1000/qqmusic-yield-airplay')
+AIRPLAY_SESSION_FILE = Path('/run/user/1000/airplay-session.json')
+AIRPLAY_PLAYING_FLAG = Path('/run/user/1000/airplay-playing')
+LOCAL_ACTIVE_FLAG = Path('/run/user/1000/qqmusic-local-active')
+ALARM_ACTIVE_FLAG = Path('/run/user/1000/qqmusic-alarm-active')
+AIRPLAY_CTL_URL = 'http://127.0.0.1:8098/control'
+_AIRPLAY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+_AIRPLAY_CTL_ACTIONS = ('play', 'pause', 'resume', 'toggle', 'stop',
+                        'next', 'prev', 'previous')
 
 
-def _yield_airplay_audio_if_active() -> None:
+def _airplay_session_state() -> dict:
+    """读取 thinksmart-airplay 写的会话快照；过期/断开的快照一律视为无会话。"""
+    try:
+        d = json.loads(AIRPLAY_SESSION_FILE.read_text(encoding='utf-8'))
+        if not isinstance(d, dict):
+            return {}
+        if time.time() - float(d.get('at') or 0) > 6.0:
+            return {}
+        if not d.get('connected'):
+            return {}
+        return d
+    except Exception:
+        return {}
+
+
+def _local_audio_active() -> bool:
+    """本机音乐（含环境音）真正在出声；被 AirPlay 暂停时不算。"""
+    try:
+        d = json.loads(LOCAL_ACTIVE_FLAG.read_text(encoding='utf-8'))
+        if not isinstance(d, dict):
+            return False
+        if time.time() - float(d.get('at') or 0) > 6.0:
+            return False
+        return bool(d.get('ambient')) or (bool(d.get('playing')) and not bool(d.get('paused')))
+    except Exception:
+        return False
+
+
+def _airplay_playing_fresh() -> bool:
+    """airplay-playing 是否新鲜（包装脚本每 1-2s touch）；防止服务崩溃后硬互锁卡死本地。"""
+    try:
+        return time.time() - AIRPLAY_PLAYING_FLAG.stat().st_mtime < 8.0
+    except Exception:
+        return False
+
+
+def _airplay_ctl(action: str, timeout: float = 2.5, **extra) -> dict:
+    try:
+        body = json.dumps({'action': action, 'source': 'qqmusic', **extra}).encode('utf-8')
+        req = urllib.request.Request(
+            AIRPLAY_CTL_URL, data=body,
+            headers={'Content-Type': 'application/json'}, method='POST',
+        )
+        with _AIRPLAY_OPENER.open(req, timeout=timeout) as r:
+            raw = r.read(4096)
+        return json.loads(raw.decode('utf-8', 'ignore')) if raw else {}
+    except Exception:
+        return {}
+
+
+def _yield_airplay_audio_if_active() -> dict:
+    """本地开始播放时调用：AirPlay 会话在播就先让手机暂停（DACP），失败则静音兜底。"""
+    if _airplay_session_state().get('phase') != 'audio':
+        return {}
+    res = _airplay_ctl('takeover')
     with contextlib.suppress(Exception):
-        if AIRPLAY_AUDIO_FLAG.exists() and not AIRPLAY_MIRROR_FLAG.exists():
-            AIRPLAY_YIELD_FLAG.write_text('1', encoding='utf-8')
+        log.info('AirPlay takeover: %s', res)
+    return res
+
+
+def _release_airplay_audio_if_needed() -> None:
+    """本地播放停止后调用：解除因让位而加的静音（DACP 暂停的手机不会被自动恢复）。"""
+    if not (AIRPLAY_AUDIO_FLAG.exists() or AIRPLAY_MIRROR_FLAG.exists()):
+        return
+    _airplay_ctl('release')
 
 
 def _reap_subproc(p) -> None:
@@ -5877,6 +5947,36 @@ class QQMusicEngine:
         self._radio_prog_saved_mono = 0.0
         self._load_radio_progress()
         self._load_session()
+        # AirPlay 抢占本地播放时保存的「恢复令牌」。只有 AirPlay 主动暂停本地，
+        # 且用户期间没有动过本地播放，会话结束后才自动恢复。
+        self._airplay_preempt = None
+        threading.Thread(target=self._local_active_heartbeat, daemon=True,
+                         name='qqmusic-local-active').start()
+
+    def _write_local_active(self) -> None:
+        try:
+            payload = {
+                'playing': bool(self.playing),
+                'paused': bool(self.paused),
+                'ambient': bool(getattr(self, 'ambient_preset', None)),
+                'alarm': bool(getattr(self, 'alarm_ringing', False)),
+                'at': time.time(),
+            }
+            tmp = LOCAL_ACTIVE_FLAG.with_name(
+                '.%s.%d.tmp' % (LOCAL_ACTIVE_FLAG.name, os.getpid()))
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, LOCAL_ACTIVE_FLAG)
+            if payload['alarm']:
+                ALARM_ACTIVE_FLAG.write_text('1\n', encoding='utf-8')
+            else:
+                ALARM_ACTIVE_FLAG.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def _local_active_heartbeat(self) -> None:
+        while not getattr(self, '_shutting_down', False):
+            self._write_local_active()
+            time.sleep(1.5)
 
     def _clear_duck_except_home_locked(self):
         now_m = time.monotonic()
@@ -6897,6 +6997,7 @@ class QQMusicEngine:
             tls.active = prev
 
     def set_ambient(self, preset: str, volume=None, layer=None, layer_gain=None) -> dict:
+        self._airplay_preempt = None
         tls = getattr(self, '_preview_op_tls', None)
         internal_op = bool(getattr(self, '_in_preview_op', False) or (tls is not None and getattr(tls, 'active', False)))
         p = str(preset or '').strip().lower()
@@ -8854,6 +8955,7 @@ class QQMusicEngine:
     def play_tracks(self, tracks: list, start_index: int = 0, open_ui: bool = False,
                     start_sec: float = 0.0, force_loop: bool = False, fn_window=None):
         self._abort_preview(restore_vol=True, clear_timer=True)
+        self._airplay_preempt = None
         tracks, idx = fnq.playlist_window(tracks, start_index, RADIO_BY_ID)
         if not tracks:
             return {'ok': False, 'error': '没有可播放的歌曲'}
@@ -8929,6 +9031,7 @@ class QQMusicEngine:
         _yield_airplay_audio_if_active()
         self._pause_bluetooth_if_streaming()
         self.save_session(defer=True)
+        self._write_local_active()
         threading.Thread(target=self._start_current_track, args=(init_sec, gen), daemon=True).start()
         t = self.current_track() or {}
         return {
@@ -9570,6 +9673,14 @@ class QQMusicEngine:
         if action in ('rewind', 'forward', 'seek', 'restart'):
             return self._move_in_track(action, seconds)
         mode_labels = {'loop': '列表循环', 'shuffle': '随机播放', 'single': '单曲循环'}
+        # 用户亲自操作本地播放：AirPlay 之前保存的「自动恢复」令牌作废。
+        # 内部/设备端转发（source=airplay）不在此列。
+        if source not in ('airplay', 'intercom') and action in (
+            'stop', '停止', '关闭', 'jump', 'next', '下一首', '换一首', 'prev', '上一首',
+            '上一台', '换台', '下一集', '上一集',
+            'pause', '暂停', 'resume', 'play', '继续',
+        ):
+            self._airplay_preempt = None
         if action in ('mode', 'toggle_mode', '切换模式', 'loop', '列表循环', '顺序播放', 'single', 'repeat_one', '单曲循环', 'shuffle', 'random', '随机', '随机播放'):
             with self._lock:
                 if action in ('mode', 'toggle_mode', '切换模式'):
@@ -9652,6 +9763,38 @@ class QQMusicEngine:
             'prev', '上一首', '上一台', '上一集', 'pause', '暂停', 'resume', 'play', '继续',
         ):
             self._abort_preview(restore_vol=True, clear_timer=True)
+        # AirPlay 结束后的自动恢复：只有存在令牌才允许，并且用户期间没有自己开始播放。
+        if action in ('resume', 'play', '继续') and source == 'airplay':
+            tok = self._airplay_preempt
+            if not isinstance(tok, dict):
+                return {'ok': True, 'state': 'ignored',
+                        'message': 'AirPlay 结束后未自动恢复本地播放'}
+            self._airplay_preempt = None
+            with self._lock:
+                user_took_over = bool(
+                    getattr(self, 'ambient_preset', None)
+                    or (self.playing and not self.paused)
+                )
+                cur_mid = ''
+                if self.queue and 0 <= self.index < len(self.queue):
+                    cur_mid = str(self.queue[self.index].get('mid') or '')
+            if user_took_over:
+                return {'ok': True, 'state': 'ignored'}
+            if tok.get('ambient_preset'):
+                res = self.set_ambient(
+                    tok.get('ambient_preset'),
+                    layer=tok.get('ambient_layer'),
+                    layer_gain=tok.get('ambient_layer_gain'),
+                )
+                self._write_local_active()
+                return res
+            if not self.queue or not (0 <= self.index < len(self.queue)):
+                return {'ok': True, 'state': 'ignored'}
+            if tok.get('mid') and cur_mid and cur_mid != tok.get('mid'):
+                return {'ok': True, 'state': 'ignored'}
+            with self._lock:
+                with contextlib.suppress(TypeError, ValueError, OverflowError):
+                    self.elapsed_base = max(0.0, float(tok.get('elapsed') or 0.0))
         end_sleep_reason = None
         turn = fnq.prepare(self, action)
         with self._lock:
@@ -9697,7 +9840,24 @@ class QQMusicEngine:
             elif action in ('pause', '暂停'):
                 self.just_started = False
                 was_amb = bool(getattr(self, 'ambient_preset', None))
+                was_active = bool(self.playing and not self.paused)
                 preempted = source in ('intercom', 'airplay') or CALL_FLAG_PATH.exists()
+                # AirPlay 抢音频：记下当时在播什么，等 AirPlay 结束再恢复。
+                # 用户手动暂停不记令牌（用户自己的意图）。
+                if (source == 'airplay' and preempted and (was_active or was_amb)
+                        and self._airplay_preempt is None):
+                    ss_cur = getattr(self, 'sleep_session', None)
+                    self._airplay_preempt = {
+                        'index': self.index,
+                        'mid': (str(self.queue[self.index].get('mid') or '')
+                                if self.queue and 0 <= self.index < len(self.queue) else ''),
+                        'elapsed': float(self.elapsed_base or 0.0),
+                        'ambient_preset': getattr(self, 'ambient_preset', None),
+                        'ambient_layer': getattr(self, 'ambient_layer', None),
+                        'ambient_layer_gain': getattr(self, 'ambient_layer_gain', 0.45),
+                        'sleep_session': copy.deepcopy(ss_cur) if isinstance(ss_cur, dict) else None,
+                        'at': time.time(),
+                    }
                 if not getattr(self, '_in_preview_op', False) and not preempted:
                     if not getattr(_SLEEP_START_TLS, 'in_sleep_start', False):
                         self._sleep_op_seq = getattr(self, '_sleep_op_seq', 0) + 1
@@ -9710,7 +9870,6 @@ class QQMusicEngine:
                         self._clear_sleep_locked()
                 self.ambient_preset = None
                 self.ambient_layer = None
-                was_active = bool(self.playing and not self.paused)
                 if was_active:
                     self.paused = True
                 if was_amb:
@@ -9914,6 +10073,9 @@ class QQMusicEngine:
                 self._pause_bluetooth_if_streaming()
             if save_needed:
                 self.save_session()
+            self._write_local_active()
+            if resp.get('state') in ('paused', 'stopped') and not self.playing:
+                _release_airplay_audio_if_needed()
             return resp
         return {'ok': False, 'error': f'未知指令: {action}'}
 
@@ -10834,7 +10996,10 @@ class QQMusicEngine:
                     ducked = self.ducked
                     study_duck = time.monotonic() < getattr(self, 'study_duck_until', 0.0)
                     alarm_ring = bool(getattr(self, 'alarm_ringing', False))
-                    is_paused = user_paused or ducked or study_duck or alarm_ring
+                    # 硬互锁：AirPlay 真正在播时，本地 PCM 绝不送进声卡。
+                    # 这是 HTTP pause 之外的兜底，专门防「两边同时出声」的竞态。
+                    airplay_hold = _airplay_playing_fresh()
+                    is_paused = user_paused or ducked or study_duck or alarm_ring or airplay_hold
                     if user_paused:
                         idle_pause_lim = 3.0 if track.get('is_local') else (8.0 if track.get('is_live') else (180.0 if is_subsonic else 45.0))
                         if pause_started is None:
@@ -10929,6 +11094,7 @@ class QQMusicEngine:
                         or self.ducked
                         or getattr(self, 'alarm_ringing', False)
                         or time.monotonic() < getattr(self, 'study_duck_until', 0.0)
+                        or _airplay_playing_fresh()
                     )
 
                 sent_to_aec, abort_blk = self._aec_send_block(pcm_mv, _dec_abort)
@@ -12077,6 +12243,92 @@ def make_app(ctrl_pool=None) -> web.Application:
                 meter.reset()
         return resp
 
+    def _airplay_merge(payload):
+        """AirPlay 音频会话进行中时，把音乐页状态换成 AirPlay 的内容。
+
+        会话是否存在/在播/暂停，全部以 thinksmart-airplay 写的
+        airplay-session.json 为准；元数据只负责标题/封面。
+        这样手机暂停时显示「AirPlay 已暂停」，断开后立刻回到本地状态，
+        不会再出现「会话结束 30 分钟还显示 AirPlay 卡片」的幽灵。
+        """
+        sess = _airplay_session_state()
+        # 只有本机确实接管了出声（手机已被 DACP 暂停）才让位给本机；
+        # 本机状态文件偶发“在播”残留时，不能把正在放歌的 AirPlay 顶掉。
+        if (sess.get('phase') != 'audio'
+                or (_local_audio_active() and not sess.get('playing'))):
+            return payload
+        d = {}
+        with contextlib.suppress(Exception):
+            with open('/run/user/1000/airplay-now.json', 'r', encoding='utf-8') as fh:
+                d = json.load(fh)
+        if not isinstance(payload, dict) or not isinstance(d, dict):
+            return payload
+        title = str(d.get('title') or '').strip()[:120]
+        artist = str(d.get('artist') or '').strip()[:120]
+        album = str(d.get('album') or '').strip()[:120]
+        genre = str(d.get('genre') or '').strip()[:120]
+        fmt = str(d.get('format') or '').strip()[:40]
+        lyric = str(d.get('lyric') or '').strip()[:200]
+        title_is_lyric = bool(d.get('title_is_lyric')) and bool(lyric)
+        shown = title or artist or 'AirPlay 音频'
+        shown_artist = artist if (artist and artist != shown) else ''
+        # 音频格式（ALAC 44.1kHz）对普通 AirPlay 会话基本恒定，不再占副标题。
+        desc = album if (album and album.casefold() != shown.casefold()) else (
+            genre or '来自手机的音乐')
+        cover = ''
+        try:
+            c = getattr(_airplay_merge, '_cov', None)
+            if c is None:
+                c = {'sig': None, 'uri': ''}
+                _airplay_merge._cov = c
+            st = os.lstat('/run/user/1000/airplay-cover.jpg')
+            sig = (st.st_mtime_ns, st.st_size)
+            if c.get('sig') == sig:
+                cover = c.get('uri') or ''
+            elif 0 < st.st_size <= 4 * 1024 * 1024:
+                import base64 as _b64
+                import io as _io
+                from PIL import Image as _Image
+                with _Image.open('/run/user/1000/airplay-cover.jpg') as im:
+                    im = im.convert('RGB')
+                    im.thumbnail((400, 400))
+                    buf = _io.BytesIO()
+                    im.save(buf, 'JPEG', quality=85)
+                cover = 'data:image/jpeg;base64,' + _b64.b64encode(buf.getvalue()).decode('ascii')
+                c.update(sig=sig, uri=cover)
+        except Exception:
+            cover = ''
+        playing = bool(sess.get('playing'))
+        paused = bool(sess.get('paused')) or not playing
+        try:
+            elapsed = max(0.0, float(sess.get('elapsed') or 0.0))
+            duration = max(0.0, float(sess.get('duration') or 0.0))
+        except (TypeError, ValueError):
+            elapsed, duration = 0.0, 0.0
+        if duration > 0:
+            elapsed = min(elapsed, duration)
+        raw_vol = sess.get('volume')
+        try:
+            volume = 100 if raw_vol is None or isinstance(raw_vol, bool) else int(round(float(raw_vol)))
+        except (TypeError, ValueError):
+            volume = 100
+        volume = max(0, min(100, volume))
+        out = dict(payload)
+        out.update({'playing': playing, 'paused': paused, 'buffering': False,
+                    'ducked': False, 'volume': volume,
+                    'elapsed': elapsed, 'duration': duration,
+                    'ambient': None, 'lyrics_seq': 0, 'sleep': None,
+                    'sleep_session': None, 'sleep_preview': None})
+        out['track'] = {'mid': 'airplay', 'file': '', 'title': shown,
+                        'artist': shown_artist, 'album': album, 'cover': cover,
+                        'desc': desc, 'quality': 'AirPlay', 'format': fmt,
+                        'duration': duration,
+                        'lyric': lyric, 'title_is_lyric': title_is_lyric,
+                        'is_live': True, 'missing': False,
+                        'live_on': 'AirPlay 播放中', 'live_off': 'AirPlay 已暂停'}
+        return out
+
+
     async def status(req):
         lite = req.query.get('lite') == '1'
         omit_heavy = req.query.get('omit_heavy') == '1'
@@ -12087,8 +12339,11 @@ def make_app(ctrl_pool=None) -> web.Application:
         loop = asyncio.get_running_loop()
         if lite:
             st_lite = await loop.run_in_executor(ctrl_pool, lambda: engine.status(lite=True, qseq=qseq, lseq=lseq))
+            st_lite = _airplay_merge(st_lite)
+            is_ap = (isinstance(st_lite, dict) and isinstance(st_lite.get('track'), dict)
+                     and st_lite['track'].get('mid') == 'airplay')
             hdrs = {'Cache-Control': 'no-cache'}
-            if isinstance(st_lite, dict) and (not st_lite.get('playing') or st_lite.get('paused')):
+            if isinstance(st_lite, dict) and not is_ap and (not st_lite.get('playing') or st_lite.get('paused')):
                 raw_b = _COMPACT_DUMPS(st_lite).encode('utf-8')
                 etag = f'"{_hashlib.sha1(raw_b).hexdigest()[:16]}"'
                 hdrs['ETag'] = etag
@@ -12103,6 +12358,9 @@ def make_app(ctrl_pool=None) -> web.Application:
                     st['login_health'] = login_health()
             return st
         payload = await loop.run_in_executor(ctrl_pool, _status_and_health)
+        payload = _airplay_merge(payload)
+        is_ap = (isinstance(payload, dict) and isinstance(payload.get('track'), dict)
+                 and payload['track'].get('mid') == 'airplay')
         hdrs_full = {'Cache-Control': 'no-cache'}
         if isinstance(payload, dict) and not omit_heavy:
             now_m = time.monotonic()
@@ -12116,7 +12374,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 loop.run_in_executor(None, _refresh_sigs)
             payload['usb_sig'] = sig_cache['usb'] if sig_cache['usb'] is not None else '0'
             payload['local_sig'] = sig_cache['local'] if sig_cache['local'] is not None else '0'
-        if isinstance(payload, dict) and (not payload.get('playing') or payload.get('paused')):
+        if isinstance(payload, dict) and not is_ap and (not payload.get('playing') or payload.get('paused')):
             m_slot = (bool(omit_heavy), qseq, lseq)
             lh_o = payload.get('login_health') or {}
             tr_o = payload.get('track') or {}
@@ -12332,6 +12590,33 @@ def make_app(ctrl_pool=None) -> web.Application:
         action = body.get('action')
         if not isinstance(action, str) or not action.strip():
             return web.json_response({'ok': False, 'error': '缺少控制指令'}, status=400)
+        src_arg = body.get('source')
+        act_key = action.strip().lower()
+        src_key = str(src_arg).strip().lower() if isinstance(src_arg, str) else ''
+        # AirPlay 音频会话在播/暂停时，设备端播放键通过 DACP 反向控制手机，
+        # 不再落到本地引擎（否则会变成「本机开播 + 手机继续放」的双声）。
+        # 这里只看会话是否连上，不看 _local_audio_active()：本机状态文件偶发
+        # 残留“在播”时，暂停键仍必须去暂停手机，绝不能启动本机音乐。
+        ap_sess = _airplay_session_state()
+        if (src_key not in ('airplay', 'intercom')
+                and ap_sess.get('phase') == 'audio'):
+            if act_key == 'mode':
+                return web.json_response({
+                    'ok': False, 'airplay_hold': True,
+                    'message': 'AirPlay 播放中，暂不支持在设备上切换播放模式',
+                })
+            if act_key in _AIRPLAY_CTL_ACTIONS:
+                res = await asyncio.get_running_loop().run_in_executor(
+                    ctrl_pool, _airplay_ctl, act_key)
+                if res.get('ok'):
+                    return web.json_response({**res, 'ok': True, 'airplay': True})
+                if res.get('airplay_hold') or not res:
+                    return web.json_response({
+                        'ok': False, 'airplay_hold': True,
+                        'message': res.get('message')
+                        or 'AirPlay 控制服务暂时不可用，请在手机上操作',
+                    })
+                # no-session（快照刚过期）等：继续走本地控制
         res = await fnq.control(engine, action, body, ctrl_pool, nas_io)
         return web.json_response(res)
 
@@ -12344,6 +12629,36 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def volume(req):
         body = await _json_body(req)
+        ap_sess = _airplay_session_state()
+        if ap_sess.get('phase') == 'audio':
+            raw_v, raw_d = body.get('volume'), body.get('delta')
+            try:
+                if raw_v is not None and not isinstance(raw_v, bool):
+                    target = int(round(float(raw_v)))
+                elif raw_d is not None and not isinstance(raw_d, bool):
+                    cur_v = ap_sess.get('volume')
+                    cur_v = 100 if cur_v is None or isinstance(cur_v, bool) else int(round(float(cur_v)))
+                    target = cur_v + int(float(raw_d))
+                else:
+                    return web.json_response({'ok': False, 'error': 'invalid volume'}, status=400)
+            except (TypeError, ValueError, OverflowError):
+                return web.json_response({'ok': False, 'error': 'invalid volume'}, status=400)
+            target = max(0, min(100, target))
+            res = await asyncio.get_running_loop().run_in_executor(
+                ctrl_pool, lambda: _airplay_ctl('volume', volume=target)
+            )
+            if res.get('ok'):
+                vol = res.get('volume', target)
+                if isinstance(vol, bool) or not isinstance(vol, (int, float)):
+                    vol = target
+                return web.json_response({'ok': True, 'volume': max(0, min(100, int(round(float(vol))))),
+                                          'airplay': True})
+            if res.get('error') != 'no-session':
+                return web.json_response({
+                    'ok': False, 'airplay_hold': True,
+                    'message': res.get('message') or 'AirPlay 音量控制暂时不可用',
+                })
+            # 会话刚结束：按本地音量处理。
         v = await asyncio.get_running_loop().run_in_executor(
             ctrl_pool, lambda: engine.set_volume(body.get('volume'), body.get('delta'), sync=False)
         )

@@ -42,6 +42,7 @@ html[data-full]:root body .np-meta { position: fixed; left: var(--cx); width: va
 html[data-full]:root body .song-name { font-size: 37px; line-height: 48px; font-weight: 700; margin: 0; max-width: none; color: var(--t1); letter-spacing: 0; text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 html[data-full]:root body .badge-row { display: flex; flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 12px; margin-top: 8px; }
 html[data-full]:root body .song-artist { background: none; border: 0; padding: 0; margin: 0; border-radius: 0; font-size: 21px; line-height: 30px; font-weight: 400; color: var(--t2); }
+html[data-full]:root body :is(.song-name, .song-artist).ts-mq { text-overflow: clip; }
 html[data-full]:root body .q-badge { background: none; border: 1px solid var(--hair); color: var(--t2); font-size: 15px; font-weight: 700; line-height: 24px; padding: 0 8px; border-radius: 8px; flex: none; }
 html[data-full]:root body .np-state-tag { background: var(--ctl); border: 0; color: var(--t2); font-size: 15px; flex: none; }
 html[data-full]:root body .np-state-tag.playing { display: none; }
@@ -59,6 +60,15 @@ html[data-full][data-bare]:root body .song-artist { font-size: 24px; line-height
 html[data-full][data-bare]:root body .lyrics-stage { top: 360px; height: 100px; -webkit-mask-image: none; mask-image: none; }
 html[data-full][data-bare]:root body .lyrics-box { padding: 0; }
 html[data-full][data-bare]:root body .lrc-line { display: none; }
+/* 2026-01-02 Claude：AirPlay 信息只留一处。音乐页曲名/歌手下方不再重复「AirPlay 播放中」和「AirPlay」徽章；
+   播放/暂停统一由歌词区最后一行显示（全屏有歌词时同样）；全屏无歌词时歌词行本身隐藏，这时只在上方保留状态徽章。 */
+body.ap-track #npQuality,
+body.ap-track #npStateTag { display: none; }
+body.ap-track .badge-row.no-artist { display: none; }
+body.ap-track #npArtist:empty { display: none; }
+html[data-full]:root body.ap-track .badge-row.no-artist { display: none; }
+html[data-full][data-bare]:root body.ap-track .badge-row.no-artist { display: flex; }
+html[data-full][data-bare]:root body.ap-track #npStateTag { display: inline-flex; }
 html[data-full]:root body .amb-stage-actions { justify-content: flex-start; margin: 0 14px; max-width: none; }
 html[data-full]:root body .amb-stage-btn { flex: 0 1 auto; padding: 0 28px; background: var(--ctl); border: 0; box-shadow: none; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-full]:root body .prog-row:has(.prog-track.idle) .time-lbl { display: none; }
